@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const yaml = require('js-yaml');
-const { createSandbox } = require('../lib/sandbox');
+const { createSandbox, resolveWorkdir } = require('../lib/sandbox');
 const { buildEnv, makeCiHome } = require('../lib/env');
 const { createTrackerStub } = require('../../packages/development/tests/fixtures/engine/tracker-stub');
 const { SLUG, TRD, checkRefusal, normalize } = require('../checks/ensemble-implement-trd-tasks');
@@ -47,9 +47,13 @@ function adapter(fx, name, source) {
   write(dir, 'SKILL.md', `# ${name}\n`);
 }
 
+function workspaceRoot(env = process.env) {
+  return resolveWorkdir({ ...env, EVALS_WORKDIR: env.EVALS_WORKDIR || path.join(os.homedir(), '.omp', 'ensemble-entry-eval') });
+}
+
 /** Real git and Node tests over stateful native adapters; no network or model process. */
 function workspace() {
-  const workdir = process.env.EVALS_WORKDIR || path.join(os.homedir(), '.omp', 'ensemble-entry-eval');
+  const workdir = workspaceRoot();
   const sb = createSandbox(FIXTURE, { remote: true }, { workdir });
   const fx = { ...sb, trace: [], choices: {}, runId: RUN };
   // Real reviews seal snapshots read-only; use their symlink-safe cleanup helper.
@@ -361,7 +365,7 @@ function probePair(name) {
   } finally { fx.cleanup(); }
 }
 
-module.exports = { BRANCH, CLI, FIXTURE, REPO, cli, closeTasks, drive, fakeModel, follow, git, legacy, normalize, okay, preflight, probePair, product, proseReplay, tool, workspace, write };
+module.exports = { BRANCH, CLI, FIXTURE, REPO, cli, closeTasks, drive, fakeModel, follow, git, legacy, normalize, okay, preflight, probePair, product, proseReplay, tool, workspace, workspaceRoot, write };
 
 if (require.main === module) {
   const fx = workspace();
