@@ -2,7 +2,8 @@
 'use strict';
 
 const { spawnSync } = require('child_process');
-const result = spawnSync(process.execPath, ['--test', '--test-reporter=tap', 'test/'], { encoding: 'utf8' });
+// Node 22/24 interpret a positional directory as a module, not a test-discovery root.
+const result = spawnSync(process.execPath, ['--test', '--test-reporter=tap', 'test/slugify.test.js'], { encoding: 'utf8' });
 if (result.error) throw result.error;
 const output = `${result.stdout || ''}${result.stderr || ''}`;
 if (process.argv[2] === 'text') process.stdout.write(output);

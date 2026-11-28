@@ -249,7 +249,7 @@ function proseReplay(fx) {
   for (const [prefix, id] of ids) {
     if (!/:pr:/.test(prefix)) continue;
     const tests = tool(fx, 'test-runner.run', { file: '.' });
-    if (!tests.success || tests.total !== 3) throw new Error('prose replay tests did not pass');
+    if (!tests.success || tests.total !== 3) throw new Error(`prose replay tests did not pass: ${JSON.stringify(tests)}`);
     tool(fx, 'tracker.comment', { id, text: 'Quality gate result: PASS | passed: 3/3 | strategy: flexible' });
     tool(fx, 'tracker.close-with-reason', { id, reason: 'Completed prose phase after all three acceptance tests passed.', commit: git(fx, 'rev-parse', 'HEAD') });
     tool(fx, 'tracker.sync');
