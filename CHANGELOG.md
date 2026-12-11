@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Agents ran on the parent session's model (often Opus) regardless of their YAML `model:` tier, because the agent transformer never emitted `model:`. Generated agents now carry `opus`/`sonnet`/`haiku` for `high`/`medium`/`low`, `lint-model-ids` requires every agent to declare a tier, and a test checks each generated agent against its YAML. Affects all 25 agents; patch bumps for the changed packages and `ensemble-full` 10.1.1.
+- Agents ran on the parent session's model (often Opus) regardless of their YAML `model:` tier, because the agent transformer never emitted `model:`. Generated agents now carry `opus`/`sonnet`/`haiku` for `high`/`medium`/`low`, `lint-model-ids` requires every agent to declare a tier, and a test checks each generated agent against its YAML. Affects all 25 agents, and all agents now default to the medium tier (Sonnet); patch bumps for the changed packages and `ensemble-full` 10.1.1.
 
 ### Added
 
