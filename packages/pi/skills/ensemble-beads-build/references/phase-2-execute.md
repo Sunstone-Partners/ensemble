@@ -9,7 +9,7 @@ wave-runner runs work-graph.ready/work-graph.plan and concurrent
 Task() track dispatch; this parent does NOT call those capabilities for
 scheduling or Task(tech-lead-orchestrator) directly.
 Every runtime exposes Task(subagent_type, prompt); the depth-1 subagent
-respects Codex's max_depth=1.
+respects Codex's max_depth=1 constraint.
 
 - Call node "$TOOLCHAIN_CLI" confirm-status tracker.comment before this phase's first write outside the local working tree. If data.confirmed==false, data.required==true and INTERACTIVE=true: ask via ask (id=tracker_confirm, options=Yes/Abort); Abort HALTs; Yes calls node "$TOOLCHAIN_CLI" confirm-record tracker.comment. Under NON_INTERACTIVE_ARGS never prompt.
 - Run: node "$TOOLCHAIN_CLI" run tracker.sync (optional; skip on {ok:false}).

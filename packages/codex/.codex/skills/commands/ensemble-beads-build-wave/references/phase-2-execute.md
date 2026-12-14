@@ -6,7 +6,8 @@ Run exactly one scheduling wave; the caller reads the JSON summary and decides w
 
 IMPORTANT -- what this command does NOT do:
 - Does NOT loop. After one barrier, the command exits.
-- Does NOT call itself or any sibling wave-runner.
+- Does NOT call itself recursively.
+- Does NOT invoke any sibling wave-runner subagent.
 - Does NOT pre-summary and pause; the JSON summary is the only output.
 
 - Step 1 (sync): before this command's first tracker write run node "$TOOLCHAIN_CLI" confirm-status tracker.set-status --run-id "$RUN_ID" --json [add --non-interactive when --foreman is present] and parse as CONFIRM_STATUS. If CONFIRM_STATUS.data.required is true and CONFIRM_STATUS.data.confirmed is false: when --foreman is not present ask via AskUserQuestion "Allow the tracker adapter to write (status/close/comment) for this session? [yes/no]"; on yes run node "$TOOLCHAIN_CLI" confirm-record tracker.set-status --run-id "$RUN_ID" --json. Under --foreman never prompt (the CLI auto-confirms and logs). Then run: node "$TOOLCHAIN_CLI" run tracker.sync --run-id "$RUN_ID" --json [add --non-interactive when --foreman is present] (optional; {ok:false} -> skip silently, never HALT).
