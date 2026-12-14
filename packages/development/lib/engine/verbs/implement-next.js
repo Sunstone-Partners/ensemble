@@ -212,7 +212,6 @@ function nextStep(call) {
     prPlan: model.prPlan,
     readReview,
     slug: model.slug,
-    synthTaskIds: synthesizedTaskIds(model.parsed),
     strategyInformational: () => {
       const strategy = context.resume && context.resume.STRATEGY;
       return Boolean(policy.strategy_gate && policy.strategy_gate[strategy] === 'informational');

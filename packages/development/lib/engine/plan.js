@@ -41,6 +41,7 @@ const { isResult, refused, unavailable } = require('./result');
 const { callCapability, classify, isClosed, isTaskLevel, readComments, readIssues, scopeBeads } = require('./tracker');
 const { parseTitlePrefix } = require('../bead-refs');
 const { STRATEGIES } = require('./policy');
+const { runTrd } = require('./cli-json');
 
 /** The comment prefix the gate records on a phase story (`messages.qualityGateComment`). */
 const GATE_PASS = 'Quality gate result: PASS';
@@ -184,23 +185,27 @@ function buildPlan(model) {
 // ------------------------------------------------------------------------------ live state
 
 /**
- * The ids of the synthesized test beads the scaffold creates for a TRD: one `<task>-TEST-S<n>` per test sub-item of each task a
- * phase lists (`scaffold-planner.js` builds exactly these). They block their phase story, so a scaffold that crashed before
- * creating one is not finished.
- * @param {object} parsed `trd-cli parse` output (`tasksById`, `phases[].taskIds`)
- * @returns {string[]}
+ * The title prefix of every bead the scaffold creates for this TRD: the epic, a story per phase, a bead per task (including a
+ * task no phase lists) and every synthesized test, read from `trd-cli scaffold-plan`, the plan of record that `implement scaffold`
+ * itself creates from and never re-derives. A second enumeration here would drift from it (the planner appends unreferenced tasks
+ * and a synthesized test per test sub-item).
+ *
+ * @param {object} call the dispatcher's call object
+ * @param {string} trdPath
+ * @returns {string[]|object} the prefixes, or a tagged `UNAVAILABLE` when the plan cannot be read
  */
-function synthesizedTaskIds(parsed) {
-  const byId = (parsed && parsed.tasksById) || {};
-  const ids = [];
-  for (const phase of Array.isArray(parsed && parsed.phases) ? parsed.phases : []) {
-    for (const taskId of Array.isArray(phase.taskIds) ? phase.taskIds : []) {
-      const task = byId[taskId];
-      const subitems = task && Array.isArray(task.testSubitems) ? task.testSubitems : [];
-      subitems.forEach((_, index) => ids.push(`${task.id}-TEST-S${index + 1}`));
-    }
+function plannedPrefixes(call, trdPath) {
+  const planned = runTrd(call, ['scaffold-plan', trdPath]);
+  if (!planned.json || planned.json.ok !== true || !planned.json.plan) {
+    return unavailable(
+      'SCAFFOLD_PLAN_UNREADABLE',
+      `trd-cli scaffold-plan could not be read to tell whether the scaffold is complete (exit ${planned.exitCode})`
+    );
   }
-  return ids;
+  const plan = planned.json.plan;
+  return [plan.epic, ...(plan.stories || []), ...(plan.tasks || []), ...(plan.synthesizedTests || [])].map(entry =>
+    entry.titlePrefix
+  );
 }
 
 /**
@@ -208,7 +213,7 @@ function synthesizedTaskIds(parsed) {
  * call only pays for the steps it actually reaches.
  *
  * @param {object} call the dispatcher's call object
- * @param {{trdPath: string, slug: string, phases: object[], synthTaskIds?: string[], prPlan: object, prBackend: Function, strategyInformational: Function,
+ * @param {{trdPath: string, slug: string, phases: object[], prPlan: object, prBackend: Function, strategyInformational: Function,
  *   readReview: Function, flipCheckboxes: Function}} model
  * @returns {object} the live state, or a tagged engine result
  */
@@ -246,17 +251,19 @@ function readLiveState(call, model) {
     },
     allTasksClosed: tasks.length > 0 && tasks.every(isClosed),
     /**
-     * Whether the scaffold finished, not merely started: the epic, a story for every phase and a bead for every task the TRD
-     * lists. A scaffold that crashed partway (9 of 12 beads) leaves an epic, and an epic alone read as "scaffold done" so the
-     * crashed run was never resumed. `implement scaffold` is idempotent and creates only what is missing.
+     * Whether the scaffold finished, not merely started: every bead the plan of record lists exists (see `plannedPrefixes`). A
+     * scaffold that crashed partway (9 of 12 beads) leaves an epic, and an epic alone read as "scaffold done" so the crashed run
+     * was never resumed. `implement scaffold` is idempotent and creates only what is missing.
+     * @returns {boolean|object} a boolean, or a tagged result when the plan cannot be read
      */
     scaffoldComplete() {
-      if (epic === null) return false;
-      const hasTask = id => tasks.some(task => task.taskId === id);
-      return (
-        model.phases.every(phase => stories.has(Number(phase.n)) && (phase.taskIds || []).every(hasTask)) &&
-        (model.synthTaskIds || []).every(hasTask)
-      );
+      return once('scaffold-complete', () => {
+        if (epic === null) return false;
+        const expected = plannedPrefixes(call, model.trdPath);
+        if (isResult(expected)) return expected;
+        const present = new Set(beads.map(bead => bead.prefix));
+        return expected.every(prefix => present.has(prefix));
+      });
     },
     /** @returns {boolean|object} whether the phase's gate result is on record, or a tagged result */
     gateRecorded(n) {
@@ -475,4 +482,4 @@ function unmetPrPrecondition(call, input) {
   return null;
 }
 
-module.exports = { synthesizedTaskIds, FORWARDED, PLAN_INPUT, GATE_FAIL, GATE_PASS, buildPlan, decide, holds, isDone, readLiveState, unmetPrPrecondition };
+module.exports = { FORWARDED, PLAN_INPUT, GATE_FAIL, GATE_PASS, buildPlan, decide, holds, isDone, readLiveState, unmetPrPrecondition };
