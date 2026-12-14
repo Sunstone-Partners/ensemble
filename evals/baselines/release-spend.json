@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "release": "main-eval-baseline",
+  "totalCostUsd": 17.914794715,
+  "modelUsage": {
+    "claude-sonnet-5-5": {
+      "costUSD": 10.2907554,
+      "inputTokens": 1256,
+      "outputTokens": 211629
+    },
+    "claude-opus-5-5": {
+      "costUSD": 7.60601,
+      "inputTokens": 234,
+      "outputTokens": 143665
+    },
+    "claude-haiku-5-5": {
+      "costUSD": 0.018029315,
+      "inputTokens": 42,
+      "outputTokens": 8997
+    }
+  }
+}

@@ -1,0 +1,65 @@
+name: Release Spend Comparison
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_paid_eval:
+        description: Run the paid release eval loop before comparison
+        required: true
+        default: false
+        type: boolean
+      current_report:
+        description: JSON report produced by the approved eval loop
+        required: true
+        default: evals/results/release-spend.json
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    outputs:
+      approval_required: ${{ steps.compare.outputs.approval_required }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+      - name: Run approved paid eval loop
+        if: inputs.run_paid_eval
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          EVALS_CLAUDE_BIN: claude
+        run: |
+          test -n "$CLAUDE_CODE_OAUTH_TOKEN"
+          npm install --global @anthropic-ai/claude-code
+          node evals/run.js --runtime claude --model sonnet --repeats 3 --max-usd 200 --refresh --allow-env CLAUDE_CODE_OAUTH_TOKEN
+      - name: Compare supplied report
+        id: compare
+        if: always()
+        run: |
+          node scripts/release-spend-gate.js --baseline evals/baselines/release-spend.json --current "$CURRENT_REPORT"
+          code=$?
+          if [ "$code" -ne 0 ] && [ "$code" -ne 10 ]; then exit "$code"; fi
+        env:
+          CURRENT_REPORT: ${{ inputs.current_report }}
+      - name: Publish report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-spend-comparison
+          path: ${{ inputs.current_report }}
+
+  manual-release-approval:
+    needs: compare
+    if: always() && needs.compare.outputs.approval_required == 'true'
+    runs-on: ubuntu-latest
+    environment: release-spend-approval
+    steps:
+      - run: echo "Release spend increased beyond the justified noise threshold; manual approval was granted."
