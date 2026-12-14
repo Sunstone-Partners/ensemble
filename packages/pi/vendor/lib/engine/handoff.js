@@ -52,6 +52,9 @@ const DISPATCH_NOTE =
   '`implement accept` has returned: a headless run ends with your turn and abandons the work. If an agent was launched ' +
   'asynchronously, run the `next` call now: it waits for the result file, and a pending answer means run it again.';
 
+/** What a `resultTemplate` value the agent must replace begins with (see roles.js). */
+const TEMPLATE_FILL_MARKER = 'FILL: ';
+
 const AGENT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /** @returns {string} the run id the caller supplied with the global `--run-id` */
@@ -183,9 +186,12 @@ function handOff(call, { role, agents }) {
       name: agent.name,
       outPath: rel(outFile),
       prompt:
-        agent.prompt ||
+        (agent.prompt ? `${agent.prompt}\n` : '') +
         `Read ${rel(briefFile)} and write a JSON result for the ${role} role to ${rel(outFile)}. ` +
-          `Use exactly the result schema \`ensemble --describe\` publishes for ${role}; copy head and step from the brief.`,
+        `Start from this agent's resultTemplate: copy it, replace every value that begins with "${TEMPLATE_FILL_MARKER}" ` +
+        `and any other field the work changes (status, verdict, findings), and add nothing it does not have: the schema ` +
+        `\`ensemble --describe\` publishes for ${role} refuses unknown fields.`,
+      resultTemplate: ROLES[role].resultTemplate(brief),
       role,
       step,
     };
