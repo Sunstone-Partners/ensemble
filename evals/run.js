@@ -155,6 +155,10 @@ async function runScenario(scenario, run) {
     const env = envlib.buildEnv({ parent: parentEnv, credentials, home: ciHome || agentHome || undefined });
     // Keep checkout-local executables out of the agent PATH so baseline runs cannot use the code under evaluation.
     env.PATH = setupLib.safePathEntries(env.PATH, repoRoot).join(path.delimiter);
+    // The `ensemble` CLI ships in a plugin's `bin/`: the with-skill arm has the checkout's own, first on PATH as an installed plugin would;
+    // the baseline arm has none, whatever other checkout's `ensemble` the machine's PATH holds (a mask that answers "command not found").
+    if (run.arm === 'with-skill') env.PATH = [path.join(repoRoot, 'packages', 'full', 'bin'), env.PATH].filter(Boolean).join(path.delimiter);
+    else if (run.arm === 'baseline') env.PATH = [setupLib.makeCliMask(workdir), env.PATH].filter(Boolean).join(path.delimiter);
     // `sandboxPath`: fixture directories (stub binaries) first on the AGENT's PATH only. The checks' environment below never gets them:
     // a binary the agent plants there must not be able to stand in for `node` or `sh` when a check runs.
     if (Array.isArray(scenario.sandboxPath) && scenario.sandboxPath.length) {
