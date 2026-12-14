@@ -887,9 +887,16 @@ describe('next --advance runs the mechanical steps itself and stops where the mo
     const fx = repo({ bareOrigin: true });
     preflight(fx);
     const registry = buildRegistry();
-    registry.get('implement', 'branch').handler = () => ({ ran: true }); // reports success and changes nothing
-
-    const out = runMain(['--run-id', 'r1', '--non-interactive', 'implement', 'next', TRD_PATH, '--advance', ...A], makeCtx({ cwd: fx.root, env: fx.env, registry }));
+    // The registry's specs are shared module objects: put the real handler back, or every later test sees the stub.
+    const spec = registry.get('implement', 'branch');
+    const real = spec.handler;
+    spec.handler = () => ({ ran: true }); // reports success and changes nothing
+    let out;
+    try {
+      out = runMain(['--run-id', 'r1', '--non-interactive', 'implement', 'next', TRD_PATH, '--advance', ...A], makeCtx({ cwd: fx.root, env: fx.env, registry }));
+    } finally {
+      spec.handler = real;
+    }
 
     expect(out.envelope.data).toMatchObject({ STATE: 'STEP', ACTION: { id: 'checkout' } });
     // one step run, not a loop: `next` also reads `branch` as a derivation, which is why the handler itself is called more than once
