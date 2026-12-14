@@ -33,7 +33,7 @@ Eight commands are pinned `model: high`, which the generated command files rende
 
 ## Reading the numbers
 
-- **The baseline arm shows how large the noise is.** The skill-less baseline does not depend on the pin, so the two settings should score the same. On refine-prd it scored 1/3 in the Opus-setting run and 3/3 in the Sonnet-setting run, a two-run swing from the same configuration. The noise floor at 3 repeats is therefore at least two runs, which is larger than every with-skill difference in the table (none exceeds one run).
+- **The baseline arm shows observed variability.** The skill-less baseline does not depend on the pin, so the two settings should score the same. On refine-prd it scored 1/3 in the Opus-setting run and 3/3 in the Sonnet-setting run, a two-run swing from the same configuration. We observed a two-run swing between identical baseline configurations (1/3 vs 3/3); this small sample does not establish a noise bound, so the one-run with-skill differences (none exceeds one run) should be interpreted cautiously.
 - **With 3 repeats a one-run difference is noise.** No eval differs by more than one run, so none shows a quality difference attributable to the pin, in either direction.
 - **refine-trd** is the one eval where Sonnet lost a run (2/3 against 3/3). The failure was `design_readiness_score` missing from the output.
 - **configure-team**: Opus 1/3 and Sonnet 1/3. Both missed the check `the reviewer is not code-reviewer`. Sonnet also missed the lead, builder and reviewer role checks in its failed runs. The eval is hard for both.
