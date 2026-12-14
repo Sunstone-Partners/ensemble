@@ -225,6 +225,19 @@ function readLiveState(call, model) {
       });
     },
     allTasksClosed: tasks.length > 0 && tasks.every(isClosed),
+    /**
+     * Whether the scaffold finished, not merely started: the epic, a story for every phase and a bead for every task the TRD
+     * lists. A scaffold that crashed partway (9 of 12 beads) leaves an epic, and an epic alone read as "scaffold done" so the
+     * crashed run was never resumed. `implement scaffold` is idempotent and creates only what is missing.
+     */
+    scaffoldComplete() {
+      if (epic === null) return false;
+      return model.phases.every(
+        phase =>
+          stories.has(Number(phase.n)) &&
+          (phase.taskIds || []).every(id => tasks.some(task => task.taskId === id))
+      );
+    },
     /** @returns {boolean|object} whether the phase's gate result is on record, or a tagged result */
     gateRecorded(n) {
       return once(`gate-${n}`, () => {
@@ -340,7 +353,7 @@ function isDone(s, state, plan, context) {
     case 'checkout':
       return state.epic !== null || (context.branch && context.branch.BRANCH_ACTION === 'stay');
     case 'scaffold':
-      return state.epic !== null;
+      return state.scaffoldComplete();
     case 'delegate':
       return state.allTasksClosed;
     case 'review-completion':
