@@ -8,10 +8,31 @@ permissions:
   contents: write
 
 jobs:
+  find-release-spend-run:
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ steps.lookup.outputs.run_id }}
+    steps:
+      - name: Find the release PR's completed spend run
+        id: lookup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          pr_number=$(gh api "repos/$REPOSITORY/commits/$COMMIT_SHA/pulls" --jq '.[0].number // empty')
+          test -n "$pr_number" || { echo 'No pull request found for the release commit; refusing a second paid eval.' >&2; exit 1; }
+          head_sha=$(gh api "repos/$REPOSITORY/pulls/$pr_number" --jq '.head.sha')
+          run_id=$(gh api "repos/$REPOSITORY/actions/workflows/release-gate.yml/runs?event=pull_request&status=success&per_page=100" --jq ".workflow_runs[] | select(.head_sha == \"$head_sha\") | .id" | head -n 1)
+          test -n "$run_id" || { echo 'No successful release-PR spend run found for the release commit; refusing a second paid eval.' >&2; exit 1; }
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
   release-spend:
+    needs: find-release-spend-run
     uses: ./.github/workflows/release-spend.yml
     with:
-      run_paid_eval: true
+      run_paid_eval: false
+      source_run_id: ${{ needs.find-release-spend-run.outputs.run_id }}
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 

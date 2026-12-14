@@ -34,6 +34,7 @@ jobs:
     uses: ./.github/workflows/release-spend.yml
     with:
       run_paid_eval: true
+      max_usd: 25
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
