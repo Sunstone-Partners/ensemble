@@ -290,9 +290,21 @@ function pendingResult(call, { dirs, resultFile, role, runId, step, waitSeconds 
   const head = liveHead(call);
   const briefFile = path.join(dirs.briefs, `${step}.json`);
   const outPath = rel(resultFile);
+  // The note below allows writing the result by hand when no agent is working on it, which is exactly when the shape gets
+  // guessed: so this record carries the same template as the hand-off, built from the same brief (none when there is no valid brief).
+  const brief = readBrief(call, dirs, step, role);
   return needsAgent(
     {
-      agents: [{ ...(fs.existsSync(briefFile) ? { briefPath: rel(briefFile) } : {}), name: step, outPath, role, step }],
+      agents: [
+        {
+          ...(fs.existsSync(briefFile) ? { briefPath: rel(briefFile) } : {}),
+          name: step,
+          outPath,
+          ...(isResult(brief) ? {} : { resultTemplate: ROLES[role].resultTemplate(brief) }),
+          role,
+          step,
+        },
+      ],
       baseHead: isResult(head) ? null : head,
       dispatch: DISPATCH_NOTE,
       note: `no result file at ${outPath} after waiting ${waitSeconds} s. The agent is still working or has not started: run the next call to keep waiting. Only if no agent is working on it, write the result yourself.`,

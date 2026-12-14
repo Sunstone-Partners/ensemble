@@ -711,6 +711,26 @@ describe('a hand-off cannot be abandoned by ending the turn (a headless run ends
     expect(fs.existsSync(resultFile)).toBe(false); // and nothing was written for the agent
   });
 
+  test('the pending record carries the resultTemplate too, and a result written from it is accepted (every role)', () => {
+    const fx = featureRepo();
+    const [agent] = manifest(fx).agents;
+    const pending = run(fx, ['implement', 'accept', '--step', agent.step, '--result-file', path.join(fx.root, agent.outPath), '--wait-seconds', '1']);
+    const [record] = pending.envelope.data.agents;
+    expect(pending.envelope.data.pending).toBe(true);
+    expect(record.resultTemplate).toEqual(agent.resultTemplate);
+
+    // the self-authoring path the note allows: write the result from the pending record's template, then accept it
+    writeResult(fx, record.outPath, fillTemplate(record.resultTemplate));
+    expect(accept(fx, record.step, record.outPath).envelope).toMatchObject({ data: { ACCEPTED: true }, status: 'OK' });
+
+    // the same for a reviewer, and none is invented when no valid brief was ever written
+    const reviewer = manifest(fx, 'review').agents[0];
+    const waiting = run(fx, ['implement', 'accept', '--step', reviewer.step, '--result-file', path.join(fx.root, reviewer.outPath), '--wait-seconds', '1']);
+    expect(waiting.envelope.data.agents[0].resultTemplate).toEqual(reviewer.resultTemplate);
+    const ghost = run(fx, ['implement', 'accept', '--step', 'pr-prose--ghost', '--result-file', `.ensemble/state/engine/${RUN}/results/pr-prose--ghost.json`, '--wait-seconds', '1']);
+    expect(ghost.envelope.data.agents[0]).not.toHaveProperty('resultTemplate');
+  });
+
   test('a result that arrives during the wait is accepted', () => {
     const fx = featureRepo();
     const head = git(fx, ['rev-parse', 'HEAD']);
