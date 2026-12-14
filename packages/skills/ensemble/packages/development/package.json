@@ -5,6 +5,7 @@
   "main": "lib/index.js",
   "scripts": {
     "test": "jest --passWithNoTests",
+    "refresh:review-baseline": "node scripts/refresh-pr-review-baseline-fixture.js",
     "test:coverage": "jest --coverage",
     "lint": "eslint ."
   },
