@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "files": {
-    "ensemble/packages/agent-core/package.json": "f9432b07bf2d865ddcdbf31331135617514098e50a9d50a2e3737a9441a50a63",
+    "ensemble/packages/agent-core/package.json": "756dc5c042737228790623f5d2b1c9115b2ee23f41ea246e845e2966a0ce5582",
     "ensemble/packages/ai/lib/index.js": "cbf83487f5d301253429498053c40770b0595efe668b1cec7ccc5bb9a4c3ad7c",
     "ensemble/packages/ai/skills/anthropic/SKILL.md": "f8d38da88f95c4586d1e15aa9476d8d5b0a0a4b5d6fc7d31ba4f6cfa95cbe443",
     "ensemble/packages/ai/skills/langgraph/SKILL.md": "40c6922478bbd3143db73a3656c63a4e486488632f6e943cd9f4aa574713d624",
@@ -431,7 +431,7 @@
     "ensemble/packages/development/agents/documentation-specialist.yaml": "c31fa61e4a4ee3677c8aaf6d004a2e8a6c9c468d1e8b6f68038366d7d3a07662",
     "ensemble/packages/development/agents/frontend-developer.yaml": "1edc3dd01f8ad45bc0556835e4ca9ebaca0e6297f22d1b79691a0dabf8592a49",
     "ensemble/packages/development/agents/tech-lead-orchestrator.yaml": "2e7cb01ffb7b577babd6975768d449ffdb7703e1f1551620acda27543ef21c82",
-    "ensemble/packages/development/package.json": "01583bfa8cb21ab911d6551b8973c04f9e60308704c52cf4d6a2c24493a128df",
+    "ensemble/packages/development/package.json": "e5e5e7c5c26978c7f19eeece6a0c2a3bd5b71fbfa4d7ac513640e314d167bfdd",
     "ensemble/roles/advisor.md": "987c28a396f13a6ab9b9a997484b6d716dd5ed804df6c41f26e172d39911ae38",
     "ensemble/roles/architect.md": "2ac62fd94f86eb900c8451c98e86e01151c22248f27e82289df82e4bb000a0d3",
     "ensemble/roles/backend-developer.md": "0c697db07d931f57642ea3ddb5e422eaa7e7565025b11bf1f6ce24f1f98c71fc",
