@@ -517,6 +517,26 @@ describe('next follows live state, one step at a time', () => {
       expect(next(fx).envelope.data.COMPLETED).toContain('scaffold');
     });
 
+    test('a scaffold that crashed before its last synthesized test bead is not done: it resumes and creates only that bead', () => {
+      const fx = checkedOut();
+      const calls = scaffoldCalls(fx);
+      // The plan creates epic, stories, tasks, then synthesized tests: the fixture TRD has one, and it is the last create.
+      const last = calls.creates[calls.creates.length - 1];
+      expect(last.titlePrefix).toMatch(/:task:TRD-001-TEST-S1\]$/);
+      fx.ids = fx.tracker.seedFromPlan({ ...calls, creates: calls.creates.slice(0, -1) });
+      const before = fx.tracker.mutations().length;
+
+      const answer = next(fx).envelope.data;
+      expect(answer.ACTION).toMatchObject({ id: 'scaffold', verb: 'implement scaffold' });
+
+      const out = runAction(fx, answer.ACTION);
+      expect(out.exitCode).toBe(0);
+      expect(out.envelope.data.BEADS).toMatchObject({ created: 1, reused: calls.creates.length - 1 });
+      const creates = fx.tracker.mutations().slice(before).filter(argv => argv[0] === 'create' || argv[0] === 'create-detailed');
+      expect(creates).toHaveLength(1);
+      expect(next(fx).envelope.data.COMPLETED).toContain('scaffold');
+    });
+
     test('with no branch intent the action carries none: the proposed branch is still the default', () => {
       const fx = repo();
       const { envelope } = next(fx);

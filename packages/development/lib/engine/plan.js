@@ -184,11 +184,31 @@ function buildPlan(model) {
 // ------------------------------------------------------------------------------ live state
 
 /**
+ * The ids of the synthesized test beads the scaffold creates for a TRD: one `<task>-TEST-S<n>` per test sub-item of each task a
+ * phase lists (`scaffold-planner.js` builds exactly these). They block their phase story, so a scaffold that crashed before
+ * creating one is not finished.
+ * @param {object} parsed `trd-cli parse` output (`tasksById`, `phases[].taskIds`)
+ * @returns {string[]}
+ */
+function synthesizedTaskIds(parsed) {
+  const byId = (parsed && parsed.tasksById) || {};
+  const ids = [];
+  for (const phase of Array.isArray(parsed && parsed.phases) ? parsed.phases : []) {
+    for (const taskId of Array.isArray(phase.taskIds) ? phase.taskIds : []) {
+      const task = byId[taskId];
+      const subitems = task && Array.isArray(task.testSubitems) ? task.testSubitems : [];
+      subitems.forEach((_, index) => ids.push(`${task.id}-TEST-S${index + 1}`));
+    }
+  }
+  return ids;
+}
+
+/**
  * Read everything `decide` needs, once. Anything that costs a tracker or git call is lazy, so a
  * call only pays for the steps it actually reaches.
  *
  * @param {object} call the dispatcher's call object
- * @param {{trdPath: string, slug: string, phases: object[], prPlan: object, prBackend: Function, strategyInformational: Function,
+ * @param {{trdPath: string, slug: string, phases: object[], synthTaskIds?: string[], prPlan: object, prBackend: Function, strategyInformational: Function,
  *   readReview: Function, flipCheckboxes: Function}} model
  * @returns {object} the live state, or a tagged engine result
  */
@@ -232,10 +252,10 @@ function readLiveState(call, model) {
      */
     scaffoldComplete() {
       if (epic === null) return false;
-      return model.phases.every(
-        phase =>
-          stories.has(Number(phase.n)) &&
-          (phase.taskIds || []).every(id => tasks.some(task => task.taskId === id))
+      const hasTask = id => tasks.some(task => task.taskId === id);
+      return (
+        model.phases.every(phase => stories.has(Number(phase.n)) && (phase.taskIds || []).every(hasTask)) &&
+        (model.synthTaskIds || []).every(hasTask)
       );
     },
     /** @returns {boolean|object} whether the phase's gate result is on record, or a tagged result */
@@ -455,4 +475,4 @@ function unmetPrPrecondition(call, input) {
   return null;
 }
 
-module.exports = { FORWARDED, PLAN_INPUT, GATE_FAIL, GATE_PASS, buildPlan, decide, holds, isDone, readLiveState, unmetPrPrecondition };
+module.exports = { synthesizedTaskIds, FORWARDED, PLAN_INPUT, GATE_FAIL, GATE_PASS, buildPlan, decide, holds, isDone, readLiveState, unmetPrPrecondition };
