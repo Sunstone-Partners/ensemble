@@ -200,18 +200,34 @@ function safePathEntries(parentPath, workspace) {
   });
 }
 
+const CLI_MASK_SCRIPT = '#!/bin/sh\necho "ensemble: command not found" >&2\nexit 127\n';
+
 /**
  * A directory holding an `ensemble` that is "command not found", for the arm that does not have the plugin. The `ensemble` CLI is
- * shipped in a plugin's `bin/` (Claude Code puts it on PATH), so a run without the plugin has none: but an `ensemble` from ANY
- * checkout on the machine's PATH (another worktree, an `npm link`) would otherwise answer, and the baseline could drive the engine.
- * Put first on PATH, this shadows it without dropping the entry, which may hold system tools too.
+ * shipped in the full bundle's `bin/` (Claude Code puts a plugin's `bin/` on PATH), so a run without the plugin has none: but an
+ * `ensemble` from ANY checkout on the machine's PATH (another worktree, an `npm link`) would otherwise answer, and the baseline could
+ * drive the engine. Put first on PATH, this shadows it without dropping the entry, which may hold system tools too.
+ *
+ * One mask serves every run that shares `dir` (scenarios run concurrently under one workdir), so it is written once and never
+ * rewritten in place: an existing correct mask is left alone, and a missing or wrong one is replaced by renaming a complete file
+ * over it, so no process can ever execute a half-written `ensemble` (an empty one would answer "success").
  * @param {string} dir where to create the directory (created if missing)
  * @returns {string} the directory to put first on PATH
  */
 function makeCliMask(dir) {
   const mask = path.join(dir, 'ensemble-cli-mask');
+  const file = path.join(mask, 'ensemble');
   fs.mkdirSync(mask, { recursive: true });
-  fs.writeFileSync(path.join(mask, 'ensemble'), '#!/bin/sh\necho "ensemble: command not found" >&2\nexit 127\n', { mode: 0o755 });
+  try {
+    if (fs.readFileSync(file, 'utf8') === CLI_MASK_SCRIPT && (fs.statSync(file).mode & 0o111) !== 0) return mask;
+  } catch { /* missing or unreadable: write it */ }
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  try {
+    fs.writeFileSync(tmp, CLI_MASK_SCRIPT, { mode: 0o755 });
+    fs.renameSync(tmp, file);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
   return mask;
 }
 

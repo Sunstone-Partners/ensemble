@@ -523,6 +523,25 @@ describe('eval setup: run in the sandbox', () => {
       expect(reach(withSkill)).toBe(path.join(REPO_ROOT, 'packages', 'full', 'bin', 'ensemble'));
     });
 
+    test('the CLI mask is written once and never rewritten in place: scenarios sharing a workdir cannot see a truncated ensemble', () => {
+      const dir = t.sub('maskdir'); fs.mkdirSync(dir, { recursive: true });
+      const first = setupLib.makeCliMask(dir);
+      const file = path.join(first, 'ensemble');
+      const before = fs.statSync(file);
+      for (let i = 0; i < 50; i += 1) expect(setupLib.makeCliMask(dir)).toBe(first);
+      const after = fs.statSync(file);
+      expect([after.ino, after.mtimeMs]).toEqual([before.ino, before.mtimeMs]); // an existing correct mask is not touched
+      expect(spawnSync(file, [], { encoding: 'utf8' })).toMatchObject({ status: 127 });
+
+      // a wrong mask is replaced by renaming a complete file over it: the old inode is left intact, never truncated
+      const held = fs.openSync(file, 'r');
+      fs.writeFileSync(file, '#!/bin/sh\nexit 0\n');
+      setupLib.makeCliMask(dir);
+      expect(spawnSync(file, [], { encoding: 'utf8' })).toMatchObject({ status: 127 });
+      expect(fs.readdirSync(first)).toEqual(['ensemble']); // no temp file left behind
+      fs.closeSync(held);
+    });
+
     test('the with-skill CLI actually runs from the plugin bin on the filtered PATH', async () => {
       // the launcher is `#!/usr/bin/env node`: node's own directory stays on PATH, as it would for the agent
       const withSkill = await pathSeenBy('with-skill', [path.dirname(process.execPath), '/usr/bin', '/bin'].join(path.delimiter));
