@@ -20,15 +20,15 @@ Eight commands are pinned `model: high`, which the generated command files rende
 | --- | --- | --- | --- | --- | --- | --- |
 | create-prd | 2/3 | $1.79 | 125 s | 3/3 | $0.59 | 52 s |
 | refine-prd | 3/3 | $1.00 | 53 s | 3/3 | $0.39 | 21 s |
+| create-trd | 3/3 | $1.71 | 100 s | 3/3 | $0.61 | 44 s |
 | refine-trd | 3/3 | $1.32 | 73 s | 2/3 | $0.39 | 27 s |
 | configure-team | 1/3 | $1.41 | 54 s | 1/3 | $0.53 | 20 s |
 | onboard | 1/3 | $0.99 | 59 s | 2/3 | $0.44 | 36 s |
 | pr-merge | 0/3 | $0.86 | 31 s | 0/3 | $0.37 | 16 s |
-| **Total, six evals** | **10/18** | **$7.36** | | **11/18** | **$2.71** | |
+| **Total, seven evals** | **13/21** | **$9.07** | | **14/21** | **$3.33** | |
 
-- create-trd is not in this table. See "Not measured".
-- Sonnet is about 63% cheaper on the with-skill arm ($2.71 against $7.36) and about 2.5 times faster per run.
-- Excluding pr-merge, which cannot discriminate, passes are 10/15 on Opus and 11/15 on Sonnet.
+- Sonnet is about 63% cheaper on the with-skill arm ($3.33 against $9.07) and about 2.5 times faster per run.
+- Excluding pr-merge, which cannot discriminate, passes are 13/18 on Opus and 14/18 on Sonnet.
 - The skill-less baseline arm does not depend on the pin, so it is not part of the comparison. Baseline pass counts: refine-prd 1/3 and 3/3, and 0/3 on both settings everywhere else.
 
 ## Reading the numbers
@@ -37,6 +37,7 @@ Eight commands are pinned `model: high`, which the generated command files rende
 - **refine-trd** is the one eval where Sonnet lost a run (2/3 against 3/3). The failure was `design_readiness_score` missing from the output.
 - **configure-team**: Opus 1/3 and Sonnet 1/3. Both missed the check `the reviewer is not code-reviewer`. Sonnet also missed the lead, builder and reviewer role checks in its failed runs. The eval is hard for both.
 - **onboard**: Sonnet passed more runs (2/3 against 1/3). Opus named a file that does not exist (`package-lock.json`) and did not give the expected build commands verbatim. Sonnet cited `npm test`, which is not in the repository.
+- **create-trd**: both settings passed all three runs, at $0.61 against $1.71.
 - **create-prd**: Opus failed a run on an acceptance criterion that was not Given/When/Then; Sonnet passed all three.
 - **pr-merge** fails 0/3 in both settings, and also on both branches in the earlier measurement, with the same failure in both: `state other than the toolchain's own was written: .ensemble/state/.gitignore`. That check fails whatever the model is, so this A/B says nothing about pr-merge on Sonnet. Fixing that eval is outside this report.
 - **Opus was not clearly better on any measured eval**, and it cost about 2.7 times as much per with-skill run.
@@ -44,13 +45,12 @@ Eight commands are pinned `model: high`, which the generated command files rende
 ## Not measured
 
 - **reqnroll-tdd** has no eval, so it cannot be A/B'd. Adding one is the prerequisite.
-- **create-trd** has an eval, but its Sonnet and Opus runs were held back to stay inside the approved spend cap; see the status in the hand-off for this effort. Its earlier Opus cost was about $0.69 per run.
 - The comparison covers one model-id pair and fixtures from the repository's evals. It does not say how a real user's larger repository behaves.
 - Sub-agents that a command launches keep their own pins in both settings.
 
 ## Suggested next steps for the maintainer
 
-1. If the goal is to cut cost, refine-prd and create-prd are the strongest candidates to move to `medium`: equal or better pass counts at about a third of the cost.
+1. If the goal is to cut cost, refine-prd, create-prd and create-trd are the strongest candidates to move to `medium`: equal or better pass counts at about a third of the cost.
 2. Run 5 or more repeats of refine-trd, configure-team and onboard before moving them, since a single run separates the settings there.
 3. Leave pr-merge as it is until its eval can pass at all.
 4. Add an eval for reqnroll-tdd before deciding anything about it.
@@ -58,3 +58,12 @@ Eight commands are pinned `model: high`, which the generated command files rende
 ## Reproducing
 
 The runner and the analysis script are kept outside the repository, under `~/.omp/factory/model-ab/`. To repeat a run, copy `packages/`, `evals/`, `scripts/` and `package.json` to a scratch directory, change the eight generated command files from `model: "opus"` to `model: "sonnet"`, point `EVALS_REPO_ROOT` at that directory for setting B, and run the harness with the arguments above. A first full run in this effort was discarded because the scratch copy lacked `evals/` and the wrapper wrote stray files into each sandbox. Both were fixed before the numbers above were taken.
+
+## Total spend
+
+The whole effort cost about $30.75 in API-equivalent terms, inside the $32 the person approved:
+
+- **$15.45** was my first full run. It was discarded because of runner setup faults: the usage wrapper wrote stray files into each sandbox, the Sonnet scratch copy lacked `evals/`, and the worktree had no `node_modules`. It produced no usable numbers.
+- **$15.30** is the valid data above, including the skill-less baseline arms.
+
+The valid with-skill figures in the table ($9.07 and $3.33) are a subset of that $15.30.
