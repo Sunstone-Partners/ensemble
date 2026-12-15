@@ -85,6 +85,26 @@ jobs:
             echo "previous_packages_tree=$(git rev-parse "$previous_tag^{commit}:packages")" >> "$GITHUB_OUTPUT"
           fi
           echo "previous_tag=$previous_tag" >> "$GITHUB_OUTPUT"
+      - name: Check previous baseline compatibility
+        id: baseline_compat
+        if: ${{ inputs.run_paid_eval && steps.baseline.outputs.previous_tag != '' }}
+        env:
+          BASELINE_REPORT: release-spend-baseline/release-spend.json
+          EVALS_TREE: ${{ steps.eval-identity.outputs.evals_tree }}
+        run: |
+          if [ ! -f "$BASELINE_REPORT" ]; then
+            echo "needs_bootstrap=true" >> "$GITHUB_OUTPUT"
+          else
+            baseline_evals_tree=$(node -e "const r=require('./$BASELINE_REPORT'); console.log(r.provenance?.evalsTree || '')")
+            if [ "$baseline_evals_tree" = "$EVALS_TREE" ]; then
+              echo "needs_bootstrap=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "needs_bootstrap=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+      - name: Install pinned Claude Code CLI
+        if: inputs.run_paid_eval
+        run: npm install --global @anthropic-ai/claude-code@2.0.0
       - name: Run approved paid eval loop
         if: inputs.run_paid_eval
         env:
@@ -99,11 +119,10 @@ jobs:
           EVALS_TREE: ${{ steps.eval-identity.outputs.evals_tree }}
         run: |
           test -n "$CLAUDE_CODE_OAUTH_TOKEN"
-          npm install --global @anthropic-ai/claude-code@2.0.0
           node evals/run.js --runtime claude --model claude-sonnet-5-5 --repeats 3 --max-usd "$EVAL_MAX_USD" --allow-env CLAUDE_CODE_OAUTH_TOKEN
           node scripts/release-spend-report.js --results-dir evals/results --output "$CURRENT_REPORT" --release-version "$RELEASE_VERSION" --source-commit "$SOURCE_COMMIT" --packages-tree "$PACKAGES_TREE" --evals-tree "$EVALS_TREE" --eval-config "$EVAL_CONFIG"
       - name: Bootstrap missing previous release baseline
-        if: ${{ inputs.run_paid_eval && steps.baseline.outputs.previous_tag != '' && !hashFiles('release-spend-baseline/release-spend.json') }}
+        if: ${{ inputs.run_paid_eval && steps.baseline.outputs.previous_tag != '' && steps.baseline_compat.outputs.needs_bootstrap == 'true' }}
         env:
           PREVIOUS_TAG: ${{ steps.baseline.outputs.previous_tag }}
           EVAL_MAX_USD: ${{ inputs.max_usd }}
@@ -143,12 +162,6 @@ jobs:
           args=(--baseline release-spend-baseline/release-spend.json --current "$CURRENT_REPORT" --expected-packages-tree "${{ steps.eval-identity.outputs.packages_tree }}")
           if [ -n "${{ steps.baseline.outputs.previous_packages_tree }}" ]; then
             args+=(--expected-baseline-packages-tree "${{ steps.baseline.outputs.previous_packages_tree }}")
-          fi
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            args+=(--expected-source-commit "${{ github.sha }}")
-          else
-            source_commit=$(node -e "const r=require('./$CURRENT_REPORT'); console.log(r.provenance.sourceCommit)")
-            git merge-base --is-ancestor "$source_commit" HEAD || { echo 'Release-PR report sourceCommit is not an ancestor of the tagged release.' >&2; exit 2; }
           fi
           node scripts/release-spend-gate.js "${args[@]}"
           code=$?

@@ -15,6 +15,6 @@ Repository configuration required before enabling the release workflows: add the
 Offline checks:
 
 ```sh
-node --test scripts/tests/release-spend-gate.test.js
+npx jest scripts/tests/release-spend-gate.test.js --runInBand
 node scripts/release-spend-gate.js --baseline evals/baselines/release-spend.json --current evals/results/release-spend.json
 ```
