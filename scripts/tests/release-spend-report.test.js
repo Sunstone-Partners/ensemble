@@ -10,7 +10,12 @@ const { build } = require('../release-spend-report');
 test('aggregates harness cost and tokens by model', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-spend-report-'));
   try {
-    fs.writeFileSync(path.join(dir, 'one.json'), JSON.stringify({ totalCostUsd: 2, records: [{ model: 'sonnet', costUsd: 1, durationMs: 1 }, { model: 'sonnet', costUsd: 1 }] }));
-    assert.deepEqual(build(dir), { schemaVersion: 1, totalCostUsd: 2, modelUsage: { sonnet: { costUSD: 2, inputTokens: 0, outputTokens: 0 } } });
+    fs.writeFileSync(path.join(dir, 'one.json'), JSON.stringify({ records: [{ model: 'sonnet', costUsd: 1, inputTokens: 10, outputTokens: 20, outcome: 'pass' }, { model: 'sonnet', costUsd: 1, inputTokens: 5, outputTokens: 15, outcome: 'pass' }] }));
+    assert.deepEqual(build(dir), { schemaVersion: 2, provenance: { releaseVersion: 'unknown', sourceCommit: 'unknown', evalConfig: 'unknown' }, recordCount: 2, totalCostUsd: 2, modelUsage: { sonnet: { costUSD: 2, inputTokens: 15, outputTokens: 35, runs: 2 } } });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('rejects an empty results directory', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-spend-empty-'));
+  try { assert.throws(() => build(dir), /empty spend report/); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

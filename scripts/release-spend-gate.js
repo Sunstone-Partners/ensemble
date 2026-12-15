@@ -15,16 +15,23 @@ function number(value, name) {
 }
 
 function totals(report) {
+  if (!report || report.schemaVersion !== 2 || !report.provenance || typeof report.provenance.sourceCommit !== 'string' || !report.provenance.sourceCommit || !Number.isInteger(report.recordCount) || report.recordCount <= 0) {
+    throw new Error('report must be schemaVersion 2 with provenance and a positive recordCount');
+  }
   const byModel = {};
   if (report.modelUsage && typeof report.modelUsage === 'object') {
     for (const [model, usage] of Object.entries(report.modelUsage)) {
       const cost = number(usage.costUSD ?? usage.costUsd ?? usage.cost ?? 0, `${model} cost`);
-      byModel[model] = { costUsd: cost, inputTokens: number(usage.inputTokens ?? 0, `${model} inputTokens`), outputTokens: number(usage.outputTokens ?? 0, `${model} outputTokens`) };
+      const inputTokens = number(usage.inputTokens, `${model} inputTokens`);
+      const outputTokens = number(usage.outputTokens, `${model} outputTokens`);
+      if (inputTokens + outputTokens <= 0) throw new Error(`${model} has no measured token usage`);
+      byModel[model] = { costUsd: cost, inputTokens, outputTokens };
     }
   }
   const totalCostUsd = report.totalCostUsd !== undefined
     ? number(report.totalCostUsd, 'totalCostUsd')
     : Object.values(byModel).reduce((sum, usage) => sum + usage.costUsd, 0);
+  if (!Object.keys(byModel).length || totalCostUsd <= 0) throw new Error('report has no positive measured model spend');
   return { totalCostUsd, byModel };
 }
 

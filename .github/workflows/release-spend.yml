@@ -13,6 +13,9 @@ on:
       source_run_id:
         required: false
         type: string
+      baseline_run_id:
+        required: false
+        type: string
       max_usd:
         required: false
         default: 25
@@ -61,8 +64,16 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: release-spend-report
-          path: .
+          path: evals/results
           run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+      - name: Download previous release baseline
+        if: ${{ inputs.baseline_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: release-spend-report
+          path: release-spend-baseline
+          run-id: ${{ inputs.baseline_run_id }}
           github-token: ${{ github.token }}
       - name: Run approved paid eval loop
         if: inputs.run_paid_eval
@@ -71,17 +82,22 @@ jobs:
           EVALS_CLAUDE_BIN: claude
           CURRENT_REPORT: ${{ inputs.current_report }}
           EVAL_MAX_USD: ${{ inputs.max_usd }}
+          RELEASE_VERSION: ${{ github.ref_name }}
+          SOURCE_COMMIT: ${{ github.sha }}
+          EVAL_CONFIG: release-eval-sonnet-repeats-3
         run: |
           test -n "$CLAUDE_CODE_OAUTH_TOKEN"
           npm install --global @anthropic-ai/claude-code
           node evals/run.js --runtime claude --model sonnet --repeats 3 --max-usd "$EVAL_MAX_USD" --refresh --allow-env CLAUDE_CODE_OAUTH_TOKEN
-          node scripts/release-spend-report.js --results-dir evals/results --output "$CURRENT_REPORT"
+          node scripts/release-spend-report.js --results-dir evals/results --output "$CURRENT_REPORT" --release-version "$RELEASE_VERSION" --source-commit "$SOURCE_COMMIT" --eval-config "$EVAL_CONFIG"
       - name: Compare supplied report
         id: compare
         if: always()
         run: |
           set +e
-          node scripts/release-spend-gate.js --baseline evals/baselines/release-spend.json --current "$CURRENT_REPORT"
+          baseline="evals/baselines/release-spend.json"
+          if [ -n "${{ inputs.baseline_run_id }}" ]; then baseline="release-spend-baseline/release-spend.json"; fi
+          node scripts/release-spend-gate.js --baseline "$baseline" --current "$CURRENT_REPORT"
           code=$?
           set -e
           if [ "$code" -ne 0 ] && [ "$code" -ne 10 ]; then exit "$code"; fi

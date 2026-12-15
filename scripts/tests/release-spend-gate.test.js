@@ -3,20 +3,21 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { compare } = require('../release-spend-gate');
+const report = (totalCostUsd, inputTokens = 100, outputTokens = 200) => ({ schemaVersion: 2, provenance: { sourceCommit: 'abc' }, recordCount: 1, totalCostUsd, modelUsage: { sonnet: { costUSD: totalCostUsd, inputTokens, outputTokens } } });
 
 test('aggregates model costs and stays below the justified noise threshold', () => {
-  const result = compare({ modelUsage: { sonnet: { costUSD: 10, inputTokens: 100 } } }, { modelUsage: { sonnet: { costUSD: 10.5, inputTokens: 120 } } });
+  const result = compare(report(10, 100), report(10.5, 120));
   assert.equal(result.increaseUsd, 0.5);
   assert.equal(result.approvalRequired, false);
   assert.equal(result.after.byModel.sonnet.inputTokens, 120);
 });
 
 test('requires approval when the increase exceeds both noise floors', () => {
-  const result = compare({ totalCostUsd: 10 }, { totalCostUsd: 12 }, { noiseUsd: 1, noisePercent: 0.05 });
+  const result = compare(report(10), report(12), { noiseUsd: 1, noisePercent: 0.05 });
   assert.equal(result.thresholdUsd, 1);
   assert.equal(result.approvalRequired, true);
 });
 
 test('negative movement never requires approval', () => {
-  assert.equal(compare({ totalCostUsd: 12 }, { totalCostUsd: 10 }).approvalRequired, false);
+  assert.equal(compare(report(12), report(10)).approvalRequired, false);
 });

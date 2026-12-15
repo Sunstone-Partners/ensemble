@@ -218,7 +218,7 @@ const isIsoTimestamp = (v) => typeof v === 'string' && ISO_UTC_RE.test(v) && !Nu
 function validateResult(r, source = 'result') {
   const bad = (field, why) => { throw new ResultError(`${source}: ${why} field "${field}"`); };
   if (!r || typeof r !== 'object' || Array.isArray(r)) throw new ResultError(`${source}: a result must be a JSON object`);
-  for (const k of ['evalId', 'skill', 'skillVersion', 'skillHash', 'evalVersion', 'runtime', 'model', 'arm', 'invocationMode', 'run', 'outcome', 'invoked', 'costUsd', 'durationMs', 'graders', 'replay', 'judgeModel']) {
+  for (const k of ['evalId', 'skill', 'skillVersion', 'skillHash', 'evalVersion', 'runtime', 'model', 'arm', 'invocationMode', 'run', 'outcome', 'invoked', 'costUsd', 'inputTokens', 'outputTokens', 'durationMs', 'graders', 'replay', 'judgeModel']) {
     if (!present(r, k)) bad(k, 'missing');
   }
   if (!cleanId(r.evalId)) bad('evalId', 'invalid');
@@ -234,6 +234,9 @@ function validateResult(r, source = 'result') {
   if (!OUTCOMES.includes(r.outcome)) bad('outcome', 'invalid');
   if (r.invoked !== null && typeof r.invoked !== 'boolean') bad('invoked', 'invalid');
   if (r.costUsd !== null && !(typeof r.costUsd === 'number' && Number.isFinite(r.costUsd) && r.costUsd >= 0)) bad('costUsd', 'invalid');
+  for (const field of ['inputTokens', 'outputTokens']) {
+    if (r[field] !== null && !(Number.isInteger(r[field]) && r[field] >= 0)) bad(field, 'invalid');
+  }
   if (r.durationMs !== null && !(typeof r.durationMs === 'number' && Number.isFinite(r.durationMs) && r.durationMs >= 0)) bad('durationMs', 'invalid');
   if (!Array.isArray(r.graders)) bad('graders', 'invalid');
   if (r.replay !== null && (typeof r.replay !== 'object' || Array.isArray(r.replay))) bad('replay', 'invalid');
@@ -268,6 +271,8 @@ function buildResult(run, ctx) {
     ...(outcome === 'incomplete' && { incompleteReason: run.outcome === 'incomplete' ? (run.incompleteReason || run.skipped || 'not run') : run.outcome }),
     invoked: typeof run.invoked === 'boolean' ? run.invoked : null,
     costUsd: typeof run.costUsd === 'number' ? run.costUsd : null,
+    inputTokens: typeof run.inputTokens === 'number' ? run.inputTokens : null,
+    outputTokens: typeof run.outputTokens === 'number' ? run.outputTokens : null,
     ...(run.costEstimated && { costEstimated: true }),
     durationMs: typeof run.durationMs === 'number' ? run.durationMs : null,
     graders: (run.graders || []).map((g) => ({ type: g.type, pass: g.pass, ...(g.judged && { judged: true }), ...(g.score !== undefined && { score: g.score }), detail: g.detail })),

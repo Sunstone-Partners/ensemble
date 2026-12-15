@@ -142,6 +142,8 @@ function createStreamScanner() {
   const invoked = [];
   let turns = 0;
   let cost = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
   let assistantMessages = 0;
   let lastError = null; // errorMessage (or stopReason) of the latest assistant message with stopReason "error"
   let lastWasError = false;
@@ -174,6 +176,8 @@ function createStreamScanner() {
           progress = true;
         }
         if (m.usage && typeof m.usage.output === 'number' && m.usage.output > 0) progress = true;
+        if (m.usage && typeof m.usage.input === 'number') inputTokens += m.usage.input;
+        if (m.usage && typeof m.usage.output === 'number') outputTokens += m.usage.output;
         if (model === null && typeof m.model === 'string' && m.model.trim() && m.model.length <= 200) {
           model = typeof m.provider === 'string' && m.provider.trim() && !m.model.includes('/') ? `${m.provider.trim()}/${m.model.trim()}` : m.model.trim();
         }
@@ -208,6 +212,8 @@ function createStreamScanner() {
         providerErrorText: lastError !== null && lastWasError && isProviderErrorText(lastError) ? lastError : null,
         madeProgress: progress,
         reportedCostUsd: assistantMessages > 0 && cost > 0 ? cost : null,
+        inputTokens,
+        outputTokens,
       };
     },
   };
