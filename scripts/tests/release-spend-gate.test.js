@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { compare } = require('../release-spend-gate');
-const report = (totalCostUsd, inputTokens = 100, outputTokens = 200) => ({ schemaVersion: 2, provenance: { sourceCommit: 'abc', releaseVersion: 'v1', evalConfig: 'cfg' }, recordCount: 1, totalCostUsd, modelUsage: { sonnet: { costUSD: totalCostUsd, inputTokens, outputTokens, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 } } });
+const report = (totalCostUsd, inputTokens = 100, outputTokens = 200) => ({ schemaVersion: 2, provenance: { sourceCommit: 'abc', releaseVersion: 'v1', packagesTree: 'pkg', evalsTree: 'eval', evalConfig: 'cfg' }, coverage: { evalIds: ['eval-1'] }, recordCount: 1, totalCostUsd, judgeCostUsd: 0, modelUsage: { sonnet: { costUSD: totalCostUsd, inputTokens, outputTokens, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 } } });
 
 test('aggregates model costs and stays below the justified noise threshold', () => {
   const result = compare(report(10, 100), report(10.5, 120));
@@ -27,7 +27,17 @@ test('token-only growth requires approval', () => {
 });
 
 test('cache-token growth requires approval', () => {
-  const before = report(10);
+  const before = report(15);
+  before.modelUsage.sonnet.costUSD = 10;
   const after = { ...report(10), modelUsage: { sonnet: { ...report(10).modelUsage.sonnet, cacheReadInputTokens: 250000 } } };
+  assert.equal(compare(before, after).approvalRequired, true);
+});
+
+test('per-model cost growth cannot be hidden by another model decrease', () => {
+  const before = report(10);
+  before.modelUsage.opus = { costUSD: 5, inputTokens: 100, outputTokens: 200, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 };
+  const after = report(13);
+  after.modelUsage.sonnet.costUSD = 5;
+  after.modelUsage.opus = { costUSD: 8, inputTokens: 100, outputTokens: 200, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 };
   assert.equal(compare(before, after).approvalRequired, true);
 });

@@ -15,7 +15,7 @@ function number(value, name) {
 }
 
 function totals(report) {
-  if (!report || report.schemaVersion !== 2 || !report.provenance || typeof report.provenance.sourceCommit !== 'string' || !report.provenance.sourceCommit || report.provenance.sourceCommit === 'unknown' || typeof report.provenance.releaseVersion !== 'string' || !report.provenance.releaseVersion || report.provenance.releaseVersion === 'unknown' || typeof report.provenance.evalConfig !== 'string' || !report.provenance.evalConfig || report.provenance.evalConfig === 'unknown' || !Number.isInteger(report.recordCount) || report.recordCount <= 0) {
+  if (!report || report.schemaVersion !== 2 || !report.provenance || typeof report.provenance.sourceCommit !== 'string' || !report.provenance.sourceCommit || report.provenance.sourceCommit === 'unknown' || typeof report.provenance.releaseVersion !== 'string' || !report.provenance.releaseVersion || report.provenance.releaseVersion === 'unknown' || typeof report.provenance.evalConfig !== 'string' || !report.provenance.evalConfig || report.provenance.evalConfig === 'unknown' || typeof report.provenance.packagesTree !== 'string' || !report.provenance.packagesTree || report.provenance.packagesTree === 'unknown' || typeof report.provenance.evalsTree !== 'string' || !report.provenance.evalsTree || report.provenance.evalsTree === 'unknown' || !report.coverage || !Array.isArray(report.coverage.evalIds) || !report.coverage.evalIds.length || !Number.isInteger(report.recordCount) || report.recordCount <= 0) {
     throw new Error('report must be schemaVersion 2 with provenance and a positive recordCount');
   }
   const byModel = {};
@@ -56,6 +56,9 @@ function compare(baseline, current, { noiseUsd = 1, noisePercent = 0.05, noiseTo
   for (const model of new Set([...Object.keys(before.byModel), ...Object.keys(after.byModel)])) {
     const oldUsage = before.byModel[model] || {};
     const newUsage = after.byModel[model] || {};
+    const costDelta = (newUsage.costUsd || 0) - (oldUsage.costUsd || 0);
+    const costThreshold = Math.max(noiseUsd, (oldUsage.costUsd || 0) * noisePercent);
+    if (costDelta > costThreshold) tokenGrowth.push({ model, field: 'costUsd', delta: costDelta, threshold: costThreshold });
     for (const field of ['inputTokens', 'outputTokens', 'cacheCreationInputTokens', 'cacheReadInputTokens']) {
       const delta = (newUsage[field] || 0) - (oldUsage[field] || 0);
       const threshold = Math.max(noiseTokens, (oldUsage[field] || 0) * noisePercent);
