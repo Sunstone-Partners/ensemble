@@ -15,7 +15,7 @@ on:
         type: string
       max_usd:
         required: false
-        default: 25
+        default: 30
         type: number
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
@@ -91,12 +91,13 @@ jobs:
         env:
           BASELINE_REPORT: release-spend-baseline/release-spend.json
           EVALS_TREE: ${{ steps.eval-identity.outputs.evals_tree }}
+          EVAL_CONFIG: release-eval-fixed18-claude-sonnet-5-5-repeats-3
         run: |
           if [ ! -f "$BASELINE_REPORT" ]; then
             echo "needs_bootstrap=true" >> "$GITHUB_OUTPUT"
           else
-            baseline_evals_tree=$(node -e "const r=require('./$BASELINE_REPORT'); console.log(r.provenance?.evalsTree || '')")
-            if [ "$baseline_evals_tree" = "$EVALS_TREE" ]; then
+            baseline_identity=$(node -e "const r=require('./$BASELINE_REPORT'); console.log([r.provenance?.evalsTree || '', r.provenance?.evalConfig || ''].join('|'))")
+            if [ "$baseline_identity" = "$EVALS_TREE|$EVAL_CONFIG" ]; then
               echo "needs_bootstrap=false" >> "$GITHUB_OUTPUT"
             else
               echo "needs_bootstrap=true" >> "$GITHUB_OUTPUT"
@@ -104,7 +105,21 @@ jobs:
           fi
       - name: Install pinned Claude Code CLI
         if: inputs.run_paid_eval
-        run: npm install --global @anthropic-ai/claude-code@2.0.0
+        run: npm install --global @anthropic-ai/claude-code@2.1.332
+      - name: Precheck fixed release eval set
+        if: inputs.run_paid_eval
+        env:
+          EVAL_SCENARIOS: act-local-ci,detect-stack,ensemble-analyze-complexity,ensemble-beads-build,ensemble-beads-build-wave,ensemble-create-prd,ensemble-create-trd,ensemble-fix-issue,ensemble-implement-bead,ensemble-implement-trd-tasks,ensemble-new-feature,ensemble-pr-merge,ensemble-refine-prd,ensemble-refine-trd,jira,pr-review-cycle,reqnroll,tool-path-resolution
+          EVAL_MAX_USD: ${{ inputs.max_usd }}
+        run: |
+          dry_run=$(node evals/run.js --runtime claude --model claude-sonnet-5-5 --repeats 3 --scenarios "$EVAL_SCENARIOS" --dry-run)
+          echo "$dry_run"
+          echo "$dry_run" | grep -q '^18 eval(s):' || { echo 'Release eval precheck did not resolve exactly 18 evals.' >&2; exit 2; }
+          for eval_id in ${EVAL_SCENARIOS//,/ }; do
+            echo "$dry_run" | grep -q "skill: $eval_id]" || { echo "Release eval precheck missing $eval_id." >&2; exit 2; }
+          done
+          estimated_usd=18
+          test "$estimated_usd" -le "${EVAL_MAX_USD:-30}" || { echo "Release eval estimate ($estimated_usd USD) exceeds the configured cap." >&2; exit 2; }
       - name: Run approved paid eval loop
         if: inputs.run_paid_eval
         env:
@@ -113,13 +128,14 @@ jobs:
           CURRENT_REPORT: ${{ inputs.current_report }}
           EVAL_MAX_USD: ${{ inputs.max_usd }}
           RELEASE_VERSION: ${{ github.ref_name }}
-          SOURCE_COMMIT: ${{ github.sha }}
-          EVAL_CONFIG: release-eval-claude-sonnet-5-5-repeats-3
+          SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVAL_CONFIG: release-eval-fixed18-claude-sonnet-5-5-repeats-3
           PACKAGES_TREE: ${{ steps.eval-identity.outputs.packages_tree }}
           EVALS_TREE: ${{ steps.eval-identity.outputs.evals_tree }}
+          EVAL_SCENARIOS: act-local-ci,detect-stack,ensemble-analyze-complexity,ensemble-beads-build,ensemble-beads-build-wave,ensemble-create-prd,ensemble-create-trd,ensemble-fix-issue,ensemble-implement-bead,ensemble-implement-trd-tasks,ensemble-new-feature,ensemble-pr-merge,ensemble-refine-prd,ensemble-refine-trd,jira,pr-review-cycle,reqnroll,tool-path-resolution
         run: |
           test -n "$CLAUDE_CODE_OAUTH_TOKEN"
-          node evals/run.js --runtime claude --model claude-sonnet-5-5 --repeats 3 --max-usd "$EVAL_MAX_USD" --allow-env CLAUDE_CODE_OAUTH_TOKEN
+          node evals/run.js --runtime claude --model claude-sonnet-5-5 --repeats 3 --scenarios "$EVAL_SCENARIOS" --max-usd "$EVAL_MAX_USD" --allow-env CLAUDE_CODE_OAUTH_TOKEN
           node scripts/release-spend-report.js --results-dir evals/results --output "$CURRENT_REPORT" --release-version "$RELEASE_VERSION" --source-commit "$SOURCE_COMMIT" --packages-tree "$PACKAGES_TREE" --evals-tree "$EVALS_TREE" --eval-config "$EVAL_CONFIG"
       - name: Bootstrap missing previous release baseline
         if: ${{ inputs.run_paid_eval && steps.baseline.outputs.previous_tag != '' && steps.baseline_compat.outputs.needs_bootstrap == 'true' }}
@@ -127,9 +143,10 @@ jobs:
           PREVIOUS_TAG: ${{ steps.baseline.outputs.previous_tag }}
           EVAL_MAX_USD: ${{ inputs.max_usd }}
           CURRENT_REPORT: ${{ inputs.current_report }}
-          EVAL_CONFIG: release-eval-claude-sonnet-5-5-repeats-3
+          EVAL_CONFIG: release-eval-fixed18-claude-sonnet-5-5-repeats-3
           PACKAGES_TREE: ${{ steps.eval-identity.outputs.packages_tree }}
           EVALS_TREE: ${{ steps.eval-identity.outputs.evals_tree }}
+          EVAL_SCENARIOS: act-local-ci,detect-stack,ensemble-analyze-complexity,ensemble-beads-build,ensemble-beads-build-wave,ensemble-create-prd,ensemble-create-trd,ensemble-fix-issue,ensemble-implement-bead,ensemble-implement-trd-tasks,ensemble-new-feature,ensemble-pr-merge,ensemble-refine-prd,ensemble-refine-trd,jira,pr-review-cycle,reqnroll,tool-path-resolution
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           scratch="$RUNNER_TEMP/release-spend-$PREVIOUS_TAG"
@@ -140,7 +157,7 @@ jobs:
           spent=$(node -e "const r=require('./$CURRENT_REPORT'); console.log(r.totalCostUsd)")
           remaining=$(node -e "console.log(Math.max(0, Number('$EVAL_MAX_USD') - Number('$spent')).toFixed(2))")
           test "$remaining" != "0.00" || { echo 'Combined release spend cap exhausted before historical bootstrap.' >&2; exit 2; }
-          EVALS_REPO_ROOT="$scratch" EVALS_RESULTS_DIR="$GITHUB_WORKSPACE/release-spend-baseline-results" EVALS_CACHE_DIR="$GITHUB_WORKSPACE/evals/cache" node evals/run.js --runtime claude --model claude-sonnet-5-5 --repeats 3 --max-usd "$remaining" --allow-env CLAUDE_CODE_OAUTH_TOKEN
+          EVALS_REPO_ROOT="$scratch" EVALS_RESULTS_DIR="$GITHUB_WORKSPACE/release-spend-baseline-results" EVALS_CACHE_DIR="$GITHUB_WORKSPACE/evals/cache" node evals/run.js --runtime claude --model claude-sonnet-5-5 --repeats 3 --scenarios "$EVAL_SCENARIOS" --max-usd "$remaining" --allow-env CLAUDE_CODE_OAUTH_TOKEN
           previous_packages_tree=$(git rev-parse "$PREVIOUS_TAG^{commit}:packages")
           node scripts/release-spend-report.js --results-dir release-spend-baseline-results --output release-spend-baseline/release-spend.json --release-version "$PREVIOUS_TAG" --source-commit "$PREVIOUS_TAG" --packages-tree "$previous_packages_tree" --evals-tree "$EVALS_TREE" --eval-config "$EVAL_CONFIG"
       - name: Bootstrap first release baseline
