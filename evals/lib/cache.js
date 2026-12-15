@@ -56,9 +56,7 @@ function keyInputs(ctx) {
     evalVersion,
     skillHash: copy.skillHash,
     // Claude loads the whole package, so any file in it can change the outcome; Pi loads the single skill.
-    // Baseline arms intentionally exclude the evaluated package so their reusable
-    // measurement survives plugin-only changes; with-skill remains package-bound.
-    packageHash: arm === 'baseline' || results.granularityFor(runtime) !== 'package' ? null : copy.packageHash,
+    packageHash: results.granularityFor(runtime) === 'package' ? copy.packageHash : null,
     arm,
     invocationMode: ev.invocation,
     run,

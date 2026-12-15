@@ -27,8 +27,7 @@ test('token-only growth requires approval', () => {
 });
 
 test('cache-token growth requires approval', () => {
-  const before = report(15);
-  before.modelUsage.sonnet.costUSD = 10;
+  const before = report(10);
   const after = { ...report(10), modelUsage: { sonnet: { ...report(10).modelUsage.sonnet, cacheReadInputTokens: 250000 } } };
   assert.equal(compare(before, after).approvalRequired, true);
 });
@@ -36,6 +35,7 @@ test('cache-token growth requires approval', () => {
 test('per-model cost growth cannot be hidden by another model decrease', () => {
   const before = report(10);
   before.modelUsage.opus = { costUSD: 5, inputTokens: 100, outputTokens: 200, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 };
+  before.totalCostUsd = 15; // reports must reconcile: sonnet 10 + opus 5
   const after = report(13);
   after.modelUsage.sonnet.costUSD = 5;
   after.modelUsage.opus = { costUSD: 8, inputTokens: 100, outputTokens: 200, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 };
