@@ -73,9 +73,9 @@ describe('the committed Codex bundle', () => {
   test('no shipped markdown names a shared skill by a path that only exists in the source tree or the plugin', () => {
     const markdown = bundleMarkdown();
     expect(markdown.length).toBeGreaterThan(0);
-    // `packages/<pkg>/skills/<name>/` (source tree) and a bare `skills/<name>/` (plugin-relative): neither exists
+    // `packages/<pkg>/skills/<name>/` (source tree), a bare `skills/<name>/` and `./skills/<name>/` (plugin-relative): none exists
     // from the project root an installed bundle runs in; both must read `.codex/skills/<name>/`.
-    const unresolved = new RegExp(`(?<![\\w./-])(?:packages/[\\w-]+/)?skills/(?:${alternation})/`);
+    const unresolved = new RegExp(`(?<![\\w./-])(?:packages/[\\w-]+/|\\./)?skills/(?:${alternation})/`);
     const found = markdown.filter((file) => unresolved.test(fs.readFileSync(file, 'utf8'))).map((file) => path.relative(ROOT, file));
     expect(found).toEqual([]);
   });
@@ -87,11 +87,34 @@ describe('the committed Codex bundle', () => {
     for (const file of bundleMarkdown()) {
       for (const match of fs.readFileSync(file, 'utf8').matchAll(pointer)) {
         checked += 1;
-        if (!fs.existsSync(path.join(BUNDLE, 'skills', match[1], match[2]))) missing.push(`${path.relative(ROOT, file)} -> .codex/skills/${match[1]}/${match[2]}`);
+        const target = path.join(BUNDLE, 'skills', match[1], match[2]);
+        // a `require('./.codex/skills/x/y')` specifier names y.js; Node adds the extension
+        if (!fs.existsSync(target) && !fs.existsSync(`${target}.js`)) missing.push(`${path.relative(ROOT, file)} -> .codex/skills/${match[1]}/${match[2]}`);
       }
     }
     expect(checked).toBeGreaterThan(20);
     expect(missing).toEqual([]);
+  });
+
+  test('after a real bin/install.js copy, the documented `require(\'./skills/detect-stack/detect-stack\')` example runs from the consumer root (#527)', () => {
+    const consumer = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-consumer-'));
+    try {
+      execFileSync(process.execPath, [path.join(ROOT, 'packages', 'codex', 'bin', 'install.js'), consumer], { stdio: 'pipe' });
+      const installed = path.join(consumer, '.codex', 'skills', 'detect-stack');
+      const documenting = ['SKILL.md', ...['framework', 'tooling', 'cloud-providers'].map((n) => `references/${n}.md`)].map((rel) => path.join(installed, rel));
+      let examples = 0;
+      for (const file of documenting) {
+        for (const match of fs.readFileSync(file, 'utf8').matchAll(/require\('(\.[^']*detect-stack\/detect-stack)'\)/g)) {
+          examples += 1;
+          // exactly what a reader copies: the specifier as written, evaluated with the consumer root as the working directory
+          const out = execFileSync(process.execPath, ['-e', `console.log(typeof require(${JSON.stringify(match[1])}).detect)`], { cwd: consumer, encoding: 'utf8' });
+          expect(out.trim()).toBe('function');
+        }
+      }
+      expect(examples).toBeGreaterThanOrEqual(4); // SKILL.md and the three reference files
+    } finally {
+      fs.rmSync(consumer, { recursive: true, force: true });
+    }
   });
 
   test('a skill\'s own tests are not shipped (jest would otherwise collect them from the bundle)', () => {
@@ -133,6 +156,16 @@ describe('sharedSkillPointerRewrite', () => {
     );
   });
 
+  test('rewrites the current-directory spelling of a documented require example and keeps its quotes', () => {
+    expect(rewrite("const { detect } = require('./skills/tool-path-resolution/x');")).toBe("const { detect } = require('./.codex/skills/tool-path-resolution/x');");
+  });
+
+  test('is idempotent: a rewritten pointer is not rewritten again', () => {
+    const once = rewrite('a skills/pr-review-cycle/x, ./skills/pr-review-cycle/y, packages/development/skills/pr-review-cycle/z');
+    expect(rewrite(once)).toBe(once);
+    expect(once).toBe('a .codex/skills/pr-review-cycle/x, ./.codex/skills/pr-review-cycle/y, .codex/skills/pr-review-cycle/z');
+  });
+
   test('leaves everything else alone: other skills, other packages\' paths, lib paths, a prefixed path, an installed path', () => {
     const untouched = [
       'packages/git/skills/git-town/scripts/validate-git-town.sh',
@@ -140,6 +173,8 @@ describe('sharedSkillPointerRewrite', () => {
       'skills/framework-detector/detect-framework.js',
       '.codex/skills/tool-path-resolution/SKILL.md',
       'some/dir/skills/tool-path-resolution/SKILL.md',
+      '../skills/tool-path-resolution/SKILL.md',
+      'a/./skills/tool-path-resolution/SKILL.md',
       'the tool-path-resolution skill',
     ];
     for (const text of untouched) expect(rewrite(text)).toBe(text);

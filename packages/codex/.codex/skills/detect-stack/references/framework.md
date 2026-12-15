@@ -69,7 +69,7 @@ Imports are sampled from at most 20 files and each boost check searches at most 
 ## Loading the matching skill
 
 ```javascript
-const { detect } = require('./skills/detect-stack/detect-stack');
+const { detect } = require('./.codex/skills/detect-stack/detect-stack');
 
 async function frameworkSkillPath(projectRoot) {
   const result = await detect('framework', projectRoot);

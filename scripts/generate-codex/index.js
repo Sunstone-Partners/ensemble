@@ -70,9 +70,9 @@ function sharedSkillNames(packagesDir = PACKAGES_DIR) {
 
 /**
  * A text rewrite that makes a pointer to a shared skill resolve from where Codex runs, the project root
- * (the same reason a framework skill's `skills/react/` becomes `.codex/skills/react/`). Both spellings an
+ * (the same reason a framework skill's `skills/react/` becomes `.codex/skills/react/`). Three spellings an
  * Ensemble source uses are rewritten: the source-tree path `packages/<pkg>/skills/<name>/` and the plugin-relative
- * `skills/<name>/`. A path with anything else in front of `skills/`, and any other skill's path, is left alone.
+ * `skills/<name>/` and `./skills/<name>/`. A path with anything else in front of `skills/`, and any other skill's path, is left alone.
  * With no shared skills (a fixture tree) the rewrite changes nothing.
  * @param {string[]} names shared skill names (`sharedSkillNames`)
  * @returns {(text: string) => string}
@@ -81,8 +81,10 @@ function sharedSkillPointerRewrite(names) {
   if (names.length === 0) return (text) => text;
   const alternation = names.join('|');
   const sourcePath = new RegExp(`(?<![\\w./-])packages\\/[\\w-]+\\/skills\\/(${alternation})\\/`, 'g');
-  const pluginPath = new RegExp(`(?<![\\w./-])skills\\/(${alternation})\\/`, 'g');
-  return (text) => text.replace(sourcePath, '.codex/skills/$1/').replace(pluginPath, '.codex/skills/$1/');
+  // The plugin-relative form, bare (`skills/x/`) or current-directory relative (`./skills/x/`, as in a `require('./skills/x/y')`
+  // example); `../skills/x/` and any longer prefix stay as written. The `./` is kept so the result is `./.codex/skills/x/`.
+  const pluginPath = new RegExp(`(?<![\\w./-])(\\.\\/)?skills\\/(${alternation})\\/`, 'g');
+  return (text) => text.replace(sourcePath, '.codex/skills/$1/').replace(pluginPath, '$1.codex/skills/$2/');
 }
 
 /** Copy `source` to `dest`; a markdown file goes through `rewrite` (see `sharedSkillPointerRewrite`), anything else is copied byte for byte. */

@@ -52,7 +52,7 @@ node .codex/skills/detect-stack/detect-stack.js .                           # ev
 ### JavaScript API
 
 ```javascript
-const { detect } = require('./skills/detect-stack/detect-stack');
+const { detect } = require('./.codex/skills/detect-stack/detect-stack');
 
 const framework = await detect('framework', '/path/to/project');
 console.log(framework.primary);      // "react"

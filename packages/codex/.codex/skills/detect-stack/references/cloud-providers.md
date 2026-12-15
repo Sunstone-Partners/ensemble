@@ -10,7 +10,7 @@ node .codex/skills/detect-stack/detect-stack.js /path/to/project --axis=cloud --
 ```
 
 ```javascript
-const { detect } = require('./skills/detect-stack/detect-stack');
+const { detect } = require('./.codex/skills/detect-stack/detect-stack');
 
 const result = await detect('cloud', '/path/to/project');
 if (result.detected) {
