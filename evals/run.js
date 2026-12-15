@@ -210,6 +210,9 @@ async function runScenario(scenario, run) {
     if (proc.turns !== undefined && proc.turns !== null) summary.turns = proc.turns;
     if (proc.inputTokens !== undefined) summary.inputTokens = proc.inputTokens;
     if (proc.outputTokens !== undefined) summary.outputTokens = proc.outputTokens;
+    if (proc.cacheCreationInputTokens !== undefined) summary.cacheCreationInputTokens = proc.cacheCreationInputTokens;
+    if (proc.cacheReadInputTokens !== undefined) summary.cacheReadInputTokens = proc.cacheReadInputTokens;
+    if (proc.modelUsage !== undefined) summary.modelUsage = proc.modelUsage;
     // An agent run with no reported cost (timeout, crash) is charged its full per-run budget, flagged costEstimated.
     const agentUnknown = scenario.type === 'agent' && summary.costUsd === null;
     const agentCost = agentUnknown ? runUsd : summary.costUsd;
@@ -220,6 +223,9 @@ async function runScenario(scenario, run) {
       turns: summary.turns, claudeExitCode: proc.exitCode, timedOut: proc.timedOut, stderr: proc.stderr || undefined,
       inputTokens: summary.inputTokens,
       outputTokens: summary.outputTokens,
+      cacheCreationInputTokens: summary.cacheCreationInputTokens,
+      cacheReadInputTokens: summary.cacheReadInputTokens,
+      modelUsage: summary.modelUsage,
     };
     if (proc.timedOut) {
       return {

@@ -59,6 +59,18 @@ jobs:
           node-version: '24'
       - name: Install dependencies
         run: npm ci --legacy-peer-deps
+      - name: Verify protected approval environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          reviewers=$(gh api "repos/$REPOSITORY/environments/release-spend-approval" --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length')
+          test "$reviewers" -ge 1 || { echo 'release-spend-approval must have at least one required reviewer before any paid evaluation.' >&2; exit 1; }
+      - name: Restore reusable eval cache
+        uses: actions/cache@v4
+        with:
+          path: evals/cache
+          key: release-evals-${{ hashFiles('evals/**') }}
       - name: Download release-PR spend report
         if: ${{ !inputs.run_paid_eval }}
         uses: actions/download-artifact@v4
@@ -84,11 +96,11 @@ jobs:
           EVAL_MAX_USD: ${{ inputs.max_usd }}
           RELEASE_VERSION: ${{ github.ref_name }}
           SOURCE_COMMIT: ${{ github.sha }}
-          EVAL_CONFIG: release-eval-sonnet-repeats-3
+          EVAL_CONFIG: release-eval-claude-sonnet-5-5-repeats-3
         run: |
           test -n "$CLAUDE_CODE_OAUTH_TOKEN"
           npm install --global @anthropic-ai/claude-code
-          node evals/run.js --runtime claude --model sonnet --repeats 3 --max-usd "$EVAL_MAX_USD" --refresh --allow-env CLAUDE_CODE_OAUTH_TOKEN
+          node evals/run.js --runtime claude --model claude-sonnet-5-5 --repeats 3 --max-usd "$EVAL_MAX_USD" --allow-env CLAUDE_CODE_OAUTH_TOKEN
           node scripts/release-spend-report.js --results-dir evals/results --output "$CURRENT_REPORT" --release-version "$RELEASE_VERSION" --source-commit "$SOURCE_COMMIT" --eval-config "$EVAL_CONFIG"
       - name: Compare supplied report
         id: compare
@@ -101,6 +113,12 @@ jobs:
           code=$?
           set -e
           if [ "$code" -ne 0 ] && [ "$code" -ne 10 ]; then exit "$code"; fi
+      - name: Save reusable eval cache
+        if: ${{ always() && inputs.run_paid_eval && steps.compare.outcome != 'failure' }}
+        uses: actions/cache/save@v4
+        with:
+          path: evals/cache
+          key: release-evals-${{ hashFiles('evals/**') }}
         env:
           CURRENT_REPORT: ${{ inputs.current_report }}
       - name: Publish report

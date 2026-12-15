@@ -14,6 +14,18 @@ function integer(value, name) {
   return value;
 }
 
+function addUsage(modelUsage, model, usage, fallbackCost) {
+  const cost = finite(usage.costUSD ?? usage.costUsd ?? fallbackCost, `${model} costUsd`);
+  const entry = modelUsage[model] || { costUSD: 0, inputTokens: 0, outputTokens: 0, cacheCreationInputTokens: 0, cacheReadInputTokens: 0, runs: 0 };
+  entry.costUSD += cost;
+  entry.inputTokens += integer(usage.inputTokens ?? 0, `${model} inputTokens`);
+  entry.outputTokens += integer(usage.outputTokens ?? 0, `${model} outputTokens`);
+  entry.cacheCreationInputTokens += integer(usage.cacheCreationInputTokens ?? usage.cache_creation_input_tokens ?? 0, `${model} cacheCreationInputTokens`);
+  entry.cacheReadInputTokens += integer(usage.cacheReadInputTokens ?? usage.cache_read_input_tokens ?? 0, `${model} cacheReadInputTokens`);
+  entry.runs += 1;
+  modelUsage[model] = entry;
+}
+
 function build(resultsDir, metadata = {}) {
   const files = fs.readdirSync(resultsDir).filter((entry) => entry.endsWith('.json')).sort();
   if (!files.length) throw new Error('no result files found; refusing to publish an empty spend report');
@@ -24,17 +36,12 @@ function build(resultsDir, metadata = {}) {
     const report = JSON.parse(fs.readFileSync(path.join(resultsDir, name), 'utf8'));
     if (!report || !Array.isArray(report.records) || !report.records.length) throw new Error(`${name} has no eval records; refusing an incomplete spend report`);
     for (const run of report.records) {
+      if (run.arm !== 'with-skill') continue;
       if (!run || typeof run.model !== 'string' || !run.model || run.costUsd === null || run.costUsd === undefined) throw new Error(`${name} contains a record without model or measured cost`);
       if (run.outcome === 'incomplete' || run.outcome === 'timed_out') throw new Error(`${name} contains an incomplete eval record`);
       const cost = finite(run.costUsd, `${name} costUsd`);
-      const inputTokens = integer(run.inputTokens, `${name} inputTokens`);
-      const outputTokens = integer(run.outputTokens, `${name} outputTokens`);
-      const usage = modelUsage[run.model] || { costUSD: 0, inputTokens: 0, outputTokens: 0, runs: 0 };
-      usage.costUSD += cost;
-      usage.inputTokens += inputTokens;
-      usage.outputTokens += outputTokens;
-      usage.runs += 1;
-      modelUsage[run.model] = usage;
+      const usageModels = run.modelUsage && typeof run.modelUsage === 'object' ? Object.entries(run.modelUsage) : [[run.model, { costUSD: cost, inputTokens: run.inputTokens, outputTokens: run.outputTokens, cacheCreationInputTokens: run.cacheCreationInputTokens, cacheReadInputTokens: run.cacheReadInputTokens }]];
+      for (const [model, usage] of usageModels) addUsage(modelUsage, model, usage, usageModels.length === 1 ? cost : 0);
       totalCostUsd += cost;
       recordCount += 1;
     }

@@ -15,7 +15,7 @@ function number(value, name) {
 }
 
 function totals(report) {
-  if (!report || report.schemaVersion !== 2 || !report.provenance || typeof report.provenance.sourceCommit !== 'string' || !report.provenance.sourceCommit || !Number.isInteger(report.recordCount) || report.recordCount <= 0) {
+  if (!report || report.schemaVersion !== 2 || !report.provenance || typeof report.provenance.sourceCommit !== 'string' || !report.provenance.sourceCommit || report.provenance.sourceCommit === 'unknown' || typeof report.provenance.releaseVersion !== 'string' || !report.provenance.releaseVersion || report.provenance.releaseVersion === 'unknown' || typeof report.provenance.evalConfig !== 'string' || !report.provenance.evalConfig || report.provenance.evalConfig === 'unknown' || !Number.isInteger(report.recordCount) || report.recordCount <= 0) {
     throw new Error('report must be schemaVersion 2 with provenance and a positive recordCount');
   }
   const byModel = {};
@@ -25,25 +25,44 @@ function totals(report) {
       const inputTokens = number(usage.inputTokens, `${model} inputTokens`);
       const outputTokens = number(usage.outputTokens, `${model} outputTokens`);
       if (inputTokens + outputTokens <= 0) throw new Error(`${model} has no measured token usage`);
-      byModel[model] = { costUsd: cost, inputTokens, outputTokens };
+      byModel[model] = {
+        costUsd: cost,
+        inputTokens,
+        outputTokens,
+        cacheCreationInputTokens: number(usage.cacheCreationInputTokens ?? usage.cache_creation_input_tokens ?? 0, `${model} cacheCreationInputTokens`),
+        cacheReadInputTokens: number(usage.cacheReadInputTokens ?? usage.cache_read_input_tokens ?? 0, `${model} cacheReadInputTokens`),
+      };
     }
   }
   const totalCostUsd = report.totalCostUsd !== undefined
     ? number(report.totalCostUsd, 'totalCostUsd')
     : Object.values(byModel).reduce((sum, usage) => sum + usage.costUsd, 0);
   if (!Object.keys(byModel).length || totalCostUsd <= 0) throw new Error('report has no positive measured model spend');
-  return { totalCostUsd, byModel };
+  const modelCost = Object.values(byModel).reduce((sum, usage) => sum + usage.costUsd, 0);
+  if (Math.abs(modelCost - totalCostUsd) > 0.000001) throw new Error('totalCostUsd does not reconcile with modelUsage costs');
+  return { totalCostUsd, byModel, provenance: report.provenance };
 }
 
-function compare(baseline, current, { noiseUsd = 1, noisePercent = 0.05 } = {}) {
+function compare(baseline, current, { noiseUsd = 1, noisePercent = 0.05, noiseTokens = 200000 } = {}) {
   number(noiseUsd, 'noiseUsd');
   number(noisePercent, 'noisePercent');
   const before = totals(baseline);
   const after = totals(current);
+  if (before.provenance.evalConfig !== after.provenance.evalConfig) throw new Error('baseline and current evalConfig differ');
   const increaseUsd = after.totalCostUsd - before.totalCostUsd;
   const thresholdUsd = Math.max(noiseUsd, before.totalCostUsd * noisePercent);
-  const approvalRequired = increaseUsd > thresholdUsd;
-  return { before, after, increaseUsd, thresholdUsd, approvalRequired };
+  const tokenGrowth = [];
+  for (const model of new Set([...Object.keys(before.byModel), ...Object.keys(after.byModel)])) {
+    const oldUsage = before.byModel[model] || {};
+    const newUsage = after.byModel[model] || {};
+    for (const field of ['inputTokens', 'outputTokens', 'cacheCreationInputTokens', 'cacheReadInputTokens']) {
+      const delta = (newUsage[field] || 0) - (oldUsage[field] || 0);
+      const threshold = Math.max(noiseTokens, (oldUsage[field] || 0) * noisePercent);
+      if (delta > threshold) tokenGrowth.push({ model, field, delta, threshold });
+    }
+  }
+  const approvalRequired = increaseUsd > thresholdUsd || tokenGrowth.length > 0;
+  return { before, after, increaseUsd, thresholdUsd, tokenGrowth, approvalRequired };
 }
 
 function parse(argv) {

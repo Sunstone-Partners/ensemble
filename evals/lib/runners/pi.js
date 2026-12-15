@@ -144,6 +144,8 @@ function createStreamScanner() {
   let cost = 0;
   let inputTokens = 0;
   let outputTokens = 0;
+  let cacheCreationInputTokens = 0;
+  let cacheReadInputTokens = 0;
   let assistantMessages = 0;
   let lastError = null; // errorMessage (or stopReason) of the latest assistant message with stopReason "error"
   let lastWasError = false;
@@ -178,6 +180,8 @@ function createStreamScanner() {
         if (m.usage && typeof m.usage.output === 'number' && m.usage.output > 0) progress = true;
         if (m.usage && typeof m.usage.input === 'number') inputTokens += m.usage.input;
         if (m.usage && typeof m.usage.output === 'number') outputTokens += m.usage.output;
+        if (m.usage && typeof m.usage.cache_creation_input_tokens === 'number') cacheCreationInputTokens += m.usage.cache_creation_input_tokens;
+        if (m.usage && typeof m.usage.cache_read_input_tokens === 'number') cacheReadInputTokens += m.usage.cache_read_input_tokens;
         if (model === null && typeof m.model === 'string' && m.model.trim() && m.model.length <= 200) {
           model = typeof m.provider === 'string' && m.provider.trim() && !m.model.includes('/') ? `${m.provider.trim()}/${m.model.trim()}` : m.model.trim();
         }
@@ -214,6 +218,8 @@ function createStreamScanner() {
         reportedCostUsd: assistantMessages > 0 && cost > 0 ? cost : null,
         inputTokens,
         outputTokens,
+        cacheCreationInputTokens,
+        cacheReadInputTokens,
       };
     },
   };

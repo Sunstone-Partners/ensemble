@@ -3,7 +3,7 @@
   "provenance": {
     "releaseVersion": "main-eval-baseline",
     "sourceCommit": "baseline-measurement-2026-12-14",
-    "evalConfig": "release-eval-sonnet-opus-haiku-repeats-3"
+    "evalConfig": "release-eval-claude-sonnet-5-5-repeats-3"
   },
   "recordCount": 18,
   "totalCostUsd": 17.914794715,

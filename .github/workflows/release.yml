@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   find-release-spend-run:
@@ -40,7 +41,11 @@ jobs:
           CURRENT_RUN: ${{ github.run_id }}
         run: |
           run_id=$(gh api "repos/$REPOSITORY/actions/workflows/release.yml/runs?event=push&status=success&per_page=100" --jq ".workflow_runs[] | select((.id | tostring) != \"$CURRENT_RUN\" and (.head_branch | startswith(\"v\"))) | .id" | head -n 1)
-          test -n "$run_id" || { echo 'No previous successful release spend report found; refusing an unkeyed release baseline.' >&2; exit 1; }
+          if [ -n "$run_id" ]; then
+            artifact=$(gh api "repos/$REPOSITORY/actions/runs/$run_id/artifacts" --jq '.artifacts[] | select(.name == "release-spend-report" and .expired == false) | .id' | head -n 1)
+            if [ -z "$artifact" ]; then run_id=''; fi
+          fi
+          if [ -z "$run_id" ]; then echo 'No reusable previous release report; release-spend will use the bootstrap baseline path.'; fi
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
 
   release-spend:

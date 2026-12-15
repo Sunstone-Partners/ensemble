@@ -218,7 +218,7 @@ const isIsoTimestamp = (v) => typeof v === 'string' && ISO_UTC_RE.test(v) && !Nu
 function validateResult(r, source = 'result') {
   const bad = (field, why) => { throw new ResultError(`${source}: ${why} field "${field}"`); };
   if (!r || typeof r !== 'object' || Array.isArray(r)) throw new ResultError(`${source}: a result must be a JSON object`);
-  for (const k of ['evalId', 'skill', 'skillVersion', 'skillHash', 'evalVersion', 'runtime', 'model', 'arm', 'invocationMode', 'run', 'outcome', 'invoked', 'costUsd', 'inputTokens', 'outputTokens', 'durationMs', 'graders', 'replay', 'judgeModel']) {
+  for (const k of ['evalId', 'skill', 'skillVersion', 'skillHash', 'evalVersion', 'runtime', 'model', 'arm', 'invocationMode', 'run', 'outcome', 'invoked', 'costUsd', 'inputTokens', 'outputTokens', 'cacheCreationInputTokens', 'cacheReadInputTokens', 'modelUsage', 'durationMs', 'graders', 'replay', 'judgeModel']) {
     if (!present(r, k)) bad(k, 'missing');
   }
   if (!cleanId(r.evalId)) bad('evalId', 'invalid');
@@ -237,6 +237,8 @@ function validateResult(r, source = 'result') {
   for (const field of ['inputTokens', 'outputTokens']) {
     if (r[field] !== null && !(Number.isInteger(r[field]) && r[field] >= 0)) bad(field, 'invalid');
   }
+  for (const field of ['cacheCreationInputTokens', 'cacheReadInputTokens']) if (r[field] !== null && !(Number.isInteger(r[field]) && r[field] >= 0)) bad(field, 'invalid');
+  if (r.modelUsage !== null && (typeof r.modelUsage !== 'object' || Array.isArray(r.modelUsage))) bad('modelUsage', 'invalid');
   if (r.durationMs !== null && !(typeof r.durationMs === 'number' && Number.isFinite(r.durationMs) && r.durationMs >= 0)) bad('durationMs', 'invalid');
   if (!Array.isArray(r.graders)) bad('graders', 'invalid');
   if (r.replay !== null && (typeof r.replay !== 'object' || Array.isArray(r.replay))) bad('replay', 'invalid');
@@ -273,6 +275,9 @@ function buildResult(run, ctx) {
     costUsd: typeof run.costUsd === 'number' ? run.costUsd : null,
     inputTokens: typeof run.inputTokens === 'number' ? run.inputTokens : null,
     outputTokens: typeof run.outputTokens === 'number' ? run.outputTokens : null,
+    cacheCreationInputTokens: typeof run.cacheCreationInputTokens === 'number' ? run.cacheCreationInputTokens : null,
+    cacheReadInputTokens: typeof run.cacheReadInputTokens === 'number' ? run.cacheReadInputTokens : null,
+    modelUsage: run.modelUsage && typeof run.modelUsage === 'object' ? run.modelUsage : null,
     ...(run.costEstimated && { costEstimated: true }),
     durationMs: typeof run.durationMs === 'number' ? run.durationMs : null,
     graders: (run.graders || []).map((g) => ({ type: g.type, pass: g.pass, ...(g.judged && { judged: true }), ...(g.score !== undefined && { score: g.score }), detail: g.detail })),

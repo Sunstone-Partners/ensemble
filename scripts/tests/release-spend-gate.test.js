@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { compare } = require('../release-spend-gate');
-const report = (totalCostUsd, inputTokens = 100, outputTokens = 200) => ({ schemaVersion: 2, provenance: { sourceCommit: 'abc' }, recordCount: 1, totalCostUsd, modelUsage: { sonnet: { costUSD: totalCostUsd, inputTokens, outputTokens } } });
+const report = (totalCostUsd, inputTokens = 100, outputTokens = 200) => ({ schemaVersion: 2, provenance: { sourceCommit: 'abc', releaseVersion: 'v1', evalConfig: 'cfg' }, recordCount: 1, totalCostUsd, modelUsage: { sonnet: { costUSD: totalCostUsd, inputTokens, outputTokens, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 } } });
 
 test('aggregates model costs and stays below the justified noise threshold', () => {
   const result = compare(report(10, 100), report(10.5, 120));
@@ -20,4 +20,14 @@ test('requires approval when the increase exceeds both noise floors', () => {
 
 test('negative movement never requires approval', () => {
   assert.equal(compare(report(12), report(10)).approvalRequired, false);
+});
+
+test('token-only growth requires approval', () => {
+  assert.equal(compare(report(10, 100), report(10, 300000)).approvalRequired, true);
+});
+
+test('cache-token growth requires approval', () => {
+  const before = report(10);
+  const after = { ...report(10), modelUsage: { sonnet: { ...report(10).modelUsage.sonnet, cacheReadInputTokens: 250000 } } };
+  assert.equal(compare(before, after).approvalRequired, true);
 });
