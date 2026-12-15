@@ -266,7 +266,7 @@
     "ensemble/packages/development/lib/toolchain/validate.js": "aced9678298bfeb69a09884377486833eec3c0fe48720e33e81327347acca460",
     "ensemble/packages/development/lib/toolchain/work-graph-resolve.js": "fdae5b75635280b302b11acd0b4a63225013bf4f88c072dce9e12063af5e01bf",
     "ensemble/packages/development/lib/toolchain/work-graph-scan.js": "0c535ab848be457381c48bcf897a6d20f3b4fe15c015a4f19ad5541074a69097",
-    "ensemble/packages/development/lib/toolchain-cli.js": "249dc5bca389a63dbe689d8ea5c6833a980d92b238f4ac4d78a0cfc9a25b10a3",
+    "ensemble/packages/development/lib/toolchain-cli.js": "9c66d19612401bb9da56c2cc8403d71fcfdfb489e3b7b5dad20e8eba20b4090e",
     "ensemble/packages/development/lib/tracker-findings.js": "757a63f7866c7c12568ebcf7ece8b5190f941c7f4aadfb2d12a3bcf55b205d99",
     "ensemble/packages/development/lib/trd-checks.js": "a56e8cc0071df55f60dbda6ff76e698b754fc7ec1b24c9db391211f050b6d196",
     "ensemble/packages/development/lib/trd-cli.js": "63842eadb23026f986452e65c3195864673947d8b13d300bc564d24ce1520f1f",
