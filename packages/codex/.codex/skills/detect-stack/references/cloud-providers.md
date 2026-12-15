@@ -3,10 +3,10 @@
 Detail for the `detect-stack` cloud providers section; the summary and when to read this file are in [SKILL.md](../SKILL.md).
 
 ```bash
-node skills/detect-stack/detect-stack.js --axis=cloud                          # current directory
-node skills/detect-stack/detect-stack.js /path/to/project --axis=cloud
-node skills/detect-stack/detect-stack.js /path/to/project --axis=cloud --provider=aws        # manual override
-node skills/detect-stack/detect-stack.js /path/to/project --axis=cloud --min-confidence=0.8
+node .codex/skills/detect-stack/detect-stack.js --axis=cloud                          # current directory
+node .codex/skills/detect-stack/detect-stack.js /path/to/project --axis=cloud
+node .codex/skills/detect-stack/detect-stack.js /path/to/project --axis=cloud --provider=aws        # manual override
+node .codex/skills/detect-stack/detect-stack.js /path/to/project --axis=cloud --min-confidence=0.8
 ```
 
 ```javascript
@@ -50,7 +50,7 @@ Consequences worth knowing: one signal is never enough (Terraform alone scores 0
 ## Using the result
 
 ```bash
-DETECTION=$(node skills/detect-stack/detect-stack.js --axis=cloud .)
+DETECTION=$(node .codex/skills/detect-stack/detect-stack.js --axis=cloud .)
 PROVIDER=$(echo "$DETECTION" | jq -r '.primary')
 
 case "$PROVIDER" in

@@ -5,9 +5,9 @@ Detail for the `detect-stack` tooling section; the summary and when to read this
 Use it to auto-load tooling skills (`helm`, `kubernetes`, `flyio`), to analyze the tooling stack of an existing project, or for dynamic skill loading in CI/CD.
 
 ```bash
-node skills/detect-stack/detect-stack.js /path/to/project --axis=tooling                       # every tool
-node skills/detect-stack/detect-stack.js /path/to/project --axis=tooling --tools=helm          # one tool
-node skills/detect-stack/detect-stack.js /path/to/project --axis=tooling --min-confidence=0.8  # stricter
+node .codex/skills/detect-stack/detect-stack.js /path/to/project --axis=tooling                       # every tool
+node .codex/skills/detect-stack/detect-stack.js /path/to/project --axis=tooling --tools=helm          # one tool
+node .codex/skills/detect-stack/detect-stack.js /path/to/project --axis=tooling --min-confidence=0.8  # stricter
 ```
 
 ## Detection signals
@@ -53,7 +53,7 @@ Tooling entries add `description` and `high_confidence` (a signal of weight 0.7 
 ## Using the result
 
 ```bash
-TOOLING=$(node skills/detect-stack/detect-stack.js --axis=tooling /path/to/project)
+TOOLING=$(node .codex/skills/detect-stack/detect-stack.js --axis=tooling /path/to/project)
 
 if echo "$TOOLING" | jq -e '.results[] | select(.name=="helm")' > /dev/null; then
   cat skills/helm/SKILL.md

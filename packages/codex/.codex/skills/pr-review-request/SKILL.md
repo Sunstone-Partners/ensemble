@@ -12,7 +12,7 @@ and every other verdict stay with `pr-review-cycle` and its CLI. Never call
 `pr-review-cli.js` from here.
 
 Invoke `pr-review-cycle`, located at
-`packages/development/skills/pr-review-cycle/SKILL.md` (via the
+`.codex/skills/pr-review-cycle/SKILL.md` (via the
 tool-path-resolution skill), with `MODE='local'`. Read its Inputs before the
 first call; its rules are normative.
 

@@ -9,7 +9,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { copySharedSkills, sharedSkillNames } = require('../generate-codex/index.js');
+const { execFileSync } = require('child_process');
+const { copySharedSkills, sharedSkillNames, sharedSkillPointerRewrite } = require('../generate-codex/index.js');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const PACKAGES = path.join(ROOT, 'packages');
@@ -33,6 +34,7 @@ function sourceDirOf(name) {
 
 describe('the committed Codex bundle', () => {
   const names = sharedSkillNames();
+  const rewrite = sharedSkillPointerRewrite(names);
 
   test('the shared set is the one the issue names, and nothing else sneaks in', () => {
     expect(names).toEqual(expect.arrayContaining(['tool-path-resolution', 'detect-stack', 'source-issue-reference', 'pr-review-cycle']));
@@ -45,13 +47,16 @@ describe('the committed Codex bundle', () => {
       const shipped = path.join(BUNDLE, 'skills', name, ...rel.split('/'));
       expect(fs.existsSync(shipped)).toBe(true);
       if (rel !== 'SKILL.md') {
-        expect(fs.readFileSync(shipped).equals(fs.readFileSync(path.join(source, rel)))).toBe(true);
+        // markdown has its shared-skill pointers rewritten; every other file is a byte copy
+        const expected = rel.toLowerCase().endsWith('.md') ? Buffer.from(rewrite(fs.readFileSync(path.join(source, rel), 'utf8'))) : fs.readFileSync(path.join(source, rel));
+        expect(fs.readFileSync(shipped).equals(expected)).toBe(true);
       }
     }
     expect(fs.readFileSync(path.join(BUNDLE, 'skills', name, 'SKILL.md'), 'utf8')).toMatch(new RegExp(`^---\\nname: ${name}\\n`));
   });
 
-  test('no shipped markdown names a shared skill by `skills/<name>/` that the bundle lacks', () => {
+  /** Every markdown file of the bundle. */
+  function bundleMarkdown() {
     const markdown = [];
     const walk = (dir) => {
       for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -61,19 +66,32 @@ describe('the committed Codex bundle', () => {
       }
     };
     walk(BUNDLE);
+    return markdown;
+  }
+  const alternation = names.join('|');
+
+  test('no shipped markdown names a shared skill by a path that only exists in the source tree or the plugin', () => {
+    const markdown = bundleMarkdown();
     expect(markdown.length).toBeGreaterThan(0);
-    const dangling = [];
-    for (const file of markdown) {
-      const contents = fs.readFileSync(file, 'utf8');
-      for (const name of names) {
-        // the `skills/<name>/` form a command skill uses; a longer `packages/<pkg>/skills/...` source path is not a bundle pointer
-        const pointer = new RegExp(`(?<![\\w./-])(?:\\.codex/)?skills/${name}/`);
-        if (pointer.test(contents) && !fs.existsSync(path.join(BUNDLE, 'skills', name, 'SKILL.md'))) {
-          dangling.push(`${path.relative(ROOT, file)} -> skills/${name}/`);
-        }
+    // `packages/<pkg>/skills/<name>/` (source tree) and a bare `skills/<name>/` (plugin-relative): neither exists
+    // from the project root an installed bundle runs in; both must read `.codex/skills/<name>/`.
+    const unresolved = new RegExp(`(?<![\\w./-])(?:packages/[\\w-]+/)?skills/(?:${alternation})/`);
+    const found = markdown.filter((file) => unresolved.test(fs.readFileSync(file, 'utf8'))).map((file) => path.relative(ROOT, file));
+    expect(found).toEqual([]);
+  });
+
+  test('every `.codex/skills/<shared>/<path>` pointer in the bundle names a file or directory the bundle has', () => {
+    const pointer = new RegExp(`\\.codex/skills/(${alternation})/([\\w./-]*[\\w/])`, 'g');
+    const missing = [];
+    let checked = 0;
+    for (const file of bundleMarkdown()) {
+      for (const match of fs.readFileSync(file, 'utf8').matchAll(pointer)) {
+        checked += 1;
+        if (!fs.existsSync(path.join(BUNDLE, 'skills', match[1], match[2]))) missing.push(`${path.relative(ROOT, file)} -> .codex/skills/${match[1]}/${match[2]}`);
       }
     }
-    expect(dangling).toEqual([]);
+    expect(checked).toBeGreaterThan(20);
+    expect(missing).toEqual([]);
   });
 
   test('a skill\'s own tests are not shipped (jest would otherwise collect them from the bundle)', () => {
@@ -90,10 +108,45 @@ describe('the committed Codex bundle', () => {
     expect(shipped).toEqual([]);
   });
 
-  test('the pointer the issue reports resolves from .codex/: onboard names tool-path-resolution and the bundle carries it', () => {
-    const onboard = fs.readFileSync(path.join(BUNDLE, 'skills', 'commands', 'ensemble-onboard', 'SKILL.md'), 'utf8');
-    expect(onboard).toContain('skills/tool-path-resolution/SKILL.md');
-    expect(fs.existsSync(path.join(BUNDLE, 'skills', 'tool-path-resolution', 'SKILL.md'))).toBe(true);
+  test('after a real bin/install.js copy, the create-trd procedure\'s tool-path-resolution pointer resolves from the consumer root (#527)', () => {
+    const consumer = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-consumer-'));
+    try {
+      execFileSync(process.execPath, [path.join(ROOT, 'packages', 'codex', 'bin', 'install.js'), consumer], { stdio: 'pipe' });
+      const procedure = path.join(consumer, '.codex', 'skills', 'commands', 'ensemble-create-trd', 'references', 'phase-1-prd-ingestion-and-validation.md');
+      const contents = fs.readFileSync(procedure, 'utf8');
+      const pointers = [...contents.matchAll(/\((\.codex\/skills\/tool-path-resolution\/SKILL\.md)\)/g)].map((m) => m[1]);
+      expect(pointers.length).toBeGreaterThan(0); // the reported lines 8 and 16
+      for (const pointer of pointers) expect(fs.existsSync(path.join(consumer, pointer))).toBe(true);
+      expect(contents).not.toMatch(/packages\/development\/skills\/tool-path-resolution/);
+    } finally {
+      fs.rmSync(consumer, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('sharedSkillPointerRewrite', () => {
+  const rewrite = sharedSkillPointerRewrite(['tool-path-resolution', 'pr-review-cycle']);
+
+  test('rewrites the source-tree and the plugin-relative spelling to the installed path', () => {
+    expect(rewrite('see (packages/development/skills/tool-path-resolution/SKILL.md) and skills/pr-review-cycle/SKILL.md')).toBe(
+      'see (.codex/skills/tool-path-resolution/SKILL.md) and .codex/skills/pr-review-cycle/SKILL.md'
+    );
+  });
+
+  test('leaves everything else alone: other skills, other packages\' paths, lib paths, a prefixed path, an installed path', () => {
+    const untouched = [
+      'packages/git/skills/git-town/scripts/validate-git-town.sh',
+      'packages/development/lib/toolchain-cli.js',
+      'skills/framework-detector/detect-framework.js',
+      '.codex/skills/tool-path-resolution/SKILL.md',
+      'some/dir/skills/tool-path-resolution/SKILL.md',
+      'the tool-path-resolution skill',
+    ];
+    for (const text of untouched) expect(rewrite(text)).toBe(text);
+  });
+
+  test('is a no-op with no shared skills, so a fixture tree is copied as it is', () => {
+    expect(sharedSkillPointerRewrite([])('packages/development/skills/tool-path-resolution/SKILL.md')).toBe('packages/development/skills/tool-path-resolution/SKILL.md');
   });
 });
 

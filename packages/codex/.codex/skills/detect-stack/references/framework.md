@@ -3,7 +3,7 @@
 Detail for the `detect-stack` framework section; the summary and when to read this file are in [SKILL.md](../SKILL.md).
 
 ```bash
-node skills/detect-stack/detect-stack.js /path/to/project --axis=framework
+node .codex/skills/detect-stack/detect-stack.js /path/to/project --axis=framework
 ```
 
 ## Detection signals

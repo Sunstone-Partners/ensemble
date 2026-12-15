@@ -92,7 +92,7 @@ Full table with every description: `reference/inputs.md`. Names:
 ## Resolve the CLI
 
 Resolve `PR_REVIEW_CLI` per the tool-path-resolution skill
-(`packages/development/skills/tool-path-resolution/SKILL.md`) for
+(`.codex/skills/tool-path-resolution/SKILL.md`) for
 `packages/development/lib/pr-review-cli.js`. If none of the 4 tiers resolve
 OR `which node` fails: print `ERROR: Node.js and the PR review CLI
 (lib/pr-review-cli.js) are required for deterministic review grading.` and

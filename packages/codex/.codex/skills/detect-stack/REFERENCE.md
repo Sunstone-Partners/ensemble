@@ -4,12 +4,12 @@ Complete reference for the `detect-stack` skill. [SKILL.md](./SKILL.md) has the 
 
 ## Locating the script
 
-The script is `skills/detect-stack/detect-stack.js` inside the `ensemble-core` plugin. Agents in `ensemble-infrastructure` and `ensemble-quality` call it by that skills-relative path, so `ensemble-core` must be installed alongside them (see the READMEs of those packages). In `ensemble-full` the core skills are mirrored under `skills/core/`, so the script is at `skills/core/detect-stack/detect-stack.js`.
+The script is `.codex/skills/detect-stack/detect-stack.js` inside the `ensemble-core` plugin. Agents in `ensemble-infrastructure` and `ensemble-quality` call it by that skills-relative path, so `ensemble-core` must be installed alongside them (see the READMEs of those packages). In `ensemble-full` the core skills are mirrored under `skills/core/`, so the script is at `skills/core/detect-stack/detect-stack.js`.
 
 The skill ships as one script plus data:
 
 ```text
-skills/detect-stack/
+.codex/skills/detect-stack/
   SKILL.md                  quick reference
   REFERENCE.md              this file
   detect-stack.js           CLI, API, the four axis engines, envelope normalization
@@ -238,7 +238,7 @@ For each runner in `patterns/test.json`, in this order: the first existing file 
 `performance-benchmark.js` measures the tooling axis with and without the cache. Run it from the root of a project that contains a `fly.toml` (its accuracy check expects Fly.io to be detected):
 
 ```bash
-node skills/detect-stack/performance-benchmark.js
+node .codex/skills/detect-stack/performance-benchmark.js
 ```
 
 ### Cloud engine
@@ -279,11 +279,11 @@ These behaviours come from the four detectors and were deliberately not changed 
 
 | Former invocation | Now |
 |-------------------|-----|
-| `node skills/framework-detector/detect-framework.js [path] [--framework x]` | `node skills/detect-stack/detect-stack.js [path] --axis=framework [--framework=x]` |
-| `node skills/test-detector/detect-framework.js [path]` | `node skills/detect-stack/detect-stack.js [path] --axis=test` |
-| `node skills/tooling-detector/detect-tooling.js [path] [--tools a,b] [--min-confidence n]` | `node skills/detect-stack/detect-stack.js [path] --axis=tooling [--tools=a,b] [--min-confidence=n]` |
+| `node skills/framework-detector/detect-framework.js [path] [--framework x]` | `node .codex/skills/detect-stack/detect-stack.js [path] --axis=framework [--framework=x]` |
+| `node skills/test-detector/detect-framework.js [path]` | `node .codex/skills/detect-stack/detect-stack.js [path] --axis=test` |
+| `node skills/tooling-detector/detect-tooling.js [path] [--tools a,b] [--min-confidence n]` | `node .codex/skills/detect-stack/detect-stack.js [path] --axis=tooling [--tools=a,b] [--min-confidence=n]` |
 | `node skills/tooling-detector/detect-tooling.js [path] --tool x` | `--axis=tooling --tools=x` |
-| `node skills/cloud-provider-detector/detect-cloud-provider.js [path] [--provider p] [--min-confidence n]` | `node skills/detect-stack/detect-stack.js [path] --axis=cloud [--provider=p] [--min-confidence=n]` |
+| `node skills/cloud-provider-detector/detect-cloud-provider.js [path] [--provider p] [--min-confidence n]` | `node .codex/skills/detect-stack/detect-stack.js [path] --axis=cloud [--provider=p] [--min-confidence=n]` |
 
 Exit codes are now the same everywhere (0 detected, 1 nothing detected, 2 error). The framework detector used to exit 0 when nothing was detected, and the framework and test detectors used 1 for errors.
 

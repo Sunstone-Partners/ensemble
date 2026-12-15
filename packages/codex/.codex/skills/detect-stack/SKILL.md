@@ -25,7 +25,7 @@ Detector names are skill names: load `skills/<name>/SKILL.md` for the detected n
 ### CLI
 
 ```bash
-node skills/detect-stack/detect-stack.js [project-path] --axis=<axis> [options]
+node .codex/skills/detect-stack/detect-stack.js [project-path] --axis=<axis> [options]
 ```
 
 `project-path` defaults to the current directory. `--axis` is one of `framework`, `test`, `tooling`, `cloud` or `all` (the default).
@@ -42,11 +42,11 @@ node skills/detect-stack/detect-stack.js [project-path] --axis=<axis> [options]
 Exit codes: `0` something detected, `1` nothing detected (JSON is still printed), `2` usage or runtime error (message on stderr, nothing on stdout). Errors are: unknown axes, options, override names and tool names, a bad `--min-confidence` value, a project path that is not a directory, and an unreadable or invalid patterns file. The API rejects with the same messages.
 
 ```bash
-node skills/detect-stack/detect-stack.js --axis=framework .          # framework of the current directory
-node skills/detect-stack/detect-stack.js /path/to/project --axis=test
-node skills/detect-stack/detect-stack.js --axis=tooling --tools=helm,kubernetes .
-node skills/detect-stack/detect-stack.js --axis=cloud --provider=aws .
-node skills/detect-stack/detect-stack.js .                           # every axis at once
+node .codex/skills/detect-stack/detect-stack.js --axis=framework .          # framework of the current directory
+node .codex/skills/detect-stack/detect-stack.js /path/to/project --axis=test
+node .codex/skills/detect-stack/detect-stack.js --axis=tooling --tools=helm,kubernetes .
+node .codex/skills/detect-stack/detect-stack.js --axis=cloud --provider=aws .
+node .codex/skills/detect-stack/detect-stack.js .                           # every axis at once
 ```
 
 ### JavaScript API
@@ -129,9 +129,9 @@ Optional top-level flags: `manual_override: true` (an override flag was applied;
 Parsing with `jq`:
 
 ```bash
-node skills/detect-stack/detect-stack.js --axis=cloud . | jq -r '.primary'               # aws, gcp, azure or null
-node skills/detect-stack/detect-stack.js --axis=tooling . | jq -r '.results[].name'      # every detected tool
-node skills/detect-stack/detect-stack.js --axis=test . | jq -r '.results[0].version'     # version of the primary runner
+node .codex/skills/detect-stack/detect-stack.js --axis=cloud . | jq -r '.primary'               # aws, gcp, azure or null
+node .codex/skills/detect-stack/detect-stack.js --axis=tooling . | jq -r '.results[].name'      # every detected tool
+node .codex/skills/detect-stack/detect-stack.js --axis=test . | jq -r '.results[0].version'     # version of the primary runner
 ```
 
 ## Framework

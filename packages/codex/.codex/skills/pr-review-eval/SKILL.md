@@ -16,7 +16,7 @@ Two jobs, one procedure (REQ-020, AC-020-1, AC-020-2):
 This skill owns editable prose only (Rule 8); every judgement that grades a
 claim is made by `pr-review-cli.js` (Rule 7). Resolve `PR_REVIEW_CLI` for
 `packages/development/lib/pr-review-cli.js` per the tool-path-resolution skill
-(`packages/development/skills/tool-path-resolution/SKILL.md`) before running any
+(`.codex/skills/tool-path-resolution/SKILL.md`) before running any
 command below.
 
 Detail (field table, hash snippet, case example, verification command,
@@ -112,7 +112,7 @@ file you named — a mismatched hash makes every later staleness answer a lie.
 
 Write `<evalCasesDir>/<id>.json` with exactly the keys `id`, `change`, `bug`,
 `location {path,startLine,endLine}`, `confirmedBy`, `rulesFile`, `rulesHash`
-(example in the reference); copy `packages/development/skills/pr-review-eval/case-template.json`
+(example in the reference); copy `.codex/skills/pr-review-eval/case-template.json`
 (that shape, fields empty), do not write one from memory.
 
 - The file name is `<id>.json` directly under `evalCasesDir`. A case written

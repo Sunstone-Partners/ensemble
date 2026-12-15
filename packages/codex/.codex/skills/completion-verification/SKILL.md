@@ -23,7 +23,7 @@ bead/checkbox state, a fresh PRD requirement scan, and a full test-suite run)
 and refuses to let the calling command declare victory when the recomputed
 state disagrees.
 
-This skill is a sibling of `staleness-gate` (`packages/development/skills/staleness-gate/SKILL.md`):
+This skill is a sibling of `staleness-gate` (`.codex/skills/staleness-gate/SKILL.md`):
 staleness-gate gates the *start* of implementation on TRD freshness; this skill
 gates the *end* of implementation on independently-verified completion.
 

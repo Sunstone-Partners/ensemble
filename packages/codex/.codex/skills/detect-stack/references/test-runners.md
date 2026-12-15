@@ -3,8 +3,8 @@
 Detail for the `detect-stack` test runners section; the summary and when to read this file are in [SKILL.md](../SKILL.md).
 
 ```bash
-node skills/detect-stack/detect-stack.js /path/to/project --axis=test
-DEBUG=true node skills/detect-stack/detect-stack.js . --axis=test    # diagnostics on stderr
+node .codex/skills/detect-stack/detect-stack.js /path/to/project --axis=test
+DEBUG=true node .codex/skills/detect-stack/detect-stack.js . --axis=test    # diagnostics on stderr
 ```
 
 Test-axis entries add these fields to the common ones:
