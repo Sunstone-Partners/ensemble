@@ -528,7 +528,7 @@ The tooling runs without a harness, so it has no host to ask whether the project
 node <development plugin>/lib/bead-hooks-dispatch-cli.js trust [project-root]
 ```
 
-`<development plugin>` is the installed `development` plugin directory; in a Pi, Codex or OpenCode generated copy it is that runtime's vendored `lib` directory instead. The command validates the file, lists every handler, and asks you to type `yes`:
+`<development plugin>` is the installed `development` plugin directory. In the `ensemble-full` bundle the same file is in the full plugin's `lib` directory, and in a Pi, Codex or OpenCode generated copy it is in that runtime's vendored `lib` directory instead. The command validates the file, lists every handler, and asks you to type `yes`:
 
 - It needs a real terminal on standard input, before it shows anything or writes anything. With piped or redirected input it refuses and leaves the trust record untouched.
 - Only the literal answer `yes` records trust. There is no `--yes` option and no environment variable that skips the question.
@@ -566,7 +566,7 @@ What each event means, decided from the bead's status read before and after the 
 | `bead.started` | The status moved to `in_progress` (a kata owner assignment counts as `in_progress`) |
 | `bead.finished` | The status moved to `closed`, by `close`, `close-with-reason`, `close-with-evidence`, `set-status` or an update |
 
-A write that leaves the status unchanged, and an update that only adds notes, emit nothing. Setting a bead back to `open` emits nothing, but it is remembered as a real transition, so a later `open` -> `in_progress` -> `closed` cycle emits a second legitimate start and finish. If the write verifiably happened and the adapter then returned malformed output, the event is emitted and the original (failed) result is still what the caller gets. A failed or refused write that changed nothing emits nothing.
+A write that leaves the status unchanged, and an update that only adds notes, emit nothing. Setting a bead back to `open` emits nothing. A later `open` -> `in_progress` -> `closed` cycle emits a second start and finish, because the live status changed again; Ensemble's diagnostic state records are not used to decide that, and are never dedupe or replay authority. If the write verifiably happened and the adapter then returned malformed output, the event is emitted and the original (failed) result is still what the caller gets. A failed or refused write that changed nothing emits nothing.
 
 What a handler receives is exactly the [payload](#payload) above and nothing else. Optional fields are present only when known: `parent_id`, `epic_id` and `story_id` when the tracker returns them or the calling Ensemble step supplies them; `trd_slug` from the bead's title prefix; `actor` from the tracker's owner. Ensemble does not read a bead's body to guess a parent, and an unknown field is omitted, never invented. The body, description, notes, comments, close reason, environment and raw tracker output are never included. What `from_status` holds for a `bead.created` event is not documented as a value you can rely on.
 
