@@ -450,9 +450,9 @@ The bundle `bundle/lifecycle.cjs` is committed, because a plugin is installed wi
 
 ## Bead events
 
-> **Draft: sections marked _Pending_ describe behavior that is still being implemented and are not yet a promise.** Everything not marked pending is the event contract in `packages/agent-core` (`bead.created`, `bead.started`, `bead.finished`) and the Claude plugin's compatibility with it.
+> **Status: the contract exists; nothing emits bead events yet.** The event names, the `events` config, the payload and its redaction, the trust listing and the observational dispatcher are in `packages/agent-core`, and the `ensemble-lifecycle` Claude plugin accepts the config. Ensemble's tooling does not yet call that dispatcher, so a project that adds `events` today sees no handler run. Wiring the engine and the tracker paths to fire them is separate, later work, and this section will say which paths fire only when that ships.
 
-Bead events let the same trusted handlers observe a work item moving through its life: it is created, someone starts it, it is finished. They are for notifications, dashboards, audit and chaining. A project opts in with an `events` section in the same `.ensemble/hooks.yaml`; without it, no bead event reaches any handler.
+Bead events are meant to let the same trusted handlers observe a work item moving through its life: it is created, someone starts it, it is finished. They are for notifications, dashboards, audit and chaining. A project opts in with an `events` section in the same `.ensemble/hooks.yaml`; without it, no bead event could reach any handler.
 
 ### Events and opt-in
 
@@ -492,7 +492,7 @@ Every handler receives one JSON object on standard input, built from a fixed all
 | `event` | `bead.created`, `bead.started` or `bead.finished` |
 | `bead_id` | The bead's id (redacted, bounded) |
 | `title` | The bead's title (redacted, bounded) |
-| `from_status` | The status before the transition. A creation has none; the convention for it is _pending_ and will be fixed with the runtime contract |
+| `from_status` | The status before the transition. The core requires a string; what a creation reports (it has no previous status) is not decided yet, so do not rely on a value for `bead.created` |
 | `to_status` | The status after |
 | `parent_id`, `epic_id`, `story_id` | Where the bead sits, when known |
 | `run_id` | The Ensemble run that caused it, when known. It is context only, never a de-duplication key |
@@ -515,41 +515,28 @@ A bead event is a notification after the fact, not a gate:
 - A handler cannot block or change the bead operation. `on_error: block` is refused at validation, and a handler that fails, times out or crashes becomes a warning; the tracker result is unchanged and the operation is not retried because of it.
 - Handlers for one event run serially, in order, and each is awaited, so one failing does not stop the next. "Cannot block" is about the **outcome**, not time: a slow handler delays the tool that fired the event until its timeout (5 s for a shell handler and 30 s for a prompt handler unless you set `timeout_ms`), and several slow handlers add up. Keep bead-event handlers fast, and hand long work to a background process.
 - No selected handler, an invalid file or untrusted hooks mean nothing runs (default-deny).
-- A shell handler is code you wrote and trusted, with your permissions. "Cannot block" describes what the dispatcher lets a handler return; it is not a sandbox, and a handler that itself runs `br` or Ensemble can still change tracker state. _Pending: whether Ensemble suppresses recursion when a handler calls back into it._
+- A shell handler is code you wrote and trusted, with your permissions. "Cannot block" describes what the dispatcher lets a handler return; it is not a sandbox, and a handler that itself runs `br` or Ensemble can still change tracker state, and nothing in the contract stops a handler from calling back into Ensemble.
 
 ### Trust
 
-Bead events reuse the command-event trust. The digest that trust is bound to covers the hooks file, so adding or changing an `events` entry makes an earlier trust stale, and the trust prompt lists each event and its handlers (`event bead.finished: [audit-log]`). The same `~/.ensemble/trusted-hooks.json` record is read by Pi and by the Claude plugin. _Pending: the exact gate used in the engine process, which has no harness to report project trust._
+Bead events reuse the command-event trust. The digest that trust is bound to covers the hooks file, so adding or changing an `events` entry makes an earlier trust stale, and the trust prompt lists each event and its handlers (`event bead.finished: [audit-log]`). The same `~/.ensemble/trusted-hooks.json` record is read by Pi and by the Claude plugin. Which process will check that trust when bead events are emitted is decided with the emission work and is not described here.
 
-### Where bead events fire
+### What fires today, and what does not
 
-_Pending: the final list of firing paths comes from the runtime integration, and this guide will name each one only when it is implemented and tested._ The integration owner's **planned, provisional** contract (not verified; do not rely on it yet): one shared observation around both the asynchronous tracker runner and the synchronous one used by PR-review findings; the status is read before and after each write and verified, and a creation is told from an existing bead by an inventory taken before the create; nothing fires for a write that changes nothing, for dispatching a wave, or for native `br` calls. What the design commits to now:
-
-- Events come from Ensemble's own tooling when it creates, starts or finishes a bead, not from a Pi or Claude Code hook. Neither harness sees a bead transition, so neither adapter can fire these events by itself.
-- **A bead changed with `br` (or any tracker's own CLI) outside Ensemble emits nothing.** Ensemble does not install tracker-native hooks and does not watch the tracker's database.
-- Coverage is not claimed for a path until it is verified. A path that creates or closes beads without going through the instrumented code (including the synchronous PR-review findings runner, until the integration covers it) is not a source of events.
-
-### Repeated, retried and reopened work
-
-_Pending: the final rules come from the integration contract._ The intent, stated so that you can judge the result:
-
-- One real transition fires its event once, even when an engine step is retried or the same transition is attempted by two processes. A repeated write that leaves the status unchanged is not a transition.
-- A bead that is closed, reopened and finished again has made a second real transition; the later finish is a legitimate event, not a duplicate.
-- Planned (provisional): a serialized local observation record plus an atomic claim made before any handler runs gives **at most one attempt per transition**. A process that dies after the claim and before the handler finishes loses that event; a failed handler is a consumed attempt and a warning, not retried.
-- Delivery is not exactly-once. The tracker change, the local record that a transition was seen and an arbitrary handler's side effects cannot be one atomic step. If a process dies between them, an event can be lost or, depending on the order chosen, delivered twice. Write handlers that tolerate a repeat, and do not use an event as the only record of a transition. _Pending: which of the two windows the implementation takes._
-- _Pending: where the local record lives and what happens when it cannot be written (the intent is to warn and skip delivery, never to fail the tracker operation). Warnings are planned to go to standard error only, leaving the tracker result as it was._
+- **Nothing fires today.** No Ensemble command, engine step, skill or tracker call emits a bead event yet. An `events` section is validated and shown in the trust prompt, and that is all.
+- Pi and Claude Code do not see a bead transition, so neither adapter can fire these events by itself. When emission is added it will come from Ensemble's own tooling.
+- **A bead changed with `br` (or any tracker's own CLI) outside Ensemble will not emit.** Ensemble does not install tracker-native hooks and does not watch the tracker's database. This will stay true after emission ships.
+- Not decided yet, and therefore not promised: which tracker paths fire, what happens on retried or reopened work, whether a transition can be missed or repeated if a process dies, where any local state lives, and whether prompt handlers run for bead events. Until then, write handlers that tolerate a repeat, and do not treat an event as the only record of a transition.
 
 ### Pi and Claude Code
 
 | | Pi | Claude Code (`ensemble-lifecycle` plugin) |
 | --- | --- | --- |
 | Reads the `events` section | yes | yes, from plugin 7.1.3; earlier bundles reject a file that has it |
-| Fires bead events itself | no | no |
-| Shell handlers for bead events | _Pending_ (planned: yes) | _Pending_ (planned: yes) |
-| Prompt handlers for bead events | _Pending_ (planned: through Pi's headless evaluator) | _Pending_ (planned: through the same evaluator when `pi` is installed) |
+| Fires bead events | no | no |
 | Trust is granted with | `/ensemble-lifecycle-trust` | `node <plugin directory>/bundle/lifecycle.cjs trust` |
 
-The Claude Code plugin cannot make a model call from a hook, so it cannot evaluate a prompt handler (this is the plugin's mechanism today, not a product decision about bead events). Planned and provisional: bead events are fired by Ensemble's tooling, which can reuse Pi's headless evaluator (a child `pi` with no tools or extensions) wherever `pi` is installed, whichever harness started the tooling; with no `pi`, a prompt handler fails with a warning and the bead operation is unaffected. Until the integration is verified, treat prompt handlers for bead events as unsupported.
+The Claude Code plugin cannot make a model call from a hook, which is why it cannot evaluate a prompt handler for command events today. Whether, and how, prompt handlers will run for bead events is part of the emission work and is not decided here.
 
 **Upgrade note for Claude Code.** Plugin versions before 7.1.3 do not know the `events` section. A hooks file that adds it is reported as invalid and none of that project's command hooks run until the plugin is updated. Update `ensemble-lifecycle` before adding `events` to a project that Claude Code users share.
 
