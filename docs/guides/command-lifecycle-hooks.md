@@ -481,16 +481,18 @@ events:
 
 The validator refuses, before anything runs, an event name it does not know (the error lists the valid ones), a handler name that is not defined, and a handler whose `on_error` is `block`. Selecting a command event such as `start` under `events` is an error too: put it under `commands`.
 
+**A handler used for a command `start` with `on_error: block` cannot also serve a bead event**, because bead events are observational and the validator refuses `block` there. Define a second handler (same `command` and `args`, `on_error: continue`) for the `events` section.
+
 ### Payload
 
-Every handler receives one JSON object on standard input, built from a fixed allowlist of fields and redacted the same way as the command events (see [Redaction](#redaction)). Each free-text field is also collapsed to one line and cut at 200 characters. A key without a value is left out. Keys appear in this order:
+Every handler receives one JSON object on standard input, built from a fixed allowlist of fields and redacted the same way as the command events (see [Redaction](#redaction)). Each free-text field is also collapsed to one line and cut at 200 characters, and a missing title or status is treated as empty rather than failing the build. `timestamp` is accepted only as a valid ISO 8601 date-time and is normalized to UTC; anything else is replaced by the time of the event, so it can never carry text past redaction. A key without a value is left out. Keys appear in this order:
 
 | Field | Meaning |
 | --- | --- |
 | `event` | `bead.created`, `bead.started` or `bead.finished` |
 | `bead_id` | The bead's id (redacted, bounded) |
 | `title` | The bead's title (redacted, bounded) |
-| `from_status` | The status before the transition (what a creation reports here is _pending_) |
+| `from_status` | The status before the transition. A creation has none; the convention for it is _pending_ and will be fixed with the runtime contract |
 | `to_status` | The status after |
 | `parent_id`, `epic_id`, `story_id` | Where the bead sits, when known |
 | `run_id` | The Ensemble run that caused it, when known. It is context only, never a de-duplication key |
@@ -511,7 +513,7 @@ A finish event:
 A bead event is a notification after the fact, not a gate:
 
 - A handler cannot block or change the bead operation. `on_error: block` is refused at validation, and a handler that fails, times out or crashes becomes a warning; the tracker result is unchanged and the operation is not retried because of it.
-- Handlers for one event run serially, in order; one failing does not stop the next.
+- Handlers for one event run serially, in order, and each is awaited, so one failing does not stop the next. "Cannot block" is about the **outcome**, not time: a slow handler delays the tool that fired the event until its timeout (5 s for a shell handler and 30 s for a prompt handler unless you set `timeout_ms`), and several slow handlers add up. Keep bead-event handlers fast, and hand long work to a background process.
 - No selected handler, an invalid file or untrusted hooks mean nothing runs (default-deny).
 - A shell handler is code you wrote and trusted, with your permissions. "Cannot block" describes what the dispatcher lets a handler return; it is not a sandbox, and a handler that itself runs `br` or Ensemble can still change tracker state. _Pending: whether Ensemble suppresses recursion when a handler calls back into it._
 
