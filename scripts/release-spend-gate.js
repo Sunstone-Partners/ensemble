@@ -50,6 +50,11 @@ function compare(baseline, current, { noiseUsd = 1, noisePercent = 0.05, noiseTo
   const before = totals(baseline);
   const after = totals(current);
   if (before.provenance.evalConfig !== after.provenance.evalConfig) throw new Error('baseline and current evalConfig differ');
+  if (before.provenance.evalsTree !== after.provenance.evalsTree) throw new Error('baseline and current evalsTree differ');
+  if (before.recordCount !== after.recordCount) throw new Error('baseline and current recordCount differ');
+  const beforeEvalIds = [...baseline.coverage.evalIds].sort();
+  const afterEvalIds = [...current.coverage.evalIds].sort();
+  if (JSON.stringify(beforeEvalIds) !== JSON.stringify(afterEvalIds)) throw new Error('baseline and current eval coverage differs');
   const increaseUsd = after.totalCostUsd - before.totalCostUsd;
   const thresholdUsd = Math.max(noiseUsd, before.totalCostUsd * noisePercent);
   const tokenGrowth = [];
@@ -73,19 +78,29 @@ function parse(argv) {
   const options = {};
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
-    if (!['--baseline', '--current', '--noise-usd', '--noise-percent'].includes(key)) throw new Error(`unknown option ${key}`);
+    if (!['--baseline', '--current', '--noise-usd', '--noise-percent', '--expected-packages-tree', '--expected-source-commit', '--expected-baseline-packages-tree', '--expected-baseline-source-commit'].includes(key)) throw new Error(`unknown option ${key}`);
     const value = argv[++i];
     if (!value || value.startsWith('--')) throw new Error(`${key} needs a value`);
-    options[key.slice(2).replaceAll('-', '')] = key === '--baseline' || key === '--current' ? value : Number(value);
+    const identity = key.includes('packages-tree') || key.includes('source-commit');
+    options[key.slice(2).replaceAll('-', '')] = identity ? value : (key === '--baseline' || key === '--current' ? value : Number(value));
   }
   if (!options.baseline || !options.current) throw new Error('--baseline and --current are required');
   return options;
 }
 
+function assertIdentity(report, { packagesTree, sourceCommit } = {}, label = 'current') {
+  if (packagesTree && report.provenance?.packagesTree !== packagesTree) throw new Error(`${label} packagesTree does not match expected shipped identity`);
+  if (sourceCommit && report.provenance?.sourceCommit !== sourceCommit) throw new Error(`${label} sourceCommit does not match expected shipped identity`);
+}
+
 function main(argv = process.argv.slice(2)) {
   try {
     const options = parse(argv);
-    const result = compare(readJson(options.baseline), readJson(options.current), { noiseUsd: options.noiseusd ?? 1, noisePercent: options.noisepercent ?? 0.05 });
+    const baseline = readJson(options.baseline);
+    const current = readJson(options.current);
+    assertIdentity(current, { packagesTree: options.expectedpackagestree, sourceCommit: options.expectedsourcecommit }, 'current');
+    assertIdentity(baseline, { packagesTree: options.expectedbaselinepackagestree, sourceCommit: options.expectedbaselinesourcecommit }, 'baseline');
+    const result = compare(baseline, current, { noiseUsd: options.noiseusd ?? 1, noisePercent: options.noisepercent ?? 0.05 });
     const output = { ...result, approvalRequired: result.approvalRequired ? 'true' : 'false' };
     console.log(JSON.stringify(output, null, 2));
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `approval_required=${output.approvalRequired}\nincrease_usd=${result.increaseUsd.toFixed(2)}\n`);
@@ -97,4 +112,4 @@ function main(argv = process.argv.slice(2)) {
 }
 
 if (require.main === module) process.exitCode = main();
-module.exports = { compare, totals, parse, main };
+module.exports = { compare, totals, parse, assertIdentity, main };

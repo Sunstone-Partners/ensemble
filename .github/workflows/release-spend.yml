@@ -20,24 +20,6 @@ on:
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
-  workflow_dispatch:
-    inputs:
-      run_paid_eval:
-        description: Run the paid release eval loop before comparison
-        required: true
-        default: false
-        type: boolean
-      current_report:
-        description: JSON report produced by the approved eval loop
-        required: true
-        default: evals/results/release-spend.json
-        type: string
-      max_usd:
-        description: Maximum paid eval spend in USD
-        required: true
-        default: '25'
-        type: string
-
 permissions:
   contents: read
   actions: read
@@ -96,10 +78,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CURRENT_TAG: ${{ github.ref_name }}
         run: |
-          previous_tag=$(git tag --merged "$GITHUB_SHA" --sort=-v:refname --list 'v*' | grep -Fxv "$CURRENT_TAG" | head -n 1 || true)
+          previous_tag=$(git tag --merged "$GITHUB_SHA" --sort=-v:refname --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | grep -Fxv "$CURRENT_TAG" | head -n 1 || true)
           if [ -n "$previous_tag" ]; then
             mkdir -p release-spend-baseline
             gh release download "$previous_tag" --pattern release-spend.json --dir release-spend-baseline || rm -f release-spend-baseline/release-spend.json
+            echo "previous_packages_tree=$(git rev-parse "$previous_tag^{commit}:packages")" >> "$GITHUB_OUTPUT"
           fi
           echo "previous_tag=$previous_tag" >> "$GITHUB_OUTPUT"
       - name: Run approved paid eval loop
@@ -116,7 +99,7 @@ jobs:
           EVALS_TREE: ${{ steps.eval-identity.outputs.evals_tree }}
         run: |
           test -n "$CLAUDE_CODE_OAUTH_TOKEN"
-          npm install --global @anthropic-ai/claude-code
+          npm install --global @anthropic-ai/claude-code@2.0.0
           node evals/run.js --runtime claude --model claude-sonnet-5-5 --repeats 3 --max-usd "$EVAL_MAX_USD" --allow-env CLAUDE_CODE_OAUTH_TOKEN
           node scripts/release-spend-report.js --results-dir evals/results --output "$CURRENT_REPORT" --release-version "$RELEASE_VERSION" --source-commit "$SOURCE_COMMIT" --packages-tree "$PACKAGES_TREE" --evals-tree "$EVALS_TREE" --eval-config "$EVAL_CONFIG"
       - name: Bootstrap missing previous release baseline
@@ -157,7 +140,17 @@ jobs:
             echo 'No measured baseline artifact was supplied; refusing an unkeyed spend comparison.' >&2
             exit 2
           fi
-          node scripts/release-spend-gate.js --baseline release-spend-baseline/release-spend.json --current "$CURRENT_REPORT"
+          args=(--baseline release-spend-baseline/release-spend.json --current "$CURRENT_REPORT" --expected-packages-tree "${{ steps.eval-identity.outputs.packages_tree }}")
+          if [ -n "${{ steps.baseline.outputs.previous_packages_tree }}" ]; then
+            args+=(--expected-baseline-packages-tree "${{ steps.baseline.outputs.previous_packages_tree }}")
+          fi
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            args+=(--expected-source-commit "${{ github.sha }}")
+          else
+            source_commit=$(node -e "const r=require('./$CURRENT_REPORT'); console.log(r.provenance.sourceCommit)")
+            git merge-base --is-ancestor "$source_commit" HEAD || { echo 'Release-PR report sourceCommit is not an ancestor of the tagged release.' >&2; exit 2; }
+          fi
+          node scripts/release-spend-gate.js "${args[@]}"
           code=$?
           set -e
           if [ "$code" -ne 0 ] && [ "$code" -ne 10 ]; then exit "$code"; fi

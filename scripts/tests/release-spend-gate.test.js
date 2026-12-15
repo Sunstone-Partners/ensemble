@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { compare } = require('../release-spend-gate');
+const { compare, assertIdentity } = require('../release-spend-gate');
 const report = (totalCostUsd, inputTokens = 100, outputTokens = 200) => ({ schemaVersion: 2, provenance: { sourceCommit: 'abc', releaseVersion: 'v1', packagesTree: 'pkg', evalsTree: 'eval', evalConfig: 'cfg' }, coverage: { evalIds: ['eval-1'] }, recordCount: 1, totalCostUsd, judgeCostUsd: 0, modelUsage: { sonnet: { costUSD: totalCostUsd, inputTokens, outputTokens, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 } } });
 
 test('aggregates model costs and stays below the justified noise threshold', () => {
@@ -39,4 +39,23 @@ test('per-model cost growth cannot be hidden by another model decrease', () => {
   after.modelUsage.sonnet.costUSD = 5;
   after.modelUsage.opus = { costUSD: 8, inputTokens: 100, outputTokens: 200, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 };
   assert.equal(compare(before, after).approvalRequired, true);
+});
+
+test('coverage and eval tree mismatches fail closed', () => {
+  const baseline = report(10);
+  const current = { ...report(9), coverage: { evalIds: ['eval-2'] }, provenance: { ...report(9).provenance, evalsTree: 'changed' } };
+  assert.throws(() => compare(baseline, current), /evalsTree|coverage/);
+});
+
+test('record count mismatches fail closed even when spend decreases', () => {
+  const baseline = report(10);
+  const current = { ...report(9), recordCount: 2, coverage: { evalIds: ['eval-1', 'eval-2'] } };
+  assert.throws(() => compare(baseline, current), /recordCount|coverage/);
+});
+
+test('evidence identity mismatches fail closed', () => {
+  const candidate = report(10);
+  assert.throws(() => assertIdentity(candidate, { packagesTree: 'shipped-tree' }), /packagesTree/);
+  assert.throws(() => assertIdentity(candidate, { sourceCommit: 'shipped-commit' }), /sourceCommit/);
+  assert.throws(() => assertIdentity(candidate, { packagesTree: 'previous-tree' }, 'baseline'), /baseline/);
 });
