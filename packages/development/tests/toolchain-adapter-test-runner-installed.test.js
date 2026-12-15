@@ -37,8 +37,9 @@ function copyAdapter(to) {
   for (const name of fs.readdirSync(SHIPPED_DIR)) fs.copyFileSync(path.join(SHIPPED_DIR, name), path.join(to, name));
 }
 
-function layout(kind) {
-  const root = mkScratch(kind);
+function layout(kind, spaces = false) {
+  // Windows installs live under `C:\\Users\\Some One\\...`, and the plugin cache can sit under a directory with a space.
+  const root = spaces ? path.join(mkScratch(kind), 'tool root with spaces') : mkScratch(kind);
   const adapterDir = kind === 'installed'
     ? path.join(root, 'skills', 'adapter-test-runner-default')
     : path.join(root, 'development', 'skills', 'adapter-test-runner-default');
@@ -53,9 +54,15 @@ function layout(kind) {
 
 const run = (adapterDir, project, args) => runCapabilitySync(manifest, 'test-runner.run', args, { adapterDir, execFileOptions: { cwd: project } });
 
-describe.each(['installed', 'repository'])('the default test-runner adapter in the %s layout', (kind) => {
+describe.each([
+  ['installed', false],
+  ['repository', false],
+  ['installed', true],
+  ['repository', true]
+])('the default test-runner adapter in the %s layout (path with spaces: %s)', (kind, spaces) => {
   test('runs the framework runner from the project directory, not from a project-relative packages/ path', () => {
-    const { adapterDir, project } = layout(kind);
+    const { adapterDir, project } = layout(kind, spaces);
+    expect(adapterDir.includes(' ')).toBe(spaces);
     expect(fs.existsSync(path.join(project, 'packages'))).toBe(false);
     const result = run(adapterDir, project, { file: '.', framework: 'jest' });
     expect(result.ok).toBe(true);
@@ -66,10 +73,32 @@ describe.each(['installed', 'repository'])('the default test-runner adapter in t
   });
 
   test('the default (no framework given) is jest', () => {
-    const { adapterDir, project } = layout(kind);
+    const { adapterDir, project } = layout(kind, spaces);
     const result = run(adapterDir, project, { file: '.' });
     expect(result.ok).toBe(true);
     expect(fs.existsSync(path.join(project, 'ran.json'))).toBe(true);
+  });
+});
+
+describe('the allowlist stays exact when the adapter path has spaces', () => {
+  test('a different script in the same directory is still refused', () => {
+    const { adapterDir, project } = layout('installed', true);
+    const tampered = JSON.parse(JSON.stringify(manifest));
+    tampered.capabilities['test-runner.run'].run = ['node', '${ADAPTER_DIR}/other.js', 'jest'];
+    fs.writeFileSync(path.join(adapterDir, 'other.js'), 'process.exit(0);\n');
+    const result = runCapabilitySync(tampered, 'test-runner.run', { file: '.' }, { adapterDir, execFileOptions: { cwd: project } });
+    expect(result.ok).toBe(false);
+    expect(result.error.code).toBe('NOT_ALLOWED');
+  });
+
+  test('the first half of a spaced path, as two arguments, is not the allowed script', () => {
+    const { adapterDir, project } = layout('installed', true);
+    const [head, ...tail] = `${adapterDir.split(path.sep).join('/')}/run-framework.js`.split(' ');
+    const tampered = JSON.parse(JSON.stringify(manifest));
+    tampered.capabilities['test-runner.run'].run = ['node', head, tail.join(' '), 'jest'];
+    const result = runCapabilitySync(tampered, 'test-runner.run', { file: '.' }, { adapterDir, execFileOptions: { cwd: project } });
+    expect(result.ok).toBe(false);
+    expect(result.error.code).toBe('NOT_ALLOWED');
   });
 });
 
