@@ -17,6 +17,10 @@ on:
         required: false
         default: 30
         type: number
+      bootstrap_max_usd:
+        required: false
+        default: 40
+        type: number
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
@@ -107,10 +111,16 @@ jobs:
         if: inputs.run_paid_eval
         run: npm install --global @anthropic-ai/claude-code@2.1.332
       - name: Precheck fixed release eval set
+        id: precheck
         if: inputs.run_paid_eval
         env:
           EVAL_SCENARIOS: act-local-ci,detect-stack,ensemble-analyze-complexity,ensemble-beads-build,ensemble-beads-build-wave,ensemble-create-prd,ensemble-create-trd,ensemble-fix-issue,ensemble-implement-bead,ensemble-implement-trd-tasks,ensemble-new-feature,ensemble-pr-merge,ensemble-refine-prd,ensemble-refine-trd,jira,pr-review-cycle,reqnroll,tool-path-resolution
           EVAL_MAX_USD: ${{ inputs.max_usd }}
+          EVAL_BOOTSTRAP_MAX_USD: ${{ inputs.bootstrap_max_usd }}
+          NEEDS_BOOTSTRAP: ${{ steps.baseline.outputs.previous_tag != '' && steps.baseline_compat.outputs.needs_bootstrap == 'true' }}
+          # Measured cost of ONE loop of the fixed set (the main-branch measurement, 18 evals, both arms,
+          # 3 repeats). Keep it next to the list above: change them together.
+          PER_LOOP_USD: 18
         run: |
           dry_run=$(node evals/run.js --runtime claude --model claude-sonnet-5-5 --repeats 3 --scenarios "$EVAL_SCENARIOS" --dry-run)
           echo "$dry_run"
@@ -118,15 +128,20 @@ jobs:
           for eval_id in ${EVAL_SCENARIOS//,/ }; do
             echo "$dry_run" | grep -q "skill: $eval_id]" || { echo "Release eval precheck missing $eval_id." >&2; exit 2; }
           done
-          estimated_usd=18
-          test "$estimated_usd" -le "${EVAL_MAX_USD:-30}" || { echo "Release eval estimate ($estimated_usd USD) exceeds the configured cap." >&2; exit 2; }
+          # One loop for the new version, plus one historical loop when the previous release's baseline must
+          # be re-measured. Refuse BEFORE any paid call if that cannot fit the cap that applies.
+          if [ "$NEEDS_BOOTSTRAP" = "true" ]; then loops=2; cap="${EVAL_BOOTSTRAP_MAX_USD:-40}"; else loops=1; cap="${EVAL_MAX_USD:-30}"; fi
+          required=$((PER_LOOP_USD * loops))
+          echo "Release eval estimate: $required USD ($loops loop(s) x $PER_LOOP_USD USD); cap $cap USD."
+          test "$required" -le "$cap" || { echo "Release eval estimate ($required USD) exceeds the cap ($cap USD); refusing to start." >&2; exit 2; }
+          echo "effective_cap=$cap" >> "$GITHUB_OUTPUT"
       - name: Run approved paid eval loop
         if: inputs.run_paid_eval
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           EVALS_CLAUDE_BIN: claude
           CURRENT_REPORT: ${{ inputs.current_report }}
-          EVAL_MAX_USD: ${{ inputs.max_usd }}
+          EVAL_MAX_USD: ${{ steps.precheck.outputs.effective_cap }}
           RELEASE_VERSION: ${{ github.ref_name }}
           SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
           EVAL_CONFIG: release-eval-fixed18-claude-sonnet-5-5-repeats-3
@@ -141,7 +156,7 @@ jobs:
         if: ${{ inputs.run_paid_eval && steps.baseline.outputs.previous_tag != '' && steps.baseline_compat.outputs.needs_bootstrap == 'true' }}
         env:
           PREVIOUS_TAG: ${{ steps.baseline.outputs.previous_tag }}
-          EVAL_MAX_USD: ${{ inputs.max_usd }}
+          EVAL_MAX_USD: ${{ steps.precheck.outputs.effective_cap }}
           CURRENT_REPORT: ${{ inputs.current_report }}
           EVAL_CONFIG: release-eval-fixed18-claude-sonnet-5-5-repeats-3
           PACKAGES_TREE: ${{ steps.eval-identity.outputs.packages_tree }}
