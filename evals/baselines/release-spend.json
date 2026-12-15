@@ -6,6 +6,7 @@
     "evalConfig": "release-eval-claude-sonnet-5-5-repeats-3"
   },
   "recordCount": 18,
+  "judgeCostUsd": 0,
   "totalCostUsd": 17.914794715,
   "modelUsage": {
     "claude-sonnet-5-5": {

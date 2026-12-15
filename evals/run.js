@@ -267,6 +267,7 @@ async function runScenario(scenario, run) {
       judgeModel: outcome.judgeModel,
       graders,
       costUsd: known ? (agentCost || 0) + judgeCost : null,
+      judgeCostUsd: judgeCost,
       ...((agentUnknown || (judgeUnknown && judgeUsd > 0)) && { costEstimated: true }),
       claudeResult: summary.resultText || (proc.exitCode ? transcript.slice(-500) : undefined),
       durationMs: Date.now() - started,

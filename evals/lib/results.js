@@ -218,7 +218,7 @@ const isIsoTimestamp = (v) => typeof v === 'string' && ISO_UTC_RE.test(v) && !Nu
 function validateResult(r, source = 'result') {
   const bad = (field, why) => { throw new ResultError(`${source}: ${why} field "${field}"`); };
   if (!r || typeof r !== 'object' || Array.isArray(r)) throw new ResultError(`${source}: a result must be a JSON object`);
-  for (const k of ['evalId', 'skill', 'skillVersion', 'skillHash', 'evalVersion', 'runtime', 'model', 'arm', 'invocationMode', 'run', 'outcome', 'invoked', 'costUsd', 'inputTokens', 'outputTokens', 'cacheCreationInputTokens', 'cacheReadInputTokens', 'modelUsage', 'durationMs', 'graders', 'replay', 'judgeModel']) {
+  for (const k of ['evalId', 'skill', 'skillVersion', 'skillHash', 'evalVersion', 'runtime', 'model', 'arm', 'invocationMode', 'run', 'outcome', 'invoked', 'costUsd', 'judgeCostUsd', 'inputTokens', 'outputTokens', 'cacheCreationInputTokens', 'cacheReadInputTokens', 'modelUsage', 'durationMs', 'graders', 'replay', 'judgeModel']) {
     if (!present(r, k)) bad(k, 'missing');
   }
   if (!cleanId(r.evalId)) bad('evalId', 'invalid');
@@ -234,6 +234,7 @@ function validateResult(r, source = 'result') {
   if (!OUTCOMES.includes(r.outcome)) bad('outcome', 'invalid');
   if (r.invoked !== null && typeof r.invoked !== 'boolean') bad('invoked', 'invalid');
   if (r.costUsd !== null && !(typeof r.costUsd === 'number' && Number.isFinite(r.costUsd) && r.costUsd >= 0)) bad('costUsd', 'invalid');
+  if (r.judgeCostUsd !== null && !(typeof r.judgeCostUsd === 'number' && Number.isFinite(r.judgeCostUsd) && r.judgeCostUsd >= 0)) bad('judgeCostUsd', 'invalid');
   for (const field of ['inputTokens', 'outputTokens']) {
     if (r[field] !== null && !(Number.isInteger(r[field]) && r[field] >= 0)) bad(field, 'invalid');
   }
@@ -273,6 +274,7 @@ function buildResult(run, ctx) {
     ...(outcome === 'incomplete' && { incompleteReason: run.outcome === 'incomplete' ? (run.incompleteReason || run.skipped || 'not run') : run.outcome }),
     invoked: typeof run.invoked === 'boolean' ? run.invoked : null,
     costUsd: typeof run.costUsd === 'number' ? run.costUsd : null,
+    judgeCostUsd: typeof run.judgeCostUsd === 'number' ? run.judgeCostUsd : 0,
     inputTokens: typeof run.inputTokens === 'number' ? run.inputTokens : null,
     outputTokens: typeof run.outputTokens === 'number' ? run.outputTokens : null,
     cacheCreationInputTokens: typeof run.cacheCreationInputTokens === 'number' ? run.cacheCreationInputTokens : null,

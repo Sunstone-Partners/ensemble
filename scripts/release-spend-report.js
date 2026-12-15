@@ -31,6 +31,7 @@ function build(resultsDir, metadata = {}) {
   if (!files.length) throw new Error('no result files found; refusing to publish an empty spend report');
   const modelUsage = {};
   let totalCostUsd = 0;
+  let judgeCostUsd = 0;
   let recordCount = 0;
   for (const name of files) {
     const report = JSON.parse(fs.readFileSync(path.join(resultsDir, name), 'utf8'));
@@ -42,6 +43,7 @@ function build(resultsDir, metadata = {}) {
       const cost = finite(run.costUsd, `${name} costUsd`);
       const usageModels = run.modelUsage && typeof run.modelUsage === 'object' ? Object.entries(run.modelUsage) : [[run.model, { costUSD: cost, inputTokens: run.inputTokens, outputTokens: run.outputTokens, cacheCreationInputTokens: run.cacheCreationInputTokens, cacheReadInputTokens: run.cacheReadInputTokens }]];
       for (const [model, usage] of usageModels) addUsage(modelUsage, model, usage, usageModels.length === 1 ? cost : 0);
+      judgeCostUsd += finite(run.judgeCostUsd || 0, `${name} judgeCostUsd`);
       totalCostUsd += cost;
       recordCount += 1;
     }
@@ -52,6 +54,7 @@ function build(resultsDir, metadata = {}) {
     provenance: { releaseVersion: metadata.releaseVersion || 'unknown', sourceCommit: metadata.sourceCommit || 'unknown', evalConfig: metadata.evalConfig || 'unknown' },
     recordCount,
     totalCostUsd,
+    judgeCostUsd,
     modelUsage,
   };
 }

@@ -105,6 +105,8 @@ jobs:
       - name: Compare supplied report
         id: compare
         if: always()
+        env:
+          CURRENT_REPORT: ${{ inputs.current_report }}
         run: |
           set +e
           baseline="evals/baselines/release-spend.json"

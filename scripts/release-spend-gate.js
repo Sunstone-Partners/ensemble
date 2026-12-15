@@ -39,7 +39,8 @@ function totals(report) {
     : Object.values(byModel).reduce((sum, usage) => sum + usage.costUsd, 0);
   if (!Object.keys(byModel).length || totalCostUsd <= 0) throw new Error('report has no positive measured model spend');
   const modelCost = Object.values(byModel).reduce((sum, usage) => sum + usage.costUsd, 0);
-  if (Math.abs(modelCost - totalCostUsd) > 0.000001) throw new Error('totalCostUsd does not reconcile with modelUsage costs');
+  const judgeCostUsd = number(report.judgeCostUsd ?? 0, 'judgeCostUsd');
+  if (Math.abs(modelCost + judgeCostUsd - totalCostUsd) > 0.000001) throw new Error('totalCostUsd does not reconcile with modelUsage and judge costs');
   return { totalCostUsd, byModel, provenance: report.provenance };
 }
 
