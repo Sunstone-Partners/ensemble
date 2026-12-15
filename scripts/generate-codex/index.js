@@ -46,6 +46,28 @@ const FRAMEWORK_SKILL_REWRITES = [
   [/skills\/\{framework\}\//g, '.codex/skills/<framework>/'],
 ];
 
+// Shared skills are the non-command, non-adapter, non-framework skills of these packages
+// (tool-path-resolution, detect-stack, pr-review-cycle, ...). A command skill points at one by
+// `skills/<name>/...`, which resolves from `.codex/` only if the bundle carries it there.
+const SHARED_SKILL_PACKAGES = ['core', 'development'];
+// Directories that are a skill's own tests or installed dependencies, never part of an install (as the Pi copier leaves them out).
+const SHARED_SKILL_AUTHORING_DIRS = new Set(['__tests__', 'node_modules']);
+
+/** Directory names of the shared skills under `packagesDir` (no `ensemble-*` wrapper, `adapter-*` or framework skill). */
+function sharedSkillNames(packagesDir = PACKAGES_DIR) {
+  const names = new Set();
+  for (const pkg of SHARED_SKILL_PACKAGES) {
+    const skillsDir = path.join(packagesDir, pkg, 'skills');
+    if (!fs.existsSync(skillsDir)) continue;
+    for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      if (entry.name.startsWith('ensemble-') || entry.name.startsWith('adapter-') || AVAILABLE_SKILLS.has(entry.name)) continue;
+      if (fs.existsSync(path.join(skillsDir, entry.name, 'SKILL.md'))) names.add(entry.name);
+    }
+  }
+  return [...names].sort();
+}
+
 // Framework skills ship to Codex lean: SKILL.md only (packages/codex/tests/package-structure.test.js
 // pins that for react). These also carry their REFERENCE.md.
 const FRAMEWORK_SKILLS_WITH_REFERENCE = new Set(['reqnroll']);
@@ -356,6 +378,51 @@ function copyAdapterSkills({ dryRun, verbose, packagesDir = PACKAGES_DIR, output
     }
   }
 
+  return count;
+}
+
+/**
+ * Copy the shared skills (`sharedSkillNames`) to `.codex/skills/<name>/`: a command skill that sends the
+ * model to one (`skills/tool-path-resolution/SKILL.md`) must find it in the installed bundle. Unlike a
+ * framework skill, a shared skill ships with every file below its directory (symlinks followed, dotfiles,
+ * `__tests__` and `node_modules` skipped): its SKILL.md names scripts, templates and reference files by relative path, and a shipped
+ * skill that points at a file the bundle lacks is the same dangling pointer one level down. Only the
+ * SKILL.md is rewritten (frontmatter synthesis and `normalizeSkillBody`); every other file is copied
+ * byte for byte. A name shipped by both packages fails loudly, as adapter names do.
+ */
+function copySharedSkills({ dryRun, verbose, packagesDir = PACKAGES_DIR, outputDir = OUTPUT_DIR }) {
+  const sourcesByName = new Map();
+  for (const name of sharedSkillNames(packagesDir)) sourcesByName.set(name, []);
+  for (const pkg of SHARED_SKILL_PACKAGES) {
+    for (const name of sourcesByName.keys()) {
+      const dir = path.join(packagesDir, pkg, 'skills', name);
+      if (fs.existsSync(path.join(dir, 'SKILL.md'))) sourcesByName.get(name).push(dir);
+    }
+  }
+  for (const [name, sources] of sourcesByName) {
+    if (sources.length > 1) {
+      throw new Error(
+        `Shared skill name collision: "${name}" is shipped by multiple packages (${sources.join(', ')}); ` +
+          "Codex output is keyed by the skill directory's own name."
+      );
+    }
+  }
+
+  let count = 0;
+  for (const [name, [skillDir]] of sourcesByName) {
+    for (const rel of filesBelow(skillDir)) {
+      if (rel.split('/').some((part) => SHARED_SKILL_AUTHORING_DIRS.has(part))) continue;
+      const source = path.join(skillDir, rel);
+      const dest = path.join(outputDir, 'skills', name, ...rel.split('/'));
+      if (rel === 'SKILL.md') {
+        const parsed = parseFrontmatter(readFile(source));
+        writeFile(dest, `${yamlFrontmatter(skillFrontmatter(parsed, name))}\n${normalizeSkillBody(parsed.content)}\n`, dryRun, verbose);
+      } else {
+        copyFile(source, dest, dryRun, verbose);
+      }
+    }
+    count += 1;
+  }
   return count;
 }
 
@@ -713,7 +780,7 @@ function main() {
   ensureDir(path.join(OUTPUT_DIR, 'agents'), dryRun);
   ensureDir(path.join(OUTPUT_DIR, 'skills'), dryRun);
 
-  const skillCount = copyFrameworkSkills(options) + copyAdapterSkills(options);
+  const skillCount = copyFrameworkSkills(options) + copyAdapterSkills(options) + copySharedSkills(options);
   vendorCodexToolchain(options);
   const commandCount = generateCommandSkills(options);
   const agentCount = generateAgents(options);
@@ -739,5 +806,7 @@ module.exports = {
   generateCommandSkills,
   sandboxModeFor,
   copyAdapterSkills,
+  copySharedSkills,
+  sharedSkillNames,
   vendorCodexToolchain,
 };
