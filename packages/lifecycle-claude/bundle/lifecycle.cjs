@@ -3437,6 +3437,7 @@ var require_payload = __commonJS(function(exports2) {
   exports2.serializeEvent = serializeEvent;
   exports2.buildBeadEvent = buildBeadEvent;
   exports2.serializeBeadEvent = serializeBeadEvent;
+  var types_1 = require_types2();
   exports2.REDACTION_MARKER = "[REDACTED]";
   var VALUE = String.raw`"[^"]*(?:"|$)|'[^']*(?:'|$)|\S+`;
   var SECRET_WORDS = String.raw`api[_-]?key|apikey|token|secret|password|passwd`;
@@ -3571,24 +3572,47 @@ var require_payload = __commonJS(function(exports2) {
     });
   }
   exports2.BEAD_FIELD_MAX_CHARS = 200;
+  function textOf(value) {
+    if (typeof value === "string")
+      return value;
+    if (typeof value === "number" && Number.isFinite(value))
+      return String(value);
+    if (typeof value === "boolean")
+      return String(value);
+    return "";
+  }
   function safeField(value) {
-    const oneLine = redactText(value).replace(/\s+/g, " ").trim();
+    const oneLine = redactText(textOf(value)).replace(/\s+/g, " ").trim();
     return oneLine.length > exports2.BEAD_FIELD_MAX_CHARS ? `${oneLine.slice(0, exports2.BEAD_FIELD_MAX_CHARS - 1)}…` : oneLine;
   }
   var BEAD_OPTIONAL_FIELDS = ["parent_id", "epic_id", "story_id", "run_id", "trd_slug", "actor", "role"];
+  var ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+  function safeTimestamp(value) {
+    if (value instanceof Date) {
+      const ms = value.getTime();
+      if (!Number.isNaN(ms))
+        return new Date(ms).toISOString();
+    } else if (typeof value === "string" && ISO_TIMESTAMP.test(value)) {
+      const ms = Date.parse(value);
+      if (!Number.isNaN(ms))
+        return new Date(ms).toISOString();
+    }
+    return new Date().toISOString();
+  }
   function buildBeadEvent(input) {
+    const given = typeof input === "object" && input !== null ? input : {};
     const event = {
-      event: input.event,
-      bead_id: safeField(input.bead_id),
-      title: safeField(input.title),
-      from_status: safeField(input.from_status),
-      to_status: safeField(input.to_status),
-      timestamp: input.timestamp ?? new Date().toISOString()
+      event: types_1.BEAD_EVENT_NAMES.includes(given.event) ? given.event : safeField(given.event),
+      bead_id: safeField(given.bead_id),
+      title: safeField(given.title),
+      from_status: safeField(given.from_status),
+      to_status: safeField(given.to_status),
+      timestamp: safeTimestamp(given.timestamp)
     };
     for (const key of BEAD_OPTIONAL_FIELDS) {
-      const value = input[key];
-      if (typeof value === "string" && value !== "")
-        event[key] = safeField(value);
+      const value = safeField(given[key]);
+      if (value !== "")
+        event[key] = value;
     }
     return event;
   }
