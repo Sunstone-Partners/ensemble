@@ -110,6 +110,16 @@ export interface BeadDispatchResult {
  * turns each failure into a warning. Nothing is returned that a caller could
  * use to change the operation. Default-deny: no config or no selection runs
  * nothing.
+ *
+ * "Observational" means handlers never veto, roll back, change or determine
+ * the tracker result. It does NOT promise zero caller latency: handlers run
+ * serially and are awaited, each up to its own timeout (shell default
+ * DEFAULT_SHELL_TIMEOUT_MS, prompt default DEFAULT_PROMPT_TIMEOUT_MS), so the
+ * worst-case added delay is the sum of the selected handlers' timeouts. A
+ * caller that cannot afford that delay must bound its own wait. Delivery is
+ * deliberately not fire-and-forget, so an event is not lost when the process
+ * exits. A runtime observer should wrap `buildBeadEvent` and this call in one
+ * try/catch so nothing here can fail the bead operation.
  */
 export async function dispatchBeadEvent(input: BeadDispatchInput): Promise<BeadDispatchResult> {
   const { config, event, runners } = input;

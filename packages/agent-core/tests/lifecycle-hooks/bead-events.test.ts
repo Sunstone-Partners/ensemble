@@ -147,6 +147,68 @@ describe("buildBeadEvent: payload", () => {
   });
 });
 
+describe("buildBeadEvent: robustness for plain JS callers", () => {
+  const build = (over: Record<string, unknown>) => buildBeadEvent({ ...BASE, ...over } as unknown as BeadEventInput);
+
+  it("does not throw when a required field is missing, null or undefined: it is empty", () => {
+    for (const bad of [undefined, null]) {
+      const event = build({ title: bad, from_status: bad, to_status: bad, bead_id: bad });
+      expect(event).toMatchObject({ title: "", from_status: "", to_status: "", bead_id: "" });
+    }
+    const { title: _t, ...noTitle } = BASE;
+    expect(() => buildBeadEvent(noTitle as unknown as BeadEventInput)).not.toThrow();
+  });
+
+  it("does not throw for a missing input object", () => {
+    expect(() => buildBeadEvent(undefined as unknown as BeadEventInput)).not.toThrow();
+    expect(() => buildBeadEvent(null as unknown as BeadEventInput)).not.toThrow();
+  });
+
+  it("never serializes an object, array or function: a whole bead passed as a field becomes empty", () => {
+    const body = { description: "FULL BODY", notes: "secret" };
+    const event = build({ title: body, actor: body, role: ["FULL BODY"], parent_id: () => "x", run_id: Symbol("s") });
+    expect(event.title).toBe("");
+    expect(serializeBeadEvent(event)).not.toContain("FULL BODY");
+    expect(event.actor).toBeUndefined();
+    expect(event.role).toBeUndefined();
+    expect(event.parent_id).toBeUndefined();
+    expect(event.run_id).toBeUndefined();
+  });
+
+  it("accepts a finite number or boolean as text and drops NaN", () => {
+    expect(build({ bead_id: 42 }).bead_id).toBe("42");
+    expect(build({ title: Number.NaN }).title).toBe("");
+  });
+
+  it("still produces an event that dispatch can serialize when every field is malformed", () => {
+    const event = build({ event: undefined, title: {}, timestamp: {} });
+    expect(() => serializeBeadEvent(event)).not.toThrow();
+  });
+});
+
+describe("buildBeadEvent: timestamp policy", () => {
+  const build = (timestamp: unknown) => buildBeadEvent({ ...BASE, timestamp } as unknown as BeadEventInput);
+
+  it("keeps a valid ISO 8601 timestamp, normalized to UTC", () => {
+    expect(build("2026-12-15T10:00:00.000Z").timestamp).toBe("2026-12-15T10:00:00.000Z");
+    expect(build("2026-12-15T11:00:00+01:00").timestamp).toBe("2026-12-15T10:00:00.000Z");
+  });
+
+  it("accepts a valid Date", () => {
+    expect(build(new Date("2026-12-15T10:00:00.000Z")).timestamp).toBe("2026-12-15T10:00:00.000Z");
+  });
+
+  it("never forwards malformed or secret-shaped text under a timestamp claim: it is replaced by now", () => {
+    const before = Date.now();
+    for (const bad of ["token=abc123", "ghp_" + "a".repeat(36), "2026-12-15 secret=hunter2", "", "yesterday", "2026-13-45T99:99:99Z", {}, 12, null, new Date("nope")]) {
+      const out = build(bad).timestamp;
+      expect(out).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      expect(Date.parse(out)).toBeGreaterThanOrEqual(before);
+      expect(out).not.toMatch(/abc123|ghp_|hunter2|yesterday/);
+    }
+  });
+});
+
 describe("hooks config: events", () => {
   it("accepts an events section naming bead events and defined handlers", () => {
     const config = configOf(validDoc());
