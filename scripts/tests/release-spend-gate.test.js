@@ -1,7 +1,6 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const test = require('node:test');
 const { compare } = require('../release-spend-gate');
 const report = (totalCostUsd, inputTokens = 100, outputTokens = 200) => ({ schemaVersion: 2, provenance: { sourceCommit: 'abc', releaseVersion: 'v1', packagesTree: 'pkg', evalsTree: 'eval', evalConfig: 'cfg' }, coverage: { evalIds: ['eval-1'] }, recordCount: 1, totalCostUsd, judgeCostUsd: 0, modelUsage: { sonnet: { costUSD: totalCostUsd, inputTokens, outputTokens, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 } } });
 
