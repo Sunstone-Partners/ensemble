@@ -133,7 +133,7 @@ function eventFor(ctx, capability, args, opts, before, after) {
     }
     generation = previous.generation;
   }
-  // Claim before invoking arbitrary handlers. This is at-most-once attempt, not crash-proof delivery.
+  // Record changes before dispatch. Generation is diagnostic; serialized live snapshots suppress duplicates.
   writeClaim(file, { version: 1, generation: generation + 1, status: after.status });
   const event = created ? 'bead.created' : after.status === 'in_progress' ? 'bead.started' : after.status === 'closed' ? 'bead.finished' : null;
   if (!event || !ctx.selection.config.events[event]?.length) return null;

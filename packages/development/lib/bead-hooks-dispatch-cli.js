@@ -6,30 +6,40 @@ const path = require('path');
 const readline = require('readline');
 const bridge = require('./bead-hooks-bridge');
 
-async function trust(projectRoot) {
+// Injectable I/O is for in-process tests; the CLI always uses the actual process terminal.
+async function trust(projectRoot, options = {}) {
+  const stdin = options.stdin || process.stdin;
+  const stdout = options.stdout || process.stdout;
+  const stderr = options.stderr || process.stderr;
   const api = bridge.core();
   const loaded = api.loadHooksConfig(projectRoot);
   if (loaded.status !== 'valid') {
-    process.stderr.write(loaded.status === 'absent' ? 'No .ensemble/hooks.yaml to trust.\n' : `Invalid hooks configuration: ${JSON.stringify(loaded.errors)}\n`);
+    stderr.write(loaded.status === 'absent' ? 'No .ensemble/hooks.yaml to trust.\n' : `Invalid hooks configuration: ${JSON.stringify(loaded.errors)}\n`);
+    return 1;
+  }
+  if (!stdin.isTTY) {
+    stderr.write('Trust needs an interactive terminal to confirm; nothing was recorded.\n');
     return 1;
   }
   const digest = api.computeHooksDigest(projectRoot, loaded.config);
-  process.stdout.write(['Trust this project\'s lifecycle hooks?', ...api.describeHooksForTrust(loaded.config), ''].join('\n'));
-  const input = readline.createInterface({ input: process.stdin, output: process.stdout });
+  stdout.write(['Trust this project\'s lifecycle hooks?', ...api.describeHooksForTrust(loaded.config), ''].join('\n'));
   let answer;
-  try {
-    answer = await new Promise(resolve => {
-      input.on('close', () => resolve(''));
-      input.question('Type yes to trust: ', resolve);
-    });
+  if (options.confirm) answer = await options.confirm();
+  else {
+    const input = readline.createInterface({ input: stdin, output: stdout });
+    try {
+      answer = await new Promise(resolve => {
+        input.on('close', () => resolve(''));
+        input.question('Type yes to trust: ', resolve);
+      });
+    } finally { input.close(); }
   }
-  finally { input.close(); }
   if (answer.trim() !== 'yes') {
-    process.stdout.write('Nothing was trusted.\n');
+    stdout.write('Nothing was trusted.\n');
     return 1;
   }
-  api.recordTrust(projectRoot, digest);
-  process.stdout.write('Trusted until the hooks file or its referenced files change.\n');
+  api.recordTrust(projectRoot, digest, options.trustOptions);
+  stdout.write('Trusted until the hooks file or its referenced files change.\n');
   return 0;
 }
 
@@ -47,4 +57,4 @@ if (require.main === module) main().catch(error => {
   process.exitCode = 1;
 });
 
-module.exports = { CLI_PATH: __filename };
+module.exports = { CLI_PATH: __filename, trust };

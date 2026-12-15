@@ -143,7 +143,7 @@ test('trust is rechecked after mutation and before starting any handler', async 
   expect(runners.prompt).not.toHaveBeenCalled();
 });
 
-test('tooling trust command requires explicit yes and records only in the user home outside the project', () => {
+test.each([false, true])('piped yes is refused without creating or altering the trust store (existing=%s)', existing => {
   writeConfig(config(), false);
   const home = path.join(base, 'isolated-home');
   fs.mkdirSync(home);
@@ -151,13 +151,64 @@ test('tooling trust command requires explicit yes and records only in the user h
   const command = input => spawnSync(process.execPath, [cli, 'trust', root], {
     input, env: { ...process.env, HOME: home }, encoding: 'utf8', timeout: 3000,
   });
-  expect(command('no\n').status).toBe(1);
   const target = path.join(home, '.ensemble/trusted-hooks.json');
-  expect(fs.existsSync(target)).toBe(false);
-  const confirmed = command('yes\n');
-  expect({ status: confirmed.status, stderr: confirmed.stderr }).toEqual({ status: 0, stderr: '' });
-  expect(bridge.gate(root, { trustOptions: { storePath: target } })).not.toBeNull();
+  const original = JSON.stringify({ version: 1, projects: { unrelated: { digest: 'sha256:unchanged', trusted_at: '2026-12-15T00:00:00.000Z' } } });
+  if (existing) {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, original);
+  }
+  const refused = command('yes\n');
+  expect(refused.status).toBe(1);
+  expect(refused.stderr).toContain('Trust needs an interactive terminal to confirm; nothing was recorded.');
+  if (existing) expect(fs.readFileSync(target, 'utf8')).toBe(original);
+  else expect(fs.existsSync(target)).toBe(false);
   expect(fs.existsSync(path.join(root, '.ensemble/trusted-hooks.json'))).toBe(false);
+});
+
+test.each(['yes', 'no', 'YES', ''])('terminal confirmation %j records trust only for literal yes', async answer => {
+  writeConfig(config(), false);
+  const confirm = jest.fn(async () => answer);
+  const stdout = { write: jest.fn() };
+  const stderr = { write: jest.fn() };
+  const { trust } = require('../lib/bead-hooks-dispatch-cli');
+  const status = await trust(root, { stdin: { isTTY: true }, stdout, stderr, confirm, trustOptions: { storePath } });
+  expect(confirm).toHaveBeenCalledTimes(1);
+  expect(status).toBe(answer === 'yes' ? 0 : 1);
+  expect(fs.existsSync(storePath)).toBe(answer === 'yes');
+  expect(bridge.gate(root, opts.beadHooks) !== null).toBe(answer === 'yes');
+  expect(fs.existsSync(path.join(root, '.ensemble/trusted-hooks.json'))).toBe(false);
+});
+
+test('a non-terminal cannot reach an injected confirmation callback', async () => {
+  writeConfig(config(), false);
+  const confirm = jest.fn(async () => 'yes');
+  const { trust } = require('../lib/bead-hooks-dispatch-cli');
+  const status = await trust(root, { stdin: { isTTY: false }, stdout: { write: jest.fn() }, stderr: { write: jest.fn() }, confirm, trustOptions: { storePath } });
+  expect(status).toBe(1);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(fs.existsSync(storePath)).toBe(false);
+});
+
+test('terminal trust is invalidated when referenced content changes during confirmation', async () => {
+  writeConfig(config(), false);
+  const { trust } = require('../lib/bead-hooks-dispatch-cli');
+  const confirm = async () => {
+    fs.appendFileSync(path.join(root, 'capture.js'), '// changed while confirmation was open\n');
+    return 'yes';
+  };
+  expect(await trust(root, { stdin: { isTTY: true }, stdout: { write: jest.fn() }, stderr: { write: jest.fn() }, confirm, trustOptions: { storePath } })).toBe(0);
+  expect(bridge.gate(root, opts.beadHooks)).toBeNull();
+});
+
+test.each(['absent', 'invalid'])('terminal trust refuses %s configuration before confirmation', async kind => {
+  if (kind === 'invalid') writeConfig({ version: 99, hooks: {}, events: {} }, false);
+  const confirm = jest.fn(async () => 'yes');
+  const { trust } = require('../lib/bead-hooks-dispatch-cli');
+  const stderr = { write: jest.fn() };
+  expect(await trust(root, { stdin: { isTTY: true }, stdout: { write: jest.fn() }, stderr, confirm, trustOptions: { storePath } })).toBe(1);
+  expect(stderr.write).toHaveBeenCalled();
+  expect(confirm).not.toHaveBeenCalled();
+  expect(fs.existsSync(storePath)).toBe(false);
 });
 
 test.each([
@@ -165,6 +216,7 @@ test.each([
   ['Codex', '../../codex/.codex/skills/vendor/lib/toolchain/runner'],
   ['OpenCode', 'generate'],
   ['full skills', '../../skills/ensemble/packages/development/lib/toolchain/runner'],
+  ['full plugin', '../../full/lib/toolchain/runner'],
 ])('%s generated install has a runnable observer, core runtime, and synchronous dispatch bridge', (_name, runnerPath) => {
   writeConfig();
   if (runnerPath === 'generate') {
@@ -180,6 +232,15 @@ test.each([
   expect(installed.runCapabilitySync(adapter, 'tracker.set-status', { id: 'a', status: 'in_progress' }, opts).ok).toBe(true);
   expect(records().map(e => e.event)).toEqual(['bead.started']);
   expect(opts.beadHooks.warn).not.toHaveBeenCalled();
+  const home = path.join(base, 'installed-cli-home');
+  fs.mkdirSync(home);
+  const cli = path.join(path.dirname(require.resolve(runnerPath)), '../bead-hooks-dispatch-cli.js');
+  const refused = spawnSync(process.execPath, [cli, 'trust', root], {
+    input: 'yes\n', env: { ...process.env, HOME: home }, encoding: 'utf8', timeout: 3000,
+  });
+  expect({ status: refused.status, error: refused.error }).toEqual({ status: 1, error: undefined });
+  expect(refused.stderr).toContain('Trust needs an interactive terminal to confirm; nothing was recorded.');
+  expect(fs.existsSync(path.join(home, '.ensemble/trusted-hooks.json'))).toBe(false);
 });
 
 test('a damaged optional runtime warns and preserves the original mutation result', () => {
