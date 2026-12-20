@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `/ensemble:fix-issue --foreman` now ends the run once the pull request exists: it records the PR, writes the Foreman artifact with status `REVIEW_PENDING` and completes the run, which releases `active.lock`. Before, the run stayed parked at `REVIEW_PENDING` and held the single active-run slot, so an unattended driver could not start the next issue while a PR waited for review; a separate reviewer now owns review and merge. Interactive behavior is unchanged. With `--issue` the PR body must carry the exact line `Fixes #<N>`, which later stages use to find the PR and close the issue.
+
 - `adapter-tracker-beads` `tracker.show` maps a bead that `br` prints without `labels` or `description` (`labels` defaults to `[]`, `description` is omitted) instead of failing with `BAD_OUTPUT`, which halted `beads-build-wave` preflight on such beads (br-3jddz).
 
 - `toolchain-cli run` prints a mapped capability's data as JSON (2-space indent) instead of `[object Object]`; a capability whose adapter has no `parse` block still prints the tool's raw stdout verbatim and the `--json` envelope is unchanged (reporter finding 10: `work-graph.ready`/`work-graph.plan`/`work-graph.graph-health` and `tracker.show` were unreadable without `--json`).
