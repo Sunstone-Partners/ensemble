@@ -856,7 +856,7 @@ describe('HookBridgeGenerator.generate() - reports unreadable hooks.json', () =>
   let root;
 
   beforeEach(() => {
-    root = fs.mkdtempSync(path.join(os.homedir(), '.omp', 'hook-bridge-gen-'));
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'hook-bridge-gen-'));
   });
   afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true });
@@ -879,6 +879,20 @@ describe('HookBridgeGenerator.generate() - reports unreadable hooks.json', () =>
     expect(summary.totalDiscovered).toBe(1);
     expect(summary.errors).toHaveLength(1);
     expect(summary.errors[0].packageName).toBe('bad');
+  });
+
+  it('scans the packagesDir it is given, not <rootDir>/packages', () => {
+    const custom = path.join(root, 'elsewhere');
+    const dir = path.join(custom, 'pkg', 'hooks');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'hooks.json'), JSON.stringify({
+      hooks: { PostToolUse: [{ matcher: '*', hooks: [{ type: 'command', command: 'x' }] }] },
+    }));
+
+    const summary = new HookBridgeGenerator({ rootDir: root, packagesDir: custom }).generate();
+
+    expect(summary.totalDiscovered).toBe(1);
+    expect(summary.postToolUse).toBe(1);
   });
 
   it('reports no errors when every hooks.json parses', () => {

@@ -72,10 +72,12 @@ class HookBridgeGenerator {
   /**
    * @param {object} options
    * @param {string} options.rootDir - Root directory of the Ensemble monorepo
+   * @param {string} [options.packagesDir] - Packages directory to scan (default: <rootDir>/packages)
    * @param {boolean} [options.verbose=false] - Enable verbose logging
    */
   constructor(options = {}) {
     this.rootDir = options.rootDir || process.cwd();
+    this.packagesDir = options.packagesDir || path.join(this.rootDir, 'packages');
     this.verbose = options.verbose || false;
     this._discoveredHooks = [];
     this._summary = null;
@@ -87,7 +89,7 @@ class HookBridgeGenerator {
    * @returns {Array<{filePath: string, packageName: string, packageDir: string}>}
    */
   discoverHooksFiles() {
-    const packagesDir = path.join(this.rootDir, 'packages');
+    const packagesDir = this.packagesDir;
     const results = [];
 
     if (!fs.existsSync(packagesDir)) {

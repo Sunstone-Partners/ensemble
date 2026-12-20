@@ -463,6 +463,7 @@ async function runPipeline(opts) {
       const { HookBridgeGenerator } = require('./src/hook-bridge');
       const summary = new HookBridgeGenerator({
         rootDir: path.dirname(packagesDir),
+        packagesDir,
         verbose,
       }).generate();
       for (const e of summary.errors) {
