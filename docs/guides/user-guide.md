@@ -340,7 +340,7 @@ To find overlapping work across TRDs before merging them, run `/ensemble:trd-dep
 | `--skip-tests` | Skip test validation (not recommended) |
 | `--draft-pr` | Create a draft PR |
 | `--interactive` | Enable detailed interviews (at most five questions) |
-| `--foreman` | Non-interactive; always commit and open the PR, then complete the run once the PR exists (no remote-review wait: a separate reviewer owns review and merge) |
+| `--foreman` | Non-interactive; always commit and open the PR, then complete the run once the PR exists (no remote-review wait: a separate reviewer owns review and merge). It never waits on a person: a missing PR URL is recovered by a branch lookup and one creation retry (else the run is parked as a failure the next invocation retries), and an existing branch is reused when it is the issue's own, else a numeric suffix names a free one |
 | `--status` | Report the active run's stage and outcome |
 | `--abandon` | Abandon the active run after confirmation |
 

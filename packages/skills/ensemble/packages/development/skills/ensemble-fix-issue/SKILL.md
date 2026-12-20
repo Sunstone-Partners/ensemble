@@ -8,7 +8,7 @@ metadata:
 ---
 
 Orchestrate a bug fix workflow from analysis to PR, delegating to specialized agents.
-Resumable: ISSUE_RUN_INDEX_CLI records the run's stage and outcome after each of the 3 named phases, so a later invocation can resume, report status, or abandon it.
+Resumable: ISSUE_RUN_INDEX_CLI records stage and outcome after each of the 3 named phases, so a later invocation can resume, report status, or abandon it.
 
 ## Constraints
 
@@ -21,7 +21,7 @@ Resumable: ISSUE_RUN_INDEX_CLI records the run's stage and outcome after each of
 
 ## Run Index CLI
 
-Resolve ISSUE_RUN_INDEX_CLI (RELATIVE_PATH packages/development/lib/issue-run-index-cli.js) via tool-path-resolution before the first call (a resume resolves it first). `node "$ISSUE_RUN_INDEX_CLI" <subcommand>` takes one JSON payload on stdin and prints `{ok:true, run}` (`run` null if none) or `{ok:false, code, message}` (halts the step unless a step handles the code). Subcommands: create {issueDescription}; find-active; load {runId}; abandon {runId, reason}; complete {runId}; mutate {runId, expectedRevision, patch}. A patch is an ordered op list applied in ONE revision-checked call, timestamps stamped by the CLI: setStage {stage}; setStageOutcome {kind?, detail?}; appendArtifact {type, path}; appendBeadRef {ref}; setPrApprovedAt {value} (value is "now" or null). expectedRevision is the latest result's `revision`; a stale one returns REVISION_CONFLICT.
+Resolve ISSUE_RUN_INDEX_CLI (RELATIVE_PATH packages/development/lib/issue-run-index-cli.js) via tool-path-resolution before the first call. `node "$ISSUE_RUN_INDEX_CLI" <subcommand>` takes one JSON payload on stdin and prints `{ok:true, run}` (`run` null if none) or `{ok:false, code, message}` (halts the step unless a step handles the code). Subcommands: create {issueDescription}; find-active; load {runId}; abandon {runId, reason}; complete {runId}; mutate {runId, expectedRevision, patch}. A patch is an ordered op list applied in ONE revision-checked call, timestamps stamped by the CLI: setStage {stage}; setStageOutcome {kind?, detail?}; appendArtifact {type, path}; appendBeadRef {ref}; setPrApprovedAt {value} (value is "now" or null). expectedRevision is the latest result's `revision`; a stale one returns REVISION_CONFLICT.
 
 ## Arguments
 
@@ -37,7 +37,7 @@ Resolve ISSUE_RUN_INDEX_CLI (RELATIVE_PATH packages/development/lib/issue-run-in
 
 ## Workflow
 
-Work through the phases in numbered order. Each phase's full instructions are in its own file under `references/` beside this SKILL.md: open it with your file-reading tool (not a shell command) when you reach that phase and follow it exactly.
+Work through the phases in numbered order. Each phase's instructions are in its own `references/` file: open it with your file-reading tool (not a shell command) when you reach that phase and follow it exactly.
 
 | Phase | Instructions | Steps |
 |---|---|---|

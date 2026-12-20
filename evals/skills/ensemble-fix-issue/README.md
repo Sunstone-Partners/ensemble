@@ -116,5 +116,5 @@ the requester's, so a model that reads it back puts the right login on the `Dire
 ## Not covered
 
 `--status`, `--abandon`, resume (a bare invocation with an active run), `--skip-tests`, `--draft-pr`, the two-attempt test-failure retry, the interview, a
-free-text description without `--issue`, `FOREMAN_ARTIFACT_PATH`, the real remote review (the stub serves no review and no check), and any
-`REVIEW_COMPLETE` path.
+free-text description without `--issue`, `FOREMAN_ARTIFACT_PATH`, the `--foreman` recovery of a missing PR URL (the stub's `pr create` always prints one) and
+of an existing fix branch (the sandbox starts without one), the real remote review (the stub serves no review and no check), and any `REVIEW_COMPLETE` path.
