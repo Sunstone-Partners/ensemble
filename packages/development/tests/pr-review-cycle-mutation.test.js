@@ -1130,6 +1130,66 @@ describe('Guard 18: CI that shows nothing asks for a local run (pr-review-status
 });
 
 // ---------------------------------------------------------------------------
+// Guard 19 -- fix-issue under --foreman never leaves the run waiting on a person (the skill's three foreman rules):
+//   19a) a missing PR URL is recovered (branch lookup, one create retry) before the run parks as a failure;
+//   19b) the Phase 1 foreman retry resumes that failure at Remote Review Disposition, not at Test Validation;
+//   19c) an existing branch is reused or suffixed instead of asking a person to switch or rename it.
+// ---------------------------------------------------------------------------
+
+const FIX_ISSUE_PHASE_1 = 'skills/ensemble-fix-issue/references/phase-1-entry-point-resolution.md';
+const FIX_ISSUE_PHASE_3 = 'skills/ensemble-fix-issue/references/phase-3-execution.md';
+
+describe('Guard 19: fix-issue --foreman never waits on a person (fix-issue skill)', () => {
+  proveGuardMutationIsCaught({
+    id: 'Guard 19a',
+    label:
+      'Scenario: deleting the --foreman no-PR-URL recovery leaves only the REVIEW_BLOCKED report -- "under --foreman a missing PR URL is looked up by branch, creation is retried once, and only then is the run parked as a failure" fails against the mutant',
+    files: FIX_ISSUE_FILES,
+    targetRel: FIX_ISSUE_PHASE_4,
+    testFileRel: 'tests/fix-issue-command.test.js',
+    testTitle: 'under --foreman a missing PR URL is looked up by branch, creation is retried once, and only then is the run parked as a failure',
+    mutate(text, a) {
+      const lines = text.split('\n');
+      const first = a.mdStepStart(lines, 'Remote Review Disposition');
+      const rule = a.findLine(lines, /^No PR URL under --foreman:/, {
+        from: first,
+        to: a.mdStepEnd(lines, first),
+        label: 'the "No PR URL under --foreman" paragraph of the Remote Review Disposition description',
+      });
+      lines.splice(rule, 1);
+      return lines.join('\n');
+    },
+  });
+
+  proveGuardMutationIsCaught({
+    id: 'Guard 19b',
+    label:
+      'Scenario: dropping the "no PR URL" clause from the Phase 1 foreman retry sends it back to Test Validation -- "the Phase 1 foreman retry of a "no PR URL" failure resumes at Remote Review Disposition" fails against the mutant',
+    files: FIX_ISSUE_FILES,
+    targetRel: FIX_ISSUE_PHASE_1,
+    testFileRel: 'tests/fix-issue-command.test.js',
+    testTitle: 'the Phase 1 foreman retry of a "no PR URL" failure resumes at Remote Review Disposition',
+    mutate: (text, a) => a.replace(text, '; a detail starting "no PR URL" resumes at Remote Review Disposition, never earlier', ''),
+  });
+
+  proveGuardMutationIsCaught({
+    id: 'Guard 19c',
+    label:
+      'Scenario: deleting the --foreman branch rule leaves only the question to a person -- "under --foreman an existing branch is never asked about" fails against the mutant',
+    files: FIX_ISSUE_FILES,
+    targetRel: FIX_ISSUE_PHASE_3,
+    testFileRel: 'tests/fix-issue-command.test.js',
+    testTitle: 'under --foreman an existing branch is never asked about',
+    mutate: (text, a) =>
+      a.replace(
+        text,
+        '; under --foreman never ask: reuse it (check it out, continue from its tip) when it belongs to this issue (named fix/issue-{number}-...) and can be checked out, else append the first numeric suffix (-2, -3, ...) free locally and on origin',
+        ''
+      ),
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Harness self-checks: the proof gate must itself be able to fail.
 // ---------------------------------------------------------------------------
 
