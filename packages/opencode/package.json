@@ -57,7 +57,7 @@
   },
   "devDependencies": {
     "@opencode-ai/plugin": "*",
-    "jest": "^29.7.0",
+    "jest": "^30.5.2",
     "typescript": "^5.4.0"
   },
   "opencode": {
