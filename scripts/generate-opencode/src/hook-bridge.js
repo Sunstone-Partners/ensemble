@@ -175,6 +175,7 @@ class HookBridgeGenerator {
   generate() {
     const hooksFiles = this.discoverHooksFiles();
     const allHooks = [];
+    const errors = [];
 
     for (const { filePath, packageName, packageDir } of hooksFiles) {
       try {
@@ -183,6 +184,9 @@ class HookBridgeGenerator {
         const parsed = this.parseHooksJson(hooksJson, packageName, packageDir);
         allHooks.push(...parsed);
       } catch (err) {
+        // Recorded in the summary so a caller cannot report success while a
+        // hooks.json was silently dropped.
+        errors.push({ filePath, packageName, message: err.message });
         if (this.verbose) {
           console.error(
             `[HookBridgeGenerator] Error parsing ${filePath}: ${err.message}`
@@ -202,6 +206,7 @@ class HookBridgeGenerator {
       postToolUse: postToolHooks.length,
       packages: [...new Set(allHooks.map(h => h.packageName))],
       hooks: allHooks,
+      errors,
       unmappedOpenCodeHooks: UNMAPPED_OPENCODE_HOOKS,
       hookPointMap: HOOK_POINT_MAP,
     };
