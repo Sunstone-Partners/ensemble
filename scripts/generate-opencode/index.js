@@ -452,14 +452,36 @@ async function runPipeline(opts) {
     }
   }
 
-  // --- Step 4: HookBridgeGenerator (deferred - Sprint 2) ---
+  // --- Step 4: HookBridgeGenerator ---
+  // Build-time discovery of the bridgeable hooks.json entries. It writes no
+  // files: the runtime bridge (packages/opencode/src/hooks/bridge.js)
+  // translates hooks when the plugin loads. This stage verifies that the
+  // hooks the runtime will bridge are discoverable and parseable.
   {
     const timer = new StepTimer('HookBridge', verbose);
-    if (verbose) {
-      console.log('  [HookBridge] Skipped - not yet implemented (Sprint 2)');
+    try {
+      const { HookBridgeGenerator } = require('./src/hook-bridge');
+      const summary = new HookBridgeGenerator({
+        rootDir: path.dirname(packagesDir),
+        packagesDir,
+        verbose,
+      }).generate();
+      for (const e of summary.errors) {
+        errors.push({ step: 'HookBridge', file: e.filePath, message: e.message });
+      }
+      const errCount = summary.errors.length;
+      const info = timer.end(
+        `${summary.totalDiscovered} hooks discovered ` +
+        `(${summary.preToolUse} PreToolUse, ${summary.postToolUse} PostToolUse) ` +
+        `from ${summary.packages.length} packages` +
+        (errCount > 0 ? `, ${errCount} errors` : '')
+      );
+      stepResults.push(info);
+    } catch (err) {
+      errors.push({ step: 'HookBridge', message: err.message });
+      const info = timer.end(`ERROR: ${err.message}`);
+      stepResults.push(info);
     }
-    const info = timer.end('skipped (not yet implemented)');
-    stepResults.push(info);
   }
 
   // --- Step 5: ManifestGenerator ---

@@ -1,6 +1,6 @@
 {
   "name": "@sunstone-partners/ensemble-development",
-  "version": "7.7.8",
+  "version": "7.7.10",
   "description": "Development agents for frontend/backend implementation",
   "main": "lib/index.js",
   "scripts": {
@@ -27,7 +27,7 @@
     "js-yaml": "^4.1.0"
   },
   "devDependencies": {
-    "jest": "^29.7.0"
+    "jest": "^30.5.2"
   },
   "peerDependencies": {
     "@sunstone-partners/ensemble-core": "^6.0.0"

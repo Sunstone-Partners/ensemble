@@ -52,9 +52,14 @@ function compare(baseline, current, { noiseUsd = 1, noisePercent = 0.05, noiseTo
   if (before.provenance.evalConfig !== after.provenance.evalConfig) throw new Error('baseline and current evalConfig differ');
   if (before.provenance.evalsTree !== after.provenance.evalsTree) throw new Error('baseline and current evalsTree differ');
   if (before.recordCount !== after.recordCount) throw new Error('baseline and current recordCount differ');
-  const beforeEvalIds = [...baseline.coverage.evalIds].sort();
-  const afterEvalIds = [...current.coverage.evalIds].sort();
-  if (JSON.stringify(beforeEvalIds) !== JSON.stringify(afterEvalIds)) throw new Error('baseline and current eval coverage differs');
+  const beforeEvalIds = new Set(baseline.coverage.evalIds);
+  const afterEvalIds = new Set(current.coverage.evalIds);
+  // Evals the baseline measured must still be measured: losing coverage would hide spend, so it fails closed.
+  const droppedEvalIds = [...beforeEvalIds].filter((id) => !afterEvalIds.has(id)).sort();
+  if (droppedEvalIds.length) throw new Error(`current eval coverage dropped baseline evals: ${droppedEvalIds.join(', ')}`);
+  // Evals added since the baseline release (their skill did not exist then) have no baseline to compare against,
+  // and the report holds only per-model totals, so their spend cannot be separated. A human approves instead.
+  const addedEvalIds = [...afterEvalIds].filter((id) => !beforeEvalIds.has(id)).sort();
   const increaseUsd = after.totalCostUsd - before.totalCostUsd;
   const thresholdUsd = Math.max(noiseUsd, before.totalCostUsd * noisePercent);
   const tokenGrowth = [];
@@ -70,8 +75,8 @@ function compare(baseline, current, { noiseUsd = 1, noisePercent = 0.05, noiseTo
       if (delta > threshold) tokenGrowth.push({ model, field, delta, threshold });
     }
   }
-  const approvalRequired = increaseUsd > thresholdUsd || tokenGrowth.length > 0;
-  return { before, after, increaseUsd, thresholdUsd, tokenGrowth, approvalRequired };
+  const approvalRequired = increaseUsd > thresholdUsd || tokenGrowth.length > 0 || addedEvalIds.length > 0;
+  return { before, after, increaseUsd, thresholdUsd, tokenGrowth, addedEvalIds, approvalRequired };
 }
 
 function parse(argv) {

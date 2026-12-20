@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Per-phase model selection: a skill phase or step can declare `Model: <tier|model-id>` under its heading to run on a different model from the command (refine-trd documents it). The line accepts a tier or a Claude model id; command and agent `model:` stay tier-only (a pinned id would 400 on Bedrock). `lint-model-ids` validates these lines.
 - Ensemble engine lifecycle: validated model handoffs, local review, PR creation, builder delegation and deterministic plan/next commands. The thin implementation skill follows returned actions and continuations.
 - Engine guide documents the conversion rubric, status/exit protocol, handoffs, extension points and supported legacy CLIs.
 
@@ -17,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release ensemble-development 7.3.0; direct legacy CLI output and exit codes remain unchanged.
 
 ### Fixed
+
+- `/ensemble:fix-issue --foreman` now ends the run once the pull request exists: it records the PR, writes the Foreman artifact with status `REVIEW_PENDING` and completes the run, which releases `active.lock`. Before, the run stayed parked at `REVIEW_PENDING` and held the single active-run slot, so an unattended driver could not start the next issue while a PR waited for review; a separate reviewer now owns review and merge. Two more stalls are closed under `--foreman`. When creating the PR returns no URL, the run no longer parks at `REVIEW_BLOCKED` (every resume re-halted there, holding the slot): it looks up the branch's PR in any state, retries creation once, and only then parks as a failure that the next invocation retries from Remote Review Disposition, not from Test Validation. And an existing fix branch no longer asks a person to switch or rename it: it is reused from its tip when it is this issue's `fix/issue-<N>-...` branch and can be checked out, otherwise a numeric suffix (`-2`, `-3`, ...) names a free one. Interactive behavior is unchanged. With `--issue` the PR body must carry the exact line `Fixes #<N>`, which later stages use to find the PR and close the issue.
 
 - `adapter-tracker-beads` `tracker.show` maps a bead that `br` prints without `labels` or `description` (`labels` defaults to `[]`, `description` is omitted) instead of failing with `BAD_OUTPUT`, which halted `beads-build-wave` preflight on such beads (br-3jddz).
 
