@@ -40,6 +40,13 @@ describe('findPhaseModelLines', () => {
     expect(findPhaseModelLines('Model: low\n### Step\n```\nModel: high\n```\nText\n')).toEqual([]);
     expect(findPhaseModelLines('### Step\n```md\nModel: high\n```\n')).toEqual([]);
   });
+  test('returns a malformed multi-word value so the linter can reject it', () => {
+    expect(findPhaseModelLines('### S\nModel: claude sonnet\n')[0].value).toBe('claude sonnet');
+    expect(isValidModelValue('claude sonnet')).toBe(false);
+  });
+  test('a fenced block directly under a heading counts as content', () => {
+    expect(findPhaseModelLines('### S\n```\nx\n```\nModel: low\n')).toEqual([]);
+  });
   test('strips quotes around the value', () => {
     expect(findPhaseModelLines('### S\nModel: "low"\n')[0].value).toBe('low');
   });
@@ -56,6 +63,19 @@ describe('findPhaseModelErrors', () => {
     const errors = findPhaseModelErrors(root);
     expect(errors).toHaveLength(1);
     expect(errors[0]).toMatch(/phase-1\.md:5: Model: gpt-5 under "Step 1\.1: Review"/);
+  });
+});
+
+describe('schemas', () => {
+  const Ajv = require('ajv');
+  test.each(['command', 'agent'])('%s schema model accepts a tier or model id and rejects others', (kind) => {
+    const schema = JSON.parse(fs.readFileSync(path.resolve(__dirname, `../../schemas/${kind}-yaml-schema.json`), 'utf8'));
+    const model = schema.properties.metadata.properties.model;
+    const validate = new Ajv({ strict: false }).compile(model);
+    expect(validate('high')).toBe(true);
+    expect(validate('claude-sonnet-4-6')).toBe(true);
+    expect(validate('gpt-5')).toBe(false);
+    expect(validate('claude-opus-3-invalid')).toBe(false);
   });
 });
 

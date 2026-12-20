@@ -74,8 +74,11 @@
         },
         "model": {
           "type": "string",
-          "enum": ["high", "medium", "low"],
-          "description": "Preferred Claude model for this command"
+          "anyOf": [
+            { "enum": ["high", "medium", "low"] },
+            { "pattern": "^claude-(opus|sonnet|haiku|fable)-[0-9]+(-[0-9]+)?(-[0-9]{8})?$" }
+          ],
+          "description": "Preferred Claude model for this command: a tier or a Claude model id"
         },
         "visibility": {
           "type": "string",

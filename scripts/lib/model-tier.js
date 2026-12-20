@@ -51,6 +51,7 @@ function findPhaseModelLines(markdown) {
   lines.forEach((text, i) => {
     if (/^\s*(```|~~~)/.test(text)) {
       inFence = !inFence;
+      seenContent = true;
       return;
     }
     if (inFence) return;
@@ -61,7 +62,7 @@ function findPhaseModelLines(markdown) {
       return;
     }
     if (text.trim() === '') return;
-    const match = text.match(/^Model:\s*(\S+)\s*$/);
+    const match = text.match(/^Model:\s*(.+?)\s*$/);
     if (match && heading !== null && !seenContent && headingLine >= 0) {
       found.push({ line: i + 1, heading, value: match[1].replace(/^(['"`])(.*)\1$/, '$2') });
     }
