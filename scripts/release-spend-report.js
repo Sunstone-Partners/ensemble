@@ -38,6 +38,10 @@ function build(resultsDir, metadata = {}) {
   for (const name of files) {
     const report = JSON.parse(fs.readFileSync(path.join(resultsDir, name), 'utf8'));
     if (!report || !Array.isArray(report.records) || !report.records.length) throw new Error(`${name} has no eval records; refusing an incomplete spend report`);
+    // The harness marks an eval 'incomplete' when its cost cap ran out before every run started. Such an eval has no
+    // records, so without this check it would silently drop out of the report and shrink coverage.
+    const neverRan = Array.isArray(report.results) ? report.results.filter((r) => r && r.outcome === 'incomplete').map((r) => r.id) : [];
+    if (neverRan.length) throw new Error(`${name} has evals that did not complete (the ${report.maxUsd ?? 'unknown'} USD cost cap was reached, or a provider or setup error stopped them): ${[...new Set(neverRan)].sort().join(', ')}; refusing a truncated spend report. Check the log, raise the cap if it was the cap, and run again.`);
     for (const run of report.records) {
       if (run.arm !== 'with-skill') continue;
       if (typeof run.evalId !== 'string' || !run.evalId) throw new Error(`${name} contains a record without evalId`);
