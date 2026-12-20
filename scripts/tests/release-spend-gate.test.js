@@ -47,10 +47,24 @@ test('coverage and eval tree mismatches fail closed', () => {
   assert.throws(() => compare(baseline, current), /evalsTree|coverage/);
 });
 
-test('record count mismatches fail closed even when spend decreases', () => {
+test('baseline evals the current run no longer covers fail closed', () => {
+  const baseline = { ...report(10), coverage: { evalIds: ['eval-1', 'eval-2'] } };
+  const current = { ...report(9), coverage: { evalIds: ['eval-1'] } };
+  assert.throws(() => compare(baseline, current), /dropped baseline evals: eval-2/);
+});
+
+test('evals added since the baseline need approval even when spend decreases', () => {
   const baseline = report(10);
-  const current = { ...report(9), recordCount: 2, coverage: { evalIds: ['eval-1', 'eval-2'] } };
-  assert.throws(() => compare(baseline, current), /recordCount|coverage/);
+  const current = { ...report(9), coverage: { evalIds: ['eval-1', 'eval-3', 'eval-2'] } };
+  const result = compare(baseline, current);
+  assert.deepEqual(result.addedEvalIds, ['eval-2', 'eval-3']);
+  assert.equal(result.approvalRequired, true);
+});
+
+test('an unchanged eval set with lower spend still needs no approval', () => {
+  const result = compare(report(10), report(9));
+  assert.deepEqual(result.addedEvalIds, []);
+  assert.equal(result.approvalRequired, false);
 });
 
 test('evidence identity mismatches fail closed', () => {

@@ -41,6 +41,9 @@ jobs:
     with:
       run_paid_eval: true
       max_usd: 30
+      # The re-measure of the previous release gets what is left of this after the current run's own loop. At 40 it was
+      # left with about 22 USD and stopped before the last three evals, so the baseline silently lost coverage.
+      bootstrap_max_usd: 60
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
