@@ -105,6 +105,7 @@ function makeFacts({ changedPaths, numstat, policyJson = {} }) {
  * tests move back (`expire`) and the hours `LATE()` moves forward, so neither is affected.
  */
 const CLOCK_SKEW_MS = 250;
+const FS_CLOCK_SETTLE_MS = 30;
 // The recorder tests compare a span's time with the result file's own ctime, so they run on the real clock (clockSkewMs: 0).
 
 /**
@@ -202,8 +203,14 @@ function harness({ clockSkewMs = CLOCK_SKEW_MS, changedPaths = ['src/a.js'], num
     }),
     ...overrides,
   };
-  h.prepare = (extra = {}) => prepareRun({ repo: 'o/r', pr: 7, repoRoot, runId: 'run1', agentAuthored: false, ...extra }, h.deps);
-  h.collect = (extra = {}) => collectRun({ repoRoot, runId: extra.runId || 'run1', ...extra }, h.deps);
+  // On the real clock (clockSkewMs: 0) the dispatch is not dated behind the files, so let the file system's clock pass it
+  // before the test writes a result: the result is then stamped after the dispatch it answers.
+  const settle = async (answer) => {
+    if (clockSkewMs === 0) await new Promise((resolve) => setTimeout(resolve, FS_CLOCK_SETTLE_MS));
+    return answer;
+  };
+  h.prepare = async (extra = {}) => settle(await prepareRun({ repo: 'o/r', pr: 7, repoRoot, runId: 'run1', agentAuthored: false, ...extra }, h.deps));
+  h.collect = async (extra = {}) => settle(await collectRun({ repoRoot, runId: extra.runId || 'run1', ...extra }, h.deps));
   h.runDir = (runId = 'run1') => path.join(repoRoot, '.ensemble', 'pr-review', 'run', runId);
   h.readRun = (runId) => JSON.parse(fs.readFileSync(path.join(h.runDir(runId), 'run.json'), 'utf8'));
   return h;
@@ -3243,7 +3250,7 @@ describe('metrics and the acvv recorder', () => {
     async function skewedCollect(skewMs) {
       const h = harness();
       h.deps.notices = [];
-      let skew = 0;
+      let skew = CLOCK_SKEW_MS; // the dispatch is dated behind the files; the collect below is moved by `skewMs`
       h.deps.now = () => Date.now() - skew;
       const m = await h.prepare();
       answerReview(m, { lane: { findings: [], pathsReviewed: allPaths(h) } });
