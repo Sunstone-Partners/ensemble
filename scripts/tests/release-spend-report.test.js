@@ -35,6 +35,17 @@ test('refuses a report when the cost cap left evals that never ran, instead of d
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('an eval that ran but is incomplete for another reason keeps its records and still builds', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-spend-ran-incomplete-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'one.json'), JSON.stringify({
+      results: [{ id: 'eval-1', outcome: 'incomplete', providerErrors: 1 }],
+      records: [{ arm: 'with-skill', evalId: 'eval-1', model: 'sonnet', costUsd: 1, inputTokens: 10, outputTokens: 20, outcome: 'pass' }],
+    }));
+    assert.deepEqual(build(dir).coverage.evalIds, ['eval-1']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a run whose evals all ran, including failed ones, still builds', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'release-spend-complete-'));
   try {

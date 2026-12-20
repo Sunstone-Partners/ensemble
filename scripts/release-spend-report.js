@@ -38,10 +38,12 @@ function build(resultsDir, metadata = {}) {
   for (const name of files) {
     const report = JSON.parse(fs.readFileSync(path.join(resultsDir, name), 'utf8'));
     if (!report || !Array.isArray(report.records) || !report.records.length) throw new Error(`${name} has no eval records; refusing an incomplete spend report`);
-    // The harness marks an eval 'incomplete' when its cost cap ran out before every run started. Such an eval has no
-    // records, so without this check it would silently drop out of the report and shrink coverage.
-    const neverRan = Array.isArray(report.results) ? report.results.filter((r) => r && r.outcome === 'incomplete').map((r) => r.id) : [];
-    if (neverRan.length) throw new Error(`${name} has evals that did not complete (the ${report.maxUsd ?? 'unknown'} USD cost cap was reached, or a provider or setup error stopped them): ${[...new Set(neverRan)].sort().join(', ')}; refusing a truncated spend report. Check the log, raise the cap if it was the cap, and run again.`);
+    // An eval the harness never started (its cost cap ran out first) is 'incomplete' with no with-skill records, so it
+    // would silently drop out of coverage. An eval that ran but is 'incomplete' for another reason keeps its counted
+    // records and is left to the record checks below.
+    const recorded = new Set(report.records.filter((r) => r && r.arm === 'with-skill').map((r) => r.evalId));
+    const neverRan = Array.isArray(report.results) ? report.results.filter((r) => r && r.outcome === 'incomplete' && !recorded.has(r.id)).map((r) => r.id) : [];
+    if (neverRan.length) throw new Error(`${name} has evals that never ran (the ${report.maxUsd ?? 'unknown'} USD cost cap was reached before they started, or a provider or setup error stopped them): ${[...new Set(neverRan)].sort().join(', ')}; refusing a truncated spend report. Check the log, raise the cap if it was the cap, and run again.`);
     for (const run of report.records) {
       if (run.arm !== 'with-skill') continue;
       if (typeof run.evalId !== 'string' || !run.evalId) throw new Error(`${name} contains a record without evalId`);
