@@ -96,10 +96,6 @@ function makeFacts({ changedPaths, numstat, policyJson = {} }) {
 }
 
 /**
- * A harness: scratch repo root, a prepared directory with facts/baseline, and fake deps with call logs.
- * `overrides` replaces any fake dep; `facts`/`baseline`/`rangeDiff` replace what the prepared directory holds.
- */
-/**
  * The runner dates a dispatch with `deps.now()` and dates a result by its file's change time (ctime); a result whose
  * ctime is earlier than its dispatch is another round's and is ignored. Linux stamps files from a coarse kernel clock
  * that can trail `Date.now()` by several ms, so a result written right after a dispatch could be stamped BEFORE it,
@@ -110,6 +106,11 @@ function makeFacts({ changedPaths, numstat, policyJson = {} }) {
  */
 const CLOCK_SKEW_MS = 250;
 // The recorder tests compare a span's time with the result file's own ctime, so they run on the real clock (clockSkewMs: 0).
+
+/**
+ * A harness: scratch repo root, a prepared directory with facts/baseline, and fake deps with call logs.
+ * `overrides` replaces any fake dep; `facts`/`baseline`/`rangeDiff` replace what the prepared directory holds.
+ */
 function harness({ clockSkewMs = CLOCK_SKEW_MS, changedPaths = ['src/a.js'], numstat, policyJson, facts, baseline, overrides = {}, prepareOverride, rangeDiff = 'diff --git a/x b/x\n' } = {}) {
   fs.mkdirSync(SCRATCH, { recursive: true });
   const root = fs.mkdtempSync(path.join(SCRATCH, 'u-'));
