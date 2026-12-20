@@ -76,7 +76,7 @@
     },
     {
       "name": "ensemble-development",
-      "version": "7.7.9",
+      "version": "7.7.10",
       "source": "./packages/development",
       "description": "Development workflow orchestration and best practices",
       "category": "workflow",

@@ -18,4 +18,56 @@ function resolveModelAlias(model) {
   return Object.prototype.hasOwnProperty.call(TIER_TO_ALIAS, model) ? TIER_TO_ALIAS[model] : model;
 }
 
-module.exports = { TIER_TO_ALIAS, resolveModelAlias };
+/** A Claude model id such as claude-sonnet-4-6, claude-opus-5-5 or claude-haiku-4-5-20251001. */
+const MODEL_ID_PATTERN = /^claude-(?:opus|sonnet|haiku|fable)-\d+(?:-\d+)?(?:-\d{8})?$/;
+
+/**
+ * True when value is a tier (high/medium/low) or a Claude model id. Used for command and agent
+ * `model:` fields and for per-phase `Model:` lines.
+ * @param {string} value
+ * @returns {boolean}
+ */
+function isValidModelValue(value) {
+  return (
+    Object.prototype.hasOwnProperty.call(TIER_TO_ALIAS, value) || MODEL_ID_PATTERN.test(String(value))
+  );
+}
+
+/**
+ * Per-phase model selection. A phase or step in a skill's markdown may declare its own model with a
+ * line `Model: <tier|model-id>` directly under its heading (blank lines between are fine). It falls
+ * back to the command-level model when absent. This returns every such declaration so the linter can
+ * validate it and tooling can read it; code fences are skipped so examples do not count.
+ * @param {string} markdown
+ * @returns {{line: number, heading: string|null, value: string}[]}
+ */
+function findPhaseModelLines(markdown) {
+  const found = [];
+  const lines = String(markdown).split(/\r?\n/);
+  let inFence = false;
+  let heading = null;
+  let headingLine = -1;
+  let seenContent = false;
+  lines.forEach((text, i) => {
+    if (/^\s*(```|~~~)/.test(text)) {
+      inFence = !inFence;
+      return;
+    }
+    if (inFence) return;
+    if (/^#{1,6}\s/.test(text)) {
+      heading = text.replace(/^#{1,6}\s+/, '').trim();
+      headingLine = i;
+      seenContent = false;
+      return;
+    }
+    if (text.trim() === '') return;
+    const match = text.match(/^Model:\s*(\S+)\s*$/);
+    if (match && heading !== null && !seenContent && headingLine >= 0) {
+      found.push({ line: i + 1, heading, value: match[1].replace(/^(['"`])(.*)\1$/, '$2') });
+    }
+    seenContent = true;
+  });
+  return found;
+}
+
+module.exports = { TIER_TO_ALIAS, MODEL_ID_PATTERN, resolveModelAlias, isValidModelValue, findPhaseModelLines };
