@@ -99,7 +99,18 @@ function makeFacts({ changedPaths, numstat, policyJson = {} }) {
  * A harness: scratch repo root, a prepared directory with facts/baseline, and fake deps with call logs.
  * `overrides` replaces any fake dep; `facts`/`baseline`/`rangeDiff` replace what the prepared directory holds.
  */
-function harness({ changedPaths = ['src/a.js'], numstat, policyJson, facts, baseline, overrides = {}, prepareOverride, rangeDiff = 'diff --git a/x b/x\n' } = {}) {
+/**
+ * The runner dates a dispatch with `deps.now()` and dates a result by its file's change time (ctime); a result whose
+ * ctime is earlier than its dispatch is another round's and is ignored. Linux stamps files from a coarse kernel clock
+ * that can trail `Date.now()` by several ms, so a result written right after a dispatch could be stamped BEFORE it,
+ * come back as stale, and `collect` then answered PENDING with no `agents` ("manifest.agents is not iterable", issue
+ * #573). The tests' clock therefore runs this much behind the real one: every file the test writes is then later than
+ * the dispatch it answers, whatever the file system's timestamp granularity. It stays far below the deadlines the
+ * tests move back (`expire`) and the hours `LATE()` moves forward, so neither is affected.
+ */
+const CLOCK_SKEW_MS = 250;
+// The recorder tests compare a span's time with the result file's own ctime, so they run on the real clock (clockSkewMs: 0).
+function harness({ clockSkewMs = CLOCK_SKEW_MS, changedPaths = ['src/a.js'], numstat, policyJson, facts, baseline, overrides = {}, prepareOverride, rangeDiff = 'diff --git a/x b/x\n' } = {}) {
   fs.mkdirSync(SCRATCH, { recursive: true });
   const root = fs.mkdtempSync(path.join(SCRATCH, 'u-'));
   roots.push(root);
@@ -129,7 +140,7 @@ function harness({ changedPaths = ['src/a.js'], numstat, policyJson, facts, base
   };
   let spanSeq = 0;
   h.deps = {
-    now: () => Date.now(),
+    now: () => Date.now() - clockSkewMs,
     redact,
     fs: realFs(),
     readPr: async () => {
@@ -2201,7 +2212,7 @@ describe('rolling verification (kata 630v): freed slots take the next verifiers,
   });
 
   test('read back through the real recorder and reader, the overlapping waves are ONE verifier step, not a refusal and not a sum', async () => {
-    const h = harness({ policyJson: { maxConcurrentAgents: 4 } });
+    const h = harness({ clockSkewMs: 0, policyJson: { maxConcurrentAgents: 4 } });
     h.deps.makeTracer = (runId) => createTracer({ runId, projectRoot: h.repoRoot });
     const pause = (ms = 15) => new Promise((resolve) => setTimeout(resolve, ms));
     const v1 = await toVerify(h);
@@ -2931,7 +2942,7 @@ describe('metrics and the acvv recorder', () => {
   });
 
   test('an agent span ends at its last message: last_message_ts is when its result file arrived, and an agent that never arrived has none', async () => {
-    const h = harness();
+    const h = harness({ clockSkewMs: 0 });
     const m = await h.prepare();
     answerReview(m, { skip: ['reviewer-s1-b'], lane: { findings: [], pathsReviewed: allPaths(h) } });
     // the collector dates an arrival by the result file's change time (ctime), which a writer cannot backdate
@@ -3032,7 +3043,7 @@ describe('metrics and the acvv recorder', () => {
 
   test('read back through the real recorder and reader, a run whose agents ran in several waves has a critical path step per wave, and the lane alone in its wave is named as uncounted (review of PR 270, round 1)', async () => {
     // a cap of 1: the review is three waves (reviewer-s1-a, reviewer-s1-b, the security lane) and the verification three more
-    const h = harness({ policyJson: { maxConcurrentAgents: 1 } });
+    const h = harness({ clockSkewMs: 0, policyJson: { maxConcurrentAgents: 1 } });
     h.deps.makeTracer = (runId) => createTracer({ runId, projectRoot: h.repoRoot });
     const answerWave = async (manifest, answer) => {
       await pause(); // the agents work
@@ -3104,7 +3115,7 @@ describe('metrics and the acvv recorder', () => {
     };
 
     test('a failed state write ends that attempt\'s verdict in error and the retry records the verdict: the window keeps one, and the root stays open until the retry', async () => {
-      const h = harness();
+      const h = harness({ clockSkewMs: 0 });
       failOnce(h);
       const m = await h.prepare();
       answerReview(m, { lane: { findings: [], pathsReviewed: allPaths(h) } });
@@ -3125,7 +3136,7 @@ describe('metrics and the acvv recorder', () => {
     });
 
     test('a throw after the state report was written (final.json cannot be written) ends the verdict in error too: nothing in the run file decides it', async () => {
-      const h = harness();
+      const h = harness({ clockSkewMs: 0 });
       throwOnce(h, 'final.json');
       const m = await h.prepare();
       answerReview(m, { lane: { findings: [], pathsReviewed: allPaths(h) } });
@@ -3143,7 +3154,7 @@ describe('metrics and the acvv recorder', () => {
       ['a failed state write', failOnce],
       ['a throw after the state report was written', (h) => throwOnce(h, 'final.json')],
     ])('read back through the real recorder and reader, the critical path after %s is computed, not MISSING for two verdicts', async (_, failure) => {
-      const h = harness();
+      const h = harness({ clockSkewMs: 0 });
       h.deps.makeTracer = (runId) => createTracer({ runId, projectRoot: h.repoRoot });
       failure(h);
       const m = await h.prepare();
