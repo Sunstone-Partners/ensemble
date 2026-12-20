@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Per-phase model selection: a skill phase or step can declare `Model: <tier|model-id>` under its heading to run on a different model from the command (refine-trd documents it). `lint-model-ids` now also accepts a Claude model id for `model:` and validates these lines.
+- Per-phase model selection: a skill phase or step can declare `Model: <tier|model-id>` under its heading to run on a different model from the command (refine-trd documents it). The line accepts a tier or a Claude model id; command and agent `model:` stay tier-only (a pinned id would 400 on Bedrock). `lint-model-ids` validates these lines.
 - Ensemble engine lifecycle: validated model handoffs, local review, PR creation, builder delegation and deterministic plan/next commands. The thin implementation skill follows returned actions and continuations.
 - Engine guide documents the conversion rubric, status/exit protocol, handoffs, extension points and supported legacy CLIs.
 

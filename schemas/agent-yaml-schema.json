@@ -54,11 +54,8 @@
         },
         "model": {
           "type": "string",
-          "anyOf": [
-            { "enum": ["high", "medium", "low"] },
-            { "pattern": "^claude-(opus|sonnet|haiku|fable)-[0-9]+(-[0-9]+)?(-[0-9]{8})?$" }
-          ],
-          "description": "Tier alias or Claude model id for model selection"
+          "enum": ["high", "medium", "low"],
+          "description": "Tier alias for Claude model selection"
         },
         "tools": {
           "type": "array",

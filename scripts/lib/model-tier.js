@@ -21,9 +21,15 @@ function resolveModelAlias(model) {
 /** A Claude model id such as claude-sonnet-4-6, claude-opus-5-5 or claude-haiku-4-5-20251001. */
 const MODEL_ID_PATTERN = /^claude-(?:opus|sonnet|haiku|fable)-\d+(?:-\d+)?(?:-\d{8})?$/;
 
+/** True when value is one of the tiers high/medium/low (the only values a command or agent `model:` may take). */
+function isTier(value) {
+  return Object.prototype.hasOwnProperty.call(TIER_TO_ALIAS, value);
+}
+
 /**
- * True when value is a tier (high/medium/low) or a Claude model id. Used for command and agent
- * `model:` fields and for per-phase `Model:` lines.
+ * True when value is a tier (high/medium/low) or a Claude model id. Only per-phase `Model:` lines
+ * accept a model id: command and agent `model:` stay tier-only because a pinned first-party id
+ * would 400 on Bedrock (see command-transformer.js). The phase's subagent resolves the value at runtime.
  * @param {string} value
  * @returns {boolean}
  */
@@ -76,4 +82,4 @@ function findPhaseModelLines(markdown) {
   return found;
 }
 
-module.exports = { TIER_TO_ALIAS, MODEL_ID_PATTERN, resolveModelAlias, isValidModelValue, findPhaseModelLines };
+module.exports = { TIER_TO_ALIAS, MODEL_ID_PATTERN, resolveModelAlias, isTier, isValidModelValue, findPhaseModelLines };

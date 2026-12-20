@@ -2,19 +2,20 @@
 'use strict';
 /**
  * Lint script: scans all command and agent YAML files for model: fields
- * and validates them against the supported tier aliases (high/medium/low)
- * or a Claude model id (claude-sonnet-4-6). The generator maps tiers to
- * Claude Code's portable model aliases (opus/sonnet/haiku) at build time.
+ * and validates them against the supported tier aliases (high/medium/low).
+ * The generator maps tiers to Claude Code's portable model aliases
+ * (opus/sonnet/haiku) at build time; a pinned model id would 400 on Bedrock.
  * It also validates per-phase `Model: <tier|model-id>` lines in skill markdown
- * (a phase or step may run on a different model from the command).
+ * (a phase or step may run on a different model from the command; only these
+ * lines accept a Claude model id). LINT_MODEL_IDS_ROOT overrides the scanned root (tests).
  * Exit 0 = all clean; Exit 1 = unknown model values found.
  */
 const path = require('path');
 const fs = require('fs');
 
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = process.env.LINT_MODEL_IDS_ROOT ? path.resolve(process.env.LINT_MODEL_IDS_ROOT) : path.resolve(__dirname, '..');
 const { findSkillModelDrift } = require('./lib/skill-model-drift');
-const { isValidModelValue, findPhaseModelLines } = require('./lib/model-tier');
+const { isTier, isValidModelValue, findPhaseModelLines } = require('./lib/model-tier');
 
 function findYamlFiles() {
   const results = [];
@@ -125,8 +126,8 @@ function main() {
       }
       continue;
     }
-    if (!isValidModelValue(modelValue)) {
-      errors.push(`${relPath}: model: ${modelValue} (not a valid tier or Claude model id — use high, medium, low, or e.g. claude-sonnet-4-6)`);
+    if (!isTier(modelValue)) {
+      errors.push(`${relPath}: model: ${modelValue} (not a valid tier — use high, medium, or low)`);
     }
   }
 

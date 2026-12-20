@@ -74,16 +74,35 @@ describe('findPhaseModelErrors', () => {
   });
 });
 
-describe('schemas', () => {
-  const Ajv = require('ajv');
-  test.each(['command', 'agent'])('%s schema model accepts a tier or model id and rejects others', (kind) => {
-    const schema = JSON.parse(fs.readFileSync(path.resolve(__dirname, `../../schemas/${kind}-yaml-schema.json`), 'utf8'));
-    const model = schema.properties.metadata.properties.model;
-    const validate = new Ajv({ strict: false }).compile(model);
-    expect(validate('high')).toBe(true);
-    expect(validate('claude-sonnet-4-6')).toBe(true);
-    expect(validate('gpt-5')).toBe(false);
-    expect(validate('claude-opus-3-invalid')).toBe(false);
+describe('lint-model-ids main()', () => {
+  const lint = path.resolve(__dirname, '../lint-model-ids.js');
+  const run = (root) => {
+    try {
+      return { code: 0, out: execFileSync('node', [lint], { encoding: 'utf8', env: { ...process.env, LINT_MODEL_IDS_ROOT: root } }) };
+    } catch (e) {
+      return { code: e.status, out: `${e.stdout}${e.stderr}` };
+    }
+  };
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-main-'));
+  afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  test('fails on an invalid per-phase Model line and on a model id in a command or agent model:', () => {
+    const skill = path.join(root, 'packages', 'p', 'skills', 's');
+    const agents = path.join(root, 'packages', 'p', 'agents');
+    fs.mkdirSync(path.join(skill, 'references'), { recursive: true });
+    fs.mkdirSync(agents, { recursive: true });
+    fs.writeFileSync(path.join(skill, 'references', 'phase-1.md'), '### Phase 1\nModel: gpt-5\n');
+    let r = run(root);
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/phase-1\.md:2: Model: gpt-5/);
+
+    fs.writeFileSync(path.join(skill, 'references', 'phase-1.md'), '### Phase 1\nModel: claude-sonnet-4-6\n');
+    expect(run(root).code).toBe(0);
+
+    fs.writeFileSync(path.join(agents, 'a.yaml'), 'metadata:\n  name: a\n  model: claude-sonnet-4-6\n');
+    r = run(root);
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/a\.yaml: model: claude-sonnet-4-6 \(not a valid tier/);
   });
 });
 
