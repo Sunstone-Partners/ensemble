@@ -45,12 +45,17 @@ function findPhaseModelLines(markdown) {
   const found = [];
   const lines = String(markdown).split(/\r?\n/);
   let inFence = false;
+  let fenceMarker = null;
   let heading = null;
   let headingLine = -1;
   let seenContent = false;
   lines.forEach((text, i) => {
-    if (/^\s*(```|~~~)/.test(text)) {
-      inFence = !inFence;
+    const fence = text.match(/^\s*(`{3,}|~{3,})/);
+    if (fence) {
+      // CommonMark: a fence closes only on the same character, at least as long as the opener.
+      if (!inFence) fenceMarker = fence[1];
+      else if (fence[1][0] === fenceMarker[0] && fence[1].length >= fenceMarker.length) fenceMarker = null;
+      inFence = fenceMarker !== null;
       seenContent = true;
       return;
     }

@@ -47,6 +47,14 @@ describe('findPhaseModelLines', () => {
   test('a fenced block directly under a heading counts as content', () => {
     expect(findPhaseModelLines('### S\n```\nx\n```\nModel: low\n')).toEqual([]);
   });
+  test('a different or shorter fence marker inside a fence does not close it', () => {
+    expect(findPhaseModelLines('### A\n```\n~~~\n### B\nModel: high\n```\n### C\nModel: low\n')).toEqual([
+      { line: 8, heading: 'C', value: 'low' },
+    ]);
+    expect(findPhaseModelLines('### A\n````\n```\n### B\nModel: high\n````\n### C\nModel: low\n')).toEqual([
+      { line: 8, heading: 'C', value: 'low' },
+    ]);
+  });
   test('strips quotes around the value', () => {
     expect(findPhaseModelLines('### S\nModel: "low"\n')[0].value).toBe('low');
   });
