@@ -529,7 +529,7 @@ function reviewerContract(agent, severityGuide) {
     '```',
     '',
     ...(agent.role === 'security'
-      ? [`- \`pathsReviewed\` lists every repository-relative path you actually read. You must read and list every changed path EXCEPT test and documentation paths (${LANE_OPTIONAL_PATTERNS.map((pattern) => `\`${pattern}\``).join(', ')}) that are not among the sensitive paths named in your brief (they include the High areas): those you may skip, and a skipped path costs you nothing. A required path you did not read must not be listed: it is then reported as NOT reviewed and the security result is unavailable, which is the honest answer.`]
+      ? [`- \`pathsReviewed\` lists every repository-relative path you actually read. You must read and list every changed path EXCEPT test and documentation paths (${LANE_OPTIONAL_PATTERNS.map((pattern) => `\`${pattern}\``).join(', ')}) that are not among the sensitive paths named in your brief (they include the High areas): those you may skip, and a skipped path costs you nothing. The one exception: when EVERY changed path is a test or documentation path there is no code to read instead, so you must read and list all of them. A required path you did not read must not be listed: it is then reported as NOT reviewed and the security result is unavailable, which is the honest answer.`]
       : ['- `pathsReviewed` lists every repository-relative path of your slice that you actually read. A path you did not read must not be listed: it is then reported as NOT reviewed, which is the honest answer.']),
     '- No findings is `"findings": []`. Never invent a finding to fill the list.',
     '- Set `"uncertain": true` on a finding you cannot settle yourself; a person then decides it.',

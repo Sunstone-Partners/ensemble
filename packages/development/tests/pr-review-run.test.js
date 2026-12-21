@@ -874,6 +874,15 @@ describe('full mode (kata dqcs): the same runner, with Deep depth, the security 
         expect(triage.security).toMatchObject({ status: 'unavailable', reason: 'the security lane did not cover: tests/b.test.ts, docs/guide.md' });
       });
 
+      // a docs-only PR (every bot-filed test bug is one) blocked with review-data-unavailable because the lane followed its contract, skipped the docs
+      // path, and the gate then required it: the contract told the lane only the first half of the rule
+      test('the lane is told, where it writes its result, that a PR of nothing but tests and docs is read in full', () => {
+        const lane = S.reviewerContract({ role: 'security', outPath: '/run/lane.json' });
+        expect(lane).toMatch(/when EVERY changed path is a test or documentation path[^.]*you must read and list all of them/);
+        // the slice reviewers read their whole slice whatever it holds, so the exception is the lane's alone
+        expect(S.reviewerContract({ role: 'reviewer', outPath: '/run/r.json' })).not.toMatch(/EVERY changed path/);
+      });
+
       test('fail closed: when the path classification cannot be read the lane is excused from nothing', async () => {
         const facts = makeFacts({ changedPaths: paths, numstat: paths.map((p) => ({ path: p, added: 10, deleted: 2 })) });
         facts.paths = { ok: false, reason: 'invalid-input', sensitive: [], high: [], prSensitive: true, declarationChanged: true, paths: [], warnings: [] };
