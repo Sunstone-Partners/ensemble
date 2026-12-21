@@ -591,7 +591,7 @@ const RUN_MARKER_VAR = 'ENSEMBLE_LOCAL_CI_RUN';
 
 /**
  * Name prefix of the per-run scratch HOME. Keep it short: a step's TMPDIR is `<scratch HOME>/tmp`, and tools that bind a Unix
- * socket under TMPDIR (kata's daemon: `$TMPDIR/kata-<uid>/<12 hex>/daemon.sock`) fail with "bind: invalid argument" on macOS,
+ * socket under TMPDIR (kata's server: `$TMPDIR/kata-<uid>/<12 hex>/<name>.sock`) fail with "bind: invalid argument" on macOS,
  * where a socket path may be at most 103 characters and `os.tmpdir()` is already 49 (`/var/folders/xx/<28>/T`).
  */
 const SCRATCH_HOME_PREFIX = 'lc-';
