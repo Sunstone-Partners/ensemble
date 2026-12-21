@@ -7,8 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.2.1] - 2026-12-21
+
 ### Fixed
 
+- The commit message `ensemble-fix-issue` writes now carries `(Fixes #N)`, so a squash merge keeps the closing keyword and GitHub closes the issue when the change reaches the default branch. The pull request body already had it, but a squash commit is built from the title and the commits, not the body. (#604)
+- The local CI gate no longer fails every step on macOS with `kata: daemon exited before readiness`. Each step's scratch home is now a short path, because kata's daemon socket sits under it and a long macOS temp directory pushed the socket path past the 104-character `sun_path` limit. (#611)
+- The skills test suite resolves its scratch directory through `realpath`, so it passes when the temp directory is a symlink such as macOS `/var`. (#608)
+- Two broken relative links to a PRD in completed TRDs now resolve. (#607, #613)
 - A PR of nothing but tests and documentation no longer blocks on `review-data-unavailable`. The security lane's output contract told it to skip test and documentation paths without saying that a PR made only of them must be read in full, so the lane skipped every path and the merge gate, which requires all of them in that case, rejected the review. The contract now states the exception and names the exact paths the lane must list (the set the gate demands, up to 40 of them), so the lane no longer has to decide that nothing in the change is code.
 
 ## [10.2.0] - 2026-12-20
