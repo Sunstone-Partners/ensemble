@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A PR of nothing but tests and documentation no longer blocks on `review-data-unavailable`. The security lane's output contract told it to skip test and documentation paths without saying that a PR made only of them must be read in full, so the lane skipped every path and the merge gate, which requires all of them in that case, rejected the review. The contract now states the exception.
+- A PR of nothing but tests and documentation no longer blocks on `review-data-unavailable`. The security lane's output contract told it to skip test and documentation paths without saying that a PR made only of them must be read in full, so the lane skipped every path and the merge gate, which requires all of them in that case, rejected the review. The contract now states the exception and names the exact paths the lane must list (the set the gate demands, up to 40 of them), so the lane no longer has to decide that nothing in the change is code.
 
 ## [10.2.0] - 2026-12-20
 

@@ -883,6 +883,27 @@ describe('full mode (kata dqcs): the same runner, with Deep depth, the security 
         expect(S.reviewerContract({ role: 'reviewer', outPath: '/run/r.json' })).not.toMatch(/EVERY changed path/);
       });
 
+      // the rule above asks the lane to notice that nothing in the change is code; the runner already knows which paths the gate will demand
+      // (`laneRequiredPaths`), so the contract names them and the lane has nothing to decide
+      test('the lane contract names the paths the gate will demand, and a slice reviewer\'s does not', () => {
+        const lane = S.reviewerContract({ role: 'security', outPath: '/run/lane.json', paths: ['docs/a.md', 'docs/b.md'] });
+        expect(lane).toContain('exactly these 2 paths in `pathsReviewed`: `docs/a.md`, `docs/b.md`');
+        expect(S.reviewerContract({ role: 'reviewer', outPath: '/run/r.json', paths: ['docs/a.md'] })).not.toMatch(/exactly these/);
+      });
+
+      test('a run of nothing but tests and docs hands the lane exactly the paths the gate then demands', async () => {
+        const only = ['tests/a.test.ts', 'tests/b.test.ts', 'docs/guide.md'];
+        const h = harness({ changedPaths: only, policyJson: { sensitivePaths: ['nothing/**'] } });
+        const manifest = await h.prepare();
+        const lane = manifest.agents.find((agent) => agent.role === 'security');
+        // the contract is written into the brief the lane is told to follow; it names every path the gate will demand
+        expect(fs.readFileSync(lane.briefPath, 'utf8')).toContain(`exactly these ${only.length} paths in \`pathsReviewed\`: ${only.map((p) => `\`${p}\``).join(', ')}`);
+        // and a lane that lists them is covered: the gate no longer answers review-data-unavailable
+        answerReview(manifest, { lane: { findings: [], pathsReviewed: only } });
+        const triage = await h.collect({ now: LATE() });
+        expect(triage.security).not.toMatchObject({ status: 'unavailable' });
+      });
+
       test('fail closed: when the path classification cannot be read the lane is excused from nothing', async () => {
         const facts = makeFacts({ changedPaths: paths, numstat: paths.map((p) => ({ path: p, added: 10, deleted: 2 })) });
         facts.paths = { ok: false, reason: 'invalid-input', sensitive: [], high: [], prSensitive: true, declarationChanged: true, paths: [], warnings: [] };
