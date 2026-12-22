@@ -81,12 +81,15 @@ not record an approval from an author on their own PR, so the two-human
 requirement cannot be met on the host. This file does not decide what to do
 about that; it describes what exists today:
 
-- The reviewer posts `needs-human` on the PR and never merges it.
+- The review rig holds the PR for a person and never merges it: it posts the
+  `needs-human` label. That label is applied by the rig, not defined by this
+  file or by code in this repository.
 - The maintainer can merge it themselves with an override comment recorded on
   the PR. The comment must say plainly that it is a single-maintainer override
   and that no approval is recorded; it must not suggest the two-human
-  requirement was met. Branch protection on `dev` requires no reviews, so the
-  host allows this merge.
+  requirement was met. This works only while the host allows it: at the time of
+  writing, branch protection on `dev` requires no reviews. That is host
+  configuration, which this file does not control and which can change.
 - Alternatively, a second human, or a separate bot identity as the PR's author,
   makes a real approval possible, and the requirement can then be met in the
   usual way.
