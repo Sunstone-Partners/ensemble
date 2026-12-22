@@ -9,6 +9,7 @@
     "prompts/",
     "agents/",
     "vendor/",
+    "skill-commands.json",
     ".claude-plugin/",
     "README.md",
     "CHANGELOG.md"
@@ -48,6 +49,9 @@
     ],
     "agents": [
       "./agents"
+    ],
+    "extensions": [
+      "./dist/extension/skill-command-filter.js"
     ]
   },
   "engines": {
