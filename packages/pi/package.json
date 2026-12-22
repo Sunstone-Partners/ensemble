@@ -1,6 +1,6 @@
 {
   "name": "@sunstone-partners/ensemble-pi",
-  "version": "1.7.20",
+  "version": "1.8.0",
   "description": "Pi runtime support — translates ensemble artifacts for Pi coding agent",
   "main": "dist/index.js",
   "files": [
@@ -9,6 +9,7 @@
     "prompts/",
     "agents/",
     "vendor/",
+    "skill-commands.json",
     ".claude-plugin/",
     "README.md",
     "CHANGELOG.md"
@@ -48,6 +49,9 @@
     ],
     "agents": [
       "./agents"
+    ],
+    "extensions": [
+      "./dist/extension/skill-command-filter.js"
     ]
   },
   "engines": {

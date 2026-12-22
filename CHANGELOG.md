@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.3.0] - 2026-12-22
+
+### Added
+
+- Pi has a prompt for every Ensemble slash command Claude Code offers, named `/ensemble-<cmd>` (Pi names prompts after their file, and a colon does not survive a Windows checkout). A parity model derives the Claude command set from `packages/*/commands/*.yaml`, and a test fails, naming the command, when Pi has no counterpart. Dispatcher-only (hidden) commands are excluded in both directions. `ensemble-pi` 1.8.0.
+
+### Changed
+
+- Skills no longer appear as `/skill:<name>` entries in Pi's command list. The Pi generator writes `skill-commands.json` (every shipped skill and the command that fronts it), and an extension shipped in `ensemble-pi` stacks an autocomplete provider that drops those entries. A typed `/skill:<name>` and the agent's own skill discovery are unchanged, and the filter does nothing if the manifest or the Pi API is missing. The provider is stacked on every `session_start`, because Pi clears stacked providers when its UI resets.
+- `npm run generate:validate` now fails on hand-edited or stale Pi output.
+
 ## [10.2.2] - 2026-12-21
 
 ### Fixed
