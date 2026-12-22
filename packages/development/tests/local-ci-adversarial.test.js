@@ -18,7 +18,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const yaml = require('js-yaml');
 
-const { runGate, cloneAtSha, sweepStaleClones } = require('../lib/local-ci-runner');
+const { runGate, cloneAtSha, sweepStaleClones, SCRATCH_HOME_PREFIX } = require('../lib/local-ci-runner');
 const { validateConfig } = require('../lib/local-ci-config');
 const cli = require('../lib/local-ci-cli');
 const { prInfoFor, fakePostStatus, PR } = require('./helpers/local-ci-base-repo');
@@ -263,7 +263,7 @@ describe('secrets and environment', () => {
     expect(seen.CI).toBe('true');
     // HOME is a throwaway directory, never the maintainer's: a step that writes ~/.gitconfig or reads ~/.ssh touches nothing real.
     expect(seen.HOME).not.toBe(env.HOME);
-    expect(path.basename(seen.HOME)).toMatch(/^local-ci-home-/);
+    expect(path.basename(seen.HOME)).toMatch(new RegExp('^' + SCRATCH_HOME_PREFIX));
     expect(fs.existsSync(seen.HOME)).toBe(false); // removed once the run is over
     expect(seen.npm_config_cache).toBe(path.join(env.HOME, '.npm')); // installs stay warm
     expect(seen.PATH.split(path.delimiter)[0]).toBe(BIN_DIR);
