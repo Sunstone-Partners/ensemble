@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.2.2] - 2026-12-21
+
 ### Fixed
 
 - `ensemble-feature` and `ensemble-pr-merge` no longer set `disable-model-invocation`. The dark-factory dispatcher starts feature work through `ensemble-feature` and the reviewer merges through `ensemble-pr-merge`, and a flagged skill cannot be invoked by the agent itself. `ensemble-new-feature` stays flagged: `ensemble-feature` forwards to it by reading its file, and it remains a deliberate, human-started entry point.
@@ -20,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The skills test suite resolves its scratch directory through `realpath`, so it passes when the temp directory is a symlink such as macOS `/var`. (#608)
 - Two broken relative links to a PRD in completed TRDs now resolve. (#607, #613)
 - A PR of nothing but tests and documentation no longer blocks on `review-data-unavailable`. The security lane's output contract told it to skip test and documentation paths without saying that a PR made only of them must be read in full, so the lane skipped every path and the merge gate, which requires all of them in that case, rejected the review. The contract now states the exception and names the exact paths the lane must list (the set the gate demands, up to 40 of them), so the lane no longer has to decide that nothing in the change is code.
+
+### Release-plumbing
+
+- The Release Gate's per-loop eval cap is now 45 USD (was 30). A release PR has no readable eval cache, because caches are scoped to the ref that saved them, so its first gate run pays for a whole loop of about 34 to 36 USD and stopped at 30 before every eval had started. (#619)
 
 ## [10.2.0] - 2026-12-20
 
