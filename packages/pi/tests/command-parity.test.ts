@@ -194,3 +194,63 @@ describe('command forwarding', () => {
     expect(skillKeywords(skill)).toEqual(expected);
   });
 });
+
+/**
+ * Mutation proof (REQ-008, AC-008-1/AC-008-2). Works on a copy of the real command YAMLs and
+ * Pi prompts, so the Claude command set is derived from the sources and nothing here lists
+ * command names by hand.
+ */
+describe('parity mutation proof on a copy of the real sources', () => {
+  const repo = path.resolve(__dirname, '..', '..', '..');
+  let copy: string;
+
+  const copyDir = (rel: string): void => {
+    const from = path.join(repo, rel);
+    if (!fs.existsSync(from)) return;
+    fs.cpSync(from, path.join(copy, rel), { recursive: true });
+  };
+
+  beforeEach(() => {
+    copy = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-parity-mut-'));
+    for (const pkg of fs.readdirSync(path.join(repo, 'packages'))) {
+      copyDir(path.join('packages', pkg, 'commands'));
+      copyDir(path.join('packages', pkg, 'prompts'));
+    }
+  });
+  afterEach(() => fs.rmSync(copy, { recursive: true, force: true }));
+
+  it('the unmodified copy is in parity (control)', () => {
+    expect(claudeCommandSet(copy).length).toBeGreaterThan(30);
+    expect(checkParity(copy)).toEqual({ missingInPi: [], extraInPi: [] });
+  });
+
+  it('removing the Pi prompt of any one command fails and names that command (AC-008-1)', () => {
+    for (const name of claudeCommandSet(copy)) {
+      const removed: string[] = [];
+      for (const pkg of fs.readdirSync(path.join(copy, 'packages'))) {
+        const f = path.join(copy, 'packages', pkg, 'prompts', `ensemble-${name}.md`);
+        if (fs.existsSync(f)) {
+          fs.renameSync(f, `${f}.removed`);
+          removed.push(f);
+        }
+      }
+      expect(removed.length).toBeGreaterThan(0);
+      expect(checkParity(copy).missingInPi).toEqual([name]);
+      for (const f of removed) fs.renameSync(`${f}.removed`, f);
+    }
+    expect(checkParity(copy)).toEqual({ missingInPi: [], extraInPi: [] });
+  });
+
+  it('a new command with its generated prompt passes with no edit to the check (AC-008-2)', () => {
+    const put = (rel: string, content: string): void => {
+      const f = path.join(copy, rel);
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, content, 'utf-8');
+    };
+    put('packages/development/commands/brand-new.yaml', cmdYaml('brand-new'));
+    expect(checkParity(copy).missingInPi).toEqual(['brand-new']);
+    put('packages/pi/prompts/ensemble-brand-new.md', 'x');
+    expect(claudeCommandSet(copy)).toContain('brand-new');
+    expect(checkParity(copy)).toEqual({ missingInPi: [], extraInPi: [] });
+  });
+});
