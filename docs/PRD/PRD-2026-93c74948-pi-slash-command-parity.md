@@ -42,12 +42,14 @@ Source-Issue: #617
 
 ## Goals and Non-Goals
 
-**Goals**
+### Goals
+
 - A Pi user can run any Ensemble slash command Claude Code offers, by the same name, with the same arguments.
 - The Pi command list contains commands only.
 - A broken parity or a skill leak is caught before release.
 
-**Non-Goals**
+### Non-Goals
+
 - Changing what any workflow does.
 - Removing skills from the agent's reach.
 - Changing Claude Code's command names or behaviour.

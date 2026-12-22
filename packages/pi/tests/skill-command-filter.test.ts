@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import activate, { activate as namedActivate, filterSkillItems } from '../src/extension/skill-command-filter';
+import type { AutocompleteProviderLike } from '../src/extension/skill-command-filter';
 
 function manifest(skills: Record<string, string | null>): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-filter-'));
@@ -42,6 +43,41 @@ describe('skill command filter', () => {
     const res = await provider.getSuggestions([], 0, 1, {});
     expect(res.items.map((i: any) => i.value)).toEqual(['ensemble-fix-issue']);
     expect(provider.applyCompletion()).toBe('applied');
+  });
+
+  it('keeps a provider with #private state working through the wrapper', async () => {
+    class Stateful {
+      #applied = 0;
+      async getSuggestions() {
+        return { items, prefix: '/' };
+      }
+      applyCompletion() {
+        this.#applied += 1;
+        return this.#applied;
+      }
+    }
+    const { pi, ctx, handlers, factories } = fakePi();
+    activate(pi, manifest({ jest: null }));
+    handlers.session_start({}, ctx);
+    const provider = factories[0](new Stateful());
+    const res = await provider.getSuggestions([], 0, 1, {});
+    expect(res.items.map((i: { value: string }) => i.value)).toEqual(['ensemble-fix-issue']);
+    expect(provider.applyCompletion()).toBe(1);
+    expect(provider.applyCompletion()).toBe(2);
+  });
+
+  it('filters again after the host clears its stacked providers and restarts the session', async () => {
+    type Wrap = (current: AutocompleteProviderLike) => AutocompleteProviderLike;
+    const wrappers: Wrap[] = [];
+    const ui = { addAutocompleteProvider: (wrap: Wrap) => wrappers.push(wrap) };
+    const { pi, handlers } = fakePi();
+    activate(pi, manifest({ jest: null }));
+    handlers.session_start({}, { ui });
+    wrappers.length = 0; // Pi's resetExtensionUI() on /reload or a session switch
+    handlers.session_start({}, { ui });
+    const provider = wrappers.reduce<AutocompleteProviderLike>((current, wrap) => wrap(current), base);
+    const res = await provider.getSuggestions([], 0, 1, {});
+    expect(res?.items.map((i) => i.value)).toEqual(['ensemble-fix-issue']);
   });
 
   it('leaves the list unchanged and does not throw when the manifest is unresolvable', () => {

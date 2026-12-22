@@ -70,15 +70,25 @@ export function loadHiddenSkills(manifestPath: string): Set<string> | null {
   }
 }
 
-/** Wrap `current` so its suggestions no longer list the hidden skills. */
+/**
+ * Wrap `current` so its suggestions no longer list the hidden skills. Everything else is
+ * delegated to `current` itself, with methods bound to it, so a provider that keeps state in
+ * `#private` fields keeps working (`Object.create(current)` would run its methods against the
+ * wrapper, where those fields do not exist, and throw).
+ */
 export function wrapProvider<P extends AutocompleteProviderLike>(current: P, hidden: ReadonlySet<string>): P {
-  const wrapped = Object.create(current) as P;
-  wrapped.getSuggestions = async (...args: unknown[]) => {
+  const getSuggestions = async (...args: unknown[]) => {
     const result = await current.getSuggestions(...args);
     if (!result || !Array.isArray(result.items)) return result;
     return { ...result, items: filterSkillItems(result.items, hidden) };
   };
-  return wrapped;
+  return new Proxy(current, {
+    get(target, prop) {
+      if (prop === 'getSuggestions') return getSuggestions;
+      const value = Reflect.get(target, prop, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
 }
 
 interface PiLike {
@@ -90,21 +100,22 @@ const MANIFEST_PATH = path.resolve(__dirname, '..', '..', 'skill-commands.json')
 
 /**
  * Pi extension entry point. The autocomplete hook lives on the UI context, which Pi hands
- * to `session_start`, so the provider is stacked there. A runtime without
- * `addAutocompleteProvider` (or without a UI) is skipped silently.
+ * to `session_start`, so the provider is stacked there. Pi clears every stacked provider when
+ * the UI resets (a session switch or `/reload`) and `/reload` fires `session_start` again, so
+ * the provider is stacked on each `session_start`: a once-only guard would leave the list
+ * unfiltered after a reset. A runtime without `addAutocompleteProvider` (or without a UI)
+ * is skipped silently.
  */
 export function activate(pi: PiLike, manifestPath: string = MANIFEST_PATH): void {
   try {
     if (!pi || typeof pi.on !== 'function') return;
     const hidden = loadHiddenSkills(manifestPath);
     if (!hidden) return;
-    let stacked = false;
     pi.on('session_start', (_event, ctx) => {
       try {
         const ui = ctx?.ui;
-        if (stacked || !ui || typeof ui.addAutocompleteProvider !== 'function') return;
+        if (!ui || typeof ui.addAutocompleteProvider !== 'function') return;
         ui.addAutocompleteProvider((current: AutocompleteProviderLike) => wrapProvider(current, hidden));
-        stacked = true;
       } catch {
         // never break the session over a list filter
       }
