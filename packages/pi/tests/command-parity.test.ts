@@ -6,7 +6,15 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { claudeCommandSet, piPromptSet, checkParity } from '../src/command-parity';
+import {
+  claudeCommandSet,
+  piPromptSet,
+  checkParity,
+  checkForwarding,
+  dispatcherKeywords,
+  skillKeywords,
+  promptSkill,
+} from '../src/command-parity';
 
 function cmdYaml(name: string, visibility = ''): string {
   return [
@@ -73,5 +81,98 @@ describe('command parity model', () => {
     const repo = path.resolve(__dirname, '..', '..', '..');
     expect(checkParity(repo)).toEqual({ missingInPi: [], extraInPi: [] });
     expect(piPromptSet(repo)).toContain('assess');
+  });
+});
+
+/** Argument and workflow forwarding (REQ-002). */
+describe('command forwarding', () => {
+  let root: string;
+  const put = (rel: string, content: string): void => {
+    const f = path.join(root, rel);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, content, 'utf-8');
+  };
+  const cmd = (name: string, skill: string, hint?: string): string =>
+    [
+      'metadata:',
+      `  name: "ensemble:${name}"`,
+      ...(hint ? [`  argument_hint: "${hint}"`] : []),
+      `skill: ${skill}`,
+      '',
+    ].join('\n');
+  const prompt = (skill: string, args = '$ARGUMENTS'): string =>
+    `<!-- Skill: ${skill} -->\n\nLoad \`skill://${skill}\`. Use this value: ${args}\n`;
+  const skillMd = (kws: string[], trailer = ''): string =>
+    ['# s', '1. Parse it.', ...kws.map((k) => `- **\`${k}\`** - does ${k}`), '', trailer].join('\n');
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-fwd-'));
+    put('packages/dev/commands/fix.yaml', cmd('fix', 'ensemble-fix', '[--issue N]'));
+    put('packages/pi/prompts/ensemble-fix.md', prompt('ensemble-fix'));
+    put('packages/dev/commands/feat.yaml', cmd('feat', 'ensemble-feat', '<new|status> [args...]'));
+    put('packages/pi/prompts/ensemble-feat.md', prompt('ensemble-feat'));
+    put('packages/pi/skills/ensemble-feat/SKILL.md', skillMd(['new', 'status']));
+    put('packages/assessment/commands/assess.yaml', cmd('assess', 'ensemble-assess', '<repo|team>'));
+    put('packages/assessment/prompts/ensemble-assess.md', prompt('ensemble-assess'));
+    put(
+      'packages/assessment/skills/ensemble-assess/SKILL.md',
+      ['# a', '1. Parse.', '3. `repo` -> `skill://x` - r', '4. `team` -> `skill://y` - t', '### Step 2', '4. `purpose` -> z'].join('\n')
+    );
+  });
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it('passes when every prompt forwards $ARGUMENTS to its skill and keywords match', () => {
+    expect(checkForwarding(root)).toEqual([]);
+  });
+
+  it('flags a prompt that drops $ARGUMENTS, naming the command', () => {
+    put('packages/pi/prompts/ensemble-fix.md', prompt('ensemble-fix', 'nothing'));
+    expect(checkForwarding(root)).toEqual([
+      { command: 'fix', problem: 'prompt does not forward $ARGUMENTS' },
+    ]);
+  });
+
+  it('flags a prompt that names a different skill', () => {
+    put('packages/pi/prompts/ensemble-fix.md', prompt('ensemble-other'));
+    const issues = checkForwarding(root);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toEqual({
+      command: 'fix',
+      problem: 'prompt names skill ensemble-other, source names ensemble-fix',
+    });
+  });
+
+  it('flags a prompt whose header names the skill but whose body does not load it', () => {
+    put('packages/pi/prompts/ensemble-fix.md', '<!-- Skill: ensemble-fix -->\n$ARGUMENTS\n');
+    expect(checkForwarding(root)[0].problem).toBe('prompt does not load skill://ensemble-fix');
+  });
+
+  it('flags a dispatcher whose shipped keywords differ from the source (missing and extra)', () => {
+    put('packages/pi/skills/ensemble-feat/SKILL.md', skillMd(['new']));
+    expect(checkForwarding(root)[0].problem).toContain('[new] differ from source [new, status]');
+    put('packages/pi/skills/ensemble-feat/SKILL.md', skillMd(['new', 'status', 'bogus']));
+    expect(checkForwarding(root)[0].problem).toContain('[bogus, new, status] differ');
+  });
+
+  it('checks a self-contained dispatcher against its own package skill, ignoring later tables', () => {
+    expect(checkForwarding(root)).toEqual([]);
+    put('packages/assessment/skills/ensemble-assess/SKILL.md', '# a\n3. `repo` -> `skill://x` - r\n');
+    expect(checkForwarding(root)[0].command).toBe('assess');
+  });
+
+  it('keyword parsers: only a leading <a|b> hint is a dispatcher', () => {
+    expect(dispatcherKeywords('<new|resume|status> [args...]')).toEqual(['new', 'resume', 'status']);
+    expect(dispatcherKeywords('[--all | <filter>]')).toEqual([]);
+    expect(dispatcherKeywords('--trd <p> [--mode a|b]')).toEqual([]);
+    expect(dispatcherKeywords(undefined)).toEqual([]);
+    expect(skillKeywords(skillMd(['b', 'a'], '### H\n- **`late`** - x'))).toEqual(['a', 'b']);
+    expect(promptSkill('<!-- Skill: s-1 -->')).toBe('s-1');
+    expect(promptSkill('none')).toBeUndefined();
+  });
+
+  it('real repo: every prompt forwards its arguments to the same skill; dispatchers match', () => {
+    const repo = path.resolve(__dirname, '..', '..', '..');
+    expect(checkForwarding(repo)).toEqual([]);
+    expect(dispatcherKeywords('<new|resume|status|abandon> [args...]')).toHaveLength(4);
   });
 });
