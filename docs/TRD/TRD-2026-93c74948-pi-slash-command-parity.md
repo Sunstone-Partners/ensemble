@@ -9,6 +9,10 @@ design_readiness_score: 4.0
 kind: trd
 Source-Issue: #617
 Constitution compliance: passed
+ensemble_implement_trd_beads:
+  branch_name: feature/trd-2026-93c74948-pi-slash-command-parity
+  use_proposed: true
+  stacked_prs: false
 ---
 
 # TRD-2026-93c74948: Pi Slash-Command Parity and a Skill-Free Command List
