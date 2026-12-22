@@ -277,10 +277,13 @@ describe('secrets and environment', () => {
     const printer = { name: 'printenv', cmd: 'node scripts/printenv.js' };
     const head = makeHead({
       workflowCmds: [printer.cmd],
-      files: { 'scripts/printenv.js': `const e = JSON.stringify(process.env); require('fs').writeFileSync(${JSON.stringify(out)}, e); console.log(e); console.error(e); process.exit(1);\n` },
+      // The file gets the real environment. What the step PRINTS shows PATH as its length: the gate keeps only the last
+      // OUTPUT_TAIL characters of a failing step's output, so a long maintainer PATH (many repeated entries) would push the
+      // PATH key out of the kept text and fail the assertion below for a reason that has nothing to do with secrets.
+      files: { 'scripts/printenv.js': `const e = JSON.stringify(process.env); require('fs').writeFileSync(${JSON.stringify(out)}, e); const shown = JSON.stringify({ ...process.env, PATH: '[' + process.env.PATH.length + ' chars]' }); console.log(shown); console.error(shown); process.exit(1);\n` },
     });
     const r = gate(head, approvalFor([printer]), { env: { ...baseEnv(), GH_TOKEN: GH, GITHUB_TOKEN: GITHUB } });
-    expect(r.ok).toBe(false); // the step ran (and printed its whole environment)
+    expect(r.ok).toBe(false); // the step ran (and printed its environment)
     const seen = JSON.parse(fs.readFileSync(out, 'utf8'));
     expect(seen).not.toHaveProperty('GH_TOKEN');
     expect(seen).not.toHaveProperty('GITHUB_TOKEN');
