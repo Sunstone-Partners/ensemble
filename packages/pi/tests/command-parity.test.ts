@@ -175,4 +175,22 @@ describe('command forwarding', () => {
     expect(checkForwarding(repo)).toEqual([]);
     expect(dispatcherKeywords('<new|resume|status|abandon> [args...]')).toHaveLength(4);
   });
+
+  it('real repo: ensemble-fix-issue passes $ARGUMENTS to the ensemble-fix-issue skill (AC-002-1)', () => {
+    const repo = path.resolve(__dirname, '..', '..', '..');
+    const body = fs.readFileSync(path.join(repo, 'packages/pi/prompts/ensemble-fix-issue.md'), 'utf-8');
+    expect(body).toContain('$ARGUMENTS');
+    expect(promptSkill(body)).toBe('ensemble-fix-issue');
+    expect(body).toContain('skill://ensemble-fix-issue');
+  });
+
+  it('real repo: ensemble-feature ships exactly the source dispatcher keywords (AC-002-2)', () => {
+    const repo = path.resolve(__dirname, '..', '..', '..');
+    const yaml = fs.readFileSync(path.join(repo, 'packages/development/commands/feature.yaml'), 'utf-8');
+    const hint = /argument_hint:\s*"?([^"\n]+)"?/.exec(yaml)?.[1];
+    const expected = dispatcherKeywords(hint);
+    expect(expected.length).toBeGreaterThan(1);
+    const skill = fs.readFileSync(path.join(repo, 'packages/pi/skills/ensemble-feature/SKILL.md'), 'utf-8');
+    expect(skillKeywords(skill)).toEqual(expected);
+  });
 });
