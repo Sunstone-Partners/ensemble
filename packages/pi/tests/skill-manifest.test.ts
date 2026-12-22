@@ -36,6 +36,22 @@ describe('skill-commands.json (real repo)', () => {
     expect(manifest.skills['ensemble-beads-build-wave']).toBeNull();
   });
 
+  it('every named command is a prompt in the command list, never a hidden one (AC-004-3)', () => {
+    const inList = new Set([
+      ...fs.readdirSync(path.join(PI_ROOT, 'prompts')),
+      ...fs.readdirSync(path.join(REPO_ROOT, 'packages', 'assessment', 'prompts')),
+    ].filter((f) => f.endsWith('.md')).map((f) => f.slice(0, -3)));
+    const named = Object.values(manifest.skills).filter((c): c is string => c !== null);
+    expect(named.length).toBeGreaterThan(0);
+    for (const c of named) expect(inList.has(c)).toBe(true);
+  });
+
+  it('two builds from the same output are equal (AC-006-1)', () => {
+    const a = renderSkillManifest(buildSkillManifest(PI_ROOT, REPO_ROOT));
+    const b = renderSkillManifest(buildSkillManifest(PI_ROOT, REPO_ROOT));
+    expect(a).toBe(b);
+  });
+
   it('is exactly what the builder renders from the checked-in output', () => {
     expect(fs.readFileSync(path.join(PI_ROOT, SKILL_MANIFEST_FILE), 'utf-8')).toBe(
       renderSkillManifest(buildSkillManifest(PI_ROOT, REPO_ROOT))
