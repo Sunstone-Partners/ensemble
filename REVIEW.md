@@ -81,9 +81,10 @@ not record an approval from an author on their own PR, so the two-human
 requirement cannot be met on the host. This file does not decide what to do
 about that; it describes what exists today:
 
-- The review rig holds the PR for a person and never merges it: it posts the
-  `needs-human` label. That label is applied by the rig, not defined by this
-  file or by code in this repository.
+- The review rig holds the PR for a person and never merges it: it posts a
+  `needs-human` verdict as a comment on the PR. It applies no label. That
+  verdict comes from the rig, not from this file or from code in this
+  repository.
 - The maintainer can merge it themselves with an override comment recorded on
   the PR. The comment must say plainly that it is a single-maintainer override
   and that no approval is recorded; it must not suggest the two-human
