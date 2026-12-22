@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `ensemble-feature` and `ensemble-pr-merge` no longer set `disable-model-invocation`. The dark-factory dispatcher starts feature work through `ensemble-feature` and the reviewer merges through `ensemble-pr-merge`, and a flagged skill cannot be invoked by the agent itself. `ensemble-new-feature` stays flagged: `ensemble-feature` forwards to it by reading its file, and it remains a deliberate, human-started entry point.
+
 ## [10.2.1] - 2026-12-21
 
 ### Fixed
