@@ -25,7 +25,7 @@
     "generate:commands": "node scripts/generate-markdown.js --type commands",
     "generate:agents": "node scripts/generate-markdown.js --type agents",
     "generate:watch": "node scripts/generate-markdown.js --watch",
-    "generate:validate": "node scripts/generate-markdown.js --validate && node scripts/generate-run-index-lib.js --check && node scripts/generate-bead-hooks-lib.js --check",
+    "generate:validate": "node scripts/generate-markdown.js --validate && node scripts/generate-run-index-lib.js --check && node scripts/generate-bead-hooks-lib.js --check && node scripts/validate-pi-generated.js",
     "generate:opencode": "node scripts/generate-opencode/index.js",
     "generate:pi": "npm run generate --workspace=packages/pi",
     "postgenerate:pi": "node scripts/bump-pi-version-if-changed.js",
