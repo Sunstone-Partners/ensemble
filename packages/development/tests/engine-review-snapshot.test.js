@@ -114,6 +114,22 @@ describe('review snapshot', () => {
     expect(data.SYNTHETIC).toBe(false);
   });
 
+  test('run from a subdirectory the snapshot still holds the whole working tree', () => {
+    const fx = repo();
+    const sub = path.join(fx.root, 'pkg', 'inner');
+    fs.mkdirSync(sub, { recursive: true });
+    fs.writeFileSync(path.join(fx.root, 'feature.js'), 'module.exports = 2;\n');
+    fs.writeFileSync(path.join(fx.root, 'top-untracked.js'), 'module.exports = 3;\n');
+    fs.writeFileSync(path.join(sub, 'inner.js'), 'module.exports = 4;\n');
+    const fromRoot = snapshot(fx).envelope.data;
+    const fromSub = runMain(['review', 'snapshot'], makeCtx({ cwd: sub, env: fx.env })).envelope.data;
+    expect(fromSub.SYNTHETIC).toBe(true);
+    expect(fromSub.REVIEWED_TREE_SHA).toBe(fromRoot.REVIEWED_TREE_SHA);
+    expect(fromSub.SNAPSHOT_HEAD).toBe(fromRoot.SNAPSHOT_HEAD);
+    const files = git(fx, ['ls-tree', '-r', '--name-only', fromSub.SNAPSHOT_HEAD]).split('\n');
+    expect(files).toEqual(expect.arrayContaining(['feature.js', 'top-untracked.js', 'pkg/inner/inner.js']));
+  });
+
   test('no merge base with the default branch is a refusal, not an outage and not a guess', () => {
     const fx = makeRepo({ files: { 'a.txt': 'a\n' } });
     // The default branch must exist, or the verb fails on a missing ref and not on unrelated histories.

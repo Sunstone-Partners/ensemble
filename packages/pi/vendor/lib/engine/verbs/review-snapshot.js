@@ -27,7 +27,15 @@ const { MAX_OUTPUT_BYTES } = require('../cli-json');
 const IDENTITY = Object.freeze({ date: '2000-01-01T00:00:00Z', email: 'ensemble@localhost', name: 'ensemble' });
 const SNAPSHOT_MESSAGE = 'ensemble review snapshot';
 
-class GitFailure extends Error {}
+class GitFailure extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** git ran and found no common ancestor: an answer the caller acts on. */
+class NoMergeBase extends GitFailure {}
 
 function run(call, args, extraEnv = {}) {
   try {
@@ -40,20 +48,37 @@ function run(call, args, extraEnv = {}) {
     }).trim();
   } catch (err) {
     const detail = err && err.stderr ? String(err.stderr).trim() : err && err.message ? err.message : String(err);
-    throw new GitFailure(`git ${args.join(' ')} failed: ${detail}`);
+    throw new GitFailure(`git ${args.join(' ')} failed: ${detail}`, err && typeof err.status === 'number' ? err.status : null);
   }
 }
 
-/** The merge base of HEAD and the default branch, trying the local branch then `origin/`. */
+/**
+ * The merge base of HEAD and the default branch, trying the local branch then `origin/`.
+ *
+ * Only git's own "no common ancestor" answer (exit 1) is a refusal. A ref that does not exist, a
+ * corrupt repository (exit 128) or a killed git is an outage, never an answer about the history.
+ */
 function mergeBase(call, defaultBranch) {
+  let unrelated = false;
   for (const ref of [defaultBranch, `origin/${defaultBranch}`]) {
+    try {
+      run(call, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
+    } catch (err) {
+      if (err instanceof GitFailure && err.status === 1) continue; // the ref is not there: try the next
+      throw err;
+    }
     try {
       return run(call, ['merge-base', 'HEAD', ref]);
     } catch (err) {
-      if (!(err instanceof GitFailure)) throw err;
+      if (err instanceof GitFailure && err.status === 1) {
+        unrelated = true; // git found no common ancestor
+        continue;
+      }
+      throw err;
     }
   }
-  throw new GitFailure(`no merge base between HEAD and ${defaultBranch} or origin/${defaultBranch}`);
+  if (unrelated) throw new NoMergeBase(`no merge base between HEAD and ${defaultBranch} or origin/${defaultBranch}`);
+  throw new GitFailure(`neither ${defaultBranch} nor origin/${defaultBranch} exists to take a merge base with`, null);
 }
 
 /**
@@ -66,7 +91,8 @@ function workingTree(call) {
   const env = { GIT_INDEX_FILE: indexFile };
   try {
     run(call, ['read-tree', 'HEAD'], env);
-    run(call, ['add', '-A', '--', '.'], env);
+    // `:/` is the repository top level: the project root may be a subdirectory, and `.` would leave the rest out.
+    run(call, ['add', '-A', '--', ':/'], env);
     return run(call, ['write-tree'], env);
   } finally {
     fs.rmSync(indexFile, { force: true });
@@ -102,8 +128,8 @@ function handler(call) {
     };
   } catch (err) {
     if (!(err instanceof GitFailure)) throw err;
-    // An answer ("no merge base") is the caller's to act on; an outage is not an answer.
-    if (/no merge base/.test(err.message)) return refused('NO_MERGE_BASE', err.message);
+    // An answer (git found no common ancestor) is the caller's to act on; an outage is not an answer.
+    if (err instanceof NoMergeBase) return refused('NO_MERGE_BASE', err.message);
     return unavailable('GIT_UNAVAILABLE', err.message);
   }
 }

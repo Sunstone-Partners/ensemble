@@ -91,7 +91,8 @@ function workingTree(call) {
   const env = { GIT_INDEX_FILE: indexFile };
   try {
     run(call, ['read-tree', 'HEAD'], env);
-    run(call, ['add', '-A', '--', '.'], env);
+    // `:/` is the repository top level: the project root may be a subdirectory, and `.` would leave the rest out.
+    run(call, ['add', '-A', '--', ':/'], env);
     return run(call, ['write-tree'], env);
   } finally {
     fs.rmSync(indexFile, { force: true });
