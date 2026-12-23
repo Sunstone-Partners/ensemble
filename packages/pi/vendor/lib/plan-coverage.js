@@ -127,9 +127,12 @@ function checkPlanCoverage({ parsed, prdContext, slug, issues, prdNamed = false 
     const absent = [];
     const untested = [];
     for (const ac of Object.values(acs)) {
+      // A criterion declared "Manually verified PRD ACs:" is never printed on a bead by the scaffold, so it
+      // needs neither a carrier nor a test bead; the TRD's own declaration (checked by `trd-cli validate`) covers it.
+      if (manual.has(ac.id.toUpperCase())) continue;
       const carriers = taskBeads.filter((b) => carriesAc(b.normalized, ac));
       if (carriers.length === 0) absent.push(ac.id);
-      else if (!manual.has(ac.id.toUpperCase()) && !carriers.some((b) => b.isTest)) untested.push(ac.id);
+      else if (!carriers.some((b) => b.isTest)) untested.push(ac.id);
     }
     if (absent.length) add('PLAN_AC_MISSING', absent, `PRD acceptance criteria (with full Given/When/Then) on no task bead: ${absent.join(', ')}`);
     if (untested.length) add('PLAN_AC_UNTESTED', untested, `PRD acceptance criteria on no -TEST bead and not declared "Manually verified PRD ACs:": ${untested.join(', ')}`);

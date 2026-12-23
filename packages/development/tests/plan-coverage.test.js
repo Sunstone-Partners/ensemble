@@ -98,6 +98,14 @@ describe('checkPlanCoverage', () => {
     expect(codes(result)).not.toContain('PLAN_AC_UNTESTED');
   });
 
+  test('issue 647: a manual-only criterion on no bead (as the real scaffold emits it) passes the check', () => {
+    const trd = TRD_TEXT.replace('    - Validates PRD ACs: AC-002-1', '    - Manually verified PRD ACs: AC-002-1 - a person must watch the delete animation');
+    const result = check(scaffoldedIssues(trd), { trdText: trd });
+    expect(codes(result)).not.toContain('PLAN_AC_MISSING');
+    expect(codes(result)).not.toContain('PLAN_AC_UNTESTED');
+    expect(result.ok).toBe(true);
+  });
+
   test('a bead whose task id the TRD does not define is an orphan', () => {
     const issues = [...scaffoldedIssues(), { id: 'x', title: `[trd:${SLUG}:task:TRD-099] Stray`, status: 'open', description: 'stray' }];
     expect(check(issues).findings.find((f) => f.code === 'PLAN_ORPHAN_BEAD').ids).toEqual(['TRD-099 (x)']);
@@ -248,6 +256,25 @@ describe('AC-5: every path that starts execution is gated', () => {
     for (const verb of ['implement-next.js', 'implement-delegate.js']) {
       expect(fs.readFileSync(path.join(lib, verb), 'utf8')).toContain('requireCompletePlan');
     }
+  });
+});
+
+describe('issue 647: the bypass flag is engine-internal', () => {
+  test('no skill or command source names --no-plan-check; only the engine passes it', () => {
+    const root = path.join(__dirname, '..');
+    const hits = [];
+    const walk = (dir) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (e.name === 'node_modules' || e.name === 'tests') continue;
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) walk(full);
+        else if (/\.(md|yaml)$/.test(e.name) && fs.readFileSync(full, 'utf8').includes('no-plan-check')) hits.push(path.relative(root, full));
+      }
+    };
+    walk(path.join(root, 'skills'));
+    walk(path.join(root, 'commands'));
+    expect(hits).toEqual([]);
+    expect(fs.readFileSync(path.join(root, 'lib/engine/verbs/implement-bead-health.js'), 'utf8')).toContain('--no-plan-check');
   });
 });
 

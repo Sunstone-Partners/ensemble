@@ -635,7 +635,10 @@ function runBeadContext(argv) {
   // Issue #642: no bead starts unless the plan it belongs to is complete. The tracker is read
   // live, so a bead edited, closed or deleted after the scaffold is noticed (AC-7). Skipped
   // for an offline `--issue-json` read (unless `--issues-json` supplies the plan's beads), and when
-  // the engine says it has just made this check.
+  // the engine says it has just made this check. `--no-plan-check` is ENGINE-INTERNAL: only
+  // `implement-bead-health` passes it, after `implement delegate` has gated the whole plan. No skill or
+  // command text names it (a test pins that). It is a local CLI flag, not a privilege boundary: whoever
+  // can run this CLI can run the tracker directly too; the gate stops an honest start, not a deliberate one.
   const offlineBead = !!(flags['issue-json'] && flags['issue-json'] !== true);
   const offlineBeads = !!(flags['issues-json'] && flags['issues-json'] !== true);
   if (parsed && !missing.length && (!offlineBead || offlineBeads) && flags['no-plan-check'] !== true) {
