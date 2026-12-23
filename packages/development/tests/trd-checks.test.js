@@ -144,6 +144,22 @@ describe('validate: acceptance-criterion coverage', () => {
     ]);
   });
 
+  test('a joining "and" between manual AC ids is not counted as a reason', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trd-manual-and-'));
+    try {
+      const src = fs.readFileSync(fx('ac-manual-no-reason.md'), 'utf8');
+      const file = path.join(dir, 'trd.md');
+      fs.writeFileSync(file, src.replace('Manually verified PRD ACs: AC-001-2', 'Manually verified PRD ACs: AC-001-2 and AC-001-2 - tbd'));
+      const r = runValidate([file, '--prd', prd]);
+      expect(codes(r.errors)).toEqual(['MANUAL_AC_NO_REASON']);
+      const { parseTRD } = require('../lib/trd-parser');
+      const task = Object.values(parseTRD(fs.readFileSync(file, 'utf8')).tasksById).find((t) => t.manualAcs.length > 0);
+      expect(task.manualAcs).toEqual([{ ac: 'AC-001-2', reason: 'tbd' }]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('a manual declaration without a reason is an error', () => {
     const r = runValidate([fx('ac-manual-no-reason.md'), '--prd', prd]);
     expect(r.ok).toBe(false);
