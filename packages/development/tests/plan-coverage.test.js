@@ -122,6 +122,12 @@ describe('checkPlanCoverage', () => {
     expect(text).toMatch(/do not skip or override/i);
   });
 
+  test('a PRD the TRD names but that yields no requirements is a refusal, never a silent skip', () => {
+    const result = checkPlanCoverage({ parsed: parseTRD(TRD_TEXT), prdContext: { requirements: {}, acs: {} }, slug: SLUG, issues: scaffoldedIssues(), prdNamed: true });
+    expect(result.ok).toBe(false);
+    expect(codes(result)).toEqual(['PLAN_PRD_UNRESOLVED']);
+  });
+
   test('without a PRD only the task checks apply', () => {
     const result = checkPlanCoverage({ parsed: parseTRD(TRD_TEXT), prdContext: { requirements: {}, acs: {} }, slug: SLUG, issues: without(scaffoldedIssues(), 'TRD-001') });
     expect(codes(result)).toEqual(['PLAN_TASK_MISSING']);
@@ -136,6 +142,7 @@ describe('trd-cli check-plan', () => {
     fs.mkdirSync(path.join(dir, 'docs', 'PRD'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'docs', 'TRD', 'valid.md'), TRD_TEXT);
     fs.writeFileSync(path.join(dir, 'docs', 'PRD', 'valid-prd.md'), PRD_TEXT);
+    fs.writeFileSync(path.join(dir, 'docs', 'PRD', 'valid.md'), PRD_TEXT);
   });
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 
@@ -157,6 +164,17 @@ describe('trd-cli check-plan', () => {
     expect(out.json.findings[0].ids).toEqual(['TRD-001']);
   });
 
+  test('check-plan refuses when the TRD names a PRD that cannot be found', () => {
+    const file = path.join(dir, 'issues.json');
+    fs.writeFileSync(file, JSON.stringify(scaffoldedIssues()));
+    const trd = TRD_TEXT.replace('# TRD: Widget', '# TRD: Widget\n\n**PRD Reference:** docs/PRD/does-not-exist.md');
+    fs.writeFileSync(path.join(dir, 'docs', 'TRD', 'orphan-prd.md'), trd);
+    const out = spawnSync('node', [CLI, 'check-plan', 'docs/TRD/orphan-prd.md', '--issues-json', file], { cwd: dir, encoding: 'utf8' });
+    const json = JSON.parse(out.stdout);
+    expect(out.status).toBe(1);
+    expect(json.findings.map((f) => f.code)).toContain('PLAN_PRD_UNRESOLVED');
+  });
+
   test('AC-7: an unreadable tracker is a refusal, never a pass', () => {
     const out = spawnSync('node', [CLI, 'check-plan', 'docs/TRD/valid.md', '--prd', 'docs/PRD/valid-prd.md'], {
       cwd: dir,
@@ -165,6 +183,46 @@ describe('trd-cli check-plan', () => {
     });
     expect(out.status).toBe(1);
     expect(JSON.parse(out.stdout).ok).not.toBe(true);
+  });
+});
+
+describe('bead-context runs the live plan check', () => {
+  let dir;
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.homedir(), '.omp-plan-coverage-bc-'));
+    spawnSync('git', ['init', '-q'], { cwd: dir });
+    fs.mkdirSync(path.join(dir, 'docs', 'TRD'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'docs', 'PRD'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'docs', 'TRD', 'valid.md'), TRD_TEXT);
+    fs.writeFileSync(path.join(dir, 'docs', 'PRD', 'valid.md'), PRD_TEXT);
+  });
+  afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  function beadContext(issues, extra = []) {
+    const beadFile = path.join(dir, 'bead.json');
+    const issuesFile = path.join(dir, 'issues.json');
+    const bead = issues.find((i) => i.title.includes(':task:TRD-002]'));
+    fs.writeFileSync(beadFile, JSON.stringify(bead));
+    fs.writeFileSync(issuesFile, JSON.stringify(issues));
+    const out = spawnSync('node', [CLI, 'bead-context', '--bead', bead.id, '--issue-json', beadFile, '--issues-json', issuesFile, ...extra], { cwd: dir, encoding: 'utf8' });
+    return { status: out.status, json: JSON.parse(out.stdout) };
+  }
+
+  test('a complete plan lets the bead through', () => {
+    expect(beadContext(scaffoldedIssues())).toMatchObject({ status: 0, json: { ok: true } });
+  });
+
+  test('an incomplete plan refuses the bead with PLAN_INCOMPLETE and the findings', () => {
+    const out = beadContext(without(scaffoldedIssues(), 'TRD-001-TEST'));
+    expect(out.status).toBe(1);
+    expect(out.json.ok).toBe(false);
+    expect(out.json.planCoverage.code).toBe('PLAN_INCOMPLETE');
+    expect(out.json.missing.join('\n')).toContain('PLAN_TASK_MISSING');
+    expect(out.json.missing.join('\n')).toContain('TRD-001-TEST');
+  });
+
+  test('--no-plan-check skips it (the engine, after its own gate)', () => {
+    expect(beadContext(without(scaffoldedIssues(), 'TRD-001-TEST'), ['--no-plan-check']).json.ok).toBe(true);
   });
 });
 
@@ -190,11 +248,5 @@ describe('AC-5: every path that starts execution is gated', () => {
     for (const verb of ['implement-next.js', 'implement-delegate.js']) {
       expect(fs.readFileSync(path.join(lib, verb), 'utf8')).toContain('requireCompletePlan');
     }
-  });
-
-  test('bead-context runs the live plan check unless offline or the engine just made it', () => {
-    const source = fs.readFileSync(CLI, 'utf8');
-    expect(source).toMatch(/flags\['no-plan-check'\] !== true/);
-    expect(source).toMatch(/runCheckPlan\(\[trdAbs\]\)/);
   });
 });

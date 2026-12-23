@@ -452,7 +452,7 @@ function resolveTrackerAdapter() {
  * problem listed in `missing`.
  */
 function runBeadContext(argv) {
-  const { flags } = parseArgs(argv, new Set(['bead', 'trd', 'issue-json']));
+  const { flags } = parseArgs(argv, new Set(['bead', 'trd', 'issue-json', 'issues-json']));
   const beadId = flags.bead && flags.bead !== true ? String(flags.bead) : '';
   if (!beadId) throw new Error('Missing required --bead <bead-id> argument');
   const root = repoRoot();
@@ -634,10 +634,13 @@ function runBeadContext(argv) {
 
   // Issue #642: no bead starts unless the plan it belongs to is complete. The tracker is read
   // live, so a bead edited, closed or deleted after the scaffold is noticed (AC-7). Skipped
-  // for an offline `--issue-json` read, and when the engine says it has just made this check.
-  if (parsed && !missing.length && !(flags['issue-json'] && flags['issue-json'] !== true) && flags['no-plan-check'] !== true) {
+  // for an offline `--issue-json` read (unless `--issues-json` supplies the plan's beads), and when
+  // the engine says it has just made this check.
+  const offlineBead = !!(flags['issue-json'] && flags['issue-json'] !== true);
+  const offlineBeads = !!(flags['issues-json'] && flags['issues-json'] !== true);
+  if (parsed && !missing.length && (!offlineBead || offlineBeads) && flags['no-plan-check'] !== true) {
     try {
-      const plan = runCheckPlan([trdAbs]);
+      const plan = runCheckPlan([trdAbs, ...(offlineBeads ? ['--issues-json', String(flags['issues-json'])] : [])]);
       if (!plan.ok) {
         out.planCoverage = { code: plan.code, findings: plan.findings };
         missing.push(...formatPlanRefusal(plan).split('\n'));
@@ -1708,8 +1711,9 @@ function readLiveIssues(slug, issuesJson) {
 function runCheckPlan(argv) {
   const { positionals, flags } = parseArgs(argv, new Set(['prd', 'issues-json']));
   const { slug, parsed, prdContext } = loadWithPrd(positionals, flags);
+  const prdNamed = !!(flags.prd || (parsed && parsed.prdReference));
   const issues = readLiveIssues(slug, flags['issues-json'] && flags['issues-json'] !== true ? String(flags['issues-json']) : '');
-  return Object.assign({ slug }, checkPlanCoverage({ parsed, prdContext, slug, issues }));
+  return Object.assign({ slug }, checkPlanCoverage({ parsed, prdContext, slug, issues, prdNamed }));
 }
 
 const HANDLERS = {

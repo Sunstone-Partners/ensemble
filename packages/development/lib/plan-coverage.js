@@ -16,6 +16,8 @@
  *   PLAN_AC_UNTESTED     a PRD criterion is on no test bead and is not declared manually verified
  *   PLAN_ORPHAN_BEAD     a task bead whose task id the TRD does not define
  *   PLAN_ORPHAN_REF      a REQ or AC id on a bead that the PRD does not define
+ *   PLAN_PRD_UNRESOLVED  the TRD (or the caller) names a PRD that cannot be found or yields no requirements, so
+ *                        requirement and criterion coverage cannot be checked; never a silent skip
  */
 
 const { buildScaffoldPlan } = require('./scaffold-planner');
@@ -55,10 +57,11 @@ function carriesAc(normalizedDescription, ac) {
  * @param {object} input.prdContext   extractPrdContext() output ({requirements, acs}; empty when no PRD)
  * @param {string} input.slug         the TRD's slug (bead titles are `[trd:<slug>:task:<ID>]`)
  * @param {object[]} input.issues     tracker rows: {id, title, status, description}; descriptions must be filled in
+ * @param {boolean} [input.prdNamed]  a PRD is named (by the TRD or the caller); with no requirements read from it that is a finding
  * @returns {{ok: boolean, code: string|null, findings: Array<{code: string, ids: string[], message: string}>,
  *   stats: object, hint: string|null}}
  */
-function checkPlanCoverage({ parsed, prdContext, slug, issues }) {
+function checkPlanCoverage({ parsed, prdContext, slug, issues, prdNamed = false }) {
   const requirements = (prdContext && prdContext.requirements) || {};
   const acs = (prdContext && prdContext.acs) || {};
   const hasPrd = Object.keys(requirements).length > 0;
@@ -104,6 +107,10 @@ function checkPlanCoverage({ parsed, prdContext, slug, issues }) {
   // 4a. No orphan beads.
   const orphanBeads = taskBeads.filter((b) => !expectedSet.has(b.taskId.toLowerCase())).map((b) => `${b.taskId} (${b.id})`);
   if (orphanBeads.length) add('PLAN_ORPHAN_BEAD', orphanBeads, `bead(s) whose task id the TRD does not define: ${orphanBeads.join(', ')}`);
+
+  if (prdNamed && !hasPrd) {
+    add('PLAN_PRD_UNRESOLVED', [], 'the PRD the TRD names was not found or has no requirements, so requirement and acceptance-criterion coverage cannot be checked');
+  }
 
   if (hasPrd) {
     // 2. Every requirement is reached by a task bead.
