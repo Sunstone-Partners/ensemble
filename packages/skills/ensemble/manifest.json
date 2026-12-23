@@ -540,6 +540,15 @@
     "issue-run-index-cli.js": [
       "packages/development/lib/issue-run-index-cli.js"
     ],
+    "lifecycle-report-cli.js": [
+      "packages/development/lib/lifecycle-report-cli.js"
+    ],
+    "lifecycle-report.js": [
+      "packages/development/lib/lifecycle-report.js"
+    ],
+    "lifecycle-usage-sources.js": [
+      "packages/development/lib/lifecycle-usage-sources.js"
+    ],
     "local-ci-baseline.js": [
       "packages/development/lib/local-ci-baseline.js"
     ],
