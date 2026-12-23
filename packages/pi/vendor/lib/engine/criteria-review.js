@@ -8,7 +8,7 @@
  * files exist. They cannot tell that a criterion about what a report shows was claimed by the
  * task that only writes marks. An independent reviewer is given the diff and the PRD's binding
  * criteria, never the TRD, the plan or the authoring conversation, and answers one row per
- * criterion with file and line evidence. A binding row that is `not-covered` is a gap.
+ * criterion with file and line evidence. A binding row that is `not-covered` or `not-verifiable` is a gap.
  *
  * The answer is bound to the HEAD it was given for: `readAccepted` returns nothing for a record
  * accepted at another HEAD, so a review never outlives the code it read.
@@ -72,11 +72,12 @@ function reviewOutcome(call, criteria) {
       req: c.req,
       status: row.status,
     });
-    if (row.status === 'not-covered') {
+    if (row.status === 'not-covered' || row.status === 'not-verifiable') {
+      const covered = row.status === 'not-covered';
       gaps.push({
         ac: c.ac,
-        class: 'AC-NOT-COVERED',
-        detail: MESSAGES.acNotCovered(c.ac, c.req, c.priority, row.note),
+        class: covered ? 'AC-NOT-COVERED' : 'AC-NOT-VERIFIABLE',
+        detail: (covered ? MESSAGES.acNotCovered : MESSAGES.acNotVerifiable)(c.ac, c.req, c.priority, row.note),
         priority: c.priority,
         req: c.req,
       });

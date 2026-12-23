@@ -65,6 +65,7 @@ const GAP_CLASSES = Object.freeze([
   'AC-UNPROVEN',
   'AC-MANUAL',
   'AC-NOT-COVERED',
+  'AC-NOT-VERIFIABLE',
   'TEST-SUITE-FAILURE',
 ]);
 

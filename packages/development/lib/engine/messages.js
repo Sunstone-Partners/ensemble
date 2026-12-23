@@ -783,6 +783,19 @@ function acNotCovered(ac, req, priority, note) {
 }
 
 /**
+ * The independent reviewer could not judge a binding criterion from the repository, so nothing
+ * shows it holds; a person must.
+ * @param {string} ac
+ * @param {string} req
+ * @param {string} priority
+ * @param {string} note the reviewer's reason
+ * @returns {string}
+ */
+function acNotVerifiable(ac, req, priority, note) {
+  return `${ac} (${req}, ${priority}): the criterion review could not verify it: ${note}; a person must confirm it`;
+}
+
+/**
  * Binding criteria exist and no review of them was recorded for this HEAD.
  * @param {number} count
  * @returns {string}
@@ -912,6 +925,7 @@ module.exports = {
   parserWarning,
   acManual,
   acNotCovered,
+  acNotVerifiable,
   criteriaReviewMissing,
   acUnclaimed,
   acUnproven,

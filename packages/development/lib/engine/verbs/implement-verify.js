@@ -119,6 +119,7 @@ const spec = {
                 'AC-UNPROVEN',
                 'AC-MANUAL',
                 'AC-NOT-COVERED',
+                'AC-NOT-VERIFIABLE',
                 'TEST-SUITE-FAILURE',
               ],
               type: 'string',

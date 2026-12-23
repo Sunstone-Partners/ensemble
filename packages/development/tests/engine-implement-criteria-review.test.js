@@ -315,12 +315,18 @@ describe('verify reads the recorded review', () => {
     expect(reportText(fx)).toContain('| AC-002-1 | REQ-002 | Should | not-covered | (none) |');
   });
 
-  test('a criterion the reviewer could not verify is reported, not blocking', () => {
+  // A reviewer that cannot judge a binding criterion has not shown it holds, so it blocks like
+  // not-covered until a person looks (the owner's decision: a criterion nobody verified is a gap).
+  test('a binding criterion the reviewer could not verify is AC-NOT-VERIFIABLE and blocks', () => {
     const fx = reviewed(row =>
       row.ac === 'AC-001-3' ? { evidence: [], note: 'needs a browser', status: 'not-verifiable' } : covered()
     );
     const { envelope } = runTrd(fx, 'verify');
-    expect(envelope.data.gaps).toEqual([]);
+    expectMatchesOutputSchema(buildRegistry().get('implement', 'verify'), envelope);
+    expect(envelope.data.verdict).toBe('INCOMPLETE');
+    expect(envelope.data.gaps).toHaveLength(1);
+    expect(envelope.data.gaps[0]).toMatchObject({ ac: 'AC-001-3', class: 'AC-NOT-VERIFIABLE', req: 'REQ-001' });
+    expect(envelope.data.gaps[0].detail).toContain('needs a browser');
     expect(reportText(fx)).toContain('| AC-001-3 | REQ-001 | Must | not-verifiable | (none) |');
   });
 
