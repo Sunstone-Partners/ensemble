@@ -11,7 +11,8 @@ so a feature's real effort is on record without anyone filling in a form.
 - Per phase: elapsed time, active time (idle gaps removed), cost in USD, and whether the cost is `measured`,
   `partial` or `unknown`. A figure that cannot be measured is shown as `unknown`, never as zero.
 - Totals, any usage that no phase span covers (listed as unattributed), the usage source, the date of the price
-  list, and the definition of each phase.
+  list, and the definition of each phase. Each phase section carries a `Definition:` line (and an `activities` list in the
+  frontmatter) read from the shipped config, identical for every report.
 - A frontmatter block with the same figures in machine-readable form.
 
 The report holds identifiers, paths, timestamps, token counts, model ids and dollar figures only. Conversation
@@ -38,6 +39,10 @@ Cost is computed from recorded token counts and a USD price list shipped in
 `packages/development/config/lifecycle-report.json` (USD per million tokens, with separate `input`, `output`,
 `cacheWrite` and `cacheRead` rates per model, and a `date`). Treat the shipped list as a starting point and check
 it against current published prices.
+
+All cache-creation tokens are priced at the single `cacheWrite` rate (the 5-minute cache-write rate). The transcripts
+kept by the reader do not separate 1-hour cache writes, which are billed higher, and long-context price tiers are not
+modelled, so a `measured` cost can understate real spend. The report says so in its Notes.
 
 To change a price or add a model for one project, create `.ensemble/lifecycle-report.json`:
 

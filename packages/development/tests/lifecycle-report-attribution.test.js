@@ -50,6 +50,9 @@ describe('no double count', () => {
   test('a non-finite phase figure makes the phase unknown, not a poisoned total', () => {
     const r = build([...span('Implement', '10:00', '11:00')], [rec('10:30')], { priceUsage: () => ({ label: 'measured', usd: NaN }) });
     expect(Number.isNaN(r.totals.cost.usd)).toBe(false);
+    const impl = lr.figuresOf({ tag: 't', report: r }).phases.find(p => p.phase === 'Implement');
+    expect(impl.cost.label).toBe('unknown');
+    expect(impl.cost.usd).toBeNull();
   });
 });
 

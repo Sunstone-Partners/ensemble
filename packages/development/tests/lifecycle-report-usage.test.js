@@ -149,6 +149,23 @@ describe('readUsage', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+  test('a usage line without a string timestamp is skipped and counted; message.id keys a record without requestId', () => {
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'lifecycle-usage-keys-'));
+    try {
+      const usage = n => ({ input_tokens: n, output_tokens: 1 });
+      fs.writeFileSync(path.join(dir, 's.jsonl'), [
+        JSON.stringify({ requestId: 'x', message: { id: 'x', model: 'm', usage: usage(1) } }),
+        JSON.stringify({ timestamp: '2026-12-22T10:00:00Z', message: { id: 'same', model: 'm', usage: usage(2) } }),
+        JSON.stringify({ timestamp: '2026-12-22T10:00:01Z', message: { id: 'same', model: 'm', usage: usage(3) } }),
+        JSON.stringify({ timestamp: '2026-12-22T10:00:02Z', message: { id: 'other', model: 'm', usage: usage(4) } }),
+      ].join('\n') + '\n');
+      const r = us.readUsage({ sessionDir: dir });
+      expect(r.skippedLines).toBe(1);
+      expect(r.records.map(x => x.inputTokens)).toEqual([3, 4]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
   test('no content leaves the reader: only the six allowed keys, secret absent', () => {
     const r = us.readUsage({ sessionDir: SESSION_DIR });
     for (const x of r.records) {

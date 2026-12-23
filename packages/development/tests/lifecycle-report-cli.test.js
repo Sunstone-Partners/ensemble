@@ -39,6 +39,22 @@ const args = (r) => ({ prd: `docs/PRD/PRD-${TAG}.md`, trd: `docs/TRD/TRD-${TAG}.
 const noRuns = { runReader: () => ({ ok: true, run: null }) };
 
 describe('generate', () => {
+  test('the written report defines every phase, in the body and the frontmatter (AC-002-1)', () => {
+    const r = project();
+    const out = cli.generate(args(r), noRuns);
+    expect(out.ok).toBe(true);
+    const text = fs.readFileSync(out.reportPath, 'utf8');
+    const m = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text);
+    const fm = yaml.load(m[1]);
+    const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'lifecycle-report.json'), 'utf8'));
+    expect(cfg.phases.map(p => p.id)).toEqual(['Plan', 'Implement', 'Test', 'Verification']);
+    for (const p of cfg.phases) {
+      expect(p.activities.length).toBeGreaterThan(0);
+      const section = m[2].split(`## ${p.id}\n`)[1].split('\n## ')[0];
+      for (const a of p.activities) expect(section).toContain(a);
+      expect(fm.phases.find(x => x.phase === p.id).activities).toEqual(p.activities);
+    }
+  });
   test('success shape: ok, reportPath, unknownPhases, and the file exists', () => {
     const r = project();
     const out = cli.generate(args(r), noRuns);

@@ -54,7 +54,11 @@ describe('TRD-009-TEST: Step 5b through the skill', () => {
     // Step 5 precedes 5b, and 5b precedes the verdict gate of Step 6.
     expect(SKILL.indexOf('### Step 5 ')).toBeLessThan(SKILL.indexOf('### Step 5b'));
     expect(SKILL.indexOf('### Step 5b')).toBeLessThan(SKILL.indexOf('### Step 6'));
-    expect(step5b).not.toMatch(/INCOMPLETE[^.]*\brun\b(?!s)/); // nothing says it runs on INCOMPLETE
+    // No sentence says the report is generated or runs on INCOMPLETE, except the one saying it does not.
+    const sentences = step5b.split(/(?<=[.!?])\s+|\n+/);
+    for (const sentence of sentences.filter(x => /INCOMPLETE/.test(x))) {
+      expect(sentence).toMatch(/\b(writes no|no lifecycle report|not)\b/i);
+    }
   });
 
   test('Verification end mark precedes Step 5b', () => {

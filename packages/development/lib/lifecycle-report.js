@@ -512,11 +512,23 @@ function oneLine(v, max = 300) {
 }
 function costFigure(c) {
   const cost = c || {};
-  return cost.label === 'measured' || cost.label === 'partial'
+  return (cost.label === 'measured' || cost.label === 'partial') && typeof cost.usd === 'number' && Number.isFinite(cost.usd)
     ? { label: cost.label, currency: 'USD', usd: usdFigure(cost.usd) }
-    : { label: 'unknown', currency: 'USD', usd: null, reason: oneLine(cost.reason || 'unavailable'), models: (cost.models || []).map(m => oneLine(m, 120)) };
+    : { label: 'unknown', currency: 'USD', usd: null, reason: oneLine(cost.reason || (cost.label === 'measured' ? 'priced figure is not a finite number' : 'unavailable')), models: (cost.models || []).map(m => oneLine(m, 120)) };
 }
 function docId(p) { return oneLine(path.basename(String(p || '').replace(/\\/g, '/')).replace(/\.md$/i, ''), 200); }
+
+/**
+ * The phase definitions a report carries: the caller's (input.definitions, as returned by
+ * readPhaseDefinitions) or the shipped config. They are identical for every report. A
+ * missing or unreadable config throws, so a report is never written without definitions.
+ */
+function definitionsFor(input) {
+  const given = input && input.definitions;
+  const d = given && given.ok ? given : readPhaseDefinitions();
+  if (!d.ok) throw new Error(d.message);
+  return d.phases;
+}
 
 /**
  * The figures of a report in the plain shape both the frontmatter and the body are made
@@ -525,6 +537,8 @@ function docId(p) { return oneLine(path.basename(String(p || '').replace(/\\/g, 
  */
 function figuresOf(input) {
   const i = input || {};
+  const defs = definitionsFor(i);
+  const activitiesOf = id => ((defs.find(d => d.id === id) || {}).activities || []).map(a => oneLine(a, 200));
   const rep = i.report || {};
   const pair = i.pair || {};
   const usage = rep.usage || {};
@@ -537,6 +551,7 @@ function figuresOf(input) {
     runs: ((rep.plan && rep.plan.runIds) || []).map(r => oneLine(r, 120)),
     phases: (rep.phases || []).map(p => ({
       phase: p.phase,
+      activities: activitiesOf(p.phase),
       status: p.status,
       elapsedSec: r3(p.elapsedSec),
       activeSec: r3(p.activeSec),
@@ -636,6 +651,7 @@ function renderReport(input) {
   out.push(`- Price list date: ${f.priceListDate}`, '');
   for (const p of f.phases) {
     out.push(`## ${p.phase}`, '');
+    out.push(`- Definition: ${p.activities.length > 0 ? p.activities.join('; ') : 'none'}`);
     out.push(`- Status: ${p.status}`);
     out.push(`- Elapsed: ${fmtSeconds(p.elapsedSec)}`);
     out.push(`- Active: ${fmtSeconds(p.activeSec)}`);
@@ -662,6 +678,7 @@ function renderReport(input) {
   out.push(`- Transcript lines skipped: ${f.usage.skippedLines}`, '');
   out.push('## Notes', '');
   out.push('- Cost is computed from recorded token counts and the price list dated above; it is a measured figure, not a bill.');
+  out.push('- Cache-creation tokens are all priced at the 5-minute cache-write rate; 1-hour cache writes are not distinguished in the transcripts, so a measured cost can understate real spend.');
   out.push('- unknown means the figure could not be measured; it is never shown as zero.');
   if (f.usage.skippedLines > 0) out.push(`- ${f.usage.skippedLines} transcript line(s) could not be read and were skipped.`);
   if (t.cost.excludesUnattributed) out.push('- The cost total excludes usage that fell outside every phase span (see Unattributed usage).');
