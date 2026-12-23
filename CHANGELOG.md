@@ -11,6 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `ensemble implement close` now generates the lifecycle report (`docs/reports/<tag>-lifecycle-report.md`) after the close commit, so a closed TRD gets its report without the `completion-verification` skill step having run (#632). The report is left untracked and the close message says it is not committed. A failure prints `LIFECYCLE REPORT FAILED: <message>` and adds it to `WARNINGS`; it never changes the verdict or the close commit. A close that overrides a genuinely INCOMPLETE completion verdict with `--override-incomplete` produces a report that states the INCOMPLETE verdict was overridden; a close that only overrode a missing per-criterion review (verdict COMPLETE) writes an ordinary report. The lifecycle report guide describes this path.
 
+## [10.4.0] - 2026-12-23
+
+### Added
+
+- Execution refuses to start unless the generated task list covers the PRD and TRD (#642). `trd-cli check-plan` fails with `PLAN_INCOMPLETE` and a distinct code per gap, and runs before any bead is claimed in `implement next`, `implement delegate`, `bead-context` and the `beads-build`, `beads-build-wave` and `implement-bead` preflights. A criterion declared manually verified (#647) and a free-text criterion (#648) pass the check. `ensemble-development` 7.10.0.
+- Per-criterion completion review: `ensemble implement review-criteria` gives the PRD's Must and Should criteria and the diff to an independent reviewer, and `implement close` refuses without a review recorded for this HEAD. `ensemble-development` 7.10.0.
+- Lifecycle time and cost report: completion verification writes `docs/reports/<tag>-lifecycle-report.md` with phase time, active time and USD cost per phase (#630). The CLI and config ship in the Pi and skills bundles; Codex and OpenCode do not ship them. See `docs/guides/lifecycle-report.md`.
+
+### Changed
+
+- Acceptance criteria are checked individually from TRD validation to completion, not once per requirement. Existing TRDs that relied on the old leniency now fail `trd-cli validate` until the missing claims are added or the criterion is declared manual. `ensemble-development` 7.10.0.
+- `REVIEW.md` states the sole-maintainer case and the two-human rule for a pull request that touches a sensitive path (#628).
+- `ensemble-codex` 6.0.29 and `ensemble-pi` 1.8.1 carry the regenerated output.
+
 ## [10.3.0] - 2026-12-22
 
 ### Added
