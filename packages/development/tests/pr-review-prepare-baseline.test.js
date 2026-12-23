@@ -2,7 +2,7 @@
 
 /** The baseline run cannot change what is attested (finding 1). Split from pr-review-prepare.test.js so jest runs the parts in parallel (issue #650); fixtures: helpers/pr-review-prepare.js. */
 
-const { fs, os, path, execFileSync, prepareReview, removePrepared, parseLsTreeZ, verifySnapshot, PROBE_SOURCE, roots, sha256, git, makeFixture, opts, recordingDeps, stateEntries, stateRootOf, FIRST_ROUND, RANGE_DIFF_FLAGS, sleep, NOT_ROOT, PLANTED, withHeadTest, headTestSource, observed, readFacts } = require('./helpers/pr-review-prepare');
+const { fs, os, path, execFileSync, prepareReview, removePrepared, parseLsTreeZ, verifySnapshot, PROBE_SOURCE, roots, sha256, makeFixture, opts, recordingDeps, stateEntries, stateRootOf, FIRST_ROUND, RANGE_DIFF_FLAGS, sleep, NOT_ROOT, withHeadTest, headTestSource, observed, readFacts } = require('./helpers/pr-review-prepare');
 
 describe('the baseline run cannot change what is attested (finding 1)', () => {
   it("a baseline test writing ../facts.json, ../range.diff, ../probe.js and ../snapshot/... (the first review's experiment) cannot change a published artifact", () => {

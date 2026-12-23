@@ -2,7 +2,7 @@
 
 /** Harness self-checks. Split from pr-review-cycle-mutation.test.js so jest runs the parts in parallel (issue #650); the harness is helpers/pr-review-mutation.js. */
 
-const { yaml, controlProblems, mutantProblems, assertWellFormed, anchorsFor, proveGuard, STATUS_FILES, FIX_ISSUE_FILES } = require('./helpers/pr-review-mutation');
+const { controlProblems, mutantProblems, assertWellFormed, anchorsFor, proveGuard, STATUS_FILES, FIX_ISSUE_FILES } = require('./helpers/pr-review-mutation');
 
 describe('Harness self-checks: the verdict rejects every way a guard could pass without proving anything', () => {
   const NAMED = 'Suite the named test';

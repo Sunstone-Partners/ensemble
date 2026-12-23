@@ -2,7 +2,7 @@
 
 /** Guards 10 to 13. Split from pr-review-cycle-mutation.test.js so jest runs the parts in parallel (issue #650); the harness is helpers/pr-review-mutation.js. */
 
-const { path, proveGuardMutationIsCaught } = require('./helpers/pr-review-mutation');
+const { proveGuardMutationIsCaught } = require('./helpers/pr-review-mutation');
 
 describe('Guard 10: verification vote threshold (pr-review-votes.js)', () => {
   const VOTE_FILES = ['lib/pr-review-votes.js', 'tests/pr-review-votes.test.js'];

@@ -2,7 +2,7 @@
 
 /** Guards 1 to 3d. Split from pr-review-cycle-mutation.test.js so jest runs the parts in parallel (issue #650); the harness is helpers/pr-review-mutation.js. */
 
-const { path, yaml, proveGuardMutationIsCaught, STATUS_FILES } = require('./helpers/pr-review-mutation');
+const { proveGuardMutationIsCaught, STATUS_FILES } = require('./helpers/pr-review-mutation');
 
 describe('Guard 1: head-binding (pr-review-remote.js)', () => {
   proveGuardMutationIsCaught({
