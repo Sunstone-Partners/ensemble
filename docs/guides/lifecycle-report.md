@@ -6,8 +6,8 @@ so a feature's real effort is on record without anyone filling in a form.
 
 ## What the report contains
 
-- Four phases: **Plan** (PRD, TRD, task breakdown), **Implement** (building the work and its tests), **Test**
-  (running suites, fixing what they find) and **Verification** (code review and completion verification).
+- Four phases: **Plan** (PRD, TRD, task breakdown), **Implement** (building the work and its tests, including authoring a test task), **Test**
+  (running suites, fixing what they find: marked around each test-runner delegation and the fix loop it triggers) and **Verification** (code review and completion verification).
 - Per phase: elapsed time (the phase's own span; spans of different phases can overlap, for example when Implement and Test alternate per task), active time (idle gaps removed), its share of total active time, cost in USD, and whether the cost is `measured`,
   `partial` or `unknown`. A figure that cannot be measured is shown as `unknown`, never as zero.
 - Totals, any usage that no phase span covers (listed as unattributed), the usage source, the date of the price
@@ -43,7 +43,7 @@ Shares are computed on active time, which sums correctly across phases; if overl
 
 ## Shell safety
 
-A shell expands `$(...)` and backticks inside double quotes before any program sees the argument, so a check inside the CLI cannot protect a command line that already carries hostile text. The skills therefore never put text taken from a TRD, PRD or bead on a command line. `generate` is given only the TRD path the run supplied (single-quoted; a path containing `'` or characters outside the safe set is not run) and reads the PRD path from the TRD's `prd_reference` itself, refusing one with characters outside letters, digits and `. _ - / \ : @ + ~ = ,` or a space with `INVALID_INPUT`. `--prd <path>` exists for explicit use by a person and is never filled from TRD or PRD content. Marks place only the tag (from the TRD file name, pattern-checked) and a task id matching `[A-Za-z0-9._-]{1,64}`, single-quoted.
+A shell expands `$(...)` and backticks inside double quotes before any program sees the argument, so a check inside the CLI cannot protect a command line that already carries hostile text. The skills therefore never put text taken from a TRD, PRD or bead on a command line. `generate` is given only the TRD path the run supplied (single-quoted; a path containing `'` or characters outside the safe set is not run) and reads the PRD path from the TRD's `prd_reference` itself, refusing one with characters outside letters, digits and `. _ - / \ : @ + ~ = ,` or a space with `INVALID_INPUT`. `--prd <path>` exists for explicit use by a person and is never filled from TRD or PRD content. Marks place only the tag (from the TRD file name, pattern-checked), a task id matching `[A-Za-z0-9._-]{1,64}` and the absolute path of the lifecycle CLI, single-quoted. The CLI path must match `^/[A-Za-z0-9._/~@+=,-]+$` (no quote, no space); a checkout path outside that set gives no marks rather than a broken command.
 A `mark` refuses a symlinked ledger directory or ledger file with `PATH_ESCAPE`.
 
 ## Price file
@@ -73,14 +73,13 @@ To change a price or add a model for one project, create `.ensemble/lifecycle-re
 The file is merged over the shipped list per model and per rate, and is re-read on every run. A model with no
 entry prices as `unknown`, and the report names it.
 
+## Usage source
+
+`generate` reads Claude Code session transcripts for the project, but only those that can overlap the work: the window is the earliest to the latest ledger mark plus the Plan run's window, widened by one hour each side. A transcript last modified before the window, or born (and, for a copied file, starting) after it, is never opened; the report counts nothing from it. Transcripts are read in bounded chunks, never loaded whole, and the size limits apply to the files that remain: a file over 64 MiB, more than 256 MiB in total or more than 6 seconds of reading makes the usage source `partial`. A transcript that overlaps the window but cannot be read also makes it `partial`, naming how many files. In both cases cost is `unknown` with that reason, never a partial figure or zero, and the report notes the skipped files and lines. A model id is copied into the report only when it is letters, digits and `. _ : / -` (up to 100 characters). With no marks and no Plan run there is no window and every transcript is read.
+
 ## Idle threshold
 
-Transcripts are read in bounded chunks, never loaded whole. A file over 64 MiB, more than 256 MiB in total or more than 6 seconds of reading makes the usage source `partial`: cost is `unknown` with that reason, never a partial figure or zero. A model id is copied into the report only when it is letters, digits and `. _ : / -` (up to 100 characters).
-
-Active time removes idle gaps from a phase's elapsed time. A gap longer than the idle threshold between two
-recorded activity timestamps inside a span is removed, and the report lists each gap. The threshold is fixed at
-30 minutes (1800 seconds) in the shipped tooling; neither the price override nor a command flag changes it. With no activity records inside a span there is no evidence of idleness, so the whole
-span counts as active.
+Active time removes idle gaps from a phase's elapsed time. Inside a span, a gap longer than the idle threshold between two recorded activity timestamps (transcript usage records) is removed; the time between one span's end and the next span's start (parked, resumed later) and an interrupted attempt before a retry are removed too, and the report lists each gap with its kind. The threshold is fixed at 30 minutes (1800 seconds) in the shipped tooling; neither the price override nor a command flag changes it. With no activity records inside a span there is no evidence of idleness, so the whole span counts as active.
 
 ## Failure never blocks completion
 
