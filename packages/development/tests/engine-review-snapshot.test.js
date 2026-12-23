@@ -116,6 +116,8 @@ describe('review snapshot', () => {
 
   test('no merge base with the default branch is a refusal, not an outage and not a guess', () => {
     const fx = makeRepo({ files: { 'a.txt': 'a\n' } });
+    // The default branch must exist, or the verb fails on a missing ref and not on unrelated histories.
+    git(fx, ['branch', '-M', 'main']);
     git(fx, ['switch', '--quiet', '--orphan', 'unrelated']);
     fs.writeFileSync(path.join(fx.root, 'b.txt'), 'b\n');
     git(fx, ['add', '--', 'b.txt']);
@@ -125,5 +127,14 @@ describe('review snapshot', () => {
     expect(out.envelope.status).toBe('REFUSED');
     expect(out.envelope.error.code).toBe('NO_MERGE_BASE');
     expect(out.exitCode).not.toBe(0);
+  });
+
+  test('a default branch that does not exist is an outage, not a claim about the history', () => {
+    const fx = makeRepo({ files: { 'a.txt': 'a\n' } });
+    git(fx, ['branch', '-m', 'master', 'feature']);
+    const out = snapshot(fx);
+    expect(out.envelope.status).toBe('UNAVAILABLE');
+    expect(out.envelope.error.code).toBe('GIT_UNAVAILABLE');
+    expect(out.exitCode).toBe(5);
   });
 });

@@ -16,6 +16,7 @@
  * result file, because the file is exactly what is being checked.
  */
 
+const path = require('path');
 const { isClosed, readIssues } = require('./tracker');
 const { isResult, refused } = require('./result');
 const { currentBranch, git, gitProbe, remoteDefaultBranch } = require('./git');
@@ -182,7 +183,8 @@ function checkEvidence(call, file, line) {
   if (file.startsWith('/') || file.split('/').includes('..') || file.includes('\\')) {
     return 'the path is outside the repository';
   }
-  if (PLANNING_PATH_RE.test(file)) return 'a planning document is not evidence; cite the code or test';
+  // `./docs/TRD/x.md` names the same blob as `docs/TRD/x.md`, so test the path git will resolve.
+  if (PLANNING_PATH_RE.test(path.posix.normalize(file))) return 'a planning document is not evidence; cite the code or test';
   const shown = gitProbe(call, ['show', `HEAD:${file}`]);
   if (isResult(shown)) return shown.message || 'git could not be read';
   if (shown.exit !== 0) return 'the file does not exist at HEAD';
