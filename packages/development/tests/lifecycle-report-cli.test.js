@@ -1,0 +1,134 @@
+'use strict';
+
+/** TRD-007-TEST: the generate command contract. Synthetic fixtures in a temp project only. */
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const yaml = require('js-yaml');
+const cli = require('../lib/lifecycle-report-cli');
+
+const TAG = '2026-a3e62a03-demo-feature';
+const CLI_PATH = path.join(__dirname, '..', 'lib', 'lifecycle-report-cli.js');
+const roots = [];
+afterAll(() => roots.forEach(r => fs.rmSync(r, { recursive: true, force: true })));
+
+function project() {
+  const r = fs.mkdtempSync(path.join(os.tmpdir(), 'lcr-cli-'));
+  roots.push(r);
+  fs.mkdirSync(path.join(r, 'docs', 'PRD'), { recursive: true });
+  fs.mkdirSync(path.join(r, 'docs', 'TRD'), { recursive: true });
+  fs.writeFileSync(path.join(r, 'docs', 'PRD', `PRD-${TAG}.md`), '# prd\n');
+  fs.writeFileSync(path.join(r, 'docs', 'TRD', `TRD-${TAG}.md`), '# trd\n');
+  const ledgerDir = path.join(r, '.ensemble', 'state', 'lifecycle');
+  fs.mkdirSync(ledgerDir, { recursive: true });
+  const L = (phase, event, hm) => JSON.stringify({ phase, event, ref: null, ts: `2026-12-22T${hm}:00.000Z` });
+  fs.writeFileSync(path.join(ledgerDir, `${TAG}.jsonl`), [
+    L('Plan', 'start', '08:00'), L('Plan', 'end', '09:00'),
+    L('Implement', 'start', '09:00'), L('Implement', 'end', '10:00'),
+    L('Test', 'start', '10:00'), L('Test', 'end', '10:30'),
+    L('Verification', 'start', '10:30'), L('Verification', 'end', '11:00'),
+  ].join('\n') + '\n');
+  const sess = path.join(r, 'sessions');
+  fs.mkdirSync(sess);
+  fs.writeFileSync(path.join(sess, 's1.jsonl'), `${JSON.stringify({ timestamp: '2026-12-22T09:30:00.000Z', requestId: 'a', message: { model: 'claude-sonnet-5-5', usage: { input_tokens: 1000000, output_tokens: 0 } } })}\n`);
+  return r;
+}
+const args = (r) => ({ prd: `docs/PRD/PRD-${TAG}.md`, trd: `docs/TRD/TRD-${TAG}.md`, root: r, 'session-dir': path.join(r, 'sessions') });
+const noRuns = { runReader: () => ({ ok: true, run: null }) };
+
+describe('generate', () => {
+  test('success shape: ok, reportPath, unknownPhases, and the file exists', () => {
+    const r = project();
+    const out = cli.generate(args(r), noRuns);
+    expect(out.ok).toBe(true);
+    expect(out.unknownPhases).toEqual([]);
+    expect(fs.existsSync(out.reportPath)).toBe(true);
+    expect(path.basename(out.reportPath)).toBe(`${TAG}-lifecycle-report.md`);
+  });
+  test('failure shape: a missing TRD is ok:false with a code and writes nothing', () => {
+    const r = project();
+    fs.rmSync(path.join(r, 'docs', 'TRD', `TRD-${TAG}.md`));
+    const out = cli.generate(args(r), noRuns);
+    expect(out).toMatchObject({ ok: false, code: 'FILE_NOT_FOUND' });
+    expect(typeof out.message).toBe('string');
+    expect(fs.existsSync(path.join(r, 'docs', 'reports'))).toBe(false);
+  });
+  test('mismatched stems are TAG_MISMATCH and nothing is written', () => {
+    const r = project();
+    fs.writeFileSync(path.join(r, 'docs', 'TRD', 'TRD-2026-a3e62a03-other.md'), '#');
+    const out = cli.generate({ ...args(r), trd: 'docs/TRD/TRD-2026-a3e62a03-other.md' }, noRuns);
+    expect(out).toMatchObject({ ok: false, code: 'TAG_MISMATCH' });
+    expect(fs.existsSync(path.join(r, 'docs', 'reports'))).toBe(false);
+  });
+  test('missing arguments and a throwing run lookup never throw', () => {
+    expect(cli.generate({}, {})).toMatchObject({ ok: false, code: 'INVALID_INPUT' });
+    const r = project();
+    const out = cli.generate(args(r), { runReader: () => { throw new Error('boom'); } });
+    expect(out.ok).toBe(true);
+  });
+  test('missing ledger and usage still produce a report with unknown phases', () => {
+    const r = project();
+    fs.rmSync(path.join(r, '.ensemble'), { recursive: true });
+    const out = cli.generate({ ...args(r), 'session-dir': path.join(r, 'nope') }, noRuns);
+    expect(out.ok).toBe(true);
+    expect(out.unknownPhases).toEqual(['Plan', 'Implement', 'Test', 'Verification']);
+  });
+});
+
+describe('main and the run lookup bound', () => {
+  test('main turns an unexpected throw into ok:false INTERNAL, exit 1', () => {
+    const w = jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const deps = {};
+    Object.defineProperty(deps, 'now', { get() { throw new Error('boom'); } });
+    const code = cli.main(['generate', '--prd', 'a', '--trd', 'b'], deps);
+    const printed = w.mock.calls.map(c => c[0]).join('');
+    w.mockRestore();
+    expect(code).toBe(1);
+    expect(JSON.parse(printed.trim())).toMatchObject({ ok: false, code: 'INTERNAL' });
+  });
+  test('main survives a failing stdout write', () => {
+    const w = jest.spyOn(process.stdout, 'write').mockImplementation(() => { throw new Error('EPIPE'); });
+    const code = cli.main(['nope'], {});
+    w.mockRestore();
+    expect(code).toBe(1);
+  });
+  test('the run lookup is capped by a timeout passed to the exec', () => {
+    const lr = require('../lib/lifecycle-report');
+    const seen = [];
+    lr.makeRunIndexReader('/x', (f, a, input) => { seen.push(input); return '{"ok":true,"run":null}'; }, 3000)('p');
+    expect(seen).toHaveLength(1);
+    const src = require('fs').readFileSync(require.resolve('../lib/lifecycle-report'), 'utf8');
+    expect(src).toMatch(/timeout: timeoutMs/);
+  });
+});
+
+describe('end to end through the CLI process', () => {
+  test('generate writes a file holding all four phases, exit 0, within 10 s', () => {
+    const r = project();
+    const t0 = Date.now();
+    const p = spawnSync(process.execPath, [CLI_PATH, 'generate', '--prd', `docs/PRD/PRD-${TAG}.md`, '--trd', `docs/TRD/TRD-${TAG}.md`, '--root', r, '--session-dir', path.join(r, 'sessions')], { encoding: 'utf8', cwd: r });
+    expect(Date.now() - t0).toBeLessThan(10000);
+    expect(p.status).toBe(0);
+    const out = JSON.parse(p.stdout.trim());
+    expect(out.ok).toBe(true);
+    const text = fs.readFileSync(out.reportPath, 'utf8');
+    const fm = yaml.load(/^---\n([\s\S]*?)\n---/.exec(text)[1]);
+    expect(fm.phases.map(x => x.phase)).toEqual(['Plan', 'Implement', 'Test', 'Verification']);
+    for (const h of ['## Plan', '## Implement', '## Test', '## Verification']) expect(text).toContain(h);
+    expect(fm.phases.find(x => x.phase === 'Implement').cost).toMatchObject({ label: 'measured', usd: 2 });
+  });
+  test('a failure prints ok:false JSON and exits 1', () => {
+    const r = project();
+    const p = spawnSync(process.execPath, [CLI_PATH, 'generate', '--prd', 'nope.md', '--trd', 'nope2.md', '--root', r], { encoding: 'utf8', cwd: r });
+    expect(p.status).toBe(1);
+    expect(JSON.parse(p.stdout.trim())).toMatchObject({ ok: false, code: 'FILE_NOT_FOUND' });
+  });
+  test('regeneration replaces the same file', () => {
+    const r = project();
+    cli.generate(args(r), noRuns);
+    cli.generate(args(r), noRuns);
+    expect(fs.readdirSync(path.join(r, 'docs', 'reports'))).toEqual([`${TAG}-lifecycle-report.md`]);
+  });
+});

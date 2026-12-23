@@ -477,8 +477,8 @@ function buildPhaseReport(input = {}) {
  * Default reader: runs `run-index-cli.js resolve-by-artifact` for one path and returns its
  * parsed JSON. `exec(file, args, input)` is injectable (default child_process.execFileSync).
  */
-function makeRunIndexReader(projectRoot, exec) {
-  const run = exec || ((file, args, input) => require('child_process').execFileSync(file, args, { input, encoding: 'utf8', timeout: 15000, maxBuffer: 4 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] }));
+function makeRunIndexReader(projectRoot, exec, timeoutMs = 15000) {
+  const run = exec || ((file, args, input) => require('child_process').execFileSync(file, args, { input, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] }));
   const cli = path.join(__dirname, 'run-index-cli.js');
   return artifactPath => {
     try {
