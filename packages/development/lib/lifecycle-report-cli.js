@@ -58,6 +58,8 @@ function generate(args, deps = {}) {
     const vp0 = lr.validatePathArg('PRD', a.prd);
     if (!vp0.ok) return vp0;
   }
+  const vo = lr.validateOverride(a.override);
+  if (!vo.ok) return vo;
   const vt = lr.validatePathArg('TRD', a.trd);
   if (!vt.ok) return vt;
   const root = a.root || process.cwd();
@@ -142,7 +144,7 @@ function generate(args, deps = {}) {
     priceList: prices,
     options: { idleThresholdSec: project.idleThresholdSec },
   });
-  const content = lr.renderReport({ root, tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), priceListDate: prices.date, report, definitions });
+  const content = lr.renderReport({ root, tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), override: a.override, priceListDate: prices.date, report, definitions });
   const w = lr.writeReport(root, tag.tag, content);
   if (!w.ok) return w;
   return { ok: true, reportPath: w.reportPath, unknownPhases: report.phases.filter(p => p.elapsedSec === lr.UNKNOWN).map(p => p.phase) };

@@ -716,7 +716,23 @@ function figuresOf(input) {
       skippedLines: usage.skippedLines || 0,
       skippedFiles: usage.skippedFiles || 0,
     },
+    ...(validateOverride(i.override).ok && i.override !== undefined
+      ? { override: { verdict: 'INCOMPLETE', overridden: true, gapCount: i.override.gapCount } }
+      : {}),
   };
+}
+
+/**
+ * Validate the close-override marker: undefined (none) or exactly { verdict: 'INCOMPLETE', gapCount }
+ * with gapCount a non-negative integer. Anything else is INVALID_INPUT.
+ */
+function validateOverride(o) {
+  if (o === undefined) return { ok: true };
+  if (o === null || typeof o !== 'object' || Array.isArray(o) || o.verdict !== 'INCOMPLETE'
+    || !Number.isInteger(o.gapCount) || o.gapCount < 0) {
+    return { ok: false, code: 'INVALID_INPUT', message: "override must be { verdict: 'INCOMPLETE', gapCount: <non-negative integer> }" };
+  }
+  return { ok: true };
 }
 
 function yamlScalar(v) {
@@ -785,6 +801,12 @@ function renderReport(input) {
   out.push(`- Generated: ${f.generatedAt}`);
   out.push(`- Runs counted: ${f.runs.length > 0 ? f.runs.join(', ') : 'none found'}`);
   out.push(`- Price list date: ${f.priceListDate}`, '');
+  if (f.override) {
+    out.push('## Close override', '');
+    out.push(`- Verdict: ${f.override.verdict}`);
+    out.push('- Close: overridden');
+    out.push(`- Gap count: ${f.override.gapCount}`, '');
+  }
   for (const p of f.phases) {
     out.push(`## ${p.phase}`, '');
     out.push(`- Definition: ${p.activities.length > 0 ? p.activities.join('; ') : 'none'}`);
@@ -873,6 +895,7 @@ module.exports = {
   figuresOf,
   toYaml,
   renderReport,
+  validateOverride,
   writeReport,
   NO_ACTIVITY,
   attributeUsage,
