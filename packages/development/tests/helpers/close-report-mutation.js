@@ -8,7 +8,7 @@
  * scratch copy of the package, applies one named mutation to the COPY's `implement-close.js`, runs
  * the suite against the copy and hands back the exit code. The real tree is only ever read.
  *
- * Scratch lives under a directory the caller hands in (never `/tmp`); the caller cleans it up.
+ * Scratch lives under a directory the caller hands in (never inside the repo tree); the caller cleans it up.
  */
 
 const fs = require('fs');
@@ -93,10 +93,9 @@ function refuseTmp(dir) {
   const resolved = path.resolve(dir);
   const real = fs.existsSync(resolved) ? fs.realpathSync(resolved) : resolved;
   for (const candidate of [resolved, real]) {
-    if (/^(\/private)?\/tmp(\/|$)/.test(candidate)) throw new Error(`scratch must not live under /tmp: ${candidate}`);
-  }
-  if (resolved === REPO_ROOT || resolved.startsWith(REPO_ROOT + path.sep)) {
-    throw new Error(`scratch must not live inside the repo tree: ${resolved}`);
+    if (candidate === REPO_ROOT || candidate.startsWith(REPO_ROOT + path.sep)) {
+      throw new Error(`scratch must not live inside the repo tree: ${candidate}`);
+    }
   }
   return resolved;
 }

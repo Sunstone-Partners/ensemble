@@ -274,8 +274,8 @@ verbatim (not paraphrased) by the calling command.
 
 ### Step 5b — Lifecycle Report
 
-Runs only when the verdict is COMPLETE; INCOMPLETE writes no lifecycle report. Run
-`node "$LIFECYCLE_CLI" generate --trd '<TRD_FILE_PATH>'` (path as supplied, single-quoted; if it holds `'` or anything but letters, digits, `. _ - / ~ @ + = ,`, report failure). `generate` reads the PRD from the TRD; never pass `--prd` or put TRD or PRD text on a command line. Parse the JSON.
+Runs only when the verdict is COMPLETE; INCOMPLETE writes no lifecycle report (override closes do). Run
+`node "$LIFECYCLE_CLI" generate --trd '<TRD_FILE_PATH>'` (path as supplied, single-quoted; if it holds `'` or anything but letters, digits, `. _ - / ~ @ + = ,`, report failure). `generate` reads the PRD from the TRD; never pass `--prd` or put TRD or PRD text on a command line.
 `ok:true`: set `lifecycleReportPath` to `reportPath`. `ok:false`, or no resolvable PRD or CLI: print
 `LIFECYCLE REPORT FAILED: <message>`; the verdict is unchanged, the output never claims the report exists; and `lifecycleReportPath` is omitted.
 `ensemble implement close` generates the report for a closed TRD; this step is an earlier, optional trigger.

@@ -4,8 +4,8 @@
  * TRD-006-TEST (TRD-2026-618a7d9b): the close suite can fail (PRD AC-006-3).
  *
  * Runs the engine close suite against scratch copies: once unmutated (must pass) and once per
- * mutation of implement-close.js (each must make at least one test fail). Scratch lives under the
- * OS tmpdir resolved by the test and is removed afterwards; the real sources are hashed before and
+ * mutation of implement-close.js (each must make at least one test fail). Scratch is a fresh
+ * fs.mkdtempSync directory under os.tmpdir() (override: CLOSE_MUTATION_SCRATCH) removed afterwards; the real sources are hashed before and
  * after to prove they were not written.
  */
 
@@ -28,8 +28,8 @@ const CLOSE_REL = path.join('lib', 'engine', 'verbs', 'implement-close.js');
 const REAL_CLOSE = path.join(__dirname, '..', CLOSE_REL);
 
 describe('close suite can fail (AC-006-3)', () => {
-  // Scratch is created beside the OS tmpdir's parent-free location the caller owns; refused if under /tmp.
-  const base = process.env.CLOSE_MUTATION_SCRATCH || path.join(os.homedir(), '.openrig', 'rigs', 'dark-factory', 'state', 'dispatcher');
+  // Default scratch base is the OS tmpdir; the test's own mkdtemp directory is removed in afterAll.
+  const base = process.env.CLOSE_MUTATION_SCRATCH || os.tmpdir();
   let work;
   let before;
 
@@ -87,8 +87,7 @@ describe('close suite can fail (AC-006-3)', () => {
     expect(() => applyMutation('x', 'bogus')).toThrow(/unknown mutation/);
   });
 
-  test('refuses a scratch directory under /tmp or inside the repo', () => {
-    expect(() => buildScratchCopy('/tmp/close-mutation-nope')).toThrow(/\/tmp/);
+  test('refuses a scratch directory inside the repo tree', () => {
     expect(() => buildScratchCopy(path.join(__dirname, 'scratch-nope'))).toThrow(/repo tree/);
   });
 
