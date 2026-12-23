@@ -180,7 +180,7 @@
     "ensemble/packages/development/lib/local-ci-timing.js": "58a05451ac98c8d6fb570503cd7e7ddea2ca8e14efd756e94be9671f6ee03e61",
     "ensemble/packages/development/lib/parse-sub-state.js": "3db301d723edc0713db412e4fb82766dc915533f2e91c78e7ac2755d6d976982",
     "ensemble/packages/development/lib/phase-tracker.js": "483149b4f1aa26c3e3191e227b8e64cd223d66a2a152bd13072a082e792833a8",
-    "ensemble/packages/development/lib/plan-coverage.js": "9a1990c659c94b096b900148a2d7862ebe5b3a35f69440f914f9ee80d2441476",
+    "ensemble/packages/development/lib/plan-coverage.js": "83c2622afd768a90037c9298d7b7fa621f84a5ad0355a488507f14b21b128602",
     "ensemble/packages/development/lib/pr-review-approvals.js": "53c3aea3bb9e9c12f1348ef753c716abff5d9afcc2655b3a81cdae1420a53fd2",
     "ensemble/packages/development/lib/pr-review-beads-cli.js": "666d23ae1821d1fa1bf889a86a066fc34b5a52ff0058302071f2e0bd84e4fdfc",
     "ensemble/packages/development/lib/pr-review-beads.js": "aa0bd63d809572c0f4fb5ddf56f9733cfa8958716891adc27af05630e8c70d35",

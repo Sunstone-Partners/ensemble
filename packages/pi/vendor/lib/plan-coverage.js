@@ -36,6 +36,9 @@ const norm = (text) =>
     .toLowerCase()
     .trim();
 
+/** A bead title is attacker-editable text; ids from it go into messages that a skill splices into a shell argument. */
+const safeId = (text) => String(text == null ? '' : text).replace(/[^A-Za-z0-9._:-]/g, '?').slice(0, 64);
+
 const REQ_ID_RE = /\bREQ-\d+\b/gi;
 const AC_ID_RE = /\bAC-\d+-\d+\b/gi;
 
@@ -47,7 +50,8 @@ function idsIn(text, re) {
 function carriesAc(normalizedDescription, ac) {
   if (!new RegExp(`\\b${ac.id}\\b`, 'i').test(normalizedDescription)) return false;
   const clauses = [ac.given, ac.when, ac.then].map(norm).filter(Boolean);
-  if (clauses.length === 0) return normalizedDescription.includes(norm(ac.text));
+  // A free-text criterion has no clauses and the scaffold prints only its id, so the id is all a bead can carry.
+  if (clauses.length === 0) return true;
   return clauses.every((clause) => normalizedDescription.includes(clause));
 }
 
@@ -105,7 +109,7 @@ function checkPlanCoverage({ parsed, prdContext, slug, issues, prdNamed = false 
   if (duplicated.length) add('PLAN_TASK_DUPLICATE', duplicated, `TRD task(s) with more than one bead: ${duplicated.join(', ')}`);
 
   // 4a. No orphan beads.
-  const orphanBeads = taskBeads.filter((b) => !expectedSet.has(b.taskId.toLowerCase())).map((b) => `${b.taskId} (${b.id})`);
+  const orphanBeads = taskBeads.filter((b) => !expectedSet.has(b.taskId.toLowerCase())).map((b) => `${safeId(b.taskId)} (${safeId(b.id)})`);
   if (orphanBeads.length) add('PLAN_ORPHAN_BEAD', orphanBeads, `bead(s) whose task id the TRD does not define: ${orphanBeads.join(', ')}`);
 
   if (prdNamed && !hasPrd) {
@@ -142,8 +146,8 @@ function checkPlanCoverage({ parsed, prdContext, slug, issues, prdNamed = false 
     const acKeys = new Set(Object.keys(acs).map((k) => k.toUpperCase()));
     const strays = [];
     for (const bead of taskBeads) {
-      for (const id of idsIn(bead.description, REQ_ID_RE)) if (!reqKeys.has(id)) strays.push(`${id} on ${bead.taskId}`);
-      for (const id of idsIn(bead.description, AC_ID_RE)) if (!acKeys.has(id)) strays.push(`${id} on ${bead.taskId}`);
+      for (const id of idsIn(bead.description, REQ_ID_RE)) if (!reqKeys.has(id)) strays.push(`${id} on ${safeId(bead.taskId)}`);
+      for (const id of idsIn(bead.description, AC_ID_RE)) if (!acKeys.has(id)) strays.push(`${id} on ${safeId(bead.taskId)}`);
     }
     if (strays.length) add('PLAN_ORPHAN_REF', strays, `REQ/AC id(s) on a bead that the PRD does not define: ${strays.join(', ')}`);
   }

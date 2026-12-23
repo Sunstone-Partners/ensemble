@@ -106,6 +106,32 @@ describe('checkPlanCoverage', () => {
     expect(result.ok).toBe(true);
   });
 
+  test('issue 648: a free-text criterion (no Given/When/Then) on a freshly scaffolded plan passes', () => {
+    const prd = PRD_TEXT.replace('- AC-001-1: Given a user, when they create a widget, then it is stored.', '- AC-001-1: The CLI prints usage text.');
+    const issues = scaffoldedIssues(TRD_TEXT, prd);
+    const result = check(issues, { prdText: prd });
+    expect(codes(result)).not.toContain('PLAN_AC_MISSING');
+    expect(result.ok).toBe(true);
+  });
+
+  test('issue 648: a free-text criterion whose id was removed from every bead is still refused', () => {
+    const prd = PRD_TEXT.replace('- AC-001-1: Given a user, when they create a widget, then it is stored.', '- AC-001-1: The CLI prints usage text.');
+    const issues = scaffoldedIssues(TRD_TEXT, prd).map((i) => ({ ...i, description: i.description.replace(/AC-001-1/gi, 'AC-gone') }));
+    expect(check(issues, { prdText: prd }).findings.find((f) => f.code === 'PLAN_AC_MISSING').ids).toEqual(['AC-001-1']);
+  });
+
+  test('issue 648: a hostile task id in a bead title never reaches the refusal text unescaped', () => {
+    const hostile = '$(touch pwned)"`;x';
+    const issues = [...scaffoldedIssues(), { id: 'x', title: `[trd:${SLUG}:task:${hostile}] Stray`, status: 'open', description: 'stray REQ-077 AC-077-1' }];
+    const result = check(issues);
+    expect(codes(result)).toContain('PLAN_ORPHAN_BEAD');
+    for (const f of result.findings) {
+      expect(f.message).not.toMatch(/[$`"';\\]/);
+      for (const id of f.ids) expect(id).not.toMatch(/[$`"';\\]/);
+    }
+    expect(formatPlanRefusal(result)).toContain('PLAN_ORPHAN_BEAD');
+  });
+
   test('a bead whose task id the TRD does not define is an orphan', () => {
     const issues = [...scaffoldedIssues(), { id: 'x', title: `[trd:${SLUG}:task:TRD-099] Stray`, status: 'open', description: 'stray' }];
     expect(check(issues).findings.find((f) => f.code === 'PLAN_ORPHAN_BEAD').ids).toEqual(['TRD-099 (x)']);
