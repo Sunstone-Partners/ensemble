@@ -125,6 +125,41 @@ test('requires the epic before reading or writing the tracker', () => {
   expect(fx.tracker.snapshot()).toBe(before);
 });
 
+function dropBead(id) {
+  const state = JSON.parse(fx.tracker.snapshot());
+  state.issues = state.issues.filter(issue => issue.id !== id);
+  fx.tracker.restore(JSON.stringify(state));
+}
+
+test('issue 642: delegate refuses an incomplete plan, names the missing task and changes nothing', () => {
+  dropBead(task('TRD-002'));
+  const before = fx.tracker.snapshot();
+  const out = delegate();
+  expect(out.envelope.status).toBe('REFUSED');
+  expect(out.envelope.error.code).toBe('PLAN_INCOMPLETE');
+  expect(out.envelope.error.message).toContain('TRD-002');
+  expect(out.envelope.error.message).toMatch(/re-run the scaffold/);
+  expect(fx.tracker.snapshot()).toBe(before);
+});
+
+test('issue 642: next refuses to hand out the build step on an invalid plan, and passes a valid one', () => {
+  // A missing bead is repaired by the scaffold step (idempotent); a plan the scaffold cannot
+  // repair, here a second bead for one task, is what `next` must refuse instead of building.
+  const ok = run(['implement', 'next', TRD]);
+  expect(ok.envelope.error && ok.envelope.error.code).not.toBe('PLAN_INCOMPLETE');
+  const state = JSON.parse(fx.tracker.snapshot());
+  const twin = state.issues.find(issue => issue.id === task('TRD-003'));
+  state.issues.push({ ...twin, id: 'twin-of-trd-003' });
+  fx.tracker.restore(JSON.stringify(state));
+  const before = fx.tracker.snapshot();
+  const out = run(['implement', 'next', TRD]);
+  expect(out.envelope.status).toBe('REFUSED');
+  expect(out.envelope.error.code).toBe('PLAN_INCOMPLETE');
+  expect(out.envelope.error.message).toContain('PLAN_TASK_DUPLICATE');
+  expect(out.envelope.error.message).toContain('TRD-003');
+  expect(fx.tracker.snapshot()).toBe(before);
+});
+
 test('backfills scoped labels and returns both exact invocations with sorted flags', () => {
   const state = JSON.parse(fx.tracker.snapshot());
   for (const issue of state.issues) issue.labels = [];
