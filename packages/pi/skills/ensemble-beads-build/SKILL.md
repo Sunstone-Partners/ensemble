@@ -39,7 +39,7 @@ Key behaviors:
 
 ## Lifecycle marks
 
-With a TRD path, run `node "$LIFECYCLE_CLI" mark --tag <tag> --phase Implement --event start|end --ref <TRD task id>` around the builder dispatch (`--phase Test` for `TRD-NNN-TEST`) and `--phase Verification` around the code-review dispatch (the wave payload carries it to tracks). `LIFECYCLE_CLI` is `packages/development/lib/lifecycle-report-cli.js` via tool-path-resolution; `<tag>` is the TRD file name without the `TRD-` prefix and `.md`. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once and execution continues.
+With a TRD path, run `node "$LIFECYCLE_CLI" mark --tag "<tag>" --phase Implement --event start|end --ref "<TRD task id>"` around the builder dispatch (`--phase Test` for `TRD-NNN-TEST`) and `--phase Verification` around the code-review dispatch (the wave payload carries it to tracks). `LIFECYCLE_CLI` is `packages/development/lib/lifecycle-report-cli.js` via tool-path-resolution; `<tag>`: the TRD file name without the `TRD-` prefix and `.md`. Quote values. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once; execution continues.
 
 ## Workflow
 

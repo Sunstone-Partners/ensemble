@@ -39,7 +39,7 @@ gates the *end* of implementation on independently-verified completion.
 
 ## Lifecycle marks
 
-Resolve `$LIFECYCLE_CLI` (`packages/development/lib/lifecycle-report-cli.js`, tool-path-resolution as for `$TRD_CLI`); `<tag>` is `TRD_FILE_PATH`'s file name without the `TRD-` prefix and `.md`. Run `node "$LIFECYCLE_CLI" mark --tag <tag> --phase Verification --event start --ref completion` before Step 1 and `--event end` after Step 5, before Step 5b. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once and execution continues; the verdict is unaffected.
+Resolve `$LIFECYCLE_CLI` (`packages/development/lib/lifecycle-report-cli.js`, tool-path-resolution as for `$TRD_CLI`); `<tag>` is `TRD_FILE_PATH`'s file name without the `TRD-` prefix and `.md`. Run `node "$LIFECYCLE_CLI" mark --tag "<tag>" --phase Verification --event start --ref completion` before Step 1 and `--event end` after Step 5, before Step 5b. Pass every path or text value as a quoted literal argument. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once and execution continues; the verdict stands.
 
 ---
 
@@ -280,10 +280,9 @@ verbatim (not paraphrased) by the calling command.
 ### Step 5b — Lifecycle Report
 
 Runs only when the verdict is COMPLETE; INCOMPLETE writes no lifecycle report. Run
-`node "$LIFECYCLE_CLI" generate --prd <PRD path resolved in Step 3> --trd "<TRD_FILE_PATH>"` and parse the JSON.
+`node "$LIFECYCLE_CLI" generate --prd "<PRD path resolved in Step 3>" --trd "<TRD_FILE_PATH>"` and parse the JSON.
 `ok:true`: set `lifecycleReportPath` to `reportPath`. `ok:false`, or no resolvable PRD or CLI: print
-`LIFECYCLE REPORT FAILED: <message>`; the verdict is unchanged, the output never claims the report
-exists, and `lifecycleReportPath` is omitted.
+`LIFECYCLE REPORT FAILED: <message>`; the verdict is unchanged, the output never claims the report exists; and `lifecycleReportPath` is omitted.
 
 ---
 

@@ -12,6 +12,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { StringDecoder } = require('string_decoder');
 
 const DEFAULT_CONFIG_PATH = path.join(__dirname, '..', 'config', 'lifecycle-report.json');
 const OVERRIDE_RELATIVE = path.join('.ensemble', 'lifecycle-report.json');
@@ -19,6 +20,14 @@ const OVERRIDE_RELATIVE = path.join('.ensemble', 'lifecycle-report.json');
 // 1-hour-TTL cache writes are not distinguished in the transcript usage fields we keep.
 const RATE_KEYS = ['input', 'output', 'cacheWrite', 'cacheRead'];
 const TOKEN_FIELD = { input: 'inputTokens', output: 'outputTokens', cacheWrite: 'cacheWriteTokens', cacheRead: 'cacheReadTokens' };
+
+// Read bounds (REQ-013: generation within 10 s). Transcripts are streamed in chunks, never loaded whole;
+// exceeding any bound makes the usage source partial (cost unknown with the reason), never a silent cut.
+const LIMITS = { maxFileBytes: 64 * 1024 * 1024, maxTotalBytes: 256 * 1024 * 1024, maxMs: 6000, maxLineChars: 8 * 1024 * 1024 };
+const CHUNK_BYTES = 1024 * 1024;
+
+// A model id copied into the report is limited to a conservative charset and length (REQ-012).
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/;
 
 function count(v) {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0;
@@ -40,7 +49,7 @@ function pick(obj) {
   if (typeof obj.timestamp !== 'string') return 'unusable';
   return {
     ts: obj.timestamp,
-    model: typeof msg.model === 'string' ? msg.model : null,
+    model: typeof msg.model === 'string' && MODEL_ID.test(msg.model) ? msg.model : null,
     inputTokens: count(u.input_tokens),
     outputTokens: count(u.output_tokens),
     cacheReadTokens: count(u.cache_read_input_tokens),
@@ -49,12 +58,67 @@ function pick(obj) {
 }
 
 /**
+ * Stream one file line by line through fixed-size chunks. Returns {bytes, longLines, exceeded?}
+ * where `exceeded` names the bound that stopped the read, or {error:true} when it cannot be read.
+ * A line longer than maxLineChars is skipped (counted) without being buffered.
+ */
+function streamLines(file, limits, started, clock, totalBefore, onLine) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+  } catch (e) {
+    return { error: true };
+  }
+  const dec = new StringDecoder('utf8');
+  const buf = Buffer.alloc(CHUNK_BYTES);
+  let bytes = 0;
+  let longLines = 0;
+  let rest = '';
+  let discarding = false;
+  const feed = text => {
+    let from = 0;
+    for (;;) {
+      const nl = text.indexOf('\n', from);
+      if (nl < 0) break;
+      if (discarding) discarding = false;
+      else onLine(rest + text.slice(from, nl));
+      rest = '';
+      from = nl + 1;
+    }
+    if (!discarding) {
+      rest += text.slice(from);
+      if (rest.length > limits.maxLineChars) { discarding = true; longLines += 1; rest = ''; }
+    }
+  };
+  try {
+    for (;;) {
+      if (clock() - started > limits.maxMs) return { bytes, longLines, exceeded: `read exceeded the ${limits.maxMs} ms time limit` };
+      const n = fs.readSync(fd, buf, 0, CHUNK_BYTES, null);
+      if (n === 0) break;
+      bytes += n;
+      if (bytes > limits.maxFileBytes) return { bytes, longLines, exceeded: `exceeds the ${limits.maxFileBytes} byte per-file limit` };
+      if (totalBefore + bytes > limits.maxTotalBytes) return { bytes, longLines, exceeded: `pushes the total past the ${limits.maxTotalBytes} byte limit` };
+      feed(dec.write(buf.subarray(0, n)));
+    }
+    feed(dec.end());
+    if (!discarding && rest) onLine(rest);
+  } catch (e) {
+    return { error: true };
+  } finally {
+    try { fs.closeSync(fd); } catch (_e) { /* already closed */ }
+  }
+  return { bytes, longLines };
+}
+
+/**
  * Read recorded usage for the project's session directory.
  * opts: { runtime='claude', sessionDir, sessionId? }. With sessionId, reads
  * <sessionId>.jsonl and <sessionId>/subagents/*.jsonl; without, every top-level
  * session file and its subagents. A record repeated under one requestId counts once
  * (the last occurrence wins, since streamed partials grow; message.id is the key when requestId is absent). Returns { ok:true, records, skippedLines } or
- * { ok:false, status:'unavailable', reason }.
+ * { ok:false, status:'unavailable', reason }, or { ok:false, status:'partial', reason } when a
+ * size or time bound (opts.maxFileBytes, maxTotalBytes, maxMs, maxLineChars) is exceeded: the
+ * cost is then unknown with that reason, never partial figures.
  */
 function readUsage(opts = {}) {
   const { runtime = 'claude', sessionDir, sessionId } = opts;
@@ -81,36 +145,44 @@ function readUsage(opts = {}) {
   }
   if (files.length === 0) return { ok: false, status: 'unavailable', reason: 'no session transcripts found' };
 
+  const limits = { ...LIMITS };
+  for (const k of Object.keys(limits)) if (Number.isFinite(opts[k]) && opts[k] >= 0) limits[k] = opts[k];
+  const clock = typeof opts.clock === 'function' ? opts.clock : Date.now;
+  const started = clock();
   const byRequest = new Map();
   const loose = [];
   let skippedLines = 0;
   let skippedFiles = 0;
-  for (const file of files) {
-    let text;
+  let totalBytes = 0;
+  const onLine = line => {
+    if (!line.trim()) return;
+    let obj;
     try {
-      text = fs.readFileSync(file, 'utf8');
+      obj = JSON.parse(line);
     } catch (e) {
+      skippedLines += 1;
+      return;
+    }
+    const rec = pick(obj);
+    if (!rec) return;
+    if (rec === 'unusable') {
+      skippedLines += 1;
+      return;
+    }
+    const key = (typeof obj.requestId === 'string' && obj.requestId) || (obj.message && typeof obj.message.id === 'string' && obj.message.id) || '';
+    if (key) byRequest.set(key, rec);
+    else loose.push(rec);
+  };
+  for (const file of files) {
+    const over = streamLines(file, limits, started, clock, totalBytes, onLine);
+    if (over.error) {
       skippedFiles += 1;
       continue;
     }
-    for (const line of text.split('\n')) {
-      if (!line.trim()) continue;
-      let obj;
-      try {
-        obj = JSON.parse(line);
-      } catch (e) {
-        skippedLines += 1;
-        continue;
-      }
-      const rec = pick(obj);
-      if (!rec) continue;
-      if (rec === 'unusable') {
-        skippedLines += 1;
-        continue;
-      }
-      const key = (typeof obj.requestId === 'string' && obj.requestId) || (obj.message && typeof obj.message.id === 'string' && obj.message.id) || '';
-      if (key) byRequest.set(key, rec);
-      else loose.push(rec);
+    totalBytes += over.bytes;
+    skippedLines += over.longLines;
+    if (over.exceeded) {
+      return { ok: false, status: 'partial', reason: `usage source partial: ${path.basename(file)} ${over.exceeded}` };
     }
   }
   // Total order: parsable timestamps ascending, unparsable ones after them, ties by original index.

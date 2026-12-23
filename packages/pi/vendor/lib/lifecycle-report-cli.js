@@ -50,6 +50,10 @@ function generate(args, deps = {}) {
   if (typeof a.prd !== 'string' || !a.prd || typeof a.trd !== 'string' || !a.trd) {
     return { ok: false, code: 'INVALID_INPUT', message: 'generate requires --prd <path> and --trd <path>' };
   }
+  for (const [name, p] of [['PRD', a.prd], ['TRD', a.trd]]) {
+    const v = lr.validatePathArg(name, p);
+    if (!v.ok) return v;
+  }
   const root = a.root || process.cwd();
   const abs = p => path.resolve(root, p);
   for (const [name, p] of [['PRD', a.prd], ['TRD', a.trd]]) {
@@ -94,7 +98,17 @@ function mark(args, deps = {}) {
   if (!p.ok) return p;
   const entry = { phase: m.phase, event: m.event, ref: m.ref === undefined ? null : m.ref, ts: now().toISOString() };
   try {
+    const realRoot = fs.realpathSync(path.resolve(root));
+    // Check the deepest existing ancestor BEFORE creating anything, so a symlinked .ensemble cannot send the ledger outside the root.
+    let anc = p.ledgerDir;
+    while (!fs.existsSync(anc)) anc = path.dirname(anc);
+    const realAnc = fs.realpathSync(anc);
+    if (realAnc !== realRoot && !realAnc.startsWith(realRoot + path.sep)) return { ok: false, code: 'PATH_ESCAPE', message: 'ledger directory resolves outside the project root' };
     fs.mkdirSync(p.ledgerDir, { recursive: true });
+    if (fs.realpathSync(p.ledgerDir) !== path.join(realRoot, '.ensemble', 'state', 'lifecycle')) return { ok: false, code: 'PATH_ESCAPE', message: 'ledger directory resolves outside the project root' };
+    try {
+      if (fs.lstatSync(p.ledgerPath).isSymbolicLink()) return { ok: false, code: 'PATH_ESCAPE', message: 'ledger path is a symbolic link' };
+    } catch (e) { if (e.code !== 'ENOENT') throw e; }
     fs.appendFileSync(p.ledgerPath, `${JSON.stringify(entry)}\n`, 'utf8');
   } catch (e) {
     return { ok: false, code: 'LEDGER_UNWRITABLE', message: `cannot append to the lifecycle ledger: ${e.code || e.message}` };

@@ -66,12 +66,40 @@ function stemOf(filePath, role) {
   return isValidTag(stem) && STEM_PREFIX.test(base) ? stem : null;
 }
 
-/** The PRD path named by a TRD's `prd_reference:` frontmatter (or 'Based on PRD:' line). */
+// A conservative path charset: no shell metacharacter (; | & $ ` ( ) < > * ? ! # quotes, newline) can pass.
+const SAFE_PATH = /^[A-Za-z0-9._/\\:@+~=,][A-Za-z0-9._\-/\\:@+~=, ]*$/; // no leading '-' (never an option)
+
+/** True when `p` is a non-empty path made only of the conservative path charset. */
+function isSafePath(p) {
+  return isString(p) && SAFE_PATH.test(p);
+}
+
+/** Validate a path argument; ok:false carries INVALID_INPUT naming the problem. */
+function validatePathArg(name, p) {
+  if (!isString(p)) return { ok: false, code: 'INVALID_INPUT', message: `${name} path is required` };
+  if (!isSafePath(p)) {
+    return { ok: false, code: 'INVALID_INPUT', message: `${name} path contains characters outside letters, digits and . _ - / \\ : @ + ~ = , or space; refusing it` };
+  }
+  return { ok: true, path: p };
+}
+
+/**
+ * The PRD path named by a TRD's `prd_reference:` frontmatter (or 'Based on PRD:' line).
+ * Null when none is named. A path with shell metacharacters is returned as
+ * {ok:false, code:'INVALID_INPUT'} by prdReferenceCheck, and as null here.
+ */
 function prdReferenceFromTrd(trdText) {
-  if (!isString(trdText)) return null;
+  const r = prdReferenceCheck(trdText);
+  return r.ok ? r.path : null;
+}
+
+/** Like prdReferenceFromTrd, but says why: {ok:true, path|null} or {ok:false, code, message}. */
+function prdReferenceCheck(trdText) {
+  if (!isString(trdText)) return { ok: true, path: null };
   const m = /^prd_reference:\s*["']?([^\s"']+)["']?\s*$/m.exec(trdText)
     || /^Based on PRD:\s*(\S+)\s*$/m.exec(trdText);
-  return m ? m[1] : null;
+  if (!m) return { ok: true, path: null };
+  return validatePathArg('PRD reference', m[1]);
 }
 
 /**
@@ -192,23 +220,26 @@ function unknownTime(reason) {
  * Pair a phase's ledger entries into closed segments. A start pairs with the next end that
  * carries the SAME ref (parallel build tracks each mark with their own task id, so the ledger
  * reads start,start,end,end); marks with no ref pair in ledger order among themselves. Within
- * one ref, entries are taken in ledger order. A start with no later end of its ref, an end
- * with no start of its ref, an unparseable timestamp, or two starts in a row for one ref (the
- * first never ended) make the phase unknown. Overlapping segments are merged by computeTime,
- * so parallel tracks are never double counted.
- * Returns {ok:true, segments:[{startMs,endMs}]} or {ok:false, reason}.
+ * one ref, entries are taken in ledger order. A trailing start with no later mark of its ref
+ * (still open), an end with no start of its ref, or an unparseable timestamp make the phase
+ * unknown. Two starts in a row for one ref mean the first attempt was interrupted (crashed,
+ * parked, retried): it is recorded in `interrupted` ({startMs,endMs} = its start to the retry's
+ * start), does not make the phase unknown, and the retry decides the outcome (AC-004-2).
+ * Overlapping segments are merged by computeTime, so parallel tracks are never double counted.
+ * Returns {ok:true, segments:[{startMs,endMs}], interrupted:[...]} or {ok:false, reason}.
  */
 function segmentsFromEntries(entries, phase) {
   const list = (Array.isArray(entries) ? entries : []).filter(e => e && e.phase === phase);
   if (list.length === 0) return { ok: false, reason: `no ${phase} start or end record` };
   const segments = [];
+  const interrupted = [];
   const open = new Map(); // ref ('' when none) -> start ms of the unclosed start
   for (const e of list) {
     const ms = toMs(e.ts);
     if (!Number.isFinite(ms) || !EVENTS.includes(e.event)) return { ok: false, reason: `${phase} has an unreadable record` };
     const key = isString(e.ref) ? e.ref : '';
     if (e.event === 'start') {
-      if (open.has(key)) return { ok: false, reason: `${phase} has a start with no end` };
+      if (open.has(key)) interrupted.push({ startMs: open.get(key), endMs: Math.max(open.get(key), ms) });
       open.set(key, ms);
     } else {
       if (!open.has(key)) return { ok: false, reason: `${phase} has an end with no start` };
@@ -217,12 +248,13 @@ function segmentsFromEntries(entries, phase) {
     }
   }
   if (open.size > 0) return { ok: false, reason: `${phase} has a start with no end` };
-  return { ok: true, segments };
+  return { ok: true, segments, interrupted };
 }
 
 /**
  * Elapsed (wall-clock) and active time, in seconds, for closed segments.
- *  - elapsed: first start to last end, so it includes every gap.
+ *  - elapsed: this phase's own span, first start (including an interrupted attempt) to last end, so it
+ *    includes every gap. Spans of different phases can overlap, so they are not summed (see buildPhaseReport).
  *  - active: elapsed with idle gaps removed. A gap is (a) the time between one segment's end
  *    and the next segment's start (paused, parked for failure, resumed later), or (b) a span
  *    longer than idleThresholdSec between activity timestamps inside a segment (with no
@@ -248,8 +280,14 @@ function computeTime(segments, options = {}) {
       if (prev && s.startMs <= prev.endMs) prev.endMs = Math.max(prev.endMs, s.endMs);
       else ordered.push(s);
     });
-  const first = ordered[0].startMs;
+  let first = ordered[0].startMs;
   const last = ordered[ordered.length - 1].endMs;
+  // An interrupted attempt that began before the first completed segment is part of the phase's elapsed time.
+  const lead = (Array.isArray(options.interrupted) ? options.interrupted : [])
+    .map(x => ({ startMs: toMs(x && x.startMs), endMs: toMs(x && x.endMs) }))
+    .filter(x => Number.isFinite(x.startMs) && Number.isFinite(x.endMs) && x.startMs < first);
+  const leadStart = lead.length > 0 ? Math.min(...lead.map(x => x.startMs)) : null;
+  if (leadStart !== null) first = leadStart;
   const elapsedMs = last - first; // >= 0: merged segments are clamped and sorted
 
   const gaps = [];
@@ -270,6 +308,7 @@ function computeTime(segments, options = {}) {
       if (d > 0) gaps.push({ startMs: prevEnd, endMs: s.startMs, seconds: d / 1000, kind: 'parked' });
     }
   });
+  if (leadStart !== null) gaps.push({ startMs: leadStart, endMs: ordered[0].startMs, seconds: (ordered[0].startMs - leadStart) / 1000, kind: 'interrupted' });
   gaps.sort((a, b) => a.startMs - b.startMs);
   // Merged, clamped segments keep activeMs <= elapsedMs; the min is a cheap safety bound.
   const activeSec = Math.min(activeMs, elapsedMs) / 1000;
@@ -280,7 +319,7 @@ function computeTime(segments, options = {}) {
 function phaseTime(entries, phase, options = {}) {
   const seg = segmentsFromEntries(entries, phase);
   if (!seg.ok) return unknownTime(seg.reason);
-  return computeTime(seg.segments, options);
+  return { ...computeTime(seg.segments, { ...options, interrupted: seg.interrupted }), interruptedAttempts: seg.interrupted.length };
 }
 
 /**
@@ -341,11 +380,13 @@ function planTime(pair, reader, entries, options = {}) {
     source = time.elapsedSec === UNKNOWN ? 'none' : 'marks';
   }
   let planSegments = segments;
+  let interrupted = [];
   if (source !== 'run-index') {
     const seg = segmentsFromEntries(entries, 'Plan');
     planSegments = seg.ok ? seg.segments : [];
+    interrupted = seg.ok ? seg.interrupted : [];
   }
-  return { ...time, source, segments: planSegments, runIds: found.runIds, skippedRunIds, lookupErrors: found.errors };
+  return { ...time, source, segments: planSegments, interrupted, runIds: found.runIds, skippedRunIds, lookupErrors: found.errors };
 }
 
 const NO_ACTIVITY = 'no recorded activity';
@@ -400,14 +441,17 @@ function buildPhaseReport(input = {}) {
 
   const plan = planTime(input.pair || {}, input.runReader, entries, options);
   const segmentsOf = {};
+  const interruptedOf = {};
   const reasonOf = {};
   for (const ph of PHASES) {
     if (ph === 'Plan') {
       segmentsOf[ph] = plan.segments;
+      interruptedOf[ph] = plan.interrupted || [];
       reasonOf[ph] = plan.reason;
     } else {
       const seg = segmentsFromEntries(entries, ph);
       segmentsOf[ph] = seg.ok ? seg.segments : [];
+      interruptedOf[ph] = seg.ok ? seg.interrupted : [];
       reasonOf[ph] = seg.ok ? null : seg.reason;
     }
   }
@@ -421,7 +465,7 @@ function buildPhaseReport(input = {}) {
     const mine = att.byPhase[ph] || [];
     const hasEntries = entries.some(e => e && e.phase === ph);
     let time;
-    if (segs.length > 0) time = computeTime(segs, { ...options, activity: mine.map(r => r.ts) });
+    if (segs.length > 0) time = computeTime(segs, { ...options, activity: mine.map(r => r.ts), interrupted: interruptedOf[ph] });
     else time = unknownTime(reasonOf[ph] || `no ${ph} start or end record`);
     const cost = usage.ok ? priceFn(mine, input.priceList) : unavailableCost();
     const status = segs.length === 0 && !hasEntries && !(ph === 'Plan' && plan.runIds.length > 0) ? NO_ACTIVITY
@@ -434,23 +478,36 @@ function buildPhaseReport(input = {}) {
       gaps: time.gaps,
       cost,
       usageRecords: mine.length,
+      interruptedAttempts: (interruptedOf[ph] || []).length,
       ...(time.reason ? { reason: time.reason } : {}),
     };
   });
 
   const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const tElapsed = sumKnown(phases, p => num(p.elapsedSec));
+  // Total elapsed is the wall-clock window: earliest start to latest end across all known phases. Phase
+  // spans can overlap (Implement and Test alternate per task), so summing them would exceed wall-clock time.
+  const marks = [];
+  for (const ph of PHASES) {
+    if (!phases.find(p => p.phase === ph && num(p.elapsedSec) !== null)) continue;
+    for (const sg of segmentsOf[ph] || []) marks.push(sg.startMs, Math.max(sg.startMs, sg.endMs));
+    for (const it of interruptedOf[ph] || []) marks.push(it.startMs);
+  }
+  const wallSec = marks.length > 0 ? (Math.max(...marks) - Math.min(...marks)) / 1000 : null;
   const tActive = sumKnown(phases, p => num(p.activeSec));
   const tCost = sumKnown(phases, p => (p.cost.label === 'measured' ? num(p.cost.usd) : null));
   for (const p of phases) {
     p.share = {
-      elapsed: num(p.elapsedSec) !== null && tElapsed.total > 0 ? p.elapsedSec / tElapsed.total : null,
+      active: num(p.activeSec) !== null && tActive.total > 0 ? p.activeSec / tActive.total : null,
       cost: num(p.cost.label === 'measured' ? p.cost.usd : null) !== null && tCost.total > 0 ? p.cost.usd / tCost.total : null,
     };
   }
+  // Active time of different phases sums correctly unless parallel tracks overlap; never report more than wall-clock.
+  const activeClamped = wallSec !== null && tActive.known.length > 0 && tActive.total > wallSec;
   const totals = {
-    elapsedSec: tElapsed.known.length > 0 ? tElapsed.total : UNKNOWN,
-    activeSec: tActive.known.length > 0 ? tActive.total : UNKNOWN,
+    elapsedSec: wallSec !== null ? wallSec : UNKNOWN,
+    activeSec: tActive.known.length > 0 ? (activeClamped ? wallSec : tActive.total) : UNKNOWN,
+    activeClamped,
     time: { partial: tElapsed.missing.length > 0, phasesKnown: tElapsed.known.length, phasesUnknown: tElapsed.missing.length, missingPhases: tElapsed.missing },
     cost: {
       label: tCost.known.length === 0 ? 'unknown' : tCost.missing.length > 0 ? 'partial' : 'measured',
@@ -558,13 +615,15 @@ function figuresOf(input) {
       idleGaps: (p.gaps || []).map(g => ({ kind: g.kind, seconds: r3(g.seconds) })),
       cost: costFigure(p.cost),
       usageRecords: p.usageRecords || 0,
-      elapsedSharePct: pct(p.share && p.share.elapsed),
+      interruptedAttempts: p.interruptedAttempts || 0,
+      activeSharePct: pct(p.share && p.share.active),
       costSharePct: pct(p.share && p.share.cost),
       ...(p.reason ? { reason: oneLine(p.reason) } : {}),
     })),
     totals: {
       elapsedSec: r3(rep.totals && rep.totals.elapsedSec),
       activeSec: r3(rep.totals && rep.totals.activeSec),
+      activeClamped: Boolean(rep.totals && rep.totals.activeClamped),
       time: { ...(rep.totals && rep.totals.time), missingPhases: ((rep.totals && rep.totals.time && rep.totals.time.missingPhases) || []).slice() },
       cost: {
         ...costFigure({ label: rep.totals && rep.totals.cost && rep.totals.cost.label, usd: rep.totals && rep.totals.cost && rep.totals.cost.usd, reason: 'no phase cost is known' }),
@@ -653,11 +712,12 @@ function renderReport(input) {
     out.push(`## ${p.phase}`, '');
     out.push(`- Definition: ${p.activities.length > 0 ? p.activities.join('; ') : 'none'}`);
     out.push(`- Status: ${p.status}`);
-    out.push(`- Elapsed: ${fmtSeconds(p.elapsedSec)}`);
+    out.push(`- Elapsed: ${fmtSeconds(p.elapsedSec)}${typeof p.elapsedSec === 'number' ? ' (own span; spans of different phases can overlap)' : ''}`);
     out.push(`- Active: ${fmtSeconds(p.activeSec)}`);
     out.push(`- Cost: ${fmtCost(p.cost)}`);
     out.push(`- Usage records: ${p.usageRecords}`);
-    out.push(`- Share of elapsed time: ${fmtPct(p.elapsedSharePct)}`);
+    out.push(`- Share of active time: ${fmtPct(p.activeSharePct)}`);
+    out.push(`- Interrupted attempts: ${p.interruptedAttempts}`);
     out.push(`- Share of cost: ${fmtPct(p.costSharePct)}`);
     out.push(`- Idle gaps removed: ${p.idleGaps.length === 0 ? 'none' : p.idleGaps.map(g => `${g.kind} ${g.seconds} s`).join(', ')}`);
     if (p.reason) out.push(`- Reason: ${p.reason}`);
@@ -665,7 +725,7 @@ function renderReport(input) {
   }
   const t = f.totals;
   out.push('## Totals', '');
-  out.push(`- Elapsed: ${fmtSeconds(t.elapsedSec)}${t.time.partial ? ` (partial: ${t.time.missingPhases.join(', ')} left out)` : ''}`);
+  out.push(`- Elapsed: ${fmtSeconds(t.elapsedSec)} (wall-clock, earliest start to latest end)${t.time.partial ? ` (partial: ${t.time.missingPhases.join(', ')} left out)` : ''}`);
   out.push(`- Active: ${fmtSeconds(t.activeSec)}${t.time.partial ? ` (partial: ${t.time.missingPhases.join(', ')} left out)` : ''}`);
   out.push(`- Cost: ${fmtCost(t.cost)}${t.cost.partial ? ` (partial: ${t.cost.missingPhases.join(', ')} left out)` : ''}`);
   out.push(`- Cost excludes unattributed usage: ${t.cost.excludesUnattributed ? 'yes' : 'no'}`, '');
@@ -679,6 +739,9 @@ function renderReport(input) {
   out.push('## Notes', '');
   out.push('- Cost is computed from recorded token counts and the price list dated above; it is a measured figure, not a bill.');
   out.push('- Cache-creation tokens are all priced at the 5-minute cache-write rate; 1-hour cache writes are not distinguished in the transcripts, so a measured cost can understate real spend.');
+  out.push('- Total elapsed is the wall-clock window, not the sum of phase spans: Implement and Test can alternate, so their spans overlap. Shares use active time.');
+  for (const p of f.phases) if (p.interruptedAttempts > 0) out.push(`- ${p.phase}: ${p.interruptedAttempts} interrupted attempt(s) (started, never ended, then retried); an interrupted attempt is not counted as active time.`);
+  if (t.activeClamped) out.push('- Total active time was limited to the wall-clock window because phase segments overlap.');
   out.push('- unknown means the figure could not be measured; it is never shown as zero.');
   if (f.usage.skippedLines > 0) out.push(`- ${f.usage.skippedLines} transcript line(s) could not be read and were skipped.`);
   if (t.cost.excludesUnattributed) out.push('- The cost total excludes usage that fell outside every phase span (see Unattributed usage).');
@@ -757,6 +820,9 @@ module.exports = {
   validateRef,
   stemOf,
   prdReferenceFromTrd,
+  prdReferenceCheck,
+  isSafePath,
+  validatePathArg,
   deriveTag,
   reportPathFor,
 };
