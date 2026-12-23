@@ -73,6 +73,30 @@ describe('loadPriceList override', () => {
       expect(Object.keys(rates).sort()).toEqual(['cacheRead', 'cacheWrite', 'input', 'output']);
     }
   });
+  test('shipped price list holds exactly the verified models and rates', () => {
+    const pl = us.loadPriceList({ root });
+    expect(pl.date).toBe('2026-12-22');
+    const rate = (input, output, cacheWrite, cacheRead) => ({ input, output, cacheWrite, cacheRead });
+    const expected = {
+      'claude-fable-5-2': rate(8, 40, 10, 0.2),
+      'claude-opus-5-5': rate(4, 20, 5, 0.2),
+      'claude-opus-4-7': rate(5, 25, 6.25, 0.5),
+      'claude-opus-4-5': rate(5, 25, 6.25, 0.5),
+      'claude-sonnet-5-5': rate(2, 10, 2.5, 0.1),
+      'claude-sonnet-4-5': rate(3, 15, 3.75, 0.3),
+      'claude-sonnet-4-6': rate(3, 15, 3.75, 0.3),
+      'claude-haiku-5-5': rate(0.1, 0.5, 0.125, 0.01),
+    };
+    expect(Object.keys(pl.models).sort()).toEqual(Object.keys(expected).sort());
+    for (const [id, r] of Object.entries(expected)) expect({ ...pl.models[id] }).toEqual(r);
+  });
+  test('shipped price list explains its source and prices an unlisted model as unknown', () => {
+    const pl = us.loadPriceList({ root });
+    const raw = JSON.parse(fs.readFileSync(us.DEFAULT_CONFIG_PATH, 'utf8')).priceList;
+    expect(typeof raw.note).toBe('string');
+    expect(raw.note).toMatch(/lifecycle-report\.json/);
+    expect(us.priceUsage([rec('claude-not-in-the-table', { inputTokens: 1 })], pl)).toMatchObject({ label: 'unknown', usd: null });
+  });
   test('override changes the figure on the next read, no rebuild', () => {
     expect(us.priceUsage(usage, us.loadPriceList({ root, configPath: CONFIG })).usd).toBe(3);
     writeOverride({ priceList: { models: { 'claude-sonnet-4-5': { input: 4 } } } });
