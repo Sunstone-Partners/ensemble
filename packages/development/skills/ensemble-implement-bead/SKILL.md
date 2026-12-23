@@ -7,7 +7,7 @@ metadata:
   category: implementation
 ---
 
-Single-bead entry to the beads execution engine: runs one bead as a one-bead
+Single-bead entry to the beads engine: runs one bead as a one-bead
 track with the same tech-lead-orchestrator quality loop and Commit Gate as
 /ensemble:beads-build. Branching and the change request go through the
 workflow.*/host.* toolchain capabilities (see Preflight), not beads-build's
@@ -15,7 +15,7 @@ resolve-sdlc branching/PR_BACKEND policy. Use /ensemble:beads-build for an epic 
 multi-bead scope and /ensemble:implement-trd-tasks for a TRD.
 
 Shared engine rules: bead reads/writes use the tracker.* toolchain capabilities (never the tracker binary); stage explicit
-paths only (never blanket, whole-directory or `.beads/`, see docs/guides/beads-tracked-export.md);
+paths only (never blanket, whole-directory or `.beads/` (beads-only), see docs/guides/beads-tracked-export.md);
 close the bead only after its work is committed.
 
 ## Capabilities

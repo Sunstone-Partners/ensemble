@@ -1,0 +1,75 @@
+# Lifecycle time and cost report
+
+When `completion-verification` reaches the verdict COMPLETE for a PRD and TRD pair, it writes one extra file:
+`docs/reports/<tag>-lifecycle-report.md`. The report says how long each phase of the work took and what it cost,
+so a feature's real effort is on record without anyone filling in a form.
+
+## What the report contains
+
+- Four phases: **Plan** (PRD, TRD, task breakdown), **Implement** (building the work and its tests), **Test**
+  (running suites, fixing what they find) and **Verification** (code review and completion verification).
+- Per phase: elapsed time, active time (idle gaps removed), cost in USD, and whether the cost is `measured`,
+  `partial` or `unknown`. A figure that cannot be measured is shown as `unknown`, never as zero.
+- Totals, any usage that no phase span covers (listed as unattributed), the usage source, the date of the price
+  list, and the definition of each phase.
+- A frontmatter block with the same figures in machine-readable form.
+
+The report holds identifiers, paths, timestamps, token counts, model ids and dollar figures only. Conversation
+text is never read into it.
+
+## The tag
+
+The tag is the shared stem of the pair: `PRD-2026-a3e62a03-demo.md` and `TRD-2026-a3e62a03-demo.md` give the tag
+`2026-a3e62a03-demo`. If the two stems differ, no report is written and the failure says so.
+
+## Where the time comes from
+
+The build skills (`ensemble-beads-build`, `ensemble-beads-build-wave`, `ensemble-implement-bead`) and
+`completion-verification` record phase marks with `lifecycle-report-cli.js mark`. Marks are appended to
+`.ensemble/state/lifecycle/<tag>.jsonl`. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once and the
+work continues. Plan time comes from the beads plan run records, not from marks. A phase with no marks and no recorded usage shows `no recorded activity`; a phase that started
+but never ended shows `unknown`.
+
+## Price file
+
+Cost is computed from recorded token counts and a USD price list shipped in
+`packages/development/config/lifecycle-report.json` (USD per million tokens, with separate `input`, `output`,
+`cacheWrite` and `cacheRead` rates per model, and a `date`). Treat the shipped list as a starting point and check
+it against current published prices.
+
+To change a price or add a model for one project, create `.ensemble/lifecycle-report.json`:
+
+```json
+{
+  "priceList": {
+    "date": "2026-12-22",
+    "models": {
+      "my-model-id": { "input": 3, "output": 15, "cacheWrite": 3.75, "cacheRead": 0.3 }
+    }
+  }
+}
+```
+
+The file is merged over the shipped list per model and per rate, and is re-read on every run. A model with no
+entry prices as `unknown`, and the report names it.
+
+## Idle threshold
+
+Active time removes idle gaps from a phase's elapsed time. A gap longer than the idle threshold between two
+recorded activity timestamps inside a span is removed, and the report lists each gap. The threshold is fixed at
+30 minutes (1800 seconds) in the shipped tooling; neither the price override nor a command flag changes it. With no activity records inside a span there is no evidence of idleness, so the whole
+span counts as active.
+
+## Failure never blocks completion
+
+If the report cannot be written, `completion-verification` prints `LIFECYCLE REPORT FAILED: <message>`, leaves the
+verdict unchanged and does not claim a report exists. An INCOMPLETE verdict writes no report.
+
+## Running it by hand
+
+```bash
+node packages/development/lib/lifecycle-report-cli.js generate --prd docs/PRD/PRD-<tag>.md --trd docs/TRD/TRD-<tag>.md
+```
+
+The command prints one JSON object: `{ok:true, reportPath, unknownPhases}` or `{ok:false, code, message}`.
+Regenerating overwrites the same path. An unreadable `.ensemble/lifecycle-report.json` makes `generate` fail with `CONFIG_ERROR`.

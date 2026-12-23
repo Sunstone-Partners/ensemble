@@ -12,16 +12,12 @@ messaging and require an explicit user override before proceeding.
 ## Motivation
 
 A TRD was reported "complete" via `/ensemble:implement-trd-tasks`, but manual
-inspection found large swaths of missing functionality. The root cause: the
-existing completion logic trusts *self-reported* state — bead status set by
-whichever agent closed a task, checkbox ticks, and `req-verified:` comment
-tokens written by that same task-closing agent — without ever independently
-re-reading the actual codebase, test suite, or a deterministic re-parse of the
-TRD against that self-reported state. This skill closes that gap: it
-recomputes completion from first principles (deterministic TRD parse, live
-bead/checkbox state, a fresh PRD requirement scan, and a full test-suite run)
-and refuses to let the calling command declare victory when the recomputed
-state disagrees.
+inspection found large swaths of missing functionality: completion logic trusted
+*self-reported* state (bead status, checkbox ticks, `req-verified:` tokens written
+by the task-closing agent). This skill recomputes completion from first principles
+(deterministic TRD parse, live bead/checkbox state, a fresh PRD requirement scan,
+a full test-suite run) and refuses to let the calling command declare victory when
+the recomputed state disagrees.
 
 This skill is a sibling of `staleness-gate` (`.codex/skills/staleness-gate/SKILL.md`):
 staleness-gate gates the *start* of implementation on TRD freshness; this skill
@@ -38,6 +34,12 @@ gates the *end* of implementation on independently-verified completion.
 | `TRACKING_MODE`   | string | `'beads'` or `'checkbox'` |
 | `ROOT_EPIC_ID`    | string | **Required when `TRACKING_MODE == 'beads'`.** The TRD's root epic bead id |
 | `TRD_TO_BEAD_MAP` | object | **Required when `TRACKING_MODE == 'beads'`.** Map of `taskId -> beadId` built during Scaffold |
+
+---
+
+## Lifecycle marks
+
+Resolve `$LIFECYCLE_CLI` (`packages/development/lib/lifecycle-report-cli.js`, tool-path-resolution as for `$TRD_CLI`); `<tag>` is `TRD_FILE_PATH`'s file name without the `TRD-` prefix and `.md`. Run `node "$LIFECYCLE_CLI" mark --tag <tag> --phase Verification --event start --ref completion` before Step 1 and `--event end` after Step 5, before Step 5b. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once and execution continues; the verdict is unaffected.
 
 ---
 
@@ -74,10 +76,7 @@ PARSED_COUNT=$(node -e 'console.log(Object.keys(JSON.parse(require("fs").readFil
 INDEPENDENT_COUNT=$(grep -cE '^\s*- \[[ xX]\]\s+\*{0,2}TRD-[A-Za-z0-9-]+\*{0,2}' "<TRD_FILE_PATH>")
 ```
 
-`INDEPENDENT_COUNT` is scoped to lines that look like a task marker (checkbox
-followed by a `TRD-` id token, bold or not) rather than a bare `- [ ]` count,
-so it does not false-positive on unrelated nested Acceptance-Criteria/sub-item
-checklists that also use `- [ ]` markers but are not top-level tasks.
+`INDEPENDENT_COUNT` counts only task-shaped lines (checkbox plus `TRD-` id, bold or not), not bare `- [ ]` sub-item checklists.
 
 ```
 IF ok is false:
@@ -101,9 +100,7 @@ ELSE:
     Task inventory is trustworthy — proceed to Step 2.
 ```
 
-A `PARSE-FAILURE` gap is unconditionally blocking: verification cannot
-proceed reliably against a task inventory it cannot trust, so Steps 2-4 are
-skipped entirely rather than producing false-confidence partial results.
+A `PARSE-FAILURE` gap is unconditionally blocking: Steps 2-4 are skipped rather than producing false-confidence partial results.
 
 ---
 
@@ -190,11 +187,8 @@ earlier phase-gate recorded:
 npm run test --workspaces --if-present
 ```
 
-This is deliberate, not redundant: a prior phase's recorded "tests passed"
-does not prove the FULL suite still passes after later phases' changes — this
-is the direct mechanism behind the reported bug (integration regressions
-introduced by a later phase going unnoticed because no phase re-runs the
-*whole* suite at the end).
+This is deliberate: a prior phase's recorded "tests passed" does not prove the
+FULL suite still passes after later phases' changes (the reported bug's mechanism).
 
 ```
 IF exit code != 0:
@@ -283,9 +277,19 @@ verbatim (not paraphrased) by the calling command.
 
 ---
 
+### Step 5b — Lifecycle Report
+
+Runs only when the verdict is COMPLETE; INCOMPLETE writes no lifecycle report. Run
+`node "$LIFECYCLE_CLI" generate --prd <PRD path resolved in Step 3> --trd "<TRD_FILE_PATH>"` and parse the JSON.
+`ok:true`: set `lifecycleReportPath` to `reportPath`. `ok:false`, or no resolvable PRD or CLI: print
+`LIFECYCLE REPORT FAILED: <message>`; the verdict is unchanged, the output never claims the report
+exists, and `lifecycleReportPath` is omitted.
+
+---
+
 ### Step 6 — Gate Behavior / Return Contract
 
-The skill returns `{verdict, gapCount, reportPath}` to the calling command.
+The skill returns `{verdict, gapCount, reportPath}`, plus `lifecycleReportPath` only when Step 5b wrote the report.
 
 ```
 IF verdict == 'INCOMPLETE':
@@ -303,8 +307,8 @@ IF verdict == 'INCOMPLETE':
 
 IF verdict == 'COMPLETE':
     The calling command proceeds with its existing completion flow unchanged,
-    and MUST mention <reportPath> in its final printed output so the audit
-    trail is discoverable.
+    and MUST mention <reportPath> (and <lifecycleReportPath> when present) in its
+    final printed output so the audit trail is discoverable.
 ```
 
 **RETURN** (implicit on `COMPLETE`, or on `INCOMPLETE` with explicit user
@@ -318,19 +322,13 @@ before any completion side effect (epic closure, checkbox sync framed as
 
 ## Known Limitations
 
-**The Step 1 independent grep count is heuristic, not exact.** It matches any
-checkbox line that looks like `- [ ] TRD-...` (bold or not), which means a
-task line embedded in unusual prose (e.g. quoted inside a code fence as an
-example) could inflate `INDEPENDENT_COUNT` and trigger a false-positive
-`PARSE-FAILURE`. This is an accepted tradeoff: false positives here cost a
-report + a confirmation prompt, whereas the false negative this skill exists
-to prevent (silently trusting a zero-task parse) is the actual reported bug.
+**The Step 1 independent grep count is heuristic.** It matches any checkbox line like
+`- [ ] TRD-...` (bold or not), so a task line quoted in a code fence could inflate
+`INDEPENDENT_COUNT` and cause a false-positive `PARSE-FAILURE`. An accepted tradeoff: a false
+positive costs a report and a prompt; the false negative this skill exists to prevent is the reported bug.
 
-**`extractReqPriorities()` reads two MoSCoW conventions, not every PRD style.**
-Priority is a bracketed tag ending a `###`/`####`
-`REQ-NNN:` heading (`(Must)`, `[Should]`, a trailing `[RISK: ...]` allowed) or a
-`**Priority:**` line in that heading's scope; both case-insensitive and
-canonicalized, so `(must)` yields `'Must'`. A REQ with neither is `null`. When
-*every* REQ is null, or the PRD uses only the `# REQ-NNN — Title` style
-`extractPrdContext` matches (0 REQs), item 3 is vacuous - item 4 files a gap.
-Re-author such headings as `### REQ-NNN: Title (Must)`.
+**`extractReqPriorities()` reads two MoSCoW conventions.** Priority is a bracketed tag ending a
+`###`/`####` `REQ-NNN:` heading (`(Must)`, `[Should]`, a trailing `[RISK: ...]` allowed) or a
+`**Priority:**` line in its scope, case-insensitive. A REQ with neither is `null`. When every REQ
+is null, or the PRD uses only the `# REQ-NNN — Title` style (0 REQs), item 3 is vacuous and item 4
+files a gap; re-author such headings as `### REQ-NNN: Title (Must)`.

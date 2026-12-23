@@ -9,12 +9,12 @@ metadata:
 ---
 
 Single-wave primitive for the beads-build execution engine. Each invocation
-runs exactly one scheduling wave: the optional work-graph.plan capability (falling back to work-graph.ready only when plan is unavailable or errors, never on an empty plan) partitions the ready set,
+runs exactly one scheduling wave: the optional work-graph.plan capability (falling back to the work-graph.ready capability when plan is unavailable or errors, never on an empty plan) partitions the ready set,
 the parent dispatches every track concurrently to tech-lead-orchestrator via
 Task(), the parent waits for the barrier, and a structured JSON summary is
 emitted so the caller can decide whether to dispatch another wave.
 
-This command is non-recursive: it never calls itself or a sibling subagent. The caller (beads-build Execute phase) reads `remaining_scoped_count` and dispatches another wave-runner if non-zero, which respects Codex max_depth=1 via Task(). Standalone, it still exits with a JSON summary after the barrier.
+This command is non-recursive: it never calls itself or a sibling subagent. The caller (beads-build Execute phase) reads `remaining_scoped_count` and dispatches another wave-runner if non-zero, which respects Codex max_depth=1 across claude/pi/codex/opencode via the universal Task() primitive. Standalone, it still exits with a JSON summary after the barrier.
 
 ## Capabilities
 
@@ -23,7 +23,7 @@ This command is non-recursive: it never calls itself or a sibling subagent. The 
 
 ## Lifecycle marks
 
-With a TRD path, run `node "$LIFECYCLE_CLI" mark --tag <tag> --phase Implement --event start|end --ref <TRD task id>` around the builder dispatch (`--phase Test` for `TRD-NNN-TEST`) and `--phase Verification` around the code-review dispatch (tracks get `lifecycle_marks`). `LIFECYCLE_CLI` is `packages/development/lib/lifecycle-report-cli.js` via tool-path-resolution; `<tag>` is the TRD file name without the `TRD-` prefix and `.md`. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once and execution continues.
+With a TRD path, run `node "$LIFECYCLE_CLI" mark --tag <tag> --phase Implement --event start|end --ref <TRD task id>` around the builder dispatch (`--phase Test` for `TRD-NNN-TEST`) and `--phase Verification` around the code-review dispatch. `LIFECYCLE_CLI` is `packages/development/lib/lifecycle-report-cli.js` via tool-path-resolution; `<tag>` is the TRD file name without the `TRD-` prefix and `.md`. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once and execution continues.
 
 ## Workflow
 
