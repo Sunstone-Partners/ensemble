@@ -3,8 +3,10 @@
 /**
  * Lifecycle time and cost report engine (pure functions).
  *
- * This module currently holds tag derivation, the PRD/TRD pair check and input
- * validation (TRD-001). Later tasks add windows, attribution and rendering.
+ * This module holds tag derivation, the PRD/TRD pair check and input validation
+ * (TRD-001), the span ledger helpers (TRD-002) and time arithmetic (TRD-003).
+ * Later tasks add attribution and rendering. Idle gaps inside a span are only
+ * detected from activity timestamps (options.activity); TRD-005 must pass them.
  * Pure except readPhaseDefinitions, which reads the shipped config file.
  * Callers pass paths and text in, and get plain results back.
  */
@@ -164,7 +166,209 @@ function readPhaseDefinitions(configPath = DEFAULT_CONFIG_PATH) {
   return { ok: true, phases: list.map(p => ({ id: p.id, activities: p.activities.slice() })) };
 }
 
+const DEFAULT_IDLE_THRESHOLD_SEC = 1800;
+const UNKNOWN = 'unknown';
+const ISO_TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+function toMs(ts) {
+  if (ts instanceof Date) return ts.getTime();
+  if (typeof ts === 'number') return Number.isFinite(ts) ? ts : NaN;
+  if (!isString(ts) || !ISO_TS.test(ts)) return NaN;
+  // Reject impossible calendar/clock values (2026-02-30, hour 24) that Date.parse would roll over.
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(ts);
+  const [y, mo, d, h, mi] = m.slice(1, 6).map(Number);
+  const sec = m[6] === undefined ? undefined : Number(m[6]);
+  const cal = new Date(Date.UTC(y, mo - 1, d));
+  if (cal.getUTCFullYear() !== y || cal.getUTCMonth() !== mo - 1 || cal.getUTCDate() !== d) return NaN;
+  if (h > 23 || mi > 59 || (sec !== undefined && sec > 59)) return NaN;
+  return Date.parse(ts);
+}
+
+function unknownTime(reason) {
+  return { elapsedSec: UNKNOWN, activeSec: UNKNOWN, gaps: [], reason };
+}
+
+/**
+ * Pair a phase's ledger entries into closed segments. Entries are taken in ledger order
+ * (append order). A start with no later end, an end with no start, an unparseable
+ * timestamp, or two starts in a row (the first never ended) make the phase unknown.
+ * Returns {ok:true, segments:[{startMs,endMs}]} or {ok:false, reason}.
+ */
+function segmentsFromEntries(entries, phase) {
+  const list = (Array.isArray(entries) ? entries : []).filter(e => e && e.phase === phase);
+  if (list.length === 0) return { ok: false, reason: `no ${phase} start or end record` };
+  const segments = [];
+  let open = null;
+  for (const e of list) {
+    const ms = toMs(e.ts);
+    if (!Number.isFinite(ms) || !EVENTS.includes(e.event)) return { ok: false, reason: `${phase} has an unreadable record` };
+    if (e.event === 'start') {
+      if (open !== null) return { ok: false, reason: `${phase} has a start with no end` };
+      open = ms;
+    } else {
+      if (open === null) return { ok: false, reason: `${phase} has an end with no start` };
+      segments.push({ startMs: open, endMs: ms });
+      open = null;
+    }
+  }
+  if (open !== null) return { ok: false, reason: `${phase} has a start with no end` };
+  return { ok: true, segments };
+}
+
+/**
+ * Elapsed (wall-clock) and active time, in seconds, for closed segments.
+ *  - elapsed: first start to last end, so it includes every gap.
+ *  - active: elapsed with idle gaps removed. A gap is (a) the time between one segment's end
+ *    and the next segment's start (paused, parked for failure, resumed later), or (b) a span
+ *    longer than idleThresholdSec between activity timestamps inside a segment (with no
+ *    activity timestamps there is no evidence of idleness, so the span counts as active).
+ *  Every removed gap is listed in `gaps` ({startMs,endMs,seconds,kind}) so none is silent.
+ * A negative delta (end before start) is clamped to 0, as run-trace.js does.
+ * `activity` is an optional list of timestamps that show work was happening.
+ */
+function computeTime(segments, options = {}) {
+  const threshold = Number.isFinite(options.idleThresholdSec) && options.idleThresholdSec >= 0
+    ? options.idleThresholdSec : DEFAULT_IDLE_THRESHOLD_SEC;
+  const segs = (Array.isArray(segments) ? segments : []).map(s => ({ startMs: toMs(s && s.startMs), endMs: toMs(s && s.endMs) }));
+  if (segs.length === 0 || segs.some(s => !Number.isFinite(s.startMs) || !Number.isFinite(s.endMs))) {
+    return unknownTime('missing start or end record');
+  }
+  const acts = (Array.isArray(options.activity) ? options.activity : []).map(toMs).filter(Number.isFinite).sort((a, b) => a - b);
+  // Clamp negative deltas, then merge overlapping segments so shared time is counted once.
+  const ordered = [];
+  segs.map(s => ({ startMs: s.startMs, endMs: Math.max(s.startMs, s.endMs) }))
+    .sort((a, b) => a.startMs - b.startMs)
+    .forEach(s => {
+      const prev = ordered[ordered.length - 1];
+      if (prev && s.startMs <= prev.endMs) prev.endMs = Math.max(prev.endMs, s.endMs);
+      else ordered.push(s);
+    });
+  const first = ordered[0].startMs;
+  const last = ordered[ordered.length - 1].endMs;
+  const elapsedMs = last - first; // >= 0: merged segments are clamped and sorted
+
+  const gaps = [];
+  let activeMs = 0;
+  ordered.forEach((s, i) => {
+    const { endMs: end } = s; // clamped to >= start when merging
+    const inside = acts.filter(t => t > s.startMs && t < end);
+    // With no activity records there is no evidence of idleness: the span counts as active.
+    const points = inside.length > 0 ? [s.startMs, ...inside, end] : [s.startMs, end];
+    for (let k = 1; k < points.length; k += 1) {
+      const d = points[k] - points[k - 1];
+      if (inside.length > 0 && d > threshold * 1000) gaps.push({ startMs: points[k - 1], endMs: points[k], seconds: d / 1000, kind: 'idle' });
+      else activeMs += d;
+    }
+    if (i > 0) {
+      const prevEnd = ordered[i - 1].endMs;
+      const d = s.startMs - prevEnd;
+      if (d > 0) gaps.push({ startMs: prevEnd, endMs: s.startMs, seconds: d / 1000, kind: 'parked' });
+    }
+  });
+  gaps.sort((a, b) => a.startMs - b.startMs);
+  // Merged, clamped segments keep activeMs <= elapsedMs; the min is a cheap safety bound.
+  const activeSec = Math.min(activeMs, elapsedMs) / 1000;
+  return { elapsedSec: elapsedMs / 1000, activeSec, gaps };
+}
+
+/** Time for one phase from ledger entries. Unknown (both figures) when the record is incomplete. */
+function phaseTime(entries, phase, options = {}) {
+  const seg = segmentsFromEntries(entries, phase);
+  if (!seg.ok) return unknownTime(seg.reason);
+  return computeTime(seg.segments, options);
+}
+
+/**
+ * Find every run whose indexed artifacts include the pair's PRD or TRD path, through an
+ * injected reader: reader(path) -> the run-index-cli `resolve-by-artifact` result
+ * ({ok:true, run:<record|null>}); a bare record or null is also accepted. Runs are
+ * de-duplicated by runId. Never throws: a failing lookup is recorded in `errors`.
+ */
+function lookupRuns(pair, reader) {
+  const paths = [pair && pair.prdPath, pair && pair.trdPath].filter(isString);
+  const runs = [];
+  const errors = [];
+  for (const p of paths) {
+    let res;
+    try {
+      res = typeof reader === 'function' ? reader(p) : null;
+    } catch (e) {
+      errors.push({ path: p, message: String(e && e.message) });
+      continue;
+    }
+    if (res && res.ok === false) { errors.push({ path: p, message: res.message || res.code || 'lookup failed' }); continue; }
+    // {ok:true} with no run key means no run; a bare record (no ok key) is also accepted.
+    const run = res && res.ok === true ? (res.run || null) : (res && res.run !== undefined ? res.run : res);
+    if (run && typeof run === 'object' && !isString(run.runId)) { errors.push({ path: p, message: 'run record has no runId' }); continue; }
+    if (run && typeof run !== 'object') { errors.push({ path: p, message: 'run lookup returned a non-object' }); continue; }
+    if (run && typeof run === 'object' && isString(run.runId) && !runs.some(r => r.runId === run.runId)) runs.push(run);
+  }
+  return { runIds: runs.map(r => r.runId), runs, errors };
+}
+
+/** Plan window of one run: run creation to its `beads_plan` artifact. Null when either is missing. */
+function planSegmentFromRun(run) {
+  // A re-planned run may carry several beads_plan artifacts: the latest recordedAt closes the window.
+  const plans = run && Array.isArray(run.artifacts)
+    ? run.artifacts.filter(a => a && (a.producingStage === 'beads_plan' || a.type === 'beads_plan')) : [];
+  const startMs = toMs(run && run.createdAt);
+  const planEnds = plans.map(a => toMs(a.recordedAt)).filter(Number.isFinite);
+  const endMs = planEnds.length > 0 ? Math.max(...planEnds) : NaN;
+  return Number.isFinite(startMs) && Number.isFinite(endMs) ? { startMs, endMs } : null;
+}
+
+/**
+ * Plan time for a pair. Runs found through the reader win (window = creation to beads_plan
+ * artifact, one segment per run); with no usable run, Plan marks in the ledger are used;
+ * otherwise unknown. Always returns the run ids found.
+ */
+function planTime(pair, reader, entries, options = {}) {
+  const found = lookupRuns(pair, reader);
+  const segments = found.runs.map(planSegmentFromRun).filter(Boolean);
+  const skippedRunIds = found.runs.filter(r => !planSegmentFromRun(r)).map(r => r.runId);
+  let time;
+  let source;
+  if (segments.length > 0) {
+    time = computeTime(segments, options);
+    source = 'run-index';
+  } else {
+    time = phaseTime(entries, 'Plan', options);
+    source = time.elapsedSec === UNKNOWN ? 'none' : 'marks';
+  }
+  return { ...time, source, runIds: found.runIds, skippedRunIds, lookupErrors: found.errors };
+}
+
+/**
+ * Default reader: runs `run-index-cli.js resolve-by-artifact` for one path and returns its
+ * parsed JSON. `exec(file, args, input)` is injectable (default child_process.execFileSync).
+ */
+function makeRunIndexReader(projectRoot, exec) {
+  const run = exec || ((file, args, input) => require('child_process').execFileSync(file, args, { input, encoding: 'utf8', timeout: 15000, maxBuffer: 4 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] }));
+  const cli = path.join(__dirname, 'run-index-cli.js');
+  return artifactPath => {
+    try {
+      return JSON.parse(run(process.execPath, [cli, 'resolve-by-artifact'], JSON.stringify({ projectRoot, path: artifactPath })));
+    } catch (e) {
+      // The CLI exits non-zero with a JSON {ok:false, code, message} on stdout; keep that detail.
+      try {
+        const body = JSON.parse(String(e && e.stdout));
+        if (body && body.ok === false) return body;
+      } catch (_ignored) { /* not JSON: fall through */ }
+      throw e;
+    }
+  };
+}
+
 module.exports = {
+  makeRunIndexReader,
+  DEFAULT_IDLE_THRESHOLD_SEC,
+  UNKNOWN,
+  segmentsFromEntries,
+  computeTime,
+  phaseTime,
+  lookupRuns,
+  planSegmentFromRun,
+  planTime,
   PHASES,
   EVENTS,
   DEFAULT_CONFIG_PATH,
