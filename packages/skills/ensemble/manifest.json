@@ -437,6 +437,9 @@
     "mount.js": [
       "packages/development/lib/engine/mount.js"
     ],
+    "plan-gate.js": [
+      "packages/development/lib/engine/plan-gate.js"
+    ],
     "plan.js": [
       "packages/development/lib/engine/plan.js"
     ],
@@ -540,6 +543,15 @@
     "issue-run-index-cli.js": [
       "packages/development/lib/issue-run-index-cli.js"
     ],
+    "lifecycle-report-cli.js": [
+      "packages/development/lib/lifecycle-report-cli.js"
+    ],
+    "lifecycle-report.js": [
+      "packages/development/lib/lifecycle-report.js"
+    ],
+    "lifecycle-usage-sources.js": [
+      "packages/development/lib/lifecycle-usage-sources.js"
+    ],
     "local-ci-baseline.js": [
       "packages/development/lib/local-ci-baseline.js"
     ],
@@ -584,6 +596,9 @@
     ],
     "phase-tracker.js": [
       "packages/development/lib/phase-tracker.js"
+    ],
+    "plan-coverage.js": [
+      "packages/development/lib/plan-coverage.js"
     ],
     "pr-review-approvals.js": [
       "packages/development/lib/pr-review-approvals.js"

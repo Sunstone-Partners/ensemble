@@ -483,6 +483,9 @@ const TEST_RESULT_INVALID =
  * @returns {string}
  */
 function testsFailed(phaseN, { failed, failures, strategy, total }) {
+  if (total === 0) {
+    return `quality gate failed for phase ${phaseN}: no tests ran under strategy ${strategy} (a run of zero tests proves nothing; check the phase's Target Files)`;
+  }
   const named = failures.length > 0 ? `: ${failures.join('; ')}` : '';
   return `quality gate failed for phase ${phaseN}: ${failed} of ${total} test(s) failed under strategy ${strategy}${named}`;
 }
@@ -756,6 +759,45 @@ function reqUnsatisfied(req, priority) {
 }
 
 /**
+ * A criterion of a binding requirement that no task claims: it was never built, never given to a
+ * builder and never tested, whatever the requirement's own status says.
+ * @param {string} ac
+ * @param {string} req
+ * @param {string} priority
+ * @returns {string}
+ */
+function acUnclaimed(ac, req, priority) {
+  return `${ac} (${req}, ${priority}): no task claims this criterion`;
+}
+
+/**
+ * A claimed criterion nothing has shown to hold: no test task, an open one, or one whose Target
+ * Files are absent.
+ * @param {string} ac
+ * @param {string} req
+ * @param {string} priority
+ * @param {string} why
+ * @returns {string}
+ */
+function acUnproven(ac, req, priority, why) {
+  return `${ac} (${req}, ${priority}): not proven: ${why}`;
+}
+
+/**
+ * A criterion the TRD declares only a person can verify. It is reported, and it blocks, so that a
+ * human confirms it instead of an agent satisfying it with a test that proves nothing.
+ * @param {string} ac
+ * @param {string} req
+ * @param {string} priority
+ * @param {string} task
+ * @param {string} reason
+ * @returns {string}
+ */
+function acManual(ac, req, priority, task, reason) {
+  return `${ac} (${req}, ${priority}): declared manually verified on ${task} (${reason}); a person must confirm it`;
+}
+
+/**
  * completion-verification/SKILL.md:255
  * @param {string} id
  * @returns {string}
@@ -847,6 +889,9 @@ module.exports = {
   notScaffolded,
   parseCountMismatch,
   parserWarning,
+  acManual,
+  acUnclaimed,
+  acUnproven,
   prdUnresolvable,
   qualityGateComment,
   referencesWarning,

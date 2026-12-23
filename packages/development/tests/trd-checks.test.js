@@ -30,7 +30,13 @@ describe('validate', () => {
   test('without a PRD the PRD-dependent checks are skipped, not passed', () => {
     const r = runValidate([fx('valid.md')]);
     expect(r.ok).toBe(true);
-    expect(r.skipped).toEqual(['orphaned_satisfies', 'requirement_coverage', 'ac_references']);
+    expect(r.skipped).toEqual([
+      'orphaned_satisfies',
+      'requirement_coverage',
+      'ac_references',
+      'ac_coverage',
+      'ac_test_coverage',
+    ]);
   });
 
   test('dependency cycle is an error naming the cycle', () => {
@@ -56,7 +62,7 @@ describe('validate', () => {
     expect(r.stats.externalDependencies).toBe(1);
   });
 
-  test('traceability: orphaned satisfies is an error; uncovered req, bad AC, missing test pair are warnings', () => {
+  test('traceability: orphaned satisfies, an uncovered requirement and unclaimed ACs are errors; bad AC ref and missing test pair are warnings', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trd-checks-'));
     const trd = path.join(tmp, 'trace.md');
     fs.writeFileSync(
@@ -83,17 +89,90 @@ describe('validate', () => {
     );
     const r = runValidate([trd, '--prd', fx('valid-prd.md')]);
     expect(r.ok).toBe(false);
-    expect(codes(r.errors)).toEqual(['ORPHANED_SATISFIES']);
-    expect(r.errors[0]).toMatchObject({ task: 'TRD-001', req: 'REQ-009' });
-    expect(codes(r.warnings).sort()).toEqual(
-      ['INVALID_AC_REFERENCE', 'MISSING_TEST_PAIR', 'UNCOVERED_REQUIREMENT'].sort()
+    expect(codes(r.errors).sort()).toEqual(
+      ['ORPHANED_SATISFIES', 'UNCLAIMED_AC', 'UNCLAIMED_AC', 'UNCOVERED_REQUIREMENT'].sort()
     );
-    expect(r.warnings.find((w) => w.code === 'UNCOVERED_REQUIREMENT').req).toBe('REQ-002');
+    expect(r.errors.find((e) => e.code === 'ORPHANED_SATISFIES')).toMatchObject({ task: 'TRD-001', req: 'REQ-009' });
+    expect(r.errors.find((e) => e.code === 'UNCOVERED_REQUIREMENT').req).toBe('REQ-002');
+    expect(r.errors.filter((e) => e.code === 'UNCLAIMED_AC').map((e) => e.ac).sort()).toEqual(['AC-001-1', 'AC-002-1']);
+    expect(codes(r.warnings).sort()).toEqual(['INVALID_AC_REFERENCE', 'MISSING_TEST_PAIR'].sort());
     expect(r.warnings.find((w) => w.code === 'MISSING_TEST_PAIR').task).toBe('TRD-001');
   });
 
   test('explicit --prd that does not exist is an error', () => {
     expect(() => runValidate([fx('valid.md'), '--prd', fx('nope.md')])).toThrow(/PRD file not found/);
+  });
+});
+
+// The audit of missed acceptance criteria (see CHANGELOG): coverage was checked per requirement,
+// so a PRD criterion no task claimed produced `ok: true` with no warning. Every criterion must
+// now be claimed by a task, and by a test task, or be declared manual with a reason.
+describe('validate: acceptance-criterion coverage', () => {
+  const prd = fx('ac-prd.md');
+
+  test('a PRD criterion that no task claims is an error naming the criterion', () => {
+    const r = runValidate([fx('ac-unclaimed.md'), '--prd', prd]);
+    expect(r.ok).toBe(false);
+    const unclaimed = r.errors.filter((e) => e.code === 'UNCLAIMED_AC');
+    expect(unclaimed.map((e) => e.ac)).toEqual(['AC-001-2', 'AC-001-3']);
+    expect(unclaimed[0].message).toMatch(/AC-001-2/);
+    // The requirement itself IS covered, which is exactly why per-requirement coverage let this through.
+    expect(codes(r.errors)).not.toContain('UNCOVERED_REQUIREMENT');
+    expect(r.passed).not.toContain('ac_coverage');
+  });
+
+  test('a criterion claimed only by an implementation task has no test task proving it', () => {
+    const r = runValidate([fx('ac-untested.md'), '--prd', prd]);
+    expect(r.ok).toBe(false);
+    expect(codes(r.errors)).toEqual(['UNTESTED_AC']);
+    expect(r.errors[0]).toMatchObject({ ac: 'AC-001-2', tasks: ['TRD-001'] });
+  });
+
+  test('a Validates PRD ACs list wrapped over several lines claims every criterion on it', () => {
+    const r = runValidate([fx('ac-wrapped.md'), '--prd', prd]);
+    expect(r.errors).toEqual([]);
+    expect(r.ok).toBe(true);
+    expect(r.passed).toEqual(expect.arrayContaining(['ac_coverage', 'ac_test_coverage']));
+  });
+
+  test('a criterion declared manually verified, with a reason, is accepted and reported', () => {
+    const r = runValidate([fx('ac-manual.md'), '--prd', prd]);
+    expect(r.errors).toEqual([]);
+    expect(r.ok).toBe(true);
+    expect(r.manualAcs).toEqual([
+      expect.objectContaining({ ac: 'AC-001-2', task: 'TRD-001-TEST', reason: expect.stringMatching(/rendered report/) }),
+    ]);
+  });
+
+  test('a manual declaration without a reason is an error', () => {
+    const r = runValidate([fx('ac-manual-no-reason.md'), '--prd', prd]);
+    expect(r.ok).toBe(false);
+    expect(codes(r.errors)).toEqual(['MANUAL_AC_NO_REASON']);
+    expect(r.errors[0].ac).toBe('AC-001-2');
+  });
+
+  test('a TRD that names a PRD which cannot be found is an error, not a skipped check', () => {
+    const r = runValidate([fx('prd-missing.md')]);
+    expect(r.ok).toBe(false);
+    expect(codes(r.errors)).toEqual(['PRD_UNRESOLVED']);
+    expect(r.errors[0].message).toMatch(/does-not-exist-anywhere/);
+  });
+
+  test('a PRD that has no parseable requirements is an error, not a skipped check', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'trd-checks-'));
+    const emptyPrd = path.join(tmp, 'prd.md');
+    fs.writeFileSync(emptyPrd, '# PRD\n\nRequirement one. Requirement two.\n');
+    const r = runValidate([fx('ac-wrapped.md'), '--prd', emptyPrd]);
+    expect(r.ok).toBe(false);
+    expect(codes(r.errors)).toEqual(['PRD_UNPARSED']);
+  });
+
+  test('no PRD named at all still skips the PRD-dependent checks, and says so', () => {
+    const r = runValidate([fx('valid.md')]);
+    expect(r.ok).toBe(true);
+    expect(r.skipped).toEqual(
+      expect.arrayContaining(['orphaned_satisfies', 'requirement_coverage', 'ac_references', 'ac_coverage', 'ac_test_coverage'])
+    );
   });
 });
 

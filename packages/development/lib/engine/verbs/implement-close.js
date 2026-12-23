@@ -160,7 +160,7 @@ function closeHandler(call) {
   // 1. Completion verification: the sole authority, run before anything changes.
   const report = runVerification(call, { beads, parsed, slug, text, trdPath });
   if (isResult(report)) return report;
-  const overridden = report.verdict !== 'COMPLETE';
+  let overridden = report.verdict !== 'COMPLETE';
   if (overridden) {
     if (!interactive) {
       return refused('COMPLETION_INCOMPLETE', MESSAGES.completionFailed(report.gapCount, report.reportPath), {
@@ -175,6 +175,22 @@ function closeHandler(call) {
         { gaps: report.gaps, reportPath: report.reportPath }
       );
     }
+  }
+
+  // 1b. The per-criterion review: binding criteria were never independently checked against the
+  // code. A reviewed `not-covered` criterion is already a gap above; a review that never ran is
+  // refused here, with the same escape hatch an interactive operator has for a failed verdict.
+  const reviewSkipped = !overridden && report.CRITERIA_REVIEW === 'missing';
+  if (reviewSkipped) {
+    const note = MESSAGES.criteriaReviewMissing(report.CRITERIA_TO_REVIEW.length);
+    if (!interactive || call.input['override-incomplete'] !== true) {
+      return refused(
+        'CRITERIA_REVIEW_MISSING',
+        interactive ? `${note} (pass --override-incomplete to close anyway)` : note,
+        { reportPath: report.reportPath }
+      );
+    }
+    overridden = true;
   }
 
   // 2. Open beads: an open task or story, whatever the verdict or override, stops the close.
@@ -222,7 +238,7 @@ function closeHandler(call) {
   const sha = review ? review.HEAD_SHA : headSha(call);
   if (isResult(sha)) return sha;
   const reasonText = `epic ${epic.id} closed: TRD ${slug} completion ${
-    overridden ? `OVERRIDDEN with ${report.gapCount} gap(s)` : 'verified with 0 gaps'
+    reviewSkipped ? 'OVERRIDDEN without a criterion review' : overridden ? `OVERRIDDEN with ${report.gapCount} gap(s)` : 'verified with 0 gaps'
   } at HEAD ${sha}`;
   const reason = composeReason(epic.id, reasonText, min);
   if (isResult(reason)) return reason;
@@ -243,7 +259,11 @@ function closeHandler(call) {
     COMMIT: commit,
     EPIC_ID: epic.id,
     HEAD_SHA: sha,
-    MESSAGE: overridden ? MESSAGES.completionFailed(report.gapCount, report.reportPath) : MESSAGES.completionPassed(report.reportPath),
+    MESSAGE: reviewSkipped
+      ? MESSAGES.criteriaReviewMissing(report.CRITERIA_TO_REVIEW.length)
+      : overridden
+        ? MESSAGES.completionFailed(report.gapCount, report.reportPath)
+        : MESSAGES.completionPassed(report.reportPath),
     MODE: plan.stacked ? 'stacked' : 'single-pr',
     OVERRIDDEN: overridden,
     REASON: reason,
