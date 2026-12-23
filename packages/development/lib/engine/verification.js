@@ -26,6 +26,7 @@ const fs = require('fs');
 const path = require('path');
 
 const MESSAGES = require('./messages');
+const { reviewOutcome } = require('./criteria-review');
 const { redact } = require('./envelope');
 const { callCapability, classify, isClosed, isTaskLevel } = require('./tracker');
 const { resolveCallerPath } = require('./validate');
@@ -63,6 +64,7 @@ const GAP_CLASSES = Object.freeze([
   'AC-UNCLAIMED',
   'AC-UNPROVEN',
   'AC-MANUAL',
+  'AC-NOT-COVERED',
   'TEST-SUITE-FAILURE',
 ]);
 
@@ -280,7 +282,17 @@ function requirementGaps({ beadByTask, projectRoot, slug, tasksById, trd, trdPat
     tasksById,
   });
   gaps.push(...criteria.gaps);
-  return { acRows: criteria.rows, gaps, rows };
+  // The criteria a reviewer is asked about: every one of a Must or Should requirement.
+  const bindingCriteria = Object.values(prdContext.acs)
+    .filter(ac => priorities.has(ac.reqId) && BINDING_PRIORITIES.includes(priorities.get(ac.reqId)))
+    .map(ac => ({
+      ac: ac.id,
+      priority: priorities.get(ac.reqId),
+      req: ac.reqId,
+      reqTitle: String((prdContext.requirements[ac.reqId] || {}).title || ''),
+      text: ac.text,
+    }));
+  return { acRows: criteria.rows, bindingCriteria, gaps, prd: relativePrd, rows };
 }
 
 /**
@@ -419,7 +431,7 @@ function suiteGap(call) {
  *   slug: string, suite: {output: string|null, passed: boolean|null}, trdPath: string}} input
  * @returns {string} the report's whole text
  */
-function renderReport({ criteria = [], date, gaps, inventory, requirements, slug, suite, trdPath }) {
+function renderReport({ criteria = [], date, review = { rows: [] }, gaps, inventory, requirements, slug, suite, trdPath }) {
   const lines = [
     `# Completion Verification Report: ${slug}`,
     '',
@@ -458,6 +470,16 @@ function renderReport({ criteria = [], date, gaps, inventory, requirements, slug
     for (const row of criteria) {
       const tasks = row.tasks.length > 0 ? row.tasks.join(', ') : '(none)';
       lines.push(`| ${row.ac} | ${row.req} | ${row.priority || '\u2014'} | ${tasks} | ${row.status} |`);
+    }
+  }
+
+  if (review.rows.length > 0) {
+    lines.push('', '## Criterion Review', '');
+    lines.push('| AC | REQ | Priority | Verdict | Evidence |');
+    lines.push('|----|-----|----------|---------|----------|');
+    for (const row of review.rows) {
+      const evidence = row.evidence.length > 0 ? row.evidence.join(', ') : '(none)';
+      lines.push(`| ${row.ac} | ${row.req} | ${row.priority} | ${row.status} | ${evidence} |`);
     }
   }
 
@@ -529,6 +551,9 @@ function runVerification(call, { beads, parsed, slug, text, trdPath }) {
   let inventory = [];
   let requirements = null;
   let criteria = [];
+  let review = { gaps: [], rows: [], state: 'not-required' };
+  let toReview = [];
+  let prdFile = null;
   const suite = { output: null, passed: null };
   if (trusted) {
     const step2 = inventoryGaps({ beadByTask, tasksById });
@@ -547,6 +572,12 @@ function runVerification(call, { beads, parsed, slug, text, trdPath }) {
     requirements = step3.rows;
     criteria = step3.acRows || [];
     gaps.push(...step3.gaps);
+    toReview = step3.bindingCriteria || [];
+    prdFile = step3.prd || null;
+    if (toReview.length > 0) {
+      review = reviewOutcome(call, step3.bindingCriteria);
+      gaps.push(...review.gaps);
+    }
 
     const step4 = suiteGap(call);
     if (step4.result) return step4.result;
@@ -563,7 +594,7 @@ function runVerification(call, { beads, parsed, slug, text, trdPath }) {
     projectRoot: call.projectRoot,
     reportPath,
     text: redact(
-      renderReport({ criteria, date, gaps, inventory, requirements, slug, suite, trdPath })
+      renderReport({ criteria, date, review, gaps, inventory, requirements, slug, suite, trdPath })
     ),
   });
 
@@ -573,6 +604,9 @@ function runVerification(call, { beads, parsed, slug, text, trdPath }) {
       verdict === 'COMPLETE'
         ? MESSAGES.completionPassed(reportPath)
         : MESSAGES.completionFailed(gaps.length, reportPath),
+    CRITERIA_REVIEW: review.state,
+    CRITERIA_TO_REVIEW: toReview,
+    PRD_FILE_PATH: prdFile,
     SUITE_OUTPUT: suite.output,
     TASKS_CHECKED: checked,
     TRACKING_MODE: 'beads',
