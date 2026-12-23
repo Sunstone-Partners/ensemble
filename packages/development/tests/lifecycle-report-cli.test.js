@@ -175,7 +175,7 @@ describe('generate resolves the PRD from the TRD itself', () => {
   test.each(['$(touch_pwned)', '`touch_pwned`', 'x;touch_pwned', '"$(id)"', 'a|b', 'a&b'])('a hostile prd_reference %s is refused as a hostile path and nothing runs or is written', ref => {
     const r = project();
     fs.writeFileSync(trdFile(r), `---\nprd_reference: ${ref}\n---\n# trd\n`);
-    const { prd, ...rest } = args(r);
+    const {  ...rest } = args(r);
     const p = spawnSync(process.execPath, [CLI_PATH, 'generate', '--trd', rest.trd, '--root', r, '--session-dir', rest['session-dir']], { encoding: 'utf8', cwd: r });
     expect(p.status).toBe(1);
     const res = JSON.parse(p.stdout.trim());
