@@ -154,3 +154,37 @@ describe('end to end through the CLI process', () => {
     expect(fs.readdirSync(path.join(r, 'docs', 'reports'))).toEqual([`${TAG}-lifecycle-report.md`]);
   });
 });
+
+describe('generate resolves the PRD from the TRD itself', () => {
+  const trdFile = r => path.join(r, 'docs', 'TRD', `TRD-${TAG}.md`);
+  const withRef = (r, ref) => fs.writeFileSync(trdFile(r), `---\nprd_reference: ${ref}\n---\n# trd\n`);
+
+  test('no --prd: the PRD comes from prd_reference and the report is written', () => {
+    const r = project();
+    withRef(r, `docs/PRD/PRD-${TAG}.md`);
+    const { prd, ...rest } = args(r);
+    const out = cli.generate(rest, noRuns);
+    expect(out.ok).toBe(true);
+    expect(fs.readFileSync(out.reportPath, 'utf8')).toContain(`docs/PRD/PRD-${TAG}.md`);
+  });
+  test('no --prd and no prd_reference: refused naming the gap', () => {
+    const r = project();
+    const { prd, ...rest } = args(r);
+    expect(cli.generate(rest, noRuns)).toMatchObject({ ok: false, code: 'INVALID_INPUT' });
+  });
+  test.each(['$(touch pwned)', '`touch pwned`', 'x;touch pwned', '"$(id)"'])('a hostile prd_reference %s is refused and nothing runs or is written', ref => {
+    const r = project();
+    // quoted, so the parser sees the hostile text as one token
+    fs.writeFileSync(trdFile(r), `---\nprd_reference: ${ref.includes(' ') ? ref : ref}\n---\n# trd\n`);
+    const { prd, ...rest } = args(r);
+    const p = spawnSync(process.execPath, [CLI_PATH, 'generate', '--trd', rest.trd, '--root', r, '--session-dir', rest['session-dir']], { encoding: 'utf8', cwd: r });
+    expect(p.status).toBe(1);
+    expect(JSON.parse(p.stdout.trim()).ok).toBe(false);
+    expect(fs.existsSync(path.join(r, 'pwned'))).toBe(false);
+    expect(fs.existsSync(path.join(r, 'docs', 'reports'))).toBe(false);
+  });
+  test('an explicit --prd still works', () => {
+    const r = project();
+    expect(cli.generate(args(r), noRuns).ok).toBe(true);
+  });
+});

@@ -4,7 +4,9 @@
 /**
  * lifecycle-report-cli.js -- CLI over the lifecycle time and cost report.
  *
- * Usage: node lifecycle-report-cli.js generate --prd <path> --trd <path> [--root <dir>] [--session-dir <dir>]
+ * Usage: node lifecycle-report-cli.js generate --trd <path> [--prd <path>] [--root <dir>] [--session-dir <dir>]
+ *          The PRD is resolved from the TRD's own prd_reference by default; --prd is for explicit use only
+ *          and must never be filled from TRD/PRD text.
  *          `generate` builds and writes <root>/docs/reports/<tag>-lifecycle-report.md and prints
  *          {ok:true, reportPath, unknownPhases} or {ok:false, code, message}; exit 0 / 1, never throws.
  *        node lifecycle-report-cli.js mark --tag <tag> --phase <Plan|Implement|Test|Verification>
@@ -45,23 +47,46 @@ function defaultSessionDir(root) {
 }
 
 function generate(args, deps = {}) {
-  const a = args || {};
+  let a = args || {};
   const now = deps.now || (() => new Date());
-  if (typeof a.prd !== 'string' || !a.prd || typeof a.trd !== 'string' || !a.trd) {
-    return { ok: false, code: 'INVALID_INPUT', message: 'generate requires --prd <path> and --trd <path>' };
+  if (typeof a.trd !== 'string' || !a.trd) {
+    return { ok: false, code: 'INVALID_INPUT', message: 'generate requires --trd <path>' };
   }
-  for (const [name, p] of [['PRD', a.prd], ['TRD', a.trd]]) {
-    const v = lr.validatePathArg(name, p);
-    if (!v.ok) return v;
+  if (a.prd !== undefined) {
+    const vp0 = lr.validatePathArg('PRD', a.prd);
+    if (!vp0.ok) return vp0;
   }
+  const vt = lr.validatePathArg('TRD', a.trd);
+  if (!vt.ok) return vt;
   const root = a.root || process.cwd();
   const abs = p => path.resolve(root, p);
-  for (const [name, p] of [['PRD', a.prd], ['TRD', a.trd]]) {
-    try {
-      if (!fs.statSync(abs(p)).isFile()) throw new Error('not a file');
-    } catch (e) {
-      return { ok: false, code: 'FILE_NOT_FOUND', message: `${name} file not found: ${p}` };
+  try {
+    if (!fs.statSync(abs(a.trd)).isFile()) throw new Error('not a file');
+  } catch (e) {
+    return { ok: false, code: 'FILE_NOT_FOUND', message: `TRD file not found: ${a.trd}` };
+  }
+  if (a.prd === undefined) {
+    // The PRD path is read from the TRD here, never passed through a shell command line.
+    let trdText;
+    try { trdText = fs.readFileSync(abs(a.trd), 'utf8'); } catch (e) {
+      return { ok: false, code: 'FILE_NOT_FOUND', message: `TRD file not found: ${a.trd}` };
     }
+    const ref = lr.prdReferenceCheck(trdText);
+    if (!ref.ok) return ref;
+    if (!ref.path) return { ok: false, code: 'INVALID_INPUT', message: 'the TRD names no prd_reference; pass --prd <path> explicitly' };
+    const candidates = [ref.path, path.join(path.dirname(a.trd), ref.path)];
+    const found = candidates.find(c => { try { return fs.statSync(abs(c)).isFile(); } catch (e) { return false; } });
+    a = Object.assign({}, a, { prd: found || ref.path });
+  }
+  if (typeof a.prd !== 'string' || !a.prd) {
+    return { ok: false, code: 'INVALID_INPUT', message: '--prd needs a path' };
+  }
+  const vp = lr.validatePathArg('PRD', a.prd);
+  if (!vp.ok) return vp;
+  try {
+    if (!fs.statSync(abs(a.prd)).isFile()) throw new Error('not a file');
+  } catch (e) {
+    return { ok: false, code: 'FILE_NOT_FOUND', message: `PRD file not found: ${a.prd}` };
   }
   const tag = lr.deriveTag(a.prd, a.trd);
   if (!tag.ok) return tag;

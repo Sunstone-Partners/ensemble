@@ -19,12 +19,13 @@ describe('shell safety', () => {
   test('every lifecycle CLI command line in the skills quotes every value', () => {
     for (const n of ['completion-verification', 'ensemble-beads-build', 'ensemble-beads-build-wave', 'ensemble-implement-bead']) {
       const t = skill(n);
-      const cmds = t.match(/node "\$LIFECYCLE_CLI" [^`]*/g) || [];
+      const cmds = t.match(/node ["']\$?<?[A-Z_]+>?["'] [^`]*/g) || [];
+      if (n === 'ensemble-beads-build' || n === 'ensemble-implement-bead') continue; // these point at the wave skill's command
       expect(cmds.length).toBeGreaterThan(0);
       for (const c of cmds) {
-        for (const m of c.matchAll(/--(prd|trd|tag|ref|root) ("[^"]*"|\S+)/g)) expect(m[2]).toMatch(/^("[^"]*"|[A-Za-z-]+)$/); // a quoted value, or a fixed literal word
+        for (const m of c.matchAll(/--(prd|trd|tag|ref|root) ('[^']*'|\S+)/g)) expect(m[2]).toMatch(/^('[^']*'|[A-Za-z-]+|<[A-Za-z|]+>)$/); // a quoted value, or a fixed literal word
       }
-      expect(t).toMatch(/quoted literal argument|Quote values/);
+      expect(t).toMatch(/[Ss]ingle-quote/);
     }
   });
   test.each(['docs/PRD/a;b.md', 'docs/$(x).md', 'docs/`id`.md', 'a|b', '--root', 'a&b', 'a>b', 'a"b', "a'b", 'a\nb'])('path %j is refused', p => {

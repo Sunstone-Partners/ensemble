@@ -24,16 +24,17 @@ beforeEach(() => {
   fs.mkdirSync(sessionDir);
   for (const [dir, kind] of [['PRD', 'PRD'], ['TRD', 'TRD']]) {
     fs.mkdirSync(path.join(root, 'docs', dir), { recursive: true });
-    fs.writeFileSync(path.join(root, 'docs', dir, `${kind}-${TAG}.md`), `# ${kind}\n`);
+    const fm = kind === 'TRD' ? `---\nprd_reference: docs/PRD/PRD-${TAG}.md\n---\n` : '';
+    fs.writeFileSync(path.join(root, 'docs', dir, `${kind}-${TAG}.md`), `${fm}# ${kind}\n`);
   }
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
-/** Run the generate command exactly as Step 5b words it, with the placeholders filled in. */
-function runStep5b(prd, trd) {
-  const m = step5b.match(/`node "\$LIFECYCLE_CLI" generate (--prd "<[^>]+>" --trd "<[^>]+>")`/);
-  expect(m).not.toBeNull(); // Step 5b must still word the generate command with the PRD and TRD placeholders
-  const args = m[1].replace(/"<PRD path[^>]*>"/, prd).replace(/"<TRD_FILE_PATH>"/, trd).split(' ');
+/** Run the generate command exactly as Step 5b words it, with the TRD placeholder filled in. */
+function runStep5b(trd) {
+  const m = step5b.match(/`node "\$LIFECYCLE_CLI" generate (--trd '<TRD_FILE_PATH>')`/);
+  expect(m).not.toBeNull(); // Step 5b must word the generate command with the TRD placeholder only
+  const args = ['--trd', trd];
   const r = spawnSync(process.execPath, [CLI_PATH, 'generate', ...args, '--root', root, '--session-dir', sessionDir], { encoding: 'utf8' });
   return { status: r.status, out: JSON.parse(r.stdout.trim().split('\n').pop()) };
 }
@@ -41,7 +42,7 @@ function runStep5b(prd, trd) {
 describe('TRD-009-TEST: Step 5b through the skill', () => {
   test('COMPLETE path: following Step 5b with the CLI writes the report', () => {
     expect(step5b).toMatch(/only when the verdict is COMPLETE/);
-    const { status, out } = runStep5b(`docs/PRD/PRD-${TAG}.md`, `docs/TRD/TRD-${TAG}.md`);
+    const { status, out } = runStep5b(`docs/TRD/TRD-${TAG}.md`);
     expect(status).toBe(0);
     expect(out.ok).toBe(true);
     expect(fs.existsSync(out.reportPath)).toBe(true);
@@ -61,6 +62,12 @@ describe('TRD-009-TEST: Step 5b through the skill', () => {
     }
   });
 
+  test('Step 5b puts no value taken from TRD or PRD content on the command line', () => {
+    expect(step5b).not.toMatch(/--prd\s*["'<]/);
+    expect(step5b).toMatch(/never pass `--prd` or put/);
+    expect(step5b).toMatch(/put TRD or PRD text on a command line/);
+  });
+
   test('Verification end mark precedes Step 5b', () => {
     expect(SKILL).toMatch(/--event end` after Step 5, before Step 5b/);
   });
@@ -70,7 +77,7 @@ describe('TRD-009-TEST: Step 5b through the skill', () => {
     expect(step5b).toMatch(/verdict is unchanged/);
     expect(step5b).toMatch(/never claims the report\s+exists/);
     expect(step5b).toMatch(/`lifecycleReportPath` is omitted/);
-    const { status, out } = runStep5b(`docs/PRD/PRD-${TAG}.md`, 'docs/TRD/TRD-missing-pair.md');
+    const { status, out } = runStep5b('docs/TRD/TRD-missing-pair.md');
     expect(status).not.toBe(0);
     expect(out.ok).toBe(false);
     expect(`LIFECYCLE REPORT FAILED: ${out.message}`).toMatch(/^LIFECYCLE REPORT FAILED: \S/);

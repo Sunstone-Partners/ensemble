@@ -43,8 +43,7 @@ Shares are computed on active time, which sums correctly across phases; if overl
 
 ## Shell safety
 
-Pass every path and text value to the CLI as a quoted literal argument (`--prd "<path>" --trd "<path>"`). `generate` also refuses a path containing characters
-outside letters, digits and `. _ - / \ : @ + ~ = ,` or a space (so `;`, `$(...)`, backticks and quotes) with `INVALID_INPUT`, and a TRD `prd_reference` containing them yields no PRD path.
+A shell expands `$(...)` and backticks inside double quotes before any program sees the argument, so a check inside the CLI cannot protect a command line that already carries hostile text. The skills therefore never put text taken from a TRD, PRD or bead on a command line. `generate` is given only the TRD path the run supplied (single-quoted; a path containing `'` or characters outside the safe set is not run) and reads the PRD path from the TRD's `prd_reference` itself, refusing one with characters outside letters, digits and `. _ - / \ : @ + ~ = ,` or a space with `INVALID_INPUT`. `--prd <path>` exists for explicit use by a person and is never filled from TRD or PRD content. Marks place only the tag (from the TRD file name, pattern-checked) and a task id matching `[A-Za-z0-9._-]{1,64}`, single-quoted.
 A `mark` refuses a symlinked ledger directory or ledger file with `PATH_ESCAPE`.
 
 ## Price file
@@ -91,8 +90,8 @@ verdict unchanged and does not claim a report exists. An INCOMPLETE verdict writ
 ## Running it by hand
 
 ```bash
-node packages/development/lib/lifecycle-report-cli.js generate --prd docs/PRD/PRD-<tag>.md --trd docs/TRD/TRD-<tag>.md
+node packages/development/lib/lifecycle-report-cli.js generate --trd docs/TRD/TRD-<tag>.md
 ```
 
-The command prints one JSON object: `{ok:true, reportPath, unknownPhases}` or `{ok:false, code, message}`.
+The PRD is read from the TRD's `prd_reference` (add `--prd <path>` to name it yourself). The command prints one JSON object: `{ok:true, reportPath, unknownPhases}` or `{ok:false, code, message}`.
 Regenerating overwrites the same path. An unreadable `.ensemble/lifecycle-report.json` makes `generate` fail with `CONFIG_ERROR`.

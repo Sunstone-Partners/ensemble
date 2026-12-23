@@ -11,17 +11,9 @@ messaging and require an explicit user override before proceeding.
 
 ## Motivation
 
-A TRD was reported "complete" via `/ensemble:implement-trd-tasks`, but manual
-inspection found large swaths of missing functionality: completion logic trusted
-*self-reported* state (bead status, checkbox ticks, `req-verified:` tokens written
-by the task-closing agent). This skill recomputes completion from first principles
-(deterministic TRD parse, live bead/checkbox state, a fresh PRD requirement scan,
-a full test-suite run) and refuses to let the calling command declare victory when
-the recomputed state disagrees.
+Completion logic that trusts *self-reported* state (bead status, checkbox ticks, `req-verified:` tokens) can declare a TRD done with large swaths missing. This skill recomputes completion from first principles (TRD parse, live bead/checkbox state, a fresh PRD requirement scan, a full test run) and blocks the calling command when the recomputed state disagrees.
 
-This skill is a sibling of `staleness-gate` (`.codex/skills/staleness-gate/SKILL.md`):
-staleness-gate gates the *start* of implementation on TRD freshness; this skill
-gates the *end* of implementation on independently-verified completion.
+Sibling of `staleness-gate` (`.codex/skills/staleness-gate/SKILL.md`), which gates the *start* of implementation; this skill gates the *end*.
 
 ---
 
@@ -39,7 +31,7 @@ gates the *end* of implementation on independently-verified completion.
 
 ## Lifecycle marks
 
-Resolve `$LIFECYCLE_CLI` (`packages/development/lib/lifecycle-report-cli.js`, tool-path-resolution as for `$TRD_CLI`); `<tag>` is `TRD_FILE_PATH`'s file name without the `TRD-` prefix and `.md`. Run `node "$LIFECYCLE_CLI" mark --tag "<tag>" --phase Verification --event start --ref completion` before Step 1 and `--event end` after Step 5, before Step 5b. Pass every path or text value as a quoted literal argument. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once and execution continues; the verdict stands.
+Resolve `$LIFECYCLE_CLI` (`packages/development/lib/lifecycle-report-cli.js`, tool-path-resolution as for `$TRD_CLI`); `<tag>` is `TRD_FILE_PATH`'s file name without the `TRD-` prefix and `.md`. Run `node "$LIFECYCLE_CLI" mark --tag '<tag>' --phase Verification --event start --ref completion` before Step 1 and `--event end` after Step 5, before Step 5b. Single-quote `<tag>`; if it does not match `^[0-9]{4}-[0-9a-f]{8}-[a-z0-9-]+$`, skip the marks. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once and execution continues; the verdict stands.
 
 ---
 
@@ -47,12 +39,11 @@ Resolve `$LIFECYCLE_CLI` (`packages/development/lib/lifecycle-report-cli.js`, to
 
 ### Step 1 — Deterministic Task Inventory
 
-Resolve `$TRD_CLI` using the same resolution chain already established in
+Resolve `$TRD_CLI` with the chain from
 `implement-trd-tasks.yaml` (Preflight step 3, Tool Availability Check): first
 try the canonical monorepo root via `git rev-parse --show-toplevel 2>/dev/null`
 + `/packages/development/lib/trd-cli.js`; if that fails, fall back to the
-legacy CWD-relative `packages/development/lib/trd-cli.js` for backward
-compatibility; finally check `${CLAUDE_PLUGIN_ROOT}/lib/trd-cli.js`. If none
+legacy CWD-relative `packages/development/lib/trd-cli.js`; finally check `${CLAUDE_PLUGIN_ROOT}/lib/trd-cli.js`. If none
 exist OR `which node` fails: print the same error used there ("ERROR:
 Node.js and the TRD CLI (lib/trd-cli.js) are required. Ensure Node.js is
 installed and the ensemble-development or ensemble-pi plugin bundle is present.")
@@ -280,7 +271,7 @@ verbatim (not paraphrased) by the calling command.
 ### Step 5b — Lifecycle Report
 
 Runs only when the verdict is COMPLETE; INCOMPLETE writes no lifecycle report. Run
-`node "$LIFECYCLE_CLI" generate --prd "<PRD path resolved in Step 3>" --trd "<TRD_FILE_PATH>"` and parse the JSON.
+`node "$LIFECYCLE_CLI" generate --trd '<TRD_FILE_PATH>'` (path as supplied, single-quoted; if it holds `'` or anything but letters, digits, `. _ - / ~ @ + = ,`, report the failure instead). `generate` reads the PRD from the TRD; never pass `--prd` or put TRD or PRD text on a command line. Parse the JSON.
 `ok:true`: set `lifecycleReportPath` to `reportPath`. `ok:false`, or no resolvable PRD or CLI: print
 `LIFECYCLE REPORT FAILED: <message>`; the verdict is unchanged, the output never claims the report exists; and `lifecycleReportPath` is omitted.
 
