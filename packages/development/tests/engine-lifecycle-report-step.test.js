@@ -133,6 +133,17 @@ describe('generateForClose', () => {
     expect(call).toEqual({ projectRoot: r });
   });
 
+  test('no absolute path in a generator error reaches the close output, inside the root or not', () => {
+    const r = project();
+    const msg = `cannot read ${r}/docs/TRD/x.md and /Users/someone/.ssh/config or "/etc/hosts" (C:\\Users\\x\\y.txt)`;
+    const out = generateForClose({ projectRoot: r }, { trdPath: TRD }, { generate: () => ({ ok: false, message: msg }) });
+    expect(out.ok).toBe(false);
+    expect(out.message).not.toContain(r);
+    expect(out.message).not.toMatch(/\/Users\/|\/etc\/|C:\\/);
+    expect(out.message).toContain('<project>/docs/TRD/x.md');
+    expect(out.message).toContain('cannot read');
+  });
+
   test('a path outside the project root is not claimed', () => {
     const r = project();
     const out = generateForClose({ projectRoot: r }, { trdPath: TRD }, { generate: () => ({ ok: true, reportPath: '/etc/passwd' }) });

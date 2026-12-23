@@ -5,7 +5,7 @@
  *
  * Runs the engine close suite against scratch copies: once unmutated (must pass) and once per
  * mutation of implement-close.js (each must make at least one test fail). Scratch is a fresh
- * fs.mkdtempSync directory under os.tmpdir() (override: CLOSE_MUTATION_SCRATCH) removed afterwards; the real sources are hashed before and
+ * fs.mkdtempSync directory under ~/.omp/close-mutation-scratch (never /tmp; override: CLOSE_MUTATION_SCRATCH) removed afterwards; the real sources are hashed before and
  * after to prove they were not written.
  */
 
@@ -28,8 +28,8 @@ const CLOSE_REL = path.join('lib', 'engine', 'verbs', 'implement-close.js');
 const REAL_CLOSE = path.join(__dirname, '..', CLOSE_REL);
 
 describe('close suite can fail (AC-006-3)', () => {
-  // Default scratch base is the OS tmpdir; the test's own mkdtemp directory is removed in afterAll.
-  const base = process.env.CLOSE_MUTATION_SCRATCH || os.tmpdir();
+  // Scratch lives under ~/.omp, never the OS tmpdir (AGENTS.md); the test's own mkdtemp directory is removed in afterAll.
+  const base = process.env.CLOSE_MUTATION_SCRATCH || path.join(os.homedir(), '.omp', 'close-mutation-scratch');
   let work;
   let before;
 

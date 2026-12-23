@@ -793,7 +793,8 @@ function fmtPct(v) { return v === null || v === undefined ? 'unknown' : `${v} %`
 /**
  * Render the lifecycle report: YAML frontmatter holding every figure in machine-readable
  * form, then the body with the same figures and units. Headings are fixed and in a fixed
- * order: Plan, Implement, Test, Verification, Totals, Unattributed usage, Usage source, Notes.
+ * order: Close override (only when the close overrode an INCOMPLETE verdict; emitted first),
+ * Plan, Implement, Test, Verification, Totals, Unattributed usage, Usage source, Notes.
  * Only figures, ids, paths and short reasons are written; no transcript text can reach here.
  */
 function renderReport(input) {

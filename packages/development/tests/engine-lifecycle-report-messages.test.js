@@ -27,12 +27,12 @@ describe('lifecycle report messages (TRD-004)', () => {
     expect(line).not.toMatch(/FAILED/);
   });
 
-  test('lifecycleReportFailed cites completion-verification Step 5b at the right line', () => {
+  test('lifecycleReportFailed cites completion-verification Step 5b, and that step prints the message', () => {
     const src = fs.readFileSync(MSG_SRC, 'utf8');
-    const m = src.match(/completion-verification\/SKILL\.md:(\d+) \(Step 5b\)[\s\S]*?function lifecycleReportFailed/);
-    expect(m).not.toBeNull();
-    const lines = fs.readFileSync(CV, 'utf8').split('\n');
-    expect(lines[Number(m[1]) - 1]).toContain('LIFECYCLE REPORT FAILED');
+    expect(src).toMatch(/completion-verification\/SKILL\.md[^\n]*\(Step 5b\)[\s\S]*?function lifecycleReportFailed/);
+    const skill = fs.readFileSync(CV, 'utf8');
+    const step5b = skill.slice(skill.indexOf('### Step 5b'), skill.indexOf('### Step 6'));
+    expect(step5b).toContain('LIFECYCLE REPORT FAILED');
   });
 });
 

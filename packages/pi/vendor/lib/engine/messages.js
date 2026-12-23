@@ -859,7 +859,7 @@ function verdictIncomplete(gapCount) {
 }
 
 /**
- * completion-verification/SKILL.md:276 (Step 5b) -- the line printed when the lifecycle report
+ * completion-verification/SKILL.md (Step 5b) -- the line printed when the lifecycle report
  * could not be generated; the engine close path prints the same wording as the skill path.
  * @param {string} cause why the report was not generated
  * @returns {string}
@@ -869,7 +869,7 @@ function lifecycleReportFailed(cause) {
 }
 
 /**
- * Authored in the pattern of completion-verification/SKILL.md:275 (Step 5b), which sets
+ * Authored in the pattern of completion-verification/SKILL.md (Step 5b), which sets
  * `lifecycleReportPath` but prints no sentence: names the report and says it is not committed.
  * @param {string} reportPath the report that was written
  * @returns {string}

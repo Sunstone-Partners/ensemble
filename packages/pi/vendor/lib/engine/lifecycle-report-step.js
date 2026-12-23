@@ -25,12 +25,17 @@ function defaultGenerate(args, deps) {
   return require('../lifecycle-report-cli').generate(args, deps);
 }
 
-/** One line, with the project root (and its real path) replaced so no absolute path leaks. */
+/**
+ * One line with no absolute path in it: the project root (and its real path) becomes `<project>`, and any other
+ * absolute POSIX or Windows path becomes `<path>`.
+ */
 function oneLine(text, roots) {
   let s = String(text === undefined || text === null ? '' : text);
   for (const r of roots) {
     if (r && r.length > 1) s = s.split(r).join('<project>');
   }
+  s = s.replace(/[A-Za-z]:\\[^\s'"`)]*/g, '<path>');
+  s = s.replace(/(^|[\s'"`(=:])(?:\/[^\s'"`),;:]+)+/g, '$1<path>');
   s = s.replace(/\s+/g, ' ').trim();
   return s || 'the report generator gave no reason';
 }
