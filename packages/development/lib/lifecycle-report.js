@@ -5,14 +5,20 @@
  *
  * This module currently holds tag derivation, the PRD/TRD pair check and input
  * validation (TRD-001). Later tasks add windows, attribution and rendering.
- * No I/O: callers pass paths and text in, and get plain results back.
+ * Pure except readPhaseDefinitions, which reads the shipped config file.
+ * Callers pass paths and text in, and get plain results back.
  */
 
+const fs = require('fs');
 const path = require('path');
 
 const TAG_PATTERN = /^[0-9]{4}-[0-9a-f]{8}-[a-z0-9][a-z0-9-]*$/;
 const REF_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 const STEM_PREFIX = /^(?:PRD|TRD)-/;
+const PHASES = ['Plan', 'Implement', 'Test', 'Verification'];
+const EVENTS = ['start', 'end'];
+const DEFAULT_CONFIG_PATH = path.join(__dirname, '..', 'config', 'lifecycle-report.json');
+const LEDGER_DIR = path.join('.ensemble', 'state', 'lifecycle');
 const REPORTS_DIR = path.join('docs', 'reports');
 
 function isString(v) {
@@ -109,7 +115,62 @@ function reportPathFor(root, tag) {
   return { ok: true, reportPath: target };
 }
 
+/** Validate one phase-span mark {phase, event, ref?}; ok:true carries the clean values. */
+function validateMark(mark) {
+  const m = mark && typeof mark === 'object' ? mark : {};
+  if (!PHASES.includes(m.phase)) {
+    return { ok: false, code: 'INVALID_INPUT', message: `phase must be one of ${PHASES.join(', ')}` };
+  }
+  if (!EVENTS.includes(m.event)) {
+    return { ok: false, code: 'INVALID_INPUT', message: `event must be one of ${EVENTS.join(', ')}` };
+  }
+  const r = validateRef(m.ref);
+  if (!r.ok) return r;
+  return { ok: true, phase: m.phase, event: m.event, ref: r.ref };
+}
+
+/** Ledger path for a validated tag: <root>/.ensemble/state/lifecycle/<tag>.jsonl. */
+function ledgerPathFor(root, tag) {
+  const v = validateTag(tag);
+  if (!v.ok) return v;
+  if (!isString(root)) return { ok: false, code: 'INVALID_INPUT', message: 'root is required' };
+  const dir = path.resolve(root, LEDGER_DIR);
+  const target = path.resolve(dir, `${tag}.jsonl`);
+  if (path.dirname(target) !== dir) {
+    return { ok: false, code: 'PATH_ESCAPE', message: 'ledger path escapes .ensemble/state/lifecycle' };
+  }
+  return { ok: true, ledgerPath: target, ledgerDir: dir };
+}
+
+/**
+ * Read the phase definitions (the activities counted in each phase) from the shipped
+ * config. Identical for every report: no per-feature input is accepted. Returns
+ * {ok:true, phases:[{id, activities[]}]} in the fixed lifecycle order.
+ */
+function readPhaseDefinitions(configPath = DEFAULT_CONFIG_PATH) {
+  let cfg;
+  try {
+    cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+  } catch (e) {
+    return { ok: false, code: 'CONFIG_ERROR', message: `cannot read lifecycle report config: ${e.message}` };
+  }
+  const list = cfg && Array.isArray(cfg.phases) ? cfg.phases : [];
+  const ids = list.map(p => p && p.id);
+  const okShape = ids.length === PHASES.length && PHASES.every((id, i) => ids[i] === id)
+    && list.every(p => Array.isArray(p.activities) && p.activities.length > 0 && p.activities.every(isString));
+  if (!okShape) {
+    return { ok: false, code: 'CONFIG_ERROR', message: `config must define ${PHASES.join(', ')} in order, each with a non-empty activities list` };
+  }
+  return { ok: true, phases: list.map(p => ({ id: p.id, activities: p.activities.slice() })) };
+}
+
 module.exports = {
+  PHASES,
+  EVENTS,
+  DEFAULT_CONFIG_PATH,
+  validateMark,
+  ledgerPathFor,
+  readPhaseDefinitions,
   TAG_PATTERN,
   REF_PATTERN,
   isValidTag,

@@ -1,0 +1,34 @@
+{
+  "phases": [
+    {
+      "id": "Plan",
+      "activities": [
+        "Writing and refining the PRD",
+        "Writing and refining the TRD",
+        "Producing and refining the task breakdown (beads plan)"
+      ]
+    },
+    {
+      "id": "Implement",
+      "activities": [
+        "Building the work",
+        "Writing its tests"
+      ]
+    },
+    {
+      "id": "Test",
+      "activities": [
+        "Running test suites",
+        "Fixing what the test runs find"
+      ]
+    },
+    {
+      "id": "Verification",
+      "activities": [
+        "Code review of the change",
+        "Completion verification against the PRD and TRD"
+      ]
+    }
+  ],
+  "events": ["start", "end"]
+}
