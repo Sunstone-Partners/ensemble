@@ -135,6 +135,20 @@ describe('readUsage', () => {
     expect(r.records.map(x => x.ts)).toEqual([...r.records.map(x => x.ts)].sort());
     expect(r.records).toHaveLength(3);
   });
+  test('unparsable timestamps sort after parsable ones, ties keep original order', () => {
+    const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'lifecycle-usage-order-'));
+    try {
+      const line = (id, ts) => JSON.stringify({ type: 'assistant', requestId: id, timestamp: ts, message: { id, model: 'claude-sonnet-4-5', usage: { input_tokens: Number(id.slice(1)), output_tokens: 1 } } });
+      fs.writeFileSync(path.join(dir, 's.jsonl'), [
+        line('r1', 'garbage'), line('r2', '2026-12-22T10:05:00Z'), line('r3', 'also bad'), line('r4', '2026-12-22T10:00:00Z'), line('r5', '2026-12-22T10:05:00Z'),
+      ].join('\n') + '\n');
+      const r = us.readUsage({ sessionDir: dir });
+      expect(r.ok).toBe(true);
+      expect(r.records.map(x => x.inputTokens)).toEqual([4, 2, 5, 1, 3]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
   test('no content leaves the reader: only the six allowed keys, secret absent', () => {
     const r = us.readUsage({ sessionDir: SESSION_DIR });
     for (const x of r.records) {

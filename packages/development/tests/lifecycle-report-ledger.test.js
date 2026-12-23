@@ -9,13 +9,18 @@ const lr = require('../lib/lifecycle-report');
 const cli = require('../lib/lifecycle-report-cli');
 
 const TAG = '2026-a3e62a03-x';
-const BASE = path.join(os.homedir(), '.openrig', 'rigs', 'dark-factory', 'lifecycle-ledger-tests');
+let BASE;
 const FIXED = new Date('2026-12-22T10:00:00.000Z');
 const deps = { now: () => FIXED };
 
 let root;
+beforeAll(() => {
+  BASE = fs.mkdtempSync(path.join(os.tmpdir(), 'lifecycle-ledger-'));
+});
+afterAll(() => {
+  fs.rmSync(BASE, { recursive: true, force: true });
+});
 beforeEach(() => {
-  fs.mkdirSync(BASE, { recursive: true });
   root = fs.mkdtempSync(path.join(BASE, 'root-'));
 });
 afterEach(() => {

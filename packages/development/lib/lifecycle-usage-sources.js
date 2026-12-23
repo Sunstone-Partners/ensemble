@@ -113,7 +113,16 @@ function readUsage(opts = {}) {
       else loose.push(rec);
     }
   }
-  const records = [...byRequest.values(), ...loose].sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts) || 0);
+  // Total order: parsable timestamps ascending, unparsable ones after them, ties by original index.
+  const records = [...byRequest.values(), ...loose]
+    .map((rec, i) => ({ rec, i, t: Date.parse(rec.ts) }))
+    .sort((a, b) => {
+      const an = Number.isNaN(a.t);
+      const bn = Number.isNaN(b.t);
+      if (an !== bn) return an ? 1 : -1;
+      return (an ? 0 : a.t - b.t) || a.i - b.i;
+    })
+    .map(x => x.rec);
   return { ok: true, records, skippedLines, skippedFiles };
 }
 

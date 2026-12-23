@@ -28,7 +28,9 @@ The build skills (`ensemble-beads-build`, `ensemble-beads-build-wave`, `ensemble
 `completion-verification` record phase marks with `lifecycle-report-cli.js mark`. Marks are appended to
 `.ensemble/state/lifecycle/<tag>.jsonl`. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once and the
 work continues. Plan time comes from the beads plan run records, not from marks. A phase with no marks and no recorded usage shows `no recorded activity`; a phase that started
-but never ended shows `unknown`.
+but never ended shows `unknown`. A start pairs with the next end that has the same `--ref` (the task id), so parallel build tracks that
+each write their own start and end are paired correctly; their overlapping time is counted once, as a union, not added up.
+Marks with no ref pair in order. A start with no end for its ref, or an end with no start for its ref, makes only that phase `unknown`.
 
 ## Price file
 

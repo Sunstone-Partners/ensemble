@@ -189,29 +189,34 @@ function unknownTime(reason) {
 }
 
 /**
- * Pair a phase's ledger entries into closed segments. Entries are taken in ledger order
- * (append order). A start with no later end, an end with no start, an unparseable
- * timestamp, or two starts in a row (the first never ended) make the phase unknown.
+ * Pair a phase's ledger entries into closed segments. A start pairs with the next end that
+ * carries the SAME ref (parallel build tracks each mark with their own task id, so the ledger
+ * reads start,start,end,end); marks with no ref pair in ledger order among themselves. Within
+ * one ref, entries are taken in ledger order. A start with no later end of its ref, an end
+ * with no start of its ref, an unparseable timestamp, or two starts in a row for one ref (the
+ * first never ended) make the phase unknown. Overlapping segments are merged by computeTime,
+ * so parallel tracks are never double counted.
  * Returns {ok:true, segments:[{startMs,endMs}]} or {ok:false, reason}.
  */
 function segmentsFromEntries(entries, phase) {
   const list = (Array.isArray(entries) ? entries : []).filter(e => e && e.phase === phase);
   if (list.length === 0) return { ok: false, reason: `no ${phase} start or end record` };
   const segments = [];
-  let open = null;
+  const open = new Map(); // ref ('' when none) -> start ms of the unclosed start
   for (const e of list) {
     const ms = toMs(e.ts);
     if (!Number.isFinite(ms) || !EVENTS.includes(e.event)) return { ok: false, reason: `${phase} has an unreadable record` };
+    const key = isString(e.ref) ? e.ref : '';
     if (e.event === 'start') {
-      if (open !== null) return { ok: false, reason: `${phase} has a start with no end` };
-      open = ms;
+      if (open.has(key)) return { ok: false, reason: `${phase} has a start with no end` };
+      open.set(key, ms);
     } else {
-      if (open === null) return { ok: false, reason: `${phase} has an end with no start` };
-      segments.push({ startMs: open, endMs: ms });
-      open = null;
+      if (!open.has(key)) return { ok: false, reason: `${phase} has an end with no start` };
+      segments.push({ startMs: open.get(key), endMs: ms });
+      open.delete(key);
     }
   }
-  if (open !== null) return { ok: false, reason: `${phase} has a start with no end` };
+  if (open.size > 0) return { ok: false, reason: `${phase} has a start with no end` };
   return { ok: true, segments };
 }
 

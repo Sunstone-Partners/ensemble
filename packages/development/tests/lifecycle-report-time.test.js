@@ -70,6 +70,41 @@ describe('unfinished or missing records (AC-004-3)', () => {
   });
 });
 
+describe('parallel tracks pair marks by ref', () => {
+  const m = (event, hhmm, ref) => ({ phase: 'Implement', event, ts: T(hhmm), ref });
+  test('interleaved start,start,end,end with refs is timed as the union span', () => {
+    const t = lr.phaseTime([m('start', '10:00', 'a'), m('start', '10:10', 'b'), m('end', '10:30', 'a'), m('end', '10:50', 'b')], 'Implement');
+    expect(t).toMatchObject({ elapsedSec: 3000, activeSec: 3000, gaps: [] });
+  });
+  test('overlap is counted once, not summed', () => {
+    const segs = lr.segmentsFromEntries([m('start', '10:00', 'a'), m('start', '10:10', 'b'), m('end', '10:30', 'a'), m('end', '10:40', 'b')], 'Implement');
+    expect(segs.segments).toHaveLength(2);
+    expect(lr.computeTime(segs.segments).activeSec).toBe(2400);
+  });
+  test('same-ref sequential retries pair in order and the park gap is removed from active', () => {
+    const t = lr.phaseTime([m('start', '10:00', 'a'), m('end', '10:10', 'a'), m('start', '11:00', 'a'), m('end', '11:10', 'a')], 'Implement');
+    expect(t.elapsedSec).toBe(4200);
+    expect(t.activeSec).toBe(1200);
+    expect(t.gaps).toHaveLength(1);
+  });
+  test('a start whose ref never ends is unknown even when another ref closed', () => {
+    const t = lr.phaseTime([m('start', '10:00', 'a'), m('start', '10:10', 'b'), m('end', '10:30', 'b')], 'Implement');
+    expect(t).toMatchObject({ elapsedSec: 'unknown', activeSec: 'unknown', reason: 'Implement has a start with no end' });
+  });
+  test('an end whose ref never started is unknown', () => {
+    const t = lr.phaseTime([m('start', '10:00', 'a'), m('end', '10:30', 'b')], 'Implement');
+    expect(t).toMatchObject({ elapsedSec: 'unknown', reason: 'Implement has an end with no start' });
+  });
+  test('two starts in a row for one ref is unknown', () => {
+    const t = lr.phaseTime([m('start', '10:00', 'a'), m('start', '10:05', 'a'), m('end', '10:30', 'a')], 'Implement');
+    expect(t.elapsedSec).toBe('unknown');
+  });
+  test('marks without a ref keep the old in-order pairing', () => {
+    expect(lr.phaseTime([m('start', '10:00', null), m('end', '10:20', null)], 'Implement').elapsedSec).toBe(1200);
+    expect(lr.phaseTime([m('start', '10:00'), m('start', '10:05'), m('end', '10:20')], 'Implement').elapsedSec).toBe('unknown');
+  });
+});
+
 describe('negative delta', () => {
   test('end before start is clamped to 0, never negative', () => {
     const t = lr.phaseTime([e('Test', 'start', T('11:00')), e('Test', 'end', T('10:00'))], 'Test');

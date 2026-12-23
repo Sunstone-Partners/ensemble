@@ -94,13 +94,19 @@ describe('main and the run lookup bound', () => {
     w.mockRestore();
     expect(code).toBe(1);
   });
-  test('the run lookup is capped by a timeout passed to the exec', () => {
+  test('the run lookup is capped by the intended timeout', () => {
     const lr = require('../lib/lifecycle-report');
-    const seen = [];
-    lr.makeRunIndexReader('/x', (f, a, input) => { seen.push(input); return '{"ok":true,"run":null}'; }, 3000)('p');
-    expect(seen).toHaveLength(1);
-    const src = require('fs').readFileSync(require.resolve('../lib/lifecycle-report'), 'utf8');
-    expect(src).toMatch(/timeout: timeoutMs/);
+    const cp = require('child_process');
+    const spy = jest.spyOn(cp, 'execFileSync').mockReturnValue('{"ok":true,"run":null}');
+    try {
+      lr.makeRunIndexReader('/x', undefined, 3000)('p');
+      lr.makeRunIndexReader('/x')('p');
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(spy.mock.calls[0][2]).toMatchObject({ timeout: 3000 });
+      expect(spy.mock.calls[1][2]).toMatchObject({ timeout: 15000 });
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
