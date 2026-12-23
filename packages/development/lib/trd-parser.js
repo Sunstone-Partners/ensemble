@@ -38,6 +38,7 @@
  * @property {string[]} satisfies
  * @property {string|null} verifies
  * @property {string[]} validatesAcs
+ * @property {Array<{ac: string, reason: string}>} manualAcs criteria declared manually verified
  * @property {string[]} dependsOn
  * @property {string[]} targetFiles
  * @property {string[]} actions
@@ -500,12 +501,68 @@ function extractVerifies(text) {
   return m ? m[1] : null;
 }
 
+const AC_ID_PATTERN = 'AC-\\d+(?:-\\d+|[a-z])?';
+// A continuation line of a wrapped AC list holds nothing but criterion ids and separators.
+const AC_LIST_CONTINUATION_RE = new RegExp(
+  `^\\s*(?:[-*+]\\s+)?(?:${AC_ID_PATTERN}\\s*(?:,|;|&|\\band\\b)?\\s*)+$`,
+  'i'
+);
+
+/**
+ * The text of every `<label>:` list in a task block: the rest of the label's line plus any
+ * following lines that hold only criterion ids. A list wrapped over several lines used to lose
+ * every id after the first line, so a criterion the author did claim read as unclaimed.
+ */
+function labelledAcText(text, labelRe) {
+  const lines = String(text).split('\n');
+  const found = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(labelRe);
+    if (!m) continue;
+    let value = m[1];
+    while (i + 1 < lines.length && AC_LIST_CONTINUATION_RE.test(lines[i + 1])) {
+      i += 1;
+      value += ` ${lines[i]}`;
+    }
+    found.push(value);
+  }
+  return found;
+}
+
 function extractValidatesAcs(text) {
-  // "Validates PRD ACs: AC-001-1, AC-002-2, ..."
-  const m = text.match(/Validates PRD ACs?:\s*([^\n]+)/i);
-  if (!m) return [];
-  const acs = m[1].match(/AC-\d+(?:-\d+|[a-z])?/gi);
-  return acs ? acs.map((a) => a.toUpperCase()) : [];
+  // "Validates PRD ACs: AC-001-1, AC-002-2, ..." (the list may continue on following lines)
+  const out = [];
+  for (const value of labelledAcText(text, /Validates PRD ACs?:\s*(.*)$/i)) {
+    for (const ac of value.match(new RegExp(AC_ID_PATTERN, 'gi')) || []) {
+      const id = ac.toUpperCase();
+      if (!out.includes(id)) out.push(id);
+    }
+  }
+  return out;
+}
+
+/**
+ * "Manually verified PRD ACs: AC-001-2 - why no automated test can prove it". A criterion that
+ * genuinely cannot be tested by a machine is declared here, visibly and with a reason, instead
+ * of being left for an agent to satisfy with a test that proves nothing.
+ *
+ * @returns {Array<{ac: string, reason: string}>} reason is '' when none was given
+ */
+function extractManualAcs(text) {
+  const out = [];
+  for (const value of labelledAcText(text, /Manually verified PRD ACs?:\s*(.*)$/i)) {
+    const ids = value.match(new RegExp(AC_ID_PATTERN, 'gi')) || [];
+    const reason = value
+      .replace(new RegExp(AC_ID_PATTERN, 'gi'), '')
+      .replace(/^[\s,;&:()\u2014\u2013-]+/, '')
+      .replace(/\s+and\s+/gi, ' ')
+      .trim();
+    for (const ac of ids) {
+      const id = ac.toUpperCase();
+      if (!out.some((entry) => entry.ac === id)) out.push({ ac: id, reason });
+    }
+  }
+  return out;
 }
 
 function extractInlineDepends(text) {
@@ -716,6 +773,7 @@ function buildTask(id, taskLineText, bodyLines, phaseN) {
   const satisfies = extractSatisfies(fullText);
   const verifies = extractVerifies(fullText);
   const validatesAcs = extractValidatesAcs(fullText);
+  const manualAcs = extractManualAcs(fullText);
   const dependsOn = extractDependsOn(fullText, bodyLines);
 
   // Body fields.
@@ -754,6 +812,7 @@ function buildTask(id, taskLineText, bodyLines, phaseN) {
     satisfies,
     verifies,
     validatesAcs,
+    manualAcs,
     dependsOn,
     targetFiles,
     actions,
