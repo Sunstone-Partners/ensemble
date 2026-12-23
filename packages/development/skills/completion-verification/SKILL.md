@@ -5,13 +5,13 @@ description: "Independently re-verify a TRD's completion against code, tests and
 
 # TRD Completion Verification Gate
 
-Independently re-verify a TRD's completion state before any calling command is
-allowed to declare the TRD "done." If gaps are found, block completion
-messaging and require an explicit user override before proceeding.
+Independently re-verify a TRD's completion state before any calling command may
+declare it "done." If gaps are found, block completion messaging and require
+an explicit user override.
 
 ## Motivation
 
-Completion logic that trusts *self-reported* state (bead status, checkbox ticks, `req-verified:` tokens) can declare a TRD done with large swaths missing. This skill recomputes completion from first principles (TRD parse, live bead/checkbox state, a fresh PRD requirement scan, a full test run) and blocks the calling command when the recomputed state disagrees.
+Completion logic that trusts self-reported state (bead status, checkbox ticks, `req-verified:` tokens) can declare a TRD done with large swaths missing. This skill recomputes completion from first principles (TRD parse, live bead/checkbox state, a fresh PRD requirement scan, a full test run) and blocks the calling command when the recomputed state disagrees.
 
 Sibling of `staleness-gate` (`packages/development/skills/staleness-gate/SKILL.md`), which gates the *start* of implementation; this skill gates the *end*.
 
@@ -40,15 +40,15 @@ Resolve `$LIFECYCLE_CLI` (`packages/development/lib/lifecycle-report-cli.js`, to
 ### Step 1 — Deterministic Task Inventory
 
 Resolve `$TRD_CLI` with the chain from
-`implement-trd-tasks.yaml` (Preflight step 3, Tool Availability Check): first
-try the canonical monorepo root via `git rev-parse --show-toplevel 2>/dev/null`
+`implement-trd-tasks.yaml` (Preflight step 3): first try
+the canonical monorepo root via `git rev-parse --show-toplevel 2>/dev/null`
 + `/packages/development/lib/trd-cli.js`; if that fails, fall back to the
 legacy CWD-relative `packages/development/lib/trd-cli.js`; finally check `${CLAUDE_PLUGIN_ROOT}/lib/trd-cli.js`. If none
 exist OR `which node` fails: print the same error used there ("ERROR:
 Node.js and the TRD CLI (lib/trd-cli.js) are required. Ensure Node.js is
 installed and the ensemble-development or ensemble-pi plugin bundle is present.")
-and treat this as a `PARSE-FAILURE` gap (see below) — this gate
-must never silently skip itself just because tooling is unavailable.
+and treat this as a `PARSE-FAILURE` gap (see below); this gate
+never silently skips itself.
 
 ```bash
 node "$TRD_CLI" parse "<TRD_FILE_PATH>"
@@ -271,9 +271,10 @@ verbatim (not paraphrased) by the calling command.
 ### Step 5b — Lifecycle Report
 
 Runs only when the verdict is COMPLETE; INCOMPLETE writes no lifecycle report. Run
-`node "$LIFECYCLE_CLI" generate --trd '<TRD_FILE_PATH>'` (path as supplied, single-quoted; if it holds `'` or anything but letters, digits, `. _ - / ~ @ + = ,`, report the failure instead). `generate` reads the PRD from the TRD; never pass `--prd` or put TRD or PRD text on a command line. Parse the JSON.
+`node "$LIFECYCLE_CLI" generate --trd '<TRD_FILE_PATH>'` (path as supplied, single-quoted; if it holds `'` or anything but letters, digits, `. _ - / ~ @ + = ,`, report failure). `generate` reads the PRD from the TRD; never pass `--prd` or put TRD or PRD text on a command line. Parse the JSON.
 `ok:true`: set `lifecycleReportPath` to `reportPath`. `ok:false`, or no resolvable PRD or CLI: print
 `LIFECYCLE REPORT FAILED: <message>`; the verdict is unchanged, the output never claims the report exists; and `lifecycleReportPath` is omitted.
+`ensemble implement close` generates the report for a closed TRD; this step is an earlier, optional trigger.
 
 ---
 

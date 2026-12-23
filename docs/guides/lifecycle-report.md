@@ -1,8 +1,18 @@
 # Lifecycle time and cost report
 
-When `completion-verification` reaches the verdict COMPLETE for a PRD and TRD pair, it writes one extra file:
+`ensemble implement close` generates the lifecycle report. After the close commit, the close step writes one file:
 `docs/reports/<tag>-lifecycle-report.md`. The report says how long each phase of the work took and what it cost,
 so a feature's real effort is on record without anyone filling in a form.
+
+`completion-verification` (Step 5b) can also write the same report when it reaches the verdict COMPLETE. That is an earlier, optional trigger, not the path the report depends on: a closed TRD gets its report from `ensemble implement close`, and a run of the skill is not needed first. Both write the same file path, so a later run overwrites the earlier one.
+
+## How close produces it
+
+- The report is generated only after the close commit, so a refused close writes no report.
+- It is generated for a `COMPLETE` verdict, and also when an operator closes with `--override-incomplete` (see below). A non-interactive `INCOMPLETE` is still refused and writes none.
+- On success the close message adds `Lifecycle report written to <path> (not committed).` and the result carries `LIFECYCLE_REPORT_PATH`. The report is left untracked: close does not stage or commit it, so the maintainer commits it (or not) afterwards.
+- On failure the close message adds `LIFECYCLE REPORT FAILED: <message>`, and the same line is added to the result's `WARNINGS` list. The verdict, the close commit and the exit status are unchanged, and no report is claimed. A report that takes longer than its 10 second budget is a failure of this kind.
+- Override: when the close is made with `--override-incomplete`, the report states that the INCOMPLETE verdict was overridden: a `## Close override` section (verdict `INCOMPLETE`, close `overridden`, gap count) and an `override` entry in the frontmatter. A close that was not overridden has neither. By hand, `generate --override-incomplete [--gap-count <n>]` produces the same statement.
 
 ## What the report contains
 
@@ -87,8 +97,8 @@ Active time removes idle gaps from a phase's elapsed time. Inside a span, a gap 
 
 ## Failure never blocks completion
 
-If the report cannot be written, `completion-verification` prints `LIFECYCLE REPORT FAILED: <message>`, leaves the
-verdict unchanged and does not claim a report exists. An INCOMPLETE verdict writes no report.
+If the report cannot be written, `ensemble implement close` prints `LIFECYCLE REPORT FAILED: <message>`, adds it to `WARNINGS`, leaves the
+verdict and the close commit unchanged and does not claim a report exists. The `completion-verification` step prints the same line when it is the one that failed. An INCOMPLETE verdict writes no report unless the close was overridden.
 
 ## Running it by hand
 
