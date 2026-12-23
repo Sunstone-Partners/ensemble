@@ -5,7 +5,7 @@
  *
  * This module holds tag derivation, the PRD/TRD pair check and input validation
  * (TRD-001), the span ledger helpers (TRD-002), time arithmetic (TRD-003) and
- * attribution and totals (TRD-005). Rendering comes later. Idle gaps inside a span are
+ * attribution and totals (TRD-005). Rendering and writing the report is TRD-006. Idle gaps inside a span are
  * detected from activity timestamps (options.activity); buildPhaseReport passes them.
  * Pure except readPhaseDefinitions, which reads the shipped config file.
  * Callers pass paths and text in, and get plain results back.
@@ -494,7 +494,221 @@ function makeRunIndexReader(projectRoot, exec) {
   };
 }
 
+// ---- Rendering and writing (TRD-006) -------------------------------------------------
+
+function r3(v) { return typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1000) / 1000 : UNKNOWN; }
+function usdFigure(v) { return typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 : null; }
+function pct(v) { return typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1000) / 10 : null; }
+/** One line of plain text: no newlines or markup-breaking control characters, bounded length. */
+function oneLine(v, max = 300) {
+  // eslint-disable-next-line no-control-regex
+  const t = String(v === undefined || v === null ? '' : v).replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max)}...` : t;
+}
+function costFigure(c) {
+  const cost = c || {};
+  return cost.label === 'measured' || cost.label === 'partial'
+    ? { label: cost.label, currency: 'USD', usd: usdFigure(cost.usd) }
+    : { label: 'unknown', currency: 'USD', usd: null, reason: oneLine(cost.reason || 'unavailable'), models: (cost.models || []).map(m => oneLine(m, 120)) };
+}
+function docId(p) { return oneLine(path.basename(String(p || '').replace(/\\/g, '/')).replace(/\.md$/i, ''), 200); }
+
+/**
+ * The figures of a report in the plain shape both the frontmatter and the body are made
+ * from, so they cannot disagree. Seconds are rounded to milliseconds, USD to 4 decimals,
+ * shares to a percent with one decimal.
+ */
+function figuresOf(input) {
+  const i = input || {};
+  const rep = i.report || {};
+  const pair = i.pair || {};
+  const usage = rep.usage || {};
+  return {
+    tag: i.tag,
+    prd: { id: docId(pair.prdPath), path: oneLine(pair.prdPath, 400) },
+    trd: { id: docId(pair.trdPath), path: oneLine(pair.trdPath, 400) },
+    generatedAt: new Date(i.generatedAt || Date.now()).toISOString(),
+    priceListDate: i.priceListDate ? oneLine(i.priceListDate, 40) : UNKNOWN,
+    runs: ((rep.plan && rep.plan.runIds) || []).map(r => oneLine(r, 120)),
+    phases: (rep.phases || []).map(p => ({
+      phase: p.phase,
+      status: p.status,
+      elapsedSec: r3(p.elapsedSec),
+      activeSec: r3(p.activeSec),
+      idleGaps: (p.gaps || []).map(g => ({ kind: g.kind, seconds: r3(g.seconds) })),
+      cost: costFigure(p.cost),
+      usageRecords: p.usageRecords || 0,
+      elapsedSharePct: pct(p.share && p.share.elapsed),
+      costSharePct: pct(p.share && p.share.cost),
+      ...(p.reason ? { reason: oneLine(p.reason) } : {}),
+    })),
+    totals: {
+      elapsedSec: r3(rep.totals && rep.totals.elapsedSec),
+      activeSec: r3(rep.totals && rep.totals.activeSec),
+      time: { ...(rep.totals && rep.totals.time), missingPhases: ((rep.totals && rep.totals.time && rep.totals.time.missingPhases) || []).slice() },
+      cost: {
+        ...costFigure({ label: rep.totals && rep.totals.cost && rep.totals.cost.label, usd: rep.totals && rep.totals.cost && rep.totals.cost.usd, reason: 'no phase cost is known' }),
+        partial: Boolean(rep.totals && rep.totals.cost && rep.totals.cost.partial),
+        excludesUnattributed: Boolean(rep.totals && rep.totals.cost && rep.totals.cost.excludesUnattributed),
+        missingPhases: ((rep.totals && rep.totals.cost && rep.totals.cost.missingPhases) || []).slice(),
+      },
+    },
+    unattributed: { records: (rep.unattributed && rep.unattributed.records) || 0, cost: costFigure(rep.unattributed && rep.unattributed.cost) },
+    usage: {
+      status: usage.status || 'unavailable',
+      reason: usage.reason ? oneLine(usage.reason) : null,
+      records: usage.records || 0,
+      skippedLines: usage.skippedLines || 0,
+    },
+  };
+}
+
+function yamlScalar(v) {
+  if (v === null || v === undefined) return 'null';
+  if (typeof v === 'number') return Number.isFinite(v) ? String(v) : 'null';
+  return JSON.stringify(v); // JSON strings and booleans are valid YAML
+}
+
+/** Serialize plain data as block YAML. Strings are JSON-quoted, so no value can break the frontmatter. */
+function toYaml(value, indent = 0) {
+  const pad = ' '.repeat(indent);
+  if (Array.isArray(value)) {
+    if (value.length === 0) return `${pad}[]`;
+    return value.map(item => {
+      if (item && typeof item === 'object') {
+        const inner = toYaml(item, indent + 2).split('\n');
+        inner[0] = `${pad}- ${inner[0].slice(indent + 2)}`;
+        return inner.join('\n');
+      }
+      return `${pad}- ${yamlScalar(item)}`;
+    }).join('\n');
+  }
+  if (value && typeof value === 'object') {
+    const keys = Object.keys(value);
+    if (keys.length === 0) return `${pad}{}`;
+    return keys.map(k => {
+      const v = value[k];
+      if (v && typeof v === 'object' && (Array.isArray(v) ? v.length > 0 : Object.keys(v).length > 0)) return `${pad}${k}:\n${toYaml(v, indent + 2)}`;
+      return `${pad}${k}: ${v && typeof v === 'object' ? (Array.isArray(v) ? '[]' : '{}') : yamlScalar(v)}`;
+    }).join('\n');
+  }
+  return `${pad}${yamlScalar(value)}`;
+}
+
+function fmtDuration(sec) {
+  if (typeof sec !== 'number') return UNKNOWN;
+  const s = Math.round(sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rest = s % 60;
+  return h > 0 ? `${h}h ${String(m).padStart(2, '0')}m ${String(rest).padStart(2, '0')}s` : m > 0 ? `${m}m ${String(rest).padStart(2, '0')}s` : `${rest}s`;
+}
+function fmtSeconds(sec) { return typeof sec === 'number' ? `${sec} s (${fmtDuration(sec)})` : UNKNOWN; }
+function fmtCost(c) {
+  if (c.usd === null || c.usd === undefined) {
+    const models = c.models && c.models.length > 0 ? `; models: ${c.models.join(', ')}` : '';
+    return `unknown${c.reason ? ` (${c.reason}${models})` : ''}`;
+  }
+  return `${c.usd} USD (${c.label})`;
+}
+function fmtPct(v) { return v === null || v === undefined ? 'unknown' : `${v} %`; }
+
+/**
+ * Render the lifecycle report: YAML frontmatter holding every figure in machine-readable
+ * form, then the body with the same figures and units. Headings are fixed and in a fixed
+ * order: Plan, Implement, Test, Verification, Totals, Unattributed usage, Usage source, Notes.
+ * Only figures, ids, paths and short reasons are written; no transcript text can reach here.
+ */
+function renderReport(input) {
+  const f = figuresOf(input);
+  const out = [];
+  out.push('---', toYaml({ lifecycleReport: 1, ...f }), '---', '');
+  out.push(`# Lifecycle time and cost report: ${f.tag}`, '');
+  out.push(`- PRD: ${f.prd.id} (${f.prd.path})`);
+  out.push(`- TRD: ${f.trd.id} (${f.trd.path})`);
+  out.push(`- Generated: ${f.generatedAt}`);
+  out.push(`- Runs counted: ${f.runs.length > 0 ? f.runs.join(', ') : 'none found'}`);
+  out.push(`- Price list date: ${f.priceListDate}`, '');
+  for (const p of f.phases) {
+    out.push(`## ${p.phase}`, '');
+    out.push(`- Status: ${p.status}`);
+    out.push(`- Elapsed: ${fmtSeconds(p.elapsedSec)}`);
+    out.push(`- Active: ${fmtSeconds(p.activeSec)}`);
+    out.push(`- Cost: ${fmtCost(p.cost)}`);
+    out.push(`- Usage records: ${p.usageRecords}`);
+    out.push(`- Share of elapsed time: ${fmtPct(p.elapsedSharePct)}`);
+    out.push(`- Share of cost: ${fmtPct(p.costSharePct)}`);
+    out.push(`- Idle gaps removed: ${p.idleGaps.length === 0 ? 'none' : p.idleGaps.map(g => `${g.kind} ${g.seconds} s`).join(', ')}`);
+    if (p.reason) out.push(`- Reason: ${p.reason}`);
+    out.push('');
+  }
+  const t = f.totals;
+  out.push('## Totals', '');
+  out.push(`- Elapsed: ${fmtSeconds(t.elapsedSec)}${t.time.partial ? ` (partial: ${t.time.missingPhases.join(', ')} left out)` : ''}`);
+  out.push(`- Active: ${fmtSeconds(t.activeSec)}${t.time.partial ? ` (partial: ${t.time.missingPhases.join(', ')} left out)` : ''}`);
+  out.push(`- Cost: ${fmtCost(t.cost)}${t.cost.partial ? ` (partial: ${t.cost.missingPhases.join(', ')} left out)` : ''}`);
+  out.push(`- Cost excludes unattributed usage: ${t.cost.excludesUnattributed ? 'yes' : 'no'}`, '');
+  out.push('## Unattributed usage', '');
+  out.push(`- Records: ${f.unattributed.records}`);
+  out.push(`- Cost: ${fmtCost(f.unattributed.cost)}`, '');
+  out.push('## Usage source', '');
+  out.push(`- Status: ${f.usage.status}${f.usage.reason ? ` (${f.usage.reason})` : ''}`);
+  out.push(`- Records read: ${f.usage.records}`);
+  out.push(`- Transcript lines skipped: ${f.usage.skippedLines}`, '');
+  out.push('## Notes', '');
+  out.push('- Cost is computed from recorded token counts and the price list dated above; it is a measured figure, not a bill.');
+  out.push('- unknown means the figure could not be measured; it is never shown as zero.');
+  if (f.usage.skippedLines > 0) out.push(`- ${f.usage.skippedLines} transcript line(s) could not be read and were skipped.`);
+  if (t.cost.excludesUnattributed) out.push('- The cost total excludes usage that fell outside every phase span (see Unattributed usage).');
+  out.push('');
+  return out.join('\n');
+}
+
+/**
+ * Write `content` as <root>/docs/reports/<tag>-lifecycle-report.md, replacing the same file
+ * on a second generation. Only that one file is created or replaced; the directory must
+ * resolve inside the root (a symlinked docs/reports pointing elsewhere is PATH_ESCAPE).
+ * The write is atomic (temp file in the same directory, then rename).
+ */
+function writeReport(root, tag, content) {
+  const p = reportPathFor(root, tag);
+  if (!p.ok) return p;
+  if (typeof content !== 'string' || content.length === 0) return { ok: false, code: 'INVALID_INPUT', message: 'report content is empty' };
+  const dir = path.dirname(p.reportPath);
+  const tmp = path.join(dir, `.${tag}-lifecycle-report.${process.pid}.tmp`);
+  try {
+    const realRoot = fs.realpathSync(path.resolve(root));
+    // Check the deepest existing ancestor BEFORE creating anything, so a symlinked docs/ cannot make us create dirs outside the root.
+    let anc = dir;
+    while (!fs.existsSync(anc)) anc = path.dirname(anc);
+    const realAnc = fs.realpathSync(anc);
+    if (realAnc !== realRoot && !realAnc.startsWith(realRoot + path.sep)) return { ok: false, code: 'PATH_ESCAPE', message: 'docs/reports resolves outside the project root' };
+    fs.mkdirSync(dir, { recursive: true });
+    const realDir = fs.realpathSync(dir);
+    if (realDir !== path.join(realRoot, REPORTS_DIR)) return { ok: false, code: 'PATH_ESCAPE', message: 'docs/reports resolves outside the project root' };
+    try {
+      if (fs.lstatSync(p.reportPath).isSymbolicLink()) return { ok: false, code: 'PATH_ESCAPE', message: 'report path is a symbolic link' };
+    } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    try {
+      fs.writeFileSync(tmp, content, { encoding: 'utf8', flag: 'wx' });
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      fs.unlinkSync(tmp); // a stale or planted entry: remove the name itself (never its target), retry once
+      fs.writeFileSync(tmp, content, { encoding: 'utf8', flag: 'wx' });
+    }
+    fs.renameSync(tmp, p.reportPath);
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch (_ignored) { /* nothing to remove */ }
+    return { ok: false, code: 'REPORT_UNWRITABLE', message: `cannot write the lifecycle report: ${e.code || e.message}` };
+  }
+  return { ok: true, reportPath: p.reportPath };
+}
+
 module.exports = {
+  figuresOf,
+  toYaml,
+  renderReport,
+  writeReport,
   NO_ACTIVITY,
   attributeUsage,
   buildPhaseReport,
