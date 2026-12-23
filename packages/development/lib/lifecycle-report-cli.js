@@ -96,10 +96,23 @@ function generate(args, deps = {}) {
   if (!prices.ok) return prices;
   const definitions = lr.readPhaseDefinitions();
   if (!definitions.ok) return definitions;
-  const usage = us.readUsage({ runtime: a.runtime || 'claude', sessionDir: a['session-dir'] || defaultSessionDir(root) });
-  const runReader = deps.runReader || lr.makeRunIndexReader(root, deps.exec, RUN_LOOKUP_TIMEOUT_MS);
+  const entries = readLedger(ledger.ledgerPath);
+  const baseReader = deps.runReader || lr.makeRunIndexReader(root, deps.exec, RUN_LOOKUP_TIMEOUT_MS);
+  // The run lookup can start a process: ask once per path, whoever needs the answer.
+  const memo = new Map();
+  const runReader = p => {
+    if (!memo.has(p)) memo.set(p, baseReader(p));
+    return memo.get(p);
+  };
+  const win = lr.usageWindow(entries, { prdPath: a.prd, trdPath: a.trd }, runReader);
+  const usage = us.readUsage({
+    runtime: a.runtime || 'claude',
+    sessionDir: a['session-dir'] || defaultSessionDir(root),
+    windowStartMs: win ? win.startMs : undefined,
+    windowEndMs: win ? win.endMs : undefined,
+  });
   const report = lr.buildPhaseReport({
-    entries: readLedger(ledger.ledgerPath),
+    entries,
     pair: { prdPath: a.prd, trdPath: a.trd },
     runReader,
     usage,

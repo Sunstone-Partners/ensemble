@@ -36,7 +36,7 @@ Key behaviors:
 
 ## Lifecycle marks
 
-With a TRD path, build `lifecycle_marks` (the ready-to-run mark command, tag and task-id checks) per the beads-build-wave skill's "Lifecycle marks"; the orchestrator runs it around each builder (`Implement`; `Test` for `TRD-NNN-TEST`) and code-review (`Verification`) dispatch. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once; execution continues.
+With a TRD path, build `lifecycle_marks` (the ready-to-run mark command, tag and task-id checks) per the beads-build-wave skill's "Lifecycle marks"; the orchestrator runs it around each builder (`Implement`), test-runner and fix-loop (`Test`) and code-review (`Verification`) dispatch. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once; execution continues.
 
 ## Workflow
 

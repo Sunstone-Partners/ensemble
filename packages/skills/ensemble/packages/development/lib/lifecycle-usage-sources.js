@@ -25,6 +25,10 @@ const TOKEN_FIELD = { input: 'inputTokens', output: 'outputTokens', cacheWrite: 
 // exceeding any bound makes the usage source partial (cost unknown with the reason), never a silent cut.
 const LIMITS = { maxFileBytes: 64 * 1024 * 1024, maxTotalBytes: 256 * 1024 * 1024, maxMs: 6000, maxLineChars: 8 * 1024 * 1024 };
 const CHUNK_BYTES = 1024 * 1024;
+// A transcript is only read when it can overlap the ledger window (opts.windowStartMs..windowEndMs, epoch ms),
+// widened by this margin on both sides for clock skew and late flushes.
+const WINDOW_MARGIN_MS = 60 * 60 * 1000;
+const PEEK_BYTES = 64 * 1024;
 
 // A model id copied into the report is limited to a conservative charset and length (REQ-012).
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/;
@@ -39,6 +43,45 @@ function listJsonl(dir) {
   } catch (e) {
     return [];
   }
+}
+
+/** Epoch ms of the first line with a parsable timestamp in the first PEEK_BYTES of a file; NaN when none. */
+function firstTimestampMs(file) {
+  let fd;
+  try {
+    fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(PEEK_BYTES);
+    const n = fs.readSync(fd, buf, 0, PEEK_BYTES, 0);
+    const lines = buf.toString('utf8', 0, n).split('\n');
+    lines.pop(); // the last piece may be cut off (or empty after a final newline)
+    for (const line of lines) {
+      try {
+        const t = Date.parse(JSON.parse(line).timestamp);
+        if (Number.isFinite(t)) return t;
+      } catch (e) { /* not a record line */ }
+    }
+  } catch (e) {
+    /* unreadable: the caller keeps the file */
+  } finally {
+    if (fd !== undefined) try { fs.closeSync(fd); } catch (_e) { /* already closed */ }
+  }
+  return NaN;
+}
+
+/**
+ * Decide from stat (and, only when the file's birth time lies after the window, a bounded peek at its first
+ * timestamp) whether a transcript can hold usage inside the window. Returns 'read', 'skip' or 'unreadable'.
+ */
+function inWindow(file, win) {
+  let st;
+  try { st = fs.statSync(file); } catch (e) { return 'unreadable'; }
+  if (Number.isFinite(win.startMs) && st.mtimeMs < win.startMs - win.marginMs) return 'skip';
+  if (Number.isFinite(win.endMs) && st.birthtimeMs > 0 && st.birthtimeMs > win.endMs + win.marginMs) {
+    // A copied or restored file is born late but holds old records: trust the first record over the birth time.
+    const first = firstTimestampMs(file);
+    if (Number.isFinite(first) && first > win.endMs + win.marginMs) return 'skip';
+  }
+  return 'read';
 }
 
 /** Extract the allowed fields from one parsed transcript line, or null when it carries no usage. */
@@ -117,8 +160,13 @@ function streamLines(file, limits, started, clock, totalBefore, onLine) {
  * session file and its subagents. A record repeated under one requestId counts once
  * (the last occurrence wins, since streamed partials grow; message.id is the key when requestId is absent). Returns { ok:true, records, skippedLines } or
  * { ok:false, status:'unavailable', reason }, or { ok:false, status:'partial', reason } when a
- * size or time bound (opts.maxFileBytes, maxTotalBytes, maxMs, maxLineChars) is exceeded: the
- * cost is then unknown with that reason, never partial figures.
+ * size or time bound (opts.maxFileBytes, maxTotalBytes, maxMs, maxLineChars) is exceeded, or
+ * when a transcript that can overlap the window cannot be read: the cost is then unknown with
+ * that reason, never partial figures. Every result carries skippedLines and skippedFiles.
+ * Window: with opts.windowStartMs / windowEndMs (epoch ms, from the ledger and Plan run) only transcripts
+ * that can overlap [start - margin, end + margin] are read (opts.windowMarginMs, default 1 h); the
+ * others are counted in `filteredFiles` and never opened. The size and time bounds apply to the files
+ * that remain. Without a window every transcript is read.
  */
 function readUsage(opts = {}) {
   const { runtime = 'claude', sessionDir, sessionId } = opts;
@@ -145,6 +193,11 @@ function readUsage(opts = {}) {
   }
   if (files.length === 0) return { ok: false, status: 'unavailable', reason: 'no session transcripts found' };
 
+  const win = {
+    startMs: Number.isFinite(opts.windowStartMs) ? opts.windowStartMs : NaN,
+    endMs: Number.isFinite(opts.windowEndMs) ? opts.windowEndMs : NaN,
+    marginMs: Number.isFinite(opts.windowMarginMs) && opts.windowMarginMs >= 0 ? opts.windowMarginMs : WINDOW_MARGIN_MS
+  };
   const limits = { ...LIMITS };
   for (const k of Object.keys(limits)) if (Number.isFinite(opts[k]) && opts[k] >= 0) limits[k] = opts[k];
   const clock = typeof opts.clock === 'function' ? opts.clock : Date.now;
@@ -153,6 +206,8 @@ function readUsage(opts = {}) {
   const loose = [];
   let skippedLines = 0;
   let skippedFiles = 0;
+  let filteredFiles = 0;
+  const unreadable = [];
   let totalBytes = 0;
   const onLine = line => {
     if (!line.trim()) return;
@@ -174,16 +229,33 @@ function readUsage(opts = {}) {
     else loose.push(rec);
   };
   for (const file of files) {
-    const over = streamLines(file, limits, started, clock, totalBytes, onLine);
+    const verdict = inWindow(file, win);
+    if (verdict === 'skip') {
+      filteredFiles += 1;
+      continue;
+    }
+    const over = verdict === 'unreadable' ? { error: true } : streamLines(file, limits, started, clock, totalBytes, onLine);
     if (over.error) {
       skippedFiles += 1;
+      unreadable.push(path.basename(file));
       continue;
     }
     totalBytes += over.bytes;
     skippedLines += over.longLines;
     if (over.exceeded) {
-      return { ok: false, status: 'partial', reason: `usage source partial: ${path.basename(file)} ${over.exceeded}` };
+      return { ok: false, status: 'partial', reason: `usage source partial: ${path.basename(file)} ${over.exceeded}`, skippedLines, skippedFiles, filteredFiles };
     }
+  }
+  if (unreadable.length > 0) {
+    const shown = unreadable.slice(0, 3).join(', ');
+    return {
+      ok: false,
+      status: 'partial',
+      reason: `usage source partial: ${unreadable.length} transcript file(s) ${Number.isFinite(win.startMs) || Number.isFinite(win.endMs) ? 'that can overlap the window ' : ''}could not be read (${shown}${unreadable.length > 3 ? ', ...' : ''})`,
+      skippedLines,
+      skippedFiles,
+      filteredFiles
+    };
   }
   // Total order: parsable timestamps ascending, unparsable ones after them, ties by original index.
   const records = [...byRequest.values(), ...loose]
@@ -195,7 +267,7 @@ function readUsage(opts = {}) {
       return (an ? 0 : a.t - b.t) || a.i - b.i;
     })
     .map(x => x.rec);
-  return { ok: true, records, skippedLines, skippedFiles };
+  return { ok: true, records, skippedLines, skippedFiles, filteredFiles };
 }
 
 function readJson(file) {

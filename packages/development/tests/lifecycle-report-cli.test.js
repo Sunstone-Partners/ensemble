@@ -172,15 +172,17 @@ describe('generate resolves the PRD from the TRD itself', () => {
     const { prd, ...rest } = args(r);
     expect(cli.generate(rest, noRuns)).toMatchObject({ ok: false, code: 'INVALID_INPUT' });
   });
-  test.each(['$(touch pwned)', '`touch pwned`', 'x;touch pwned', '"$(id)"'])('a hostile prd_reference %s is refused and nothing runs or is written', ref => {
+  test.each(['$(touch_pwned)', '`touch_pwned`', 'x;touch_pwned', '"$(id)"', 'a|b', 'a&b'])('a hostile prd_reference %s is refused as a hostile path and nothing runs or is written', ref => {
     const r = project();
-    // quoted, so the parser sees the hostile text as one token
-    fs.writeFileSync(trdFile(r), `---\nprd_reference: ${ref.includes(' ') ? ref : ref}\n---\n# trd\n`);
+    fs.writeFileSync(trdFile(r), `---\nprd_reference: ${ref}\n---\n# trd\n`);
     const { prd, ...rest } = args(r);
     const p = spawnSync(process.execPath, [CLI_PATH, 'generate', '--trd', rest.trd, '--root', r, '--session-dir', rest['session-dir']], { encoding: 'utf8', cwd: r });
     expect(p.status).toBe(1);
-    expect(JSON.parse(p.stdout.trim()).ok).toBe(false);
+    const res = JSON.parse(p.stdout.trim());
+    expect(res).toMatchObject({ ok: false, code: 'INVALID_INPUT' });
+    expect(res.message).toMatch(/PRD reference path contains characters outside/);
     expect(fs.existsSync(path.join(r, 'pwned'))).toBe(false);
+    expect(fs.existsSync(path.join(r, 'touch_pwned'))).toBe(false);
     expect(fs.existsSync(path.join(r, 'docs', 'reports'))).toBe(false);
   });
   test('an explicit --prd still works', () => {

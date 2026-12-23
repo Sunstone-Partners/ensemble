@@ -33,15 +33,17 @@ describe('TRD-008-TEST: skill text invokes mark for its phase', () => {
     expect(t).toMatch(/lifecycle-report-cli\.js/);
     expect(t).toMatch(/tool-path-resolution/);
     expect(t).toMatch(/mark --tag '<tag>' --phase <Implement\|Test\|Verification> --event <start\|end> --ref '<TRD task id>'/);
-    expect(t).toMatch(/`Test` for a `TRD-NNN-TEST` task/);
-    expect(t).toMatch(/`Verification` for the code-review dispatch/);
+    expect(t).toMatch(/`Implement` for the builder \(test authoring too\), `Test` for each test-runner delegation and its fix loop, `Verification` for code review/);
+    expect(t).not.toMatch(/`Test` for a `TRD-NNN-TEST` task/);
+    expect(t).toMatch(/`Verification` for code review/);
     expect(t).toMatch(/\^\[0-9\]\{4\}-\[0-9a-f\]\{8\}-\[a-z0-9-\]\+\$/);
   });
 
   test.each(['ensemble-beads-build', 'ensemble-implement-bead'])('%s builds lifecycle_marks per the wave skill', name => {
     const t = TEXTS[name];
     expect(t).toMatch(/build `lifecycle_marks`[^.]*beads-build-wave skill's "Lifecycle marks"/);
-    expect(t).toMatch(/`Implement`; `Test` for `TRD-NNN-TEST`/);
+    expect(t).toMatch(/`Implement`\), test-runner and fix-loop \(`Test`\) and code-review \(`Verification`\) dispatch/);
+    expect(t).not.toMatch(/`Test` for `TRD-NNN-TEST`/);
     expect(t).toMatch(/`Verification`/);
   });
 
@@ -64,15 +66,22 @@ describe('TRD-008-TEST: the actor that dispatches builders and reviewers is told
   const agent = fs.readFileSync(path.join(__dirname, '..', 'agents', 'tech-lead-orchestrator.yaml'), 'utf8');
   test('the orchestrator definition carries the instruction, phases, events, ref rule and failure rule', () => {
     expect(agent).toMatch(/Lifecycle marks: when the payload's `lifecycle_marks` is non-null, run its `command`/);
-    for (const w of ['--event start', '--event end', '--phase Implement', '`Test` for a `TRD-NNN-TEST`', '--phase Verification', "--ref '<the bead's TRD task id>'", '[A-Za-z0-9._-]{1,64}']) {
+    for (const w of ['--event start', '--event end', '--phase Implement', 'including authoring a `TRD-NNN-TEST` task', '--phase Test', 'each test-runner delegation together with the fix loop', '--phase Verification', "--ref '<the bead's TRD task id>'", '[A-Za-z0-9._-]{1,64}']) {
       expect(agent).toContain(w);
     }
     expect(agent).toMatch(/LIFECYCLE MARK FAILED: <message>` once and the build continues/);
     expect(agent).toMatch(/never place other bead, TRD or PRD text on the command\s+line/);
   });
+  test('the test-runner delegation and its fix loop are marked Test, and test authoring is not', () => {
+    const flat = agent.replace(/\s+/g, ' ');
+    expect(flat).toMatch(/each test-runner delegation together with the fix loop it triggers \(`--phase Test`: `start` before the test-runner, `end` once the run passes or the failure is escalated/);
+    expect(flat).toMatch(/fix a failing run sit inside that Test span with no Implement marks of their own/);
+    expect(flat).not.toMatch(/`Test` for a `TRD-NNN-TEST`/);
+  });
   test('the generated agent markdown carries it too', () => {
     const md = fs.readFileSync(path.join(__dirname, '..', 'agents', 'tech-lead-orchestrator.md'), 'utf8');
     expect(md).toMatch(/Lifecycle marks: when the payload's `lifecycle_marks` is non-null/);
+    expect(md).toMatch(/each test-runner delegation together with the fix loop/);
   });
   test('no source skill places a TRD-derived value on a lifecycle command line', () => {
     const all = [...Object.values(TEXTS), ...Object.values(DISPATCH_REFS)];
@@ -82,6 +91,30 @@ describe('TRD-008-TEST: the actor that dispatches builders and reviewers is told
       expect(t).not.toMatch(/mark[^\n`]*--tag "/);
     }
     expect(TEXTS['completion-verification']).toMatch(/never pass `--prd`/);
+  });
+});
+
+describe('Test is marked as the published definition says (PRD REQ-002)', () => {
+  const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'lifecycle-report.json'), 'utf8'));
+  const gate = read('ensemble-beads-build', 'references', 'phase-3-quality-gate.md');
+  test('the shipped Test definition is running suites and fixing what they find', () => {
+    expect(cfg.phases.find(p => p.id === 'Test').activities).toEqual(['Running test suites', 'Fixing what the test runs find']);
+  });
+  test('the phase quality gate marks its test-runner delegation as Test', () => {
+    expect(gate).toMatch(/--phase Test --event start --ref '<STORY_BEAD_ID>'/);
+    expect(gate.indexOf('--phase Test --event start')).toBeLessThan(gate.indexOf('delegate to @test-runner'));
+    expect(gate).toMatch(/--event end/);
+  });
+  test('no skill, reference or agent still marks TRD-NNN-TEST authoring as Test', () => {
+    const agent = fs.readFileSync(path.join(__dirname, '..', 'agents', 'tech-lead-orchestrator.yaml'), 'utf8');
+    for (const t of [...Object.values(TEXTS), ...Object.values(DISPATCH_REFS), gate, agent]) {
+      expect(t.replace(/\s+/g, ' ')).not.toMatch(/`Test` for (a )?`TRD-NNN-TEST`/);
+    }
+  });
+  test('the guide and changelog say the same', () => {
+    const guide = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'docs', 'guides', 'lifecycle-report.md'), 'utf8');
+    expect(guide).toMatch(/including authoring a test task/);
+    expect(guide).toMatch(/marked around each test-runner delegation and the fix loop it triggers/);
   });
 });
 

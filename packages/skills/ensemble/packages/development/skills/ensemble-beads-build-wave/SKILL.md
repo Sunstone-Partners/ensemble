@@ -14,7 +14,7 @@ the parent dispatches every track concurrently to tech-lead-orchestrator via
 Task(), the parent waits for the barrier, and a structured JSON summary is
 emitted so the caller can decide whether to dispatch another wave.
 
-This command is non-recursive: it never calls itself or a sibling subagent. The caller (beads-build Execute phase) reads `remaining_scoped_count` and dispatches another wave-runner if non-zero (claude/pi/codex/opencode, universal Task() primitive). Standalone, it exits with a JSON summary after the barrier.
+This command is non-recursive: it never calls itself or a sibling subagent. The caller (beads-build Execute phase) reads `remaining_scoped_count` and dispatches another wave-runner if non-zero (claude/pi/codex/opencode, universal Task() primitive).
 
 ## Capabilities
 
@@ -23,7 +23,7 @@ This command is non-recursive: it never calls itself or a sibling subagent. The 
 
 ## Lifecycle marks
 
-With a TRD path, mark `start` before and `end` after each dispatch: `Implement` for the builder (`Test` for a `TRD-NNN-TEST` task), `Verification` for the code-review dispatch: `node "$LIFECYCLE_CLI" mark --tag '<tag>' --phase <Implement|Test|Verification> --event <start|end> --ref '<TRD task id>'`. `LIFECYCLE_CLI`: absolute path of `packages/development/lib/lifecycle-report-cli.js` (tool-path-resolution); `<tag>`: the TRD file name without the `TRD-` prefix and `.md`, matching `^[0-9]{4}-[0-9a-f]{8}-[a-z0-9-]+$`; single-quote it and the task id (`[A-Za-z0-9._-]{1,64}`) or skip the mark; never place other TRD, PRD or bead text on a command line. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once; execution continues.
+With a TRD path, mark `start` before and `end` after each dispatch: `Implement` for the builder (test authoring too), `Test` for each test-runner delegation and its fix loop, `Verification` for code review: `node "$LIFECYCLE_CLI" mark --tag '<tag>' --phase <Implement|Test|Verification> --event <start|end> --ref '<TRD task id>'`. `LIFECYCLE_CLI`: absolute path of `packages/development/lib/lifecycle-report-cli.js` (tool-path-resolution), matching `^/[A-Za-z0-9._/~@+=,-]+$` or no marks (null lifecycle_marks); `<tag>`: the TRD file name without the `TRD-` prefix and `.md`, matching `^[0-9]{4}-[0-9a-f]{8}-[a-z0-9-]+$`; single-quote it and the task id (`[A-Za-z0-9._-]{1,64}`) or skip the mark; never place other TRD, PRD or bead text on a command line. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once; execution continues.
 
 ## Workflow
 

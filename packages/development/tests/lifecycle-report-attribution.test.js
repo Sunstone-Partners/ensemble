@@ -114,7 +114,7 @@ describe('usage source and activity', () => {
     expect(p.gaps.some(g => g.kind === 'idle')).toBe(true);
   });
   test('Plan uses a run-index window and its segments feed attribution', () => {
-    const run = { runId: 'r1', createdAt: T('08:00'), artifacts: [{ type: 'beads_plan', recordedAt: T('09:00') }] };
+    const run = { runId: 'r1', createdAt: T('08:00'), artifacts: [{ type: 'trd', path: 'docs/TRD/TRD-x.md', documentId: 'TRD-x', version: '1', producingStage: 'beads_plan', recordedAt: T('09:00') }] };
     const r = build([], [rec('08:30'), rec('09:30')], { pair: { prdPath: 'a.md', trdPath: 'b.md' }, runReader: () => ({ ok: true, run }) });
     expect(byName(r, 'Plan')).toMatchObject({ status: 'recorded', elapsedSec: 3600, usageRecords: 1 });
     expect(r.plan).toMatchObject({ source: 'run-index', runIds: ['r1'] });

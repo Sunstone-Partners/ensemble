@@ -389,6 +389,29 @@ function planTime(pair, reader, entries, options = {}) {
   return { ...time, source, segments: planSegments, interrupted, runIds: found.runIds, skippedRunIds, lookupErrors: found.errors };
 }
 
+/**
+ * The time window that can hold this pair's usage: every ledger mark plus the Plan run windows.
+ * Returns {startMs, endMs} or null when nothing dates the work (then no transcript is filtered out).
+ */
+function usageWindow(entries, pair, reader) {
+  const times = [];
+  for (const e of Array.isArray(entries) ? entries : []) {
+    const ms = toMs(e && e.ts);
+    if (Number.isFinite(ms)) times.push(ms);
+  }
+  if (typeof reader === 'function') {
+    for (const run of lookupRuns(pair || {}, reader).runs) {
+      const sg = planSegmentFromRun(run);
+      if (sg) times.push(sg.startMs, sg.endMs);
+      else {
+        const c = toMs(run && run.createdAt);
+        if (Number.isFinite(c)) times.push(c);
+      }
+    }
+  }
+  return times.length === 0 ? null : { startMs: Math.min(...times), endMs: Math.max(...times) };
+}
+
 const NO_ACTIVITY = 'no recorded activity';
 
 /**
@@ -530,7 +553,7 @@ function buildPhaseReport(input = {}) {
     phases,
     totals,
     unattributed,
-    usage: { ok: Boolean(usage.ok), status: usage.ok ? 'available' : usage.status || 'unavailable', reason: usage.reason || null, records: records.length, skippedLines: usage.skippedLines || 0 },
+    usage: { ok: Boolean(usage.ok), status: usage.ok ? 'available' : usage.status || 'unavailable', reason: usage.reason || null, records: records.length, skippedLines: usage.skippedLines || 0, skippedFiles: usage.skippedFiles || 0, filteredFiles: usage.filteredFiles || 0 },
     plan: { source: plan.source, runIds: plan.runIds, skippedRunIds: plan.skippedRunIds, lookupErrors: plan.lookupErrors },
   };
 }
@@ -638,6 +661,7 @@ function figuresOf(input) {
       reason: usage.reason ? oneLine(usage.reason) : null,
       records: usage.records || 0,
       skippedLines: usage.skippedLines || 0,
+      skippedFiles: usage.skippedFiles || 0,
     },
   };
 }
@@ -735,7 +759,8 @@ function renderReport(input) {
   out.push('## Usage source', '');
   out.push(`- Status: ${f.usage.status}${f.usage.reason ? ` (${f.usage.reason})` : ''}`);
   out.push(`- Records read: ${f.usage.records}`);
-  out.push(`- Transcript lines skipped: ${f.usage.skippedLines}`, '');
+  out.push(`- Transcript lines skipped: ${f.usage.skippedLines}`);
+  out.push(`- Transcript files skipped: ${f.usage.skippedFiles}`, '');
   out.push('## Notes', '');
   out.push('- Cost is computed from recorded token counts and the price list dated above; it is a measured figure, not a bill.');
   out.push('- Cache-creation tokens are all priced at the 5-minute cache-write rate; 1-hour cache writes are not distinguished in the transcripts, so a measured cost can understate real spend.');
@@ -744,6 +769,7 @@ function renderReport(input) {
   if (t.activeClamped) out.push('- Total active time was limited to the wall-clock window because phase segments overlap.');
   out.push('- unknown means the figure could not be measured; it is never shown as zero.');
   if (f.usage.skippedLines > 0) out.push(`- ${f.usage.skippedLines} transcript line(s) could not be read and were skipped.`);
+  if (f.usage.skippedFiles > 0) out.push(`- ${f.usage.skippedFiles} transcript file(s) that can overlap the work could not be read and were skipped; cost is unknown for that reason.`);
   if (t.cost.excludesUnattributed) out.push('- The cost total excludes usage that fell outside every phase span (see Unattributed usage).');
   out.push('');
   return out.join('\n');
@@ -804,6 +830,7 @@ module.exports = {
   computeTime,
   phaseTime,
   lookupRuns,
+  usageWindow,
   planSegmentFromRun,
   planTime,
   PHASES,
