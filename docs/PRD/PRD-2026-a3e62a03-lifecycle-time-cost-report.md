@@ -86,9 +86,9 @@ The elapsed time of a phase is measured from when work on that phase starts to w
 
 ### REQ-005: Totals and a derived summary (Should)
 
-The report shows a total time and a total cost for the whole pair, and each phase's share of those totals. The totals equal the sum of the phase figures that are known and say how many phases were unknown.
+The report shows a total time and a total cost for the whole pair, and each phase's share of the active time and cost totals. Total cost and total active time equal the sum of the phase figures that are known; total elapsed time is the wall-clock window (earliest start to latest end), because phase spans can overlap and summing them would exceed real time. The report says how many phases were unknown.
 
-- AC-005-1: Given a report with four known phases, when a reader adds the phase times and costs, then the sums equal the stated totals.
+- AC-005-1: Given a report with four known phases, when a reader adds the phase times and costs, then the cost and active-time sums equal the stated totals, and the elapsed total is the wall-clock window and never exceeds it.
 - AC-005-2: Given a report with one unknown phase, when the totals are shown, then they are labelled as partial and name the phase left out.
 
 ### REQ-006: Identification of the pair and the run (Must)

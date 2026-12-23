@@ -95,13 +95,23 @@ describe('parallel tracks pair marks by ref', () => {
     const t = lr.phaseTime([m('start', '10:00', 'a'), m('end', '10:30', 'b')], 'Implement');
     expect(t).toMatchObject({ elapsedSec: 'unknown', reason: 'Implement has an end with no start' });
   });
-  test('two starts in a row for one ref is unknown', () => {
+  test('two starts in a row for one ref: the first is an interrupted attempt, the retry decides (AC-004-2)', () => {
     const t = lr.phaseTime([m('start', '10:00', 'a'), m('start', '10:05', 'a'), m('end', '10:30', 'a')], 'Implement');
-    expect(t.elapsedSec).toBe('unknown');
+    expect(t).toMatchObject({ elapsedSec: 1800, activeSec: 1500, interruptedAttempts: 1 });
+    expect(t.gaps).toEqual([expect.objectContaining({ kind: 'interrupted', seconds: 300 })]);
+  });
+  test('a crashed attempt followed by a retry that never ends is still unknown for that phase', () => {
+    const t = lr.phaseTime([m('start', '10:00', 'a'), m('start', '10:05', 'a')], 'Implement');
+    expect(t).toMatchObject({ elapsedSec: 'unknown', reason: 'Implement has a start with no end' });
+  });
+  test('crash then retry stays known on every later regeneration of the append-only ledger', () => {
+    const base = [m('start', '10:00', 'a'), m('start', '10:05', 'a'), m('end', '10:30', 'a')];
+    expect(lr.phaseTime(base, 'Implement').elapsedSec).toBe(1800);
+    expect(lr.phaseTime([...base, m('start', '11:00', 'b'), m('end', '11:10', 'b')], 'Implement').elapsedSec).toBe(4200);
   });
   test('marks without a ref keep the old in-order pairing', () => {
     expect(lr.phaseTime([m('start', '10:00', null), m('end', '10:20', null)], 'Implement').elapsedSec).toBe(1200);
-    expect(lr.phaseTime([m('start', '10:00'), m('start', '10:05'), m('end', '10:20')], 'Implement').elapsedSec).toBe('unknown');
+    expect(lr.phaseTime([m('start', '10:00'), m('start', '10:05'), m('end', '10:20')], 'Implement').interruptedAttempts).toBe(1);
   });
 });
 

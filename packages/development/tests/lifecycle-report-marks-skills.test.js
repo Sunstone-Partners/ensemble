@@ -32,7 +32,7 @@ describe('TRD-008-TEST: skill text invokes mark for its phase', () => {
     const t = TEXTS[name];
     expect(t).toMatch(/lifecycle-report-cli\.js/);
     expect(t).toMatch(/tool-path-resolution/);
-    expect(t).toMatch(/mark --tag <tag> --phase Implement --event start\|end --ref <TRD task id>/);
+    expect(t).toMatch(/mark --tag "<tag>" --phase Implement --event start\|end --ref "<TRD task id>"/);
     expect(t).toMatch(/--phase Test/);
     expect(t).toMatch(/TRD-NNN-TEST/);
     expect(t).toMatch(/--phase Verification/);
@@ -42,7 +42,7 @@ describe('TRD-008-TEST: skill text invokes mark for its phase', () => {
   test('completion-verification marks Verification start and end around its steps', () => {
     const t = TEXTS['completion-verification'];
     expect(t).toMatch(/lifecycle-report-cli\.js/);
-    expect(t).toMatch(/mark --tag <tag> --phase Verification --event start/);
+    expect(t).toMatch(/mark --tag "<tag>" --phase Verification --event start/);
     expect(t).toMatch(/--event end/);
   });
 

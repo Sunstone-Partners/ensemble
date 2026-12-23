@@ -178,7 +178,7 @@ The report engine reads local session records and writes one markdown file. No n
   - Implementation AC:
     - [ ] Given overlapping spans, when usage is attributed, then each usage record counts once, in the earliest-started covering span, and uncovered usage is reported as `unattributed`
     - [ ] Given a phase with no span and no usage, when the report is built, then it is present and marked `no recorded activity`
-    - [ ] Given four known phases, when totals are built, then they equal the sums of the phase figures
+    - [ ] Given four known phases, when totals are built, then cost and active time equal the sums of the phase figures, and total elapsed is the wall-clock window
     - [ ] Given an unknown phase, when totals are built, then they are labelled partial and name the phase left out
 
 - [ ] **TRD-005-TEST** Attribution and totals [Verifies TRD-005] [Satisfies REQ-001] [Satisfies REQ-005] [Depends: TRD-005] (3h)

@@ -8,7 +8,7 @@ so a feature's real effort is on record without anyone filling in a form.
 
 - Four phases: **Plan** (PRD, TRD, task breakdown), **Implement** (building the work and its tests), **Test**
   (running suites, fixing what they find) and **Verification** (code review and completion verification).
-- Per phase: elapsed time, active time (idle gaps removed), cost in USD, and whether the cost is `measured`,
+- Per phase: elapsed time (the phase's own span; spans of different phases can overlap, for example when Implement and Test alternate per task), active time (idle gaps removed), its share of total active time, cost in USD, and whether the cost is `measured`,
   `partial` or `unknown`. A figure that cannot be measured is shown as `unknown`, never as zero.
 - Totals, any usage that no phase span covers (listed as unattributed), the usage source, the date of the price
   list, and the definition of each phase. Each phase section carries a `Definition:` line (and an `activities` list in the
@@ -31,7 +31,21 @@ The build skills (`ensemble-beads-build`, `ensemble-beads-build-wave`, `ensemble
 work continues. Plan time comes from the beads plan run records, not from marks. A phase with no marks and no recorded usage shows `no recorded activity`; a phase that started
 but never ended shows `unknown`. A start pairs with the next end that has the same `--ref` (the task id), so parallel build tracks that
 each write their own start and end are paired correctly; their overlapping time is counted once, as a union, not added up.
-Marks with no ref pair in order. A start with no end for its ref, or an end with no start for its ref, makes only that phase `unknown`.
+Marks with no ref pair in order. A trailing start with no later mark for its ref, or an end with no start for its ref, makes only that phase `unknown`.
+A start that a later start for the same ref supersedes is an interrupted attempt (crashed, parked, retried): it does not make the phase `unknown`.
+The report counts it under `Interrupted attempts`, the time from that start to the first completed segment stays in elapsed time as an `interrupted` gap, and active time excludes it. An interrupted attempt that began after the phase's first completed segment lies inside the phase's span; it is counted in `Interrupted attempts`, but its time is not listed as a gap.
+Marks are only ever appended, so the retry's end is what turns the phase from `unknown` to known.
+
+## Totals
+
+Total elapsed time is the wall-clock window: the earliest start to the latest end across all phases, never the sum of phase spans, so it cannot exceed real time.
+Shares are computed on active time, which sums correctly across phases; if overlapping phase segments would push total active time past the wall-clock window, it is limited to the window and the report says so. Shares still use the unclamped phase figures, and parallel tracks of different phases that overlap are not de-duplicated beyond that limit.
+
+## Shell safety
+
+Pass every path and text value to the CLI as a quoted literal argument (`--prd "<path>" --trd "<path>"`). `generate` also refuses a path containing characters
+outside letters, digits and `. _ - / \ : @ + ~ = ,` or a space (so `;`, `$(...)`, backticks and quotes) with `INVALID_INPUT`, and a TRD `prd_reference` containing them yields no PRD path.
+A `mark` refuses a symlinked ledger directory or ledger file with `PATH_ESCAPE`.
 
 ## Price file
 
@@ -61,6 +75,8 @@ The file is merged over the shipped list per model and per rate, and is re-read 
 entry prices as `unknown`, and the report names it.
 
 ## Idle threshold
+
+Transcripts are read in bounded chunks, never loaded whole. A file over 64 MiB, more than 256 MiB in total or more than 6 seconds of reading makes the usage source `partial`: cost is `unknown` with that reason, never a partial figure or zero. A model id is copied into the report only when it is letters, digits and `. _ : / -` (up to 100 characters).
 
 Active time removes idle gaps from a phase's elapsed time. A gap longer than the idle threshold between two
 recorded activity timestamps inside a span is removed, and the report lists each gap. The threshold is fixed at

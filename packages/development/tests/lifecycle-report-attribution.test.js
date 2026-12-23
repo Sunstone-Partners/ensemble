@@ -78,8 +78,8 @@ describe('totals', () => {
     expect(r.totals.elapsedSec).toBe(5 * 3600);
     expect(r.totals.cost).toMatchObject({ label: 'measured', partial: false, phasesUnknown: 0 });
     expect(r.totals.cost.usd).toBeCloseTo(r.phases.reduce((a, p) => a + p.cost.usd, 0), 9);
-    expect(r.totals.elapsedSec).toBe(r.phases.reduce((a, p) => a + p.elapsedSec, 0));
-    expect(r.phases.reduce((a, p) => a + p.share.elapsed, 0)).toBeCloseTo(1, 9);
+    expect(r.totals.elapsedSec).toBe(r.phases.reduce((a, p) => a + p.elapsedSec, 0)); // back-to-back phases: wall-clock equals the sum
+    expect(r.phases.reduce((a, p) => a + p.share.active, 0)).toBeCloseTo(1, 9);
     expect(r.phases.reduce((a, p) => a + p.share.cost, 0)).toBeCloseTo(1, 9);
   });
   test('one unknown phase: totals are partial and name the phase left out', () => {

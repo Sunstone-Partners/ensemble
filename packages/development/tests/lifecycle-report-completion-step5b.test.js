@@ -31,9 +31,9 @@ afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
 /** Run the generate command exactly as Step 5b words it, with the placeholders filled in. */
 function runStep5b(prd, trd) {
-  const m = step5b.match(/`node "\$LIFECYCLE_CLI" generate (--prd <[^>]+> --trd "<[^>]+>")`/);
+  const m = step5b.match(/`node "\$LIFECYCLE_CLI" generate (--prd "<[^>]+>" --trd "<[^>]+>")`/);
   expect(m).not.toBeNull(); // Step 5b must still word the generate command with the PRD and TRD placeholders
-  const args = m[1].replace(/<PRD path[^>]*>/, prd).replace(/"<TRD_FILE_PATH>"/, trd).split(' ');
+  const args = m[1].replace(/"<PRD path[^>]*>"/, prd).replace(/"<TRD_FILE_PATH>"/, trd).split(' ');
   const r = spawnSync(process.execPath, [CLI_PATH, 'generate', ...args, '--root', root, '--session-dir', sessionDir], { encoding: 'utf8' });
   return { status: r.status, out: JSON.parse(r.stdout.trim().split('\n').pop()) };
 }
