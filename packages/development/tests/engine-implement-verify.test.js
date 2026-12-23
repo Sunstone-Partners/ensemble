@@ -392,6 +392,8 @@ describe('each acceptance criterion of a binding requirement is checked, not jus
     const { envelope } = run(fx);
 
     expectCountMatchesList(envelope);
+    // The published output schema must admit the criterion gaps and their `ac` field.
+    expectMatchesOutputSchema(verifySpec(), envelope);
     expect(envelope.data.verdict).toBe('INCOMPLETE');
     expect(envelope.data.gaps).toEqual([
       {
