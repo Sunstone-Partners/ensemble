@@ -484,6 +484,7 @@ const closeSpec = {
       COMMIT: COMMIT_SCHEMA,
       EPIC_ID: { type: 'string' },
       HEAD_SHA: { type: 'string' },
+      LIFECYCLE_REPORT_PATH: { type: 'string' },
       MESSAGE: { type: 'string' },
       MODE: { enum: ['single-pr', 'stacked'], type: 'string' },
       OVERRIDDEN: { type: 'boolean' },
