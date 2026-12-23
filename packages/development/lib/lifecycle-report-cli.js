@@ -180,11 +180,18 @@ function mark(args, deps = {}) {
   return { ok: true, ledgerPath: p.ledgerPath, entry };
 }
 
+// Flags that take no value. Every other flag needs one.
+const BOOLEAN_FLAGS = new Set(['--override-incomplete']);
+
 function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i += 1) {
     const k = argv[i];
     if (!k.startsWith('--')) continue;
+    if (BOOLEAN_FLAGS.has(k)) {
+      out[k.slice(2)] = true;
+      continue;
+    }
     // A flag needs a value that is not itself a flag: a missing or `--`-prefixed value is refused, never dropped.
     if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) {
       return { error: { ok: false, code: 'INVALID_INPUT', message: `${k} needs a value` } };
@@ -195,12 +202,29 @@ function parseArgs(argv) {
   return out;
 }
 
+// Turn --override-incomplete [--gap-count <n>] into the override marker generate expects.
+function overrideFromFlags(parsed) {
+  const { 'override-incomplete': flag, 'gap-count': gc, ...args } = parsed;
+  const bad = message => ({ error: { ok: false, code: 'INVALID_INPUT', message } });
+  if (gc !== undefined && !flag) return bad('--gap-count requires --override-incomplete');
+  if (!flag) return { args };
+  let gapCount = 0;
+  if (gc !== undefined) {
+    if (!/^\d+$/.test(gc) || !Number.isSafeInteger(Number(gc))) return bad('--gap-count must be a non-negative integer');
+    gapCount = Number(gc);
+  }
+  return { args: { ...args, override: { verdict: 'INCOMPLETE', gapCount } } };
+}
+
 function run(argv, deps = {}) {
   const [cmd, ...rest] = argv;
   if (cmd === 'mark' || cmd === 'generate') {
     const parsed = parseArgs(rest);
     if (parsed.error) return parsed.error;
-    return cmd === 'mark' ? mark(parsed, deps) : generate(parsed, deps);
+    if (cmd === 'mark') return mark(parsed, deps);
+    const o = overrideFromFlags(parsed);
+    if (o.error) return o.error;
+    return generate(o.args, deps);
   }
   return { ok: false, code: 'INVALID_INPUT', message: 'unknown subcommand; expected: mark | generate' };
 }
