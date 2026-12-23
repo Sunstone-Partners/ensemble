@@ -716,10 +716,15 @@ function figuresOf(input) {
       skippedLines: usage.skippedLines || 0,
       skippedFiles: usage.skippedFiles || 0,
     },
-    ...(validateOverride(i.override).ok && i.override !== undefined
-      ? { override: { verdict: 'INCOMPLETE', overridden: true, gapCount: i.override.gapCount } }
-      : {}),
+    ...(i.override !== undefined ? { override: overrideFigure(i.override) } : {}),
   };
+}
+
+/** The override figure; a malformed marker throws rather than silently dropping the statement. */
+function overrideFigure(o) {
+  const v = validateOverride(o);
+  if (!v.ok) throw new Error(`invalid close override: ${v.message}`);
+  return { verdict: 'INCOMPLETE', overridden: true, gapCount: o.gapCount };
 }
 
 /**

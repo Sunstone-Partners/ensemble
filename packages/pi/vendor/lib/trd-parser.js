@@ -555,6 +555,7 @@ function extractManualAcs(text) {
     const reason = value
       .replace(new RegExp(AC_ID_PATTERN, 'gi'), '')
       .replace(/^[\s,;&:()\u2014\u2013-]+/, '')
+      .replace(/^(?:and\b[\s,;&:()\u2014\u2013-]*)+/i, '')
       .replace(/\s+and\s+/gi, ' ')
       .trim();
     for (const ac of ids) {
