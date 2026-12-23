@@ -502,11 +502,22 @@ function extractVerifies(text) {
 }
 
 const AC_ID_PATTERN = 'AC-\\d+(?:-\\d+|[a-z])?';
-// A continuation line of a wrapped AC list holds nothing but criterion ids and separators.
-const AC_LIST_CONTINUATION_RE = new RegExp(
-  `^\\s*(?:[-*+]\\s+)?(?:${AC_ID_PATTERN}\\s*(?:,|;|&|\\band\\b)?\\s*)+$`,
-  'i'
-);
+const AC_ID_G_RE = new RegExp(AC_ID_PATTERN, 'gi');
+const AC_ID_ANY_RE = new RegExp(AC_ID_PATTERN, 'i');
+
+/**
+ * A continuation line of a wrapped AC list holds nothing but criterion ids and separators.
+ * Linear time on purpose: a single regex with an optional separator between repeated `\s*` runs
+ * backtracks exponentially on a line of spaced ids followed by prose (#654).
+ */
+function isAcListContinuation(line) {
+  const body = String(line).replace(/^\s*[-*+]\s+/, '');
+  if (!AC_ID_ANY_RE.test(body)) return false;
+  return body
+    .replace(AC_ID_G_RE, ' ')
+    .replace(/\band\b/gi, ' ')
+    .replace(/[\s,;&]+/g, '') === '';
+}
 
 /**
  * The text of every `<label>:` list in a task block: the rest of the label's line plus any
@@ -520,7 +531,7 @@ function labelledAcText(text, labelRe) {
     const m = lines[i].match(labelRe);
     if (!m) continue;
     let value = m[1];
-    while (i + 1 < lines.length && AC_LIST_CONTINUATION_RE.test(lines[i + 1])) {
+    while (i + 1 < lines.length && isAcListContinuation(lines[i + 1])) {
       i += 1;
       value += ` ${lines[i]}`;
     }
@@ -552,10 +563,11 @@ function extractManualAcs(text) {
   const out = [];
   for (const value of labelledAcText(text, /Manually verified PRD ACs?:\s*(.*)$/i)) {
     const ids = value.match(new RegExp(AC_ID_PATTERN, 'gi')) || [];
+    // Only a connector run (", and", " & ") that JOINS two ids is dropped; an "and" inside the reason prose stays.
     const reason = value
+      .replace(new RegExp(`(${AC_ID_PATTERN})(?:[\\s,;&]|\\band\\b)+(?=${AC_ID_PATTERN})`, 'gi'), '$1 ')
       .replace(new RegExp(AC_ID_PATTERN, 'gi'), '')
       .replace(/^[\s,;&:()\u2014\u2013-]+/, '')
-      .replace(/\s+and\s+/gi, ' ')
       .trim();
     for (const ac of ids) {
       const id = ac.toUpperCase();
@@ -1193,4 +1205,5 @@ module.exports = {
   getFrontmatterField,
   PRD_REFERENCE_KEYS,
   PRD_PATH_KEYS,
+  extractManualAcs,
 };

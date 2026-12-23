@@ -434,6 +434,9 @@
       "packages/development/lib/engine/ledger.js",
       "packages/development/lib/toolchain/ledger.js"
     ],
+    "lifecycle-report-step.js": [
+      "packages/development/lib/engine/lifecycle-report-step.js"
+    ],
     "messages.js": [
       "packages/development/lib/engine/messages.js"
     ],

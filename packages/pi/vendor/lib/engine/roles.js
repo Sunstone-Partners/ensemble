@@ -179,7 +179,8 @@ function criteriaReviewPrecondition(call, result, brief) {
 }
 
 /** @returns {string|null} why the evidence does not stand, or null when it does */
-function checkEvidence(call, file, line) {
+function checkEvidence(call, rawFile, line) {
+  const file = rawFile.includes('\\') ? rawFile : path.posix.normalize(rawFile);
   if (file.startsWith('/') || file.split('/').includes('..') || file.includes('\\')) {
     return 'the path is outside the repository';
   }

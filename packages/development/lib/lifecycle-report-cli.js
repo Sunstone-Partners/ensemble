@@ -5,6 +5,7 @@
  * lifecycle-report-cli.js -- CLI over the lifecycle time and cost report.
  *
  * Usage: node lifecycle-report-cli.js generate --trd <path> [--prd <path>] [--root <dir>] [--session-dir <dir>]
+ *          [--override-incomplete [--gap-count <n>]]
  *          The PRD is resolved from the TRD's own prd_reference by default; --prd is for explicit use only
  *          and must never be filled from TRD/PRD text.
  *          `generate` builds and writes <root>/docs/reports/<tag>-lifecycle-report.md and prints
@@ -58,6 +59,8 @@ function generate(args, deps = {}) {
     const vp0 = lr.validatePathArg('PRD', a.prd);
     if (!vp0.ok) return vp0;
   }
+  const vo = lr.validateOverride(a.override);
+  if (!vo.ok) return vo;
   const vt = lr.validatePathArg('TRD', a.trd);
   if (!vt.ok) return vt;
   const root = a.root || process.cwd();
@@ -142,7 +145,7 @@ function generate(args, deps = {}) {
     priceList: prices,
     options: { idleThresholdSec: project.idleThresholdSec },
   });
-  const content = lr.renderReport({ root, tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), priceListDate: prices.date, report, definitions });
+  const content = lr.renderReport({ root, tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), override: a.override, priceListDate: prices.date, report, definitions });
   const w = lr.writeReport(root, tag.tag, content);
   if (!w.ok) return w;
   return { ok: true, reportPath: w.reportPath, unknownPhases: report.phases.filter(p => p.elapsedSec === lr.UNKNOWN).map(p => p.phase) };
@@ -178,11 +181,18 @@ function mark(args, deps = {}) {
   return { ok: true, ledgerPath: p.ledgerPath, entry };
 }
 
+// Flags that take no value. Every other flag needs one.
+const BOOLEAN_FLAGS = new Set(['--override-incomplete']);
+
 function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i += 1) {
     const k = argv[i];
     if (!k.startsWith('--')) continue;
+    if (BOOLEAN_FLAGS.has(k)) {
+      out[k.slice(2)] = true;
+      continue;
+    }
     // A flag needs a value that is not itself a flag: a missing or `--`-prefixed value is refused, never dropped.
     if (i + 1 >= argv.length || argv[i + 1].startsWith('--')) {
       return { error: { ok: false, code: 'INVALID_INPUT', message: `${k} needs a value` } };
@@ -193,12 +203,29 @@ function parseArgs(argv) {
   return out;
 }
 
+// Turn --override-incomplete [--gap-count <n>] into the override marker generate expects.
+function overrideFromFlags(parsed) {
+  const { 'override-incomplete': flag, 'gap-count': gc, ...args } = parsed;
+  const bad = message => ({ error: { ok: false, code: 'INVALID_INPUT', message } });
+  if (gc !== undefined && !flag) return bad('--gap-count requires --override-incomplete');
+  if (!flag) return { args };
+  let gapCount = 0;
+  if (gc !== undefined) {
+    if (!/^\d+$/.test(gc) || !Number.isSafeInteger(Number(gc))) return bad('--gap-count must be a non-negative integer');
+    gapCount = Number(gc);
+  }
+  return { args: { ...args, override: { verdict: 'INCOMPLETE', gapCount } } };
+}
+
 function run(argv, deps = {}) {
   const [cmd, ...rest] = argv;
   if (cmd === 'mark' || cmd === 'generate') {
     const parsed = parseArgs(rest);
     if (parsed.error) return parsed.error;
-    return cmd === 'mark' ? mark(parsed, deps) : generate(parsed, deps);
+    if (cmd === 'mark') return mark(parsed, deps);
+    const o = overrideFromFlags(parsed);
+    if (o.error) return o.error;
+    return generate(o.args, deps);
   }
   return { ok: false, code: 'INVALID_INPUT', message: 'unknown subcommand; expected: mark | generate' };
 }
