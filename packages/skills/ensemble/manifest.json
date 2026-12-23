@@ -437,6 +437,9 @@
     "mount.js": [
       "packages/development/lib/engine/mount.js"
     ],
+    "plan-gate.js": [
+      "packages/development/lib/engine/plan-gate.js"
+    ],
     "plan.js": [
       "packages/development/lib/engine/plan.js"
     ],
@@ -593,6 +596,9 @@
     ],
     "phase-tracker.js": [
       "packages/development/lib/phase-tracker.js"
+    ],
+    "plan-coverage.js": [
+      "packages/development/lib/plan-coverage.js"
     ],
     "pr-review-approvals.js": [
       "packages/development/lib/pr-review-approvals.js"
