@@ -289,6 +289,27 @@ describe('a failing gate refuses under a blocking strategy', () => {
     ]);
   });
 
+  // A runner that matched no test file (a Target File that does not exist, a pattern that
+  // selects nothing) exits 0 with total 0. That is not evidence the phase works, so it must not
+  // close the phase: the audit of missed criteria found a gate that passed on zero tests.
+  test('a run of zero tests is a failed gate, not a pass, and the refusal says so', () => {
+    const fx = gateRepo();
+    finishPhase1(fx);
+    fx.tracker.setTestResult({ failed: 0, passed: 0, success: true, total: 0 });
+
+    const { envelope, exitCode } = run(fx);
+    expect(exitCode).toBe(1);
+    expect(envelope.status).toBe('REFUSED');
+    expect(envelope.error.code).toBe('TESTS_FAILED');
+    expect(envelope.error.message).toMatch(/no tests ran/i);
+
+    expect(fx.tracker.issues().find(issue => issue.id === fx.ids[PHASE_1]).status).toBe('open');
+    expect(fx.tracker.mutations().some(argv => argv[0].startsWith('close'))).toBe(false);
+    expect(fx.tracker.commentsOn(fx.ids[PHASE_1]).map(c => c.text)).toEqual([
+      MESSAGES.qualityGateComment(false, 0, 0, 'tdd'),
+    ]);
+  });
+
   test('the same failure under characterization is informational: the story closes and the comment still says FAIL', () => {
     const fx = gateRepo();
     finishPhase1(fx);

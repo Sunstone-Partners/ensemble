@@ -60,6 +60,9 @@ const GAP_CLASSES = Object.freeze([
   'TASK-OPEN',
   'TEST-GAP',
   'REQ-UNSATISFIED',
+  'AC-UNCLAIMED',
+  'AC-UNPROVEN',
+  'AC-MANUAL',
   'TEST-SUITE-FAILURE',
 ]);
 
@@ -269,6 +272,110 @@ function requirementGaps({ beadByTask, projectRoot, slug, tasksById, trd, trdPat
       tasks,
     });
   }
+  const criteria = acceptanceCriterionGaps({
+    acs: prdContext.acs,
+    beadByTask,
+    priorities,
+    projectRoot,
+    tasksById,
+  });
+  gaps.push(...criteria.gaps);
+  return { acRows: criteria.rows, gaps, rows };
+}
+
+/**
+ * Step 3b: is each acceptance criterion of a binding requirement proven, not just its requirement?
+ *
+ * A requirement used to be SATISFIED as soon as one closed task named it, so a Must requirement
+ * with three criteria passed with two of them built by nobody and tested by nothing. A criterion
+ * now counts as proven only when a closed `-TEST` task validates it AND that task names Target
+ * Files that exist. A task that merely claims a criterion proves nothing, and the report says
+ * which of those it is. A criterion the TRD declares manual is reported and blocks, so a person
+ * confirms it.
+ *
+ * Only Must and Should requirements gate; a Could requirement's criteria are listed.
+ *
+ * @param {{acs: object, beadByTask: Map<string, object>, priorities: Map<string, string|null>,
+ *   projectRoot: string, tasksById: object}} input
+ * @returns {{gaps: object[], rows: object[]}}
+ */
+function acceptanceCriterionGaps({ acs, beadByTask, priorities, projectRoot, tasksById }) {
+  const claimers = new Map();
+  const manual = new Map();
+  for (const [taskId, task] of Object.entries(tasksById)) {
+    for (const id of (task && task.validatesAcs) || []) {
+      const key = String(id).toUpperCase();
+      if (!claimers.has(key)) claimers.set(key, []);
+      claimers.get(key).push(taskId);
+    }
+    for (const entry of (task && task.manualAcs) || []) {
+      const key = String(entry.ac).toUpperCase();
+      if (!manual.has(key)) manual.set(key, { reason: entry.reason, task: taskId });
+    }
+  }
+  const closed = id => {
+    const bead = beadByTask.get(id);
+    return bead !== undefined && isClosed(bead);
+  };
+
+  const gaps = [];
+  const rows = [];
+  for (const ac of Object.values(acs)) {
+    const req = ac.reqId;
+    if (!priorities.has(req)) continue;
+    const priority = priorities.get(req);
+    const binding = priority !== null && BINDING_PRIORITIES.includes(priority);
+    const claimedBy = claimers.get(ac.id) || [];
+    const row = { ac: ac.id, priority, req, tasks: claimedBy, status: 'informational only' };
+    rows.push(row);
+
+    const gap = (cls, detail) => ({ ac: ac.id, class: cls, detail, priority, req });
+    const declared = manual.get(ac.id);
+    if (declared) {
+      row.tasks = [declared.task];
+      if (binding) {
+        row.status = 'MANUAL (not verified)';
+        gaps.push(gap('AC-MANUAL', MESSAGES.acManual(ac.id, req, priority, declared.task, declared.reason)));
+      }
+      continue;
+    }
+    if (claimedBy.length === 0) {
+      if (binding) {
+        row.status = 'UNCLAIMED';
+        gaps.push(gap('AC-UNCLAIMED', MESSAGES.acUnclaimed(ac.id, req, priority)));
+      }
+      continue;
+    }
+    if (!binding) continue;
+
+    const testers = claimedBy.filter(id => tasksById[id] && tasksById[id].isTest === true);
+    let why = null;
+    let proof = null;
+    if (testers.length === 0) {
+      why = `no test task validates it (claimed only by ${claimedBy.join(', ')})`;
+    } else {
+      const reasons = [];
+      for (const id of testers) {
+        const files = Array.isArray(tasksById[id].targetFiles) ? tasksById[id].targetFiles : [];
+        const missing = files.filter(file => !fs.existsSync(path.resolve(projectRoot, file)));
+        if (!closed(id)) reasons.push(`${id} is not closed`);
+        else if (files.length === 0) reasons.push(`${id} names no Target File`);
+        else if (missing.length > 0) reasons.push(`${id}: Target File ${missing.join(', ')} does not exist`);
+        else proof = id;
+      }
+      if (proof === null) {
+        why = reasons.join('; ');
+        row.tasks = testers;
+      }
+    }
+    if (proof !== null) {
+      row.tasks = [proof];
+      row.status = 'PROVEN';
+    } else {
+      row.status = 'UNPROVEN';
+      gaps.push(gap('AC-UNPROVEN', MESSAGES.acUnproven(ac.id, req, priority, why)));
+    }
+  }
   return { gaps, rows };
 }
 
@@ -312,7 +419,7 @@ function suiteGap(call) {
  *   slug: string, suite: {output: string|null, passed: boolean|null}, trdPath: string}} input
  * @returns {string} the report's whole text
  */
-function renderReport({ date, gaps, inventory, requirements, slug, suite, trdPath }) {
+function renderReport({ criteria = [], date, gaps, inventory, requirements, slug, suite, trdPath }) {
   const lines = [
     `# Completion Verification Report: ${slug}`,
     '',
@@ -341,6 +448,16 @@ function renderReport({ date, gaps, inventory, requirements, slug, suite, trdPat
     for (const row of requirements) {
       const tasks = row.tasks.length > 0 ? row.tasks.join(', ') : '(none)';
       lines.push(`| ${row.req} | ${row.priority || '\u2014'} | ${tasks} | ${row.status} |`);
+    }
+  }
+
+  if (criteria.length > 0) {
+    lines.push('', '## Acceptance Criteria Coverage', '');
+    lines.push('| AC | REQ | Priority | Proving Task(s) | Status |');
+    lines.push('|----|-----|----------|-----------------|--------|');
+    for (const row of criteria) {
+      const tasks = row.tasks.length > 0 ? row.tasks.join(', ') : '(none)';
+      lines.push(`| ${row.ac} | ${row.req} | ${row.priority || '\u2014'} | ${tasks} | ${row.status} |`);
     }
   }
 
@@ -411,6 +528,7 @@ function runVerification(call, { beads, parsed, slug, text, trdPath }) {
   let checked = 0;
   let inventory = [];
   let requirements = null;
+  let criteria = [];
   const suite = { output: null, passed: null };
   if (trusted) {
     const step2 = inventoryGaps({ beadByTask, tasksById });
@@ -427,6 +545,7 @@ function runVerification(call, { beads, parsed, slug, text, trdPath }) {
       trdPath,
     });
     requirements = step3.rows;
+    criteria = step3.acRows || [];
     gaps.push(...step3.gaps);
 
     const step4 = suiteGap(call);
@@ -444,7 +563,7 @@ function runVerification(call, { beads, parsed, slug, text, trdPath }) {
     projectRoot: call.projectRoot,
     reportPath,
     text: redact(
-      renderReport({ date, gaps, inventory, requirements, slug, suite, trdPath })
+      renderReport({ criteria, date, gaps, inventory, requirements, slug, suite, trdPath })
     ),
   });
 

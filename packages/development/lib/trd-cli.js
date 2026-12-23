@@ -1463,7 +1463,11 @@ function loadWithPrd(positionals, flags) {
 function runValidate(argv) {
   const { positionals, flags } = parseArgs(argv, new Set(['prd']));
   const { slug, parsed, prdPath, prdContext } = loadWithPrd(positionals, flags);
-  return Object.assign({ slug, prdPath }, validateTrd(parsed, prdContext));
+  // The PRD the TRD names (or --prd gave) is passed on so that a PRD that cannot be found, or
+  // that yields no requirements, is reported as an error instead of silently skipping every
+  // PRD-dependent check and returning ok.
+  const prdReference = flags.prd ? String(flags.prd) : parsed.prdReference || '';
+  return Object.assign({ slug, prdPath }, validateTrd(parsed, prdContext, { prdReference, prdPath }));
 }
 
 /**
