@@ -3,7 +3,7 @@ document_id: TRD-2026-a3e62a03
 label: trd-lifecycle-report
 kind: trd
 prd_reference: docs/PRD/PRD-2026-a3e62a03-lifecycle-time-cost-report.md
-version: 1.0.1
+version: 1.0.2
 status: Draft
 date: 2026-12-22
 design_readiness_score: 4.5
@@ -108,6 +108,7 @@ The report engine reads local session records and writes one markdown file. No n
     - [ ] Given a tag or `ref` outside the allowed pattern, when it is validated, then it is refused and no path is built from it
 
 - [ ] **TRD-001-TEST** Tag and validation behavior [Verifies TRD-001] [Satisfies REQ-006] [Satisfies REQ-007] [Depends: TRD-001] (2h)
+  - Target Files: packages/development/tests/lifecycle-report-tag.test.js
   - Validates PRD ACs: AC-006-1, AC-007-1, AC-007-3
   - Test AC:
     - [ ] Scenario: shared stem -- Given PRD-2026-a3e62a03-x and TRD-2026-a3e62a03-x, When the tag is derived, Then it is 2026-a3e62a03-x
@@ -123,6 +124,7 @@ The report engine reads local session records and writes one markdown file. No n
     - [ ] Given the shipped config, when the phase definitions are read, then Plan, Implement, Test and Verification each list the activities counted in them
 
 - [ ] **TRD-002-TEST** Ledger and definitions [Verifies TRD-002] [Satisfies REQ-002] [Depends: TRD-002] (2h)
+  - Target Files: packages/development/tests/lifecycle-report-ledger.test.js
   - Validates PRD ACs: AC-002-1, AC-002-2
   - Test AC:
     - [ ] Scenario: append -- Given a valid mark, When run, Then exactly one line is appended with the stamped timestamp
@@ -140,6 +142,7 @@ The report engine reads local session records and writes one markdown file. No n
     - [ ] Given a pair, when its runs are looked up, then every run whose indexed artifacts include the pair's PRD or TRD path is found through `run-index-cli resolve-by-artifact`, and each run id is returned for the report; with no such run, Plan time is taken from marks if present, else `unknown`
 
 - [ ] **TRD-003-TEST** Time arithmetic [Verifies TRD-003] [Satisfies REQ-004] [Depends: TRD-003] (3h)
+  - Target Files: packages/development/tests/lifecycle-report-time.test.js
   - Validates PRD ACs: AC-004-1, AC-004-2, AC-004-3
   - Test AC:
     - [ ] Scenario: uninterrupted -- Given spans from 10:00 to 11:00, When computed, Then elapsed and active are 3600 s
@@ -159,6 +162,7 @@ The report engine reads local session records and writes one markdown file. No n
     - [ ] Given a transcript line that cannot be parsed, when usage is read, then it is skipped and counted, and the count is shown in the report when non-zero
 
 - [ ] **TRD-004-TEST** Cost and privacy [Verifies TRD-004] [Satisfies REQ-003] [Satisfies REQ-011] [Satisfies REQ-012] [Depends: TRD-004] (3h)
+  - Target Files: packages/development/tests/lifecycle-report-usage.test.js
   - Validates PRD ACs: AC-003-1, AC-003-2, AC-003-3, AC-011-1, AC-011-2, AC-012-1
   - Test AC:
     - [ ] Scenario: measured -- Given 1,000,000 input tokens at a stated price, When priced, Then the figure matches and is `measured`
@@ -178,6 +182,7 @@ The report engine reads local session records and writes one markdown file. No n
     - [ ] Given an unknown phase, when totals are built, then they are labelled partial and name the phase left out
 
 - [ ] **TRD-005-TEST** Attribution and totals [Verifies TRD-005] [Satisfies REQ-001] [Satisfies REQ-005] [Depends: TRD-005] (3h)
+  - Target Files: packages/development/tests/lifecycle-report-attribution.test.js
   - Validates PRD ACs: AC-001-1, AC-001-2, AC-005-1, AC-005-2
   - Test AC:
     - [ ] Scenario: no double count -- Given overlapping spans, When attributed, Then total cost equals the sum of all usage once
@@ -194,6 +199,7 @@ The report engine reads local session records and writes one markdown file. No n
     - [ ] Given any report, when its sections are listed, then Plan, Implement, Test, Verification appear in that order with the same headings
 
 - [ ] **TRD-006-TEST** Rendering and placement [Verifies TRD-006] [Satisfies REQ-001] [Satisfies REQ-006] [Satisfies REQ-007] [Satisfies REQ-008] [Satisfies REQ-012] [Satisfies REQ-014] [Depends: TRD-006] (3h)
+  - Target Files: packages/development/tests/lifecycle-report-render.test.js
   - Validates PRD ACs: AC-001-1, AC-006-1, AC-006-2, AC-007-1, AC-007-2, AC-008-1, AC-012-1, AC-014-1, AC-014-2
   - Test AC:
     - [ ] Scenario: layout -- Given two reports, When their headings are compared, Then they match in order
@@ -209,6 +215,7 @@ The report engine reads local session records and writes one markdown file. No n
     - [ ] Given an ordinary-sized pair, when `generate` runs, then it finishes within 10 seconds
 
 - [ ] **TRD-007-TEST** CLI contract [Verifies TRD-007] [Satisfies REQ-013] [Depends: TRD-007] (2h)
+  - Target Files: packages/development/tests/lifecycle-report-cli.test.js
   - Validates PRD ACs: AC-013-1, AC-013-2
   - Test AC:
     - [ ] Scenario: success shape -- Given a fixture pair, When generate runs, Then ok is true and the file exists
@@ -228,6 +235,7 @@ The report engine reads local session records and writes one markdown file. No n
     - [ ] Given the `mark` command fails, when a skill runs, then the skill continues and prints the notice once
 
 - [ ] **TRD-008-TEST** Marks are written by the real skills [Verifies TRD-008] [Satisfies REQ-002] [Depends: TRD-008] (2h)
+  - Target Files: packages/development/tests/lifecycle-report-marks-skills.test.js
   - Validates PRD ACs: AC-002-1
   - Test AC:
     - [ ] Scenario: skill text -- Given each source SKILL.md, When read, Then it invokes the `mark` command for its phase
@@ -242,6 +250,7 @@ The report engine reads local session records and writes one markdown file. No n
     - [ ] Given the return contract, when read, then it carries `lifecycleReportPath` only when the report was written
 
 - [ ] **TRD-009-TEST** Reachable through the entry point [Verifies TRD-009] [Satisfies REQ-009] [Satisfies REQ-010] [Satisfies REQ-013] [Depends: TRD-009] (3h)
+  - Target Files: packages/development/tests/lifecycle-report-completion-step5b.test.js
   - Validates PRD ACs: AC-009-1, AC-009-2, AC-010-1, AC-010-2, AC-013-1
   - Test AC:
     - [ ] Scenario: COMPLETE path -- Given the skill text and a fixture pair, When Step 5b is followed with the CLI, Then the report exists
@@ -256,6 +265,7 @@ The report engine reads local session records and writes one markdown file. No n
     - [ ] Given a `measured` label replaced by `estimated`, when the suite runs, then at least one check fails
 
 - [ ] **TRD-010-TEST** The mutation harness itself [Verifies TRD-010] [Satisfies REQ-015] [Depends: TRD-010] (1h)
+  - Target Files: packages/development/tests/lifecycle-report-mutation.test.js
   - Validates PRD ACs: AC-015-1, AC-015-2
   - Test AC:
     - [ ] Scenario: unmutated passes -- Given the real generator, When the suite runs, Then it passes
@@ -359,3 +369,4 @@ Constitution compliance: passed
 
 - 2026-12-22, 1.0.0: created from PRD-2026-a3e62a03 v1.0.1 under `--foreman`; architecture Option C auto-selected.
 - 2026-12-22, 1.0.1 (refine-trd --foreman, 5 findings auto-applied): (1) TRD-003 now finds the pair's runs through `resolve-by-artifact` and returns run ids for AC-006-2; (2) TRD-008 now names the real dispatch points (`ensemble-beads-build`, `-wave`, `ensemble-implement-bead`, `completion-verification`) instead of `implement-trd-tasks`; (3) TRD-004 reads sub-agent session files, counts a repeated request once, keeps the four token fields and counts unparseable lines, and tests use synthetic fixtures only; (4) price entries carry separate input, output, cache write and cache read rates; (5) the report states the date of the price list. Usage record format verified against a live session directory. No tasks added or removed (22); estimates unchanged; readiness 4.3 to 4.5.
+- 2026-12-22, 1.0.2 (during implementation): added `Target Files` to TRD-001-TEST through TRD-010-TEST so the phase quality gate runs the lifecycle test files; without them the gate ran `jest .` over all 734 repository test files and its JSON output overflowed the runner. No task, estimate or acceptance criterion changed.
