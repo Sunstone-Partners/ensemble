@@ -4,9 +4,9 @@
  * Lifecycle time and cost report engine (pure functions).
  *
  * This module holds tag derivation, the PRD/TRD pair check and input validation
- * (TRD-001), the span ledger helpers (TRD-002) and time arithmetic (TRD-003).
- * Later tasks add attribution and rendering. Idle gaps inside a span are only
- * detected from activity timestamps (options.activity); TRD-005 must pass them.
+ * (TRD-001), the span ledger helpers (TRD-002), time arithmetic (TRD-003) and
+ * attribution and totals (TRD-005). Rendering comes later. Idle gaps inside a span are
+ * detected from activity timestamps (options.activity); buildPhaseReport passes them.
  * Pure except readPhaseDefinitions, which reads the shipped config file.
  * Callers pass paths and text in, and get plain results back.
  */
@@ -335,7 +335,142 @@ function planTime(pair, reader, entries, options = {}) {
     time = phaseTime(entries, 'Plan', options);
     source = time.elapsedSec === UNKNOWN ? 'none' : 'marks';
   }
-  return { ...time, source, runIds: found.runIds, skippedRunIds, lookupErrors: found.errors };
+  let planSegments = segments;
+  if (source !== 'run-index') {
+    const seg = segmentsFromEntries(entries, 'Plan');
+    planSegments = seg.ok ? seg.segments : [];
+  }
+  return { ...time, source, segments: planSegments, runIds: found.runIds, skippedRunIds, lookupErrors: found.errors };
+}
+
+const NO_ACTIVITY = 'no recorded activity';
+
+/**
+ * Attribute usage records to phase spans. `spans` is [{phase, startMs, endMs}]. A record
+ * counts once, in the earliest-started span that covers its timestamp (ties go to the
+ * earlier phase in PHASES order). A record no span covers, or whose timestamp cannot be
+ * read, is `unattributed`. Returns {byPhase: {phase: records[]}, unattributed: records[]}.
+ */
+function attributeUsage(records, spans) {
+  const order = p => { const i = PHASES.indexOf(p); return i < 0 ? PHASES.length : i; };
+  const sorted = (Array.isArray(spans) ? spans : [])
+    .filter(sp => sp && Number.isFinite(sp.startMs) && Number.isFinite(sp.endMs))
+    .sort((a, b) => a.startMs - b.startMs || order(a.phase) - order(b.phase));
+  const byPhase = {};
+  for (const ph of PHASES) byPhase[ph] = [];
+  const unattributed = [];
+  for (const r of Array.isArray(records) ? records : []) {
+    const t = toMs(r && r.ts);
+    const span = Number.isFinite(t) ? sorted.find(sp => t >= sp.startMs && t <= sp.endMs) : null;
+    if (span) (byPhase[span.phase] = byPhase[span.phase] || []).push(r);
+    else unattributed.push(r);
+  }
+  return { byPhase, unattributed };
+}
+
+function sumKnown(phases, pick) {
+  const known = phases.filter(p => pick(p) !== null);
+  return { known, missing: phases.filter(p => pick(p) === null).map(p => p.phase), total: known.reduce((a, p) => a + pick(p), 0) };
+}
+
+/**
+ * Phase figures and totals. input:
+ *   entries     ledger entries ({phase,event,ts})
+ *   pair        {prdPath, trdPath} for the Plan run lookup
+ *   runReader   see lookupRuns (optional)
+ *   usage       readUsage result ({ok, records, skippedLines} or {ok:false, reason})
+ *   priceList   loadPriceList result
+ *   priceUsage  optional pricing function (default: lifecycle-usage-sources.priceUsage)
+ *   options     {idleThresholdSec}
+ * Every phase is present. A phase with no span is marked `no recorded activity` and its
+ * time and cost are unknown (never zero). Each phase's usage timestamps are passed to
+ * computeTime as `activity`, so idle gaps inside a span are detected.
+ */
+function buildPhaseReport(input = {}) {
+  const entries = Array.isArray(input.entries) ? input.entries : [];
+  const options = input.options || {};
+  const priceFn = input.priceUsage || require('./lifecycle-usage-sources').priceUsage;
+  const usage = input.usage || { ok: false, status: 'unavailable', reason: 'no usage source' };
+  const records = usage.ok ? usage.records || [] : [];
+
+  const plan = planTime(input.pair || {}, input.runReader, entries, options);
+  const segmentsOf = {};
+  const reasonOf = {};
+  for (const ph of PHASES) {
+    if (ph === 'Plan') {
+      segmentsOf[ph] = plan.segments;
+      reasonOf[ph] = plan.reason;
+    } else {
+      const seg = segmentsFromEntries(entries, ph);
+      segmentsOf[ph] = seg.ok ? seg.segments : [];
+      reasonOf[ph] = seg.ok ? null : seg.reason;
+    }
+  }
+  const spans = [];
+  for (const ph of PHASES) for (const sg of segmentsOf[ph] || []) spans.push({ phase: ph, startMs: sg.startMs, endMs: sg.endMs });
+  const att = attributeUsage(records, spans);
+
+  const unavailableCost = () => ({ label: 'unknown', currency: 'USD', usd: null, reason: usage.reason || 'usage unavailable', models: [] });
+  const phases = PHASES.map(ph => {
+    const segs = segmentsOf[ph] || [];
+    const mine = att.byPhase[ph] || [];
+    const hasEntries = entries.some(e => e && e.phase === ph);
+    let time;
+    if (segs.length > 0) time = computeTime(segs, { ...options, activity: mine.map(r => r.ts) });
+    else time = unknownTime(reasonOf[ph] || `no ${ph} start or end record`);
+    const cost = usage.ok ? priceFn(mine, input.priceList) : unavailableCost();
+    const status = segs.length === 0 && !hasEntries && !(ph === 'Plan' && plan.runIds.length > 0) ? NO_ACTIVITY
+      : segs.length === 0 ? 'unknown' : 'recorded';
+    return {
+      phase: ph,
+      status,
+      elapsedSec: time.elapsedSec,
+      activeSec: time.activeSec,
+      gaps: time.gaps,
+      cost,
+      usageRecords: mine.length,
+      ...(time.reason ? { reason: time.reason } : {}),
+    };
+  });
+
+  const num = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const tElapsed = sumKnown(phases, p => num(p.elapsedSec));
+  const tActive = sumKnown(phases, p => num(p.activeSec));
+  const tCost = sumKnown(phases, p => (p.cost.label === 'measured' ? num(p.cost.usd) : null));
+  for (const p of phases) {
+    p.share = {
+      elapsed: num(p.elapsedSec) !== null && tElapsed.total > 0 ? p.elapsedSec / tElapsed.total : null,
+      cost: num(p.cost.label === 'measured' ? p.cost.usd : null) !== null && tCost.total > 0 ? p.cost.usd / tCost.total : null,
+    };
+  }
+  const totals = {
+    elapsedSec: tElapsed.known.length > 0 ? tElapsed.total : UNKNOWN,
+    activeSec: tActive.known.length > 0 ? tActive.total : UNKNOWN,
+    time: { partial: tElapsed.missing.length > 0, phasesKnown: tElapsed.known.length, phasesUnknown: tElapsed.missing.length, missingPhases: tElapsed.missing },
+    cost: {
+      label: tCost.known.length === 0 ? 'unknown' : tCost.missing.length > 0 ? 'partial' : 'measured',
+      currency: 'USD',
+      usd: tCost.known.length > 0 ? tCost.total : null,
+      partial: tCost.missing.length > 0,
+      excludesUnattributed: att.unattributed.length > 0,
+      phasesKnown: tCost.known.length,
+      phasesUnknown: tCost.missing.length,
+      missingPhases: tCost.missing,
+    },
+  };
+  const unattributed = {
+    records: att.unattributed.length,
+    cost: !usage.ok ? unavailableCost()
+      : att.unattributed.length === 0 ? { label: 'measured', currency: 'USD', usd: 0 }
+        : priceFn(att.unattributed, input.priceList),
+  };
+  return {
+    phases,
+    totals,
+    unattributed,
+    usage: { ok: Boolean(usage.ok), status: usage.ok ? 'available' : usage.status || 'unavailable', reason: usage.reason || null, records: records.length, skippedLines: usage.skippedLines || 0 },
+    plan: { source: plan.source, runIds: plan.runIds, skippedRunIds: plan.skippedRunIds, lookupErrors: plan.lookupErrors },
+  };
 }
 
 /**
@@ -360,6 +495,9 @@ function makeRunIndexReader(projectRoot, exec) {
 }
 
 module.exports = {
+  NO_ACTIVITY,
+  attributeUsage,
+  buildPhaseReport,
   makeRunIndexReader,
   DEFAULT_IDLE_THRESHOLD_SEC,
   UNKNOWN,
