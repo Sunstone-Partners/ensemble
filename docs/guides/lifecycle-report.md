@@ -12,10 +12,10 @@ so a feature's real effort is on record without anyone filling in a form.
   `partial` or `unknown`. A figure that cannot be measured is shown as `unknown`, never as zero.
 - Totals, any usage that no phase span covers (listed as unattributed), the usage source, the date of the price
   list, and the definition of each phase. Each phase section carries a `Definition:` line (and an `activities` list in the
-  frontmatter) read from the shipped config, identical for every report.
+  frontmatter) read from the shipped config, identical for every report unless the project overrides it. To change the activities listed for each phase, give `phases` in `.ensemble/lifecycle-report.json` in the same shape as the shipped file (all four phases, in order, each with a non-empty `activities` list). The phase names and the marks that feed them are fixed.
 - A frontmatter block with the same figures in machine-readable form.
 
-The report holds identifiers, paths, timestamps, token counts, model ids and dollar figures only. Conversation
+The report holds identifiers, paths (relative to the project root, never an absolute path or home directory), timestamps, token counts, model ids and dollar figures only. Conversation
 text is never read into it.
 
 ## The tag
@@ -28,7 +28,7 @@ The tag is the shared stem of the pair: `PRD-2026-a3e62a03-demo.md` and `TRD-202
 The build skills (`ensemble-beads-build`, `ensemble-beads-build-wave`, `ensemble-implement-bead`) and
 `completion-verification` record phase marks with `lifecycle-report-cli.js mark`. Marks are appended to
 `.ensemble/state/lifecycle/<tag>.jsonl`. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once and the
-work continues. Plan time comes from the beads plan run records, not from marks. A phase with no marks and no recorded usage shows `no recorded activity`; a phase that started
+work continues. Plan time comes from the beads plan run records; only when no run is found does it fall back to `Plan` marks in the ledger (and is `unknown` with neither). A phase with no marks and no recorded usage shows `no recorded activity`; a phase that started
 but never ended shows `unknown`. A start pairs with the next end that has the same `--ref` (the task id), so parallel build tracks that
 each write their own start and end are paired correctly; their overlapping time is counted once, as a union, not added up.
 Marks with no ref pair in order. A trailing start with no later mark for its ref, or an end with no start for its ref, makes only that phase `unknown`.
@@ -79,7 +79,11 @@ entry prices as `unknown`, and the report names it.
 
 ## Idle threshold
 
-Active time removes idle gaps from a phase's elapsed time. Inside a span, a gap longer than the idle threshold between two recorded activity timestamps (transcript usage records) is removed; the time between one span's end and the next span's start (parked, resumed later) and an interrupted attempt before a retry are removed too, and the report lists each gap with its kind. The threshold is fixed at 30 minutes (1800 seconds) in the shipped tooling; neither the price override nor a command flag changes it. With no activity records inside a span there is no evidence of idleness, so the whole span counts as active.
+Active time removes idle gaps from a phase's elapsed time. Inside a span, a gap longer than the idle threshold between two recorded activity timestamps (transcript usage records) is removed; the time between one span's end and the next span's start (parked, resumed later) and an interrupted attempt before a retry are removed too, and the report lists each gap with its kind. The threshold defaults to 30 minutes (1800 seconds). To change it for one project, set `idleThresholdSec` (a number of seconds, 0 or more) in `.ensemble/lifecycle-report.json`, next to the price list; a value that is not such a number makes `generate` fail with `CONFIG_ERROR`. There is no command flag for it. With no activity records inside a span there is no evidence of idleness, so the whole span counts as active.
+
+## Time limit
+
+`generate` has one overall limit of 10 seconds. Each run lookup is capped at 3 seconds and remembered (a failed lookup is not repeated), and the transcript read gets what is left, up to 6 seconds. When the limit is reached the affected source is reported as unknown or `partial` with the reason (a Notes line for a failed Plan run lookup, the usage source status for the transcript read), never silently.
 
 ## Failure never blocks completion
 
@@ -92,5 +96,5 @@ verdict unchanged and does not claim a report exists. An INCOMPLETE verdict writ
 node packages/development/lib/lifecycle-report-cli.js generate --trd docs/TRD/TRD-<tag>.md
 ```
 
-The PRD is read from the TRD's `prd_reference` (add `--prd <path>` to name it yourself). The command prints one JSON object: `{ok:true, reportPath, unknownPhases}` or `{ok:false, code, message}`.
+The PRD is read from the TRD's `prd_reference` (add `--prd <path>` to name it yourself). A flag with no value, or whose value starts with `--`, is refused with `INVALID_INPUT`. The command prints one JSON object: `{ok:true, reportPath, unknownPhases}` or `{ok:false, code, message}`.
 Regenerating overwrites the same path. An unreadable `.ensemble/lifecycle-report.json` makes `generate` fail with `CONFIG_ERROR`.
