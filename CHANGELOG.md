@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `ensemble implement close` now generates the lifecycle report (`docs/reports/<tag>-lifecycle-report.md`) after the close commit, so a closed TRD gets its report without the `completion-verification` skill step having run (#632). The report is left untracked and the close message says it is not committed. A failure prints `LIFECYCLE REPORT FAILED: <message>` and adds it to `WARNINGS`; it never changes the verdict or the close commit. A close made with `--override-incomplete` produces a report that states the INCOMPLETE verdict was overridden. The lifecycle report guide describes this path.
+- `ensemble implement close` now generates the lifecycle report (`docs/reports/<tag>-lifecycle-report.md`) after the close commit, so a closed TRD gets its report without the `completion-verification` skill step having run (#632). The report is left untracked and the close message says it is not committed. A failure prints `LIFECYCLE REPORT FAILED: <message>` and adds it to `WARNINGS`; it never changes the verdict or the close commit. A close that overrides a genuinely INCOMPLETE completion verdict with `--override-incomplete` produces a report that states the INCOMPLETE verdict was overridden; a close that only overrode a missing per-criterion review (verdict COMPLETE) writes an ordinary report. The lifecycle report guide describes this path.
 
 ## [10.3.0] - 2026-12-22
 

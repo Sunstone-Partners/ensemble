@@ -24,6 +24,9 @@ describe('lifecycle report close docs', () => {
     expect(GUIDE).toContain('WARNINGS');
     expect(GUIDE).toContain('--override-incomplete');
     expect(GUIDE).toMatch(/states that the INCOMPLETE verdict was overridden/);
+    expect(GUIDE).toMatch(/genuinely `INCOMPLETE` completion verdict/);
+    expect(GUIDE).toMatch(/only overrode a missing per-criterion review \(verdict `COMPLETE`\): it writes an ordinary report/);
+    expect(unreleased).toMatch(/only overrode a missing per-criterion review/);
     expect(GUIDE).toMatch(/untracked/);
     expect(GUIDE).toContain('(not committed)');
   });
