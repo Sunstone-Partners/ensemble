@@ -268,6 +268,7 @@ describe('accept refuses a criteria-review result that is not a complete, honest
       [{ file: 'docs/TRD/widget-engine.md', line: 1 }, /planning document|code/i],
       [{ file: './docs/TRD/widget-engine.md', line: 1 }, /planning document|code/i],
       [{ file: './/docs/PRD/widget-engine.md', line: 1 }, /planning document|code/i],
+      [{ file: 'src', line: 1 }, /not a file/],
       [{ file: '../outside.js', line: 1 }, /outside|path/i],
     ];
     for (const [evidence, message] of cases) {

@@ -134,7 +134,7 @@
     "ensemble/packages/development/lib/engine/pr-plan.js": "cd8d6f3d9b3d9e29ea6c690713122555954db9d9c7429ed94804c75133b8495b",
     "ensemble/packages/development/lib/engine/registry.js": "3278d3fb0d71de6e6b5820f580ff32dce74e6b2983c4c2fad56408d2bd37e927",
     "ensemble/packages/development/lib/engine/result.js": "04f6063599d5ff490be4782a334a233a25947e7f97591ecf90814f22f46196b3",
-    "ensemble/packages/development/lib/engine/roles.js": "cde1c88624061bfb5438d5a836d2081ba4d55b32f4e7f7e13437239c634929b4",
+    "ensemble/packages/development/lib/engine/roles.js": "0a2f7c610dd2ca4a360b07dc75c545fb695c73b6324a322f0bad0c2185a7294f",
     "ensemble/packages/development/lib/engine/staleness.js": "cd8f20fef14753614129924616c5232488bb8e7b080c1e394e57249afb95e67b",
     "ensemble/packages/development/lib/engine/strategy.js": "4012fea5e1a156cde0915c1a65caacf9c4f0c60edc0580c01f0cd78689888d7f",
     "ensemble/packages/development/lib/engine/templates/pr-body.md": "431d437a3eea5e5720ad4120514b12ec3975138cd5a276ab80198c2f319039a6",
