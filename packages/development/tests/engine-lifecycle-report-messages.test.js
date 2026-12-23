@@ -1,11 +1,12 @@
 'use strict';
 
-/** TRD-004: the close result contract and messages for the lifecycle report. */
+/** TRD-004-TEST: the close result contract and messages for the lifecycle report. */
 const fs = require('fs');
 const path = require('path');
 
 const MESSAGES = require('../lib/engine/messages');
 const { spec: closeSpec } = require('../lib/engine/verbs/implement-close');
+const { validateInput } = require('../lib/engine/validate');
 
 const CV = path.join(__dirname, '..', 'skills', 'completion-verification', 'SKILL.md');
 const MSG_SRC = path.join(__dirname, '..', 'lib', 'engine', 'messages.js');
@@ -39,6 +40,12 @@ describe('close output schema (TRD-004)', () => {
   const schema = closeSpec.outputSchema;
   test('allows LIFECYCLE_REPORT_PATH as a string', () => {
     expect(schema.properties.LIFECYCLE_REPORT_PATH).toEqual({ type: 'string' });
+  });
+  test('a result with LIFECYCLE_REPORT_PATH validates; an unknown field and a non-string path do not', () => {
+    const ok = { VERDICT: 'COMPLETE', LIFECYCLE_REPORT_PATH: 'docs/reports/x-lifecycle-report.md' };
+    expect(() => validateInput(ok, schema)).not.toThrow();
+    expect(() => validateInput({ ...ok, NOT_A_FIELD: 'x' }, schema)).toThrow();
+    expect(() => validateInput({ LIFECYCLE_REPORT_PATH: 5 }, schema)).toThrow();
   });
   test('still forbids unknown fields', () => {
     expect(schema.additionalProperties).toBe(false);
