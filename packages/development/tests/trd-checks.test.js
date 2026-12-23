@@ -144,6 +144,81 @@ describe('validate: acceptance-criterion coverage', () => {
     ]);
   });
 
+  test('a joining "and" between manual AC ids is not counted as a reason', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trd-manual-and-'));
+    try {
+      const src = fs.readFileSync(fx('ac-manual-no-reason.md'), 'utf8');
+      const file = path.join(dir, 'trd.md');
+      fs.writeFileSync(file, src.replace('Manually verified PRD ACs: AC-001-2', 'Manually verified PRD ACs: AC-001-2 and AC-001-2 - tbd'));
+      const r = runValidate([file, '--prd', prd]);
+      expect(codes(r.errors)).toEqual(['MANUAL_AC_NO_REASON']);
+      const { parseTRD } = require('../lib/trd-parser');
+      const task = Object.values(parseTRD(fs.readFileSync(file, 'utf8')).tasksById).find((t) => t.manualAcs.length > 0);
+      expect(task.manualAcs).toEqual([{ ac: 'AC-001-2', reason: 'tbd' }]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  describe('a wrapped AC list line is matched in linear time (#654)', () => {
+    const { extractManualAcs } = require('../lib/trd-parser');
+    const ids = (n, gap) => Array.from({ length: n }, (_, i) => `AC-1-${i + 1}`).join(gap);
+    const timed = (text) => { const t = Date.now(); const r = extractManualAcs(text); return { r, ms: Date.now() - t }; };
+
+    test.each([[26, ' '], [16, '   '], [18, '  ']])('%i ids joined by %j then prose does not backtrack', (n, gap) => {
+      const { ms } = timed(`Manually verified PRD ACs: AC-9-9\n${ids(n, gap)} then some prose\n`);
+      expect(ms).toBeLessThan(500);
+    });
+
+    test('a wrapped list of ids on the next line is still folded into the claim', () => {
+      const { r } = timed('Manually verified PRD ACs: AC-1-1,\n  AC-1-2, and AC-1-3\n  - needs a human eye');
+      expect(r.map((x) => x.ac)).toEqual(expect.arrayContaining(['AC-1-1', 'AC-1-2', 'AC-1-3']));
+    });
+  });
+
+  describe('manual AC reason parsing keeps author prose intact', () => {
+    const { extractManualAcs } = require('../lib/trd-parser');
+    const manual = (v) => extractManualAcs(`Manually verified PRD ACs: ${v}`);
+
+    test('a joining "and" between ids is dropped, leaving only the reason', () => {
+      expect(manual('AC-001-1 and AC-001-2 - tbd')).toEqual([
+        { ac: 'AC-001-1', reason: 'tbd' },
+        { ac: 'AC-001-2', reason: 'tbd' },
+      ]);
+    });
+
+    test('an "and" inside reason prose is kept', () => {
+      expect(manual('AC-001-1 - UI and UX')).toEqual([{ ac: 'AC-001-1', reason: 'UI and UX' }]);
+      expect(manual('AC-001-2 - needs a human and a rendered report')).toEqual([
+        { ac: 'AC-001-2', reason: 'needs a human and a rendered report' },
+      ]);
+    });
+
+    test('a comma plus "and" id list captures every id and a clean reason', () => {
+      expect(manual('AC-001-1, AC-001-2 and AC-001-3 - reason words here')).toEqual([
+        { ac: 'AC-001-1', reason: 'reason words here' },
+        { ac: 'AC-001-2', reason: 'reason words here' },
+        { ac: 'AC-001-3', reason: 'reason words here' },
+      ]);
+    });
+
+    test('a serial comma list ", and" leaves a clean reason', () => {
+      expect(manual('AC-1-1, AC-1-2, and AC-1-3 need a human eye')).toEqual([
+        { ac: 'AC-1-1', reason: 'need a human eye' },
+        { ac: 'AC-1-2', reason: 'need a human eye' },
+        { ac: 'AC-1-3', reason: 'need a human eye' },
+      ]);
+      expect(manual('AC-1-1, and AC-1-2: visual')).toEqual([
+        { ac: 'AC-1-1', reason: 'visual' },
+        { ac: 'AC-1-2', reason: 'visual' },
+      ]);
+      expect(manual('AC-1-1 & AC-1-2 - visual')).toEqual([
+        { ac: 'AC-1-1', reason: 'visual' },
+        { ac: 'AC-1-2', reason: 'visual' },
+      ]);
+    });
+  });
+
   test('a manual declaration without a reason is an error', () => {
     const r = runValidate([fx('ac-manual-no-reason.md'), '--prd', prd]);
     expect(r.ok).toBe(false);

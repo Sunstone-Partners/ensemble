@@ -76,7 +76,7 @@
     },
     {
       "name": "ensemble-development",
-      "version": "7.10.0",
+      "version": "7.10.1",
       "source": "./packages/development",
       "description": "Development workflow orchestration and best practices",
       "category": "workflow",
@@ -471,7 +471,7 @@
     },
     {
       "name": "ensemble-pi",
-      "version": "1.8.1",
+      "version": "1.8.2",
       "source": "./packages/pi",
       "description": "Pi runtime support — translates ensemble artifacts for Pi coding agent",
       "category": "core",

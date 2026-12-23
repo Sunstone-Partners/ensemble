@@ -34,6 +34,7 @@ const { resolveInteractivity } = require('../interactivity');
 const MESSAGES = require('../messages');
 const { completionAction, savedPlan } = require('../pr-plan');
 const { STRATEGIES, loadPolicy } = require('../policy');
+const { generateForClose } = require('../lifecycle-report-step');
 const { isResult, refused } = require('../result');
 const { strategyFor } = require('../strategy');
 const { isClosed, isTaskLevel, readIssues, scopeBeads } = require('../tracker');
@@ -255,15 +256,38 @@ function closeHandler(call) {
   const commit = stageAndCommit(call, { message: closeCommitMessage(slug), slug });
   if (isResult(commit)) return commit;
 
+  // The lifecycle report (TRD-005): generated only after the close commit, so a refusal never
+  // writes one. It decides nothing: a failure is one visible line, never a change of verdict.
+  const lifecycle = generateForClose(
+    call,
+    // Only a genuinely INCOMPLETE verdict is reported as an override; skipping the criterion
+    // review of a COMPLETE verdict is not an INCOMPLETE close.
+    overridden && report.verdict === 'INCOMPLETE'
+      ? { trdPath, override: { verdict: 'INCOMPLETE', gapCount: report.gapCount } }
+      : { trdPath }
+  );
+  const verdictMessage = reviewSkipped
+    ? MESSAGES.criteriaReviewMissing(report.CRITERIA_TO_REVIEW.length)
+    : overridden
+      ? MESSAGES.completionFailed(report.gapCount, report.reportPath)
+      : MESSAGES.completionPassed(report.reportPath);
+  let message;
+  let lifecyclePath = {};
+  if (lifecycle.ok) {
+    message = `${verdictMessage}\n${MESSAGES.lifecycleReportWritten(lifecycle.reportPath)}`;
+    lifecyclePath = { LIFECYCLE_REPORT_PATH: lifecycle.reportPath };
+  } else {
+    const failed = MESSAGES.lifecycleReportFailed(lifecycle.message);
+    message = `${verdictMessage}\n${failed}`;
+    warnings.push(failed);
+  }
+
   return {
     COMMIT: commit,
     EPIC_ID: epic.id,
     HEAD_SHA: sha,
-    MESSAGE: reviewSkipped
-      ? MESSAGES.criteriaReviewMissing(report.CRITERIA_TO_REVIEW.length)
-      : overridden
-        ? MESSAGES.completionFailed(report.gapCount, report.reportPath)
-        : MESSAGES.completionPassed(report.reportPath),
+    ...lifecyclePath,
+    MESSAGE: message,
     MODE: plan.stacked ? 'stacked' : 'single-pr',
     OVERRIDDEN: overridden,
     REASON: reason,
@@ -484,6 +508,7 @@ const closeSpec = {
       COMMIT: COMMIT_SCHEMA,
       EPIC_ID: { type: 'string' },
       HEAD_SHA: { type: 'string' },
+      LIFECYCLE_REPORT_PATH: { type: 'string' },
       MESSAGE: { type: 'string' },
       MODE: { enum: ['single-pr', 'stacked'], type: 'string' },
       OVERRIDDEN: { type: 'boolean' },

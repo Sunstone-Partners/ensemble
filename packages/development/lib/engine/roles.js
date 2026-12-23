@@ -16,6 +16,7 @@
  * result file, because the file is exactly what is being checked.
  */
 
+const path = require('path');
 const { isClosed, readIssues } = require('./tracker');
 const { isResult, refused } = require('./result');
 const { currentBranch, git, gitProbe, remoteDefaultBranch } = require('./git');
@@ -178,7 +179,8 @@ function criteriaReviewPrecondition(call, result, brief) {
 }
 
 /** @returns {string|null} why the evidence does not stand, or null when it does */
-function checkEvidence(call, file, line) {
+function checkEvidence(call, rawFile, line) {
+  const file = rawFile.includes('\\') ? rawFile : path.posix.normalize(rawFile);
   if (file.startsWith('/') || file.split('/').includes('..') || file.includes('\\')) {
     return 'the path is outside the repository';
   }
@@ -186,6 +188,7 @@ function checkEvidence(call, file, line) {
   const shown = gitProbe(call, ['show', `HEAD:${file}`]);
   if (isResult(shown)) return shown.message || 'git could not be read';
   if (shown.exit !== 0) return 'the file does not exist at HEAD';
+  if (/^tree HEAD:/.test(shown.stdout)) return 'a directory is not a file; cite the file and line';
   const lines = shown.stdout.split('\n').length - (shown.stdout.endsWith('\n') ? 1 : 0);
   if (line > lines) return `line ${line} is past the end of the file (${lines} lines)`;
   return null;
