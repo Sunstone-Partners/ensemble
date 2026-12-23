@@ -62,8 +62,41 @@ describe('tier definition', () => {
 describe('which tier a CI run uses (fails safe)', () => {
   const pr = (files) => tiers.selectTier({ event: 'pull_request', changedFiles: files }, ROOT);
 
-  test('a PR touching only docs and skill prose runs the fast tier', () => {
-    expect(pr(['docs/x.md', 'README.md', 'packages/development/README.md']).tier).toBe('fast');
+  test('a PR whose every file is on the inert list (assets, LICENSE, dotfiles) runs the fast tier', () => {
+    expect(pr(['docs/img/a.png', 'LICENSE', '.editorconfig', 'packages/core/assets/logo.svg']).tier).toBe('fast');
+  });
+
+  test('one file off the inert list is enough for the full suite', () => {
+    const r = pr(['docs/img/a.png', 'packages/core/lib/x.js']);
+    expect(r.tier).toBe('full');
+    expect(r.reason).toContain('packages/core/lib/x.js');
+  });
+
+  test.each([
+    'docs/x.md',
+    'README.md',
+    'packages/development/config/lifecycle-report.json',
+    'packages/development/scripts/x.js',
+    'packages/development/.claude-plugin/plugin.json',
+    '.claude-plugin/marketplace.json',
+    'packages/core/tests/x.test.js',
+    'packages/pi/prompts/fix-issue.md',
+    'packages/codex/.codex/skills/commands/fix-issue/SKILL.md',
+    'packages/skills/ensemble/packages/development/lib/x.js',
+  ])('a PR touching %s runs the full suite (not on the inert list)', (file) => {
+    expect(pr([file]).tier).toBe('full');
+  });
+
+  test('no inert pattern matches a file an integration test names', () => {
+    const tracked = tiers.listAllFiles(ROOT);
+    const inert = tracked.filter((f) => tiers.INERT_PATHS.some((re) => re.test(f)));
+    const sources = tiers.loadTiers(ROOT).integration.map((f) => fs.readFileSync(path.join(ROOT, f), 'utf8'));
+    for (const f of inert) {
+      for (const src of sources) {
+        expect(src.includes(f)).toBe(false);
+        expect(src.includes(path.basename(f))).toBe(false);
+      }
+    }
   });
 
   test.each([
@@ -89,7 +122,7 @@ describe('which tier a CI run uses (fails safe)', () => {
     'packages/development/commands/ensemble/implement-trd-tasks.md',
     'packages/development/package.json',
   ])('a PR touching %s runs the full suite', (file) => {
-    const r = pr(['docs/x.md', file]);
+    const r = pr(['LICENSE', file]);
     expect(r.tier).toBe('full');
     expect(r.reason).toContain(file);
   });
@@ -113,7 +146,7 @@ describe('which tier a CI run uses (fails safe)', () => {
 });
 
 describe('resolveTier: tiering is opt-in and everything undecidable is full', () => {
-  const docsOnly = () => ['docs/x.md'];
+  const docsOnly = () => ['docs/img/a.png'];
   const on = { ENSEMBLE_CI_TIERING: '1', GITHUB_EVENT_NAME: 'pull_request', GITHUB_BASE_REF: 'dev' };
 
   test('without the opt-in the answer is full, whatever the event', () => {
@@ -121,7 +154,7 @@ describe('resolveTier: tiering is opt-in and everything undecidable is full', ()
     expect(tiers.resolveTier({}, ROOT).tier).toBe('full');
   });
 
-  test('opted in on a pull request with a docs-only diff is fast', () => {
+  test('opted in on a pull request whose diff is only inert files is fast', () => {
     expect(tiers.resolveTier(on, ROOT, docsOnly).tier).toBe('fast');
   });
 

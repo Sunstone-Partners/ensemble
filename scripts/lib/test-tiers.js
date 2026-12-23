@@ -11,7 +11,7 @@
  * that silently moves a test into the fast tier.
  *
  * selectTier picks the tier a CI run uses. It fails safe: anything other than a pull request with a known,
- * non-empty change list that touches none of the FULL_PATHS runs the full suite.
+ * non-empty change list in which EVERY file is on the INERT_PATHS list runs the full suite.
  */
 
 const fs = require('fs');
@@ -21,22 +21,19 @@ const { execFileSync } = require('child_process');
 const TIERS_FILE = path.join('scripts', 'test-tiers.json');
 
 /**
- * A pull request touching any of these runs the full suite. Written down here and in docs/ci-test-tiers.md.
- * Engine and every other CLI under packages/development/lib and packages/development/toolchain (the integration
- * tests cover them), the evals, every package's skill, command, agent and hook sources (integration tests read them and
- * their generated copies, and the entry evals check the implement-trd-tasks ones), workflows,
- * scripts (release, generation, validation), build and jest config (root or workspace package.json), and the tier list.
+ * The fast tier is the exception, not the default. A pull request runs it only when every changed file is on this list
+ * of paths no test reads: images and other binary assets, LICENSE and .editorconfig (.gitignore is not here: integration tests name it).
+ * Everything else, including docs, skill/command/agent/hook sources, generated output, config, scripts and test files,
+ * runs the full suite, because the integration tests read files nobody listed (config, docs, generated copies, every
+ * test file for the kata audit) and an allow-list of those dependencies is never complete (#667 review rounds 1-3).
+ * To speed up a class of PRs, add a path here only after checking that no integration test reads it; the test in
+ * scripts/tests/test-tiers.test.js refuses a pattern that matches a file an integration test names.
+ * Written down here and in docs/ci-test-tiers.md.
  */
-const FULL_PATHS = [
-  /^packages\/development\/(lib|toolchain)\//,
-  /^evals\//,
-  /^packages\/[^/]+\/(skills|commands|agents|hooks)\//,
-  /^\.github\//,
-  /^scripts\//,
-  /^(packages\/[^/]+\/)?package(-lock)?\.json$/,
-  /^jest\.config\.js$/,
-  /^packages\/[^/]+\/jest\.config\.js$/,
-  /^packages\/development\/tests\/(helpers|fixtures)\//,
+const INERT_PATHS = [
+  /\.(png|jpe?g|gif|svg|ico|webp)$/i,
+  /^LICENSE(\.[a-z]+)?$/,
+  /^\.editorconfig$/,
 ];
 
 function loadTiers(root, override) {
@@ -49,6 +46,12 @@ function loadTiers(root, override) {
 /** Tracked and untracked (not ignored) test files, repo-relative with forward slashes. */
 function listTestFiles(root) {
   const out = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '--', '*.test.js'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  return out.split('\n').filter(Boolean).filter((f) => !f.includes('node_modules/'));
+}
+
+/** Every tracked and untracked (not ignored) file, repo-relative with forward slashes. */
+function listAllFiles(root) {
+  const out = execFileSync('git', ['ls-files', '-co', '--exclude-standard'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   return out.split('\n').filter(Boolean).filter((f) => !f.includes('node_modules/'));
 }
 
@@ -90,10 +93,10 @@ function selectTier(run, root, override) {
   if (!Array.isArray(changedFiles) || changedFiles.length === 0) return { tier: 'full', reason: 'the changed files are unknown or empty' };
   const integration = new Set(loadTiers(root, override).integration);
   for (const f of changedFiles) {
-    if (FULL_PATHS.some((re) => re.test(f))) return { tier: 'full', reason: `${f} is under a path that always runs the full suite` };
     if (integration.has(f)) return { tier: 'full', reason: `${f} is an integration test` };
+    if (!INERT_PATHS.some((re) => re.test(f))) return { tier: 'full', reason: `${f} is not on the list of paths no test reads` };
   }
-  return { tier: 'fast', reason: 'a pull request that touches no engine, workflow, script, build or integration-test path' };
+  return { tier: 'fast', reason: 'a pull request whose every changed file is on the list of paths no test reads' };
 }
 
 /** Jest ignore patterns (relative to a package dir) for the integration files of that package, when the tier is fast. */
@@ -141,4 +144,4 @@ const FULL_ONLY_EVALS = [
   'evals/tests/skills/ensemble-implement-trd-tasks-mutation.test.js',
 ];
 
-module.exports = { resolveTier, changedFilesFromGit, FULL_ONLY_EVALS, FULL_PATHS, TIERS_FILE, loadTiers, listTestFiles, tierOf, checkTiers, selectTier, ignorePatternsForPackage };
+module.exports = { resolveTier, changedFilesFromGit, FULL_ONLY_EVALS, INERT_PATHS, TIERS_FILE, loadTiers, listTestFiles, listAllFiles, tierOf, checkTiers, selectTier, ignorePatternsForPackage };

@@ -21,20 +21,13 @@ With the opt-in the answer is `full` unless **all** of these hold:
 
 1. the event is `pull_request`;
 2. the changed files (`git diff origin/<base>...HEAD`) are known and not empty;
-3. no changed file is under a path that always runs the full suite (below), and none is an integration test.
+3. every changed file is on the inert list (below) and none is an integration test.
 
 Anything that cannot be decided (no base ref, a failed `git diff`, an unknown event, an exception) is `full`. `ENSEMBLE_TEST_TIER=fast` is an explicit local request for the fast tier.
 
-Paths that always run the full suite (`FULL_PATHS` in `scripts/lib/test-tiers.js`):
+The fast tier is the exception. A pull request runs it only when **every** changed file is on the inert list (`INERT_PATHS` in `scripts/lib/test-tiers.js`): images and other assets (`png`, `jpg`, `gif`, `svg`, `ico`, `webp`), `LICENSE` and `.editorconfig`. Anything else (docs, skill, command, agent and hook sources, generated Pi, Codex and OpenCode output, config, `packages/development/lib/`, `scripts/`, workflows, build files, test files) runs the full suite, because the integration tests read files nobody listed. Three review rounds on #667 (issues #668, #669, #670) kept finding another one, so the rule is an inert list and not an allow-list of dependencies. `scripts/tests/test-tiers.test.js` refuses an inert pattern that matches a file an integration test names.
 
-| Path | Why |
-|---|---|
-| `packages/development/lib/engine/` | the engine is what the integration tests exercise |
-| `.github/` | CI and release workflows |
-| `scripts/` | release, generation, validation and the tier list itself |
-| `package.json`, `package-lock.json` (root) | dependencies and scripts |
-| `jest.config.js`, `packages/*/jest.config.js` | test configuration |
-| `packages/development/tests/helpers/`, `.../fixtures/` | shared by the integration tests |
+To make more PRs fast, add a path to `INERT_PATHS` after checking that no integration test reads it. That is a maintainer's call: it trades CI time for the chance that a regression shows only on the push to `dev`.
 
 A PR that changes an integration test file also runs the full suite.
 
@@ -42,15 +35,15 @@ A PR that changes an integration test file also runs the full suite.
 
 | Run | Tier |
 |---|---|
-| `test (22)`, `test (24)` on a pull request with no full-suite path | fast (the three engine entry evals are left out by `jest.config.js`; the step still runs and succeeds) |
-| `test (22)`, `test (24)` on a pull request that touches a full-suite path | full |
+| `test (22)`, `test (24)` on a pull request whose every file is on the inert list | fast (the three engine entry evals are left out by `jest.config.js`; the step still runs and succeeds) |
+| `test (22)`, `test (24)` on a pull request that touches any other file | full |
 | `test (22)`, `test (24)` on every push to `dev` and `main` | full |
 | `release-gate` (the `dev` to `main` PR) and `release` (before a GitHub Release is created) | full: they run `npm test` and never opt in |
 | `test-no-kata` | unchanged: the kata-guarded test files |
 
 ## What this does not cover
 
-A PR that changes only prose, docs or code outside `packages/development/lib/`, `packages/development/toolchain/`, `evals/`, every package's `skills/`, `commands/`, `agents/` and `hooks/` sources, `scripts/`, `.github/` and the build and jest config runs the fast tier. Everything under those paths runs the full suite, because the integration tests and the three engine entry evals exercise them. Reviews of #667 (issues #668 and #669) widened the rule to the whole of `packages/development/lib/` and `toolchain/`, so the default fails safe; a maintainer can narrow it again; that is a decision for them, not a default.
+A PR whose files are all on the inert list is rare by design. A docs-only or skill-prose-only PR runs the full suite.
 
 ## Local CI gate
 
