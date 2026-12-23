@@ -162,20 +162,23 @@ describe('generate resolves the PRD from the TRD itself', () => {
   test('no --prd: the PRD comes from prd_reference and the report is written', () => {
     const r = project();
     withRef(r, `docs/PRD/PRD-${TAG}.md`);
-    const {  ...rest } = args(r);
+    const rest = args(r);
+    delete rest.prd;
     const out = cli.generate(rest, noRuns);
     expect(out.ok).toBe(true);
     expect(fs.readFileSync(out.reportPath, 'utf8')).toContain(`docs/PRD/PRD-${TAG}.md`);
   });
   test('no --prd and no prd_reference: refused naming the gap', () => {
     const r = project();
-    const {  ...rest } = args(r);
+    const rest = args(r);
+    delete rest.prd;
     expect(cli.generate(rest, noRuns)).toMatchObject({ ok: false, code: 'INVALID_INPUT' });
   });
   test.each(['$(touch_pwned)', '`touch_pwned`', 'x;touch_pwned', '"$(id)"', 'a|b', 'a&b'])('a hostile prd_reference %s is refused as a hostile path and nothing runs or is written', ref => {
     const r = project();
     fs.writeFileSync(trdFile(r), `---\nprd_reference: ${ref}\n---\n# trd\n`);
-    const {  ...rest } = args(r);
+    const rest = args(r);
+    delete rest.prd;
     const p = spawnSync(process.execPath, [CLI_PATH, 'generate', '--trd', rest.trd, '--root', r, '--session-dir', rest['session-dir']], { encoding: 'utf8', cwd: r });
     expect(p.status).toBe(1);
     const res = JSON.parse(p.stdout.trim());
