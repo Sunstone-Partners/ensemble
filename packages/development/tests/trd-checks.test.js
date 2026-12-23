@@ -185,6 +185,22 @@ describe('validate: acceptance-criterion coverage', () => {
         { ac: 'AC-001-3', reason: 'reason words here' },
       ]);
     });
+
+    test('a serial comma list ", and" leaves a clean reason', () => {
+      expect(manual('AC-1-1, AC-1-2, and AC-1-3 need a human eye')).toEqual([
+        { ac: 'AC-1-1', reason: 'need a human eye' },
+        { ac: 'AC-1-2', reason: 'need a human eye' },
+        { ac: 'AC-1-3', reason: 'need a human eye' },
+      ]);
+      expect(manual('AC-1-1, and AC-1-2: visual')).toEqual([
+        { ac: 'AC-1-1', reason: 'visual' },
+        { ac: 'AC-1-2', reason: 'visual' },
+      ]);
+      expect(manual('AC-1-1 & AC-1-2 - visual')).toEqual([
+        { ac: 'AC-1-1', reason: 'visual' },
+        { ac: 'AC-1-2', reason: 'visual' },
+      ]);
+    });
   });
 
   test('a manual declaration without a reason is an error', () => {
