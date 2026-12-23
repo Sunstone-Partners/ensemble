@@ -215,7 +215,7 @@ describe('bead-context routes through the swapped, non-br-named tracker adapter 
   test('ok:true via tracker.show on fixture-tracker, not the real br', () => {
     const { dir, binDir } = mkProjectRoot();
     const constructedPath = buildPath(binDir);
-    const { status, json } = run(['bead-context', '--bead', 'b-show-1'], dir, { PATH: constructedPath });
+    const { status, json } = run(['bead-context', '--bead', 'b-show-1', '--no-plan-check'], dir, { PATH: constructedPath });
 
     expect(json.ok).toBe(true);
     expect(status).toBe(0);
@@ -475,7 +475,7 @@ describe('mutation-restore proof: bead-context actually discriminates real adapt
       // Control: the SAME fixture PATH/project, against the real (unmutated) CLI, still
       // succeeds through the adapter -- so the mutant failure above is attributable to the
       // mutation, not to the fixture itself.
-      const realResult = run(['bead-context', '--bead', 'b-show-1'], dir, { PATH: constructedPath });
+      const realResult = run(['bead-context', '--bead', 'b-show-1', '--no-plan-check'], dir, { PATH: constructedPath });
       expect(realResult.status).toBe(0);
       expect(realResult.json.ok).toBe(true);
     } finally {

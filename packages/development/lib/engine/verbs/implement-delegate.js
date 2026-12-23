@@ -5,6 +5,7 @@ const { isResult, refused } = require('../result');
 const { requireTrd, slugOf } = require('../trd-source');
 const { isClosed, isTaskLevel, readIssues, scopeBeads } = require('../tracker');
 const { checkReferences, labelBeads } = require('./implement-bead-health');
+const { requireCompletePlan } = require('../plan-gate');
 
 /** Quote each argument as a shell word; the returned commands are instructions, never executed here. */
 function quote(value) {
@@ -35,6 +36,9 @@ function handler(call) {
   if (!beads.some(bead => bead.id === rootEpicId && bead.kind === 'epic')) {
     return refused('ROOT_EPIC_NOT_SCOPED', `ROOT_EPIC_ID '${rootEpicId}' is not the epic of '${slug}'.`);
   }
+  // Issue #642: nothing is labelled, claimed or handed out until the plan covers the PRD and TRD.
+  const incomplete = requireCompletePlan(call, trd.path);
+  if (incomplete) return incomplete;
   const warnings = [];
   const label = labelBeads(call, slug, warnings);
   if (isResult(label)) return label;

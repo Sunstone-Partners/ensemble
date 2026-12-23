@@ -62,6 +62,7 @@ const {
 const { validateTrd, analyzeTrd, requirementStatus, evidenceFromComments, isChecked } = require('./trd-checks');
 const { buildChain } = require('./verify-requirements-evidence');
 const { buildScaffoldPlan, buildScaffoldCalls, buildDepArgs } = require('./scaffold-planner');
+const { checkPlanCoverage, formatPlanRefusal } = require('./plan-coverage');
 const {
   parseReferencesBlock,
   parseTitlePrefix,
@@ -629,6 +630,21 @@ function runBeadContext(argv) {
     }
   } else if (reqIds.length) {
     missing.push(`bead references PRD requirement(s) ${reqIds.join(', ')} but no PRD is referenced`);
+  }
+
+  // Issue #642: no bead starts unless the plan it belongs to is complete. The tracker is read
+  // live, so a bead edited, closed or deleted after the scaffold is noticed (AC-7). Skipped
+  // for an offline `--issue-json` read, and when the engine says it has just made this check.
+  if (parsed && !missing.length && !(flags['issue-json'] && flags['issue-json'] !== true) && flags['no-plan-check'] !== true) {
+    try {
+      const plan = runCheckPlan([trdAbs]);
+      if (!plan.ok) {
+        out.planCoverage = { code: plan.code, findings: plan.findings };
+        missing.push(...formatPlanRefusal(plan).split('\n'));
+      }
+    } catch (err) {
+      missing.push(`PLAN_INCOMPLETE: plan coverage could not be checked, so execution is refused: ${err && err.message ? err.message.split('\n')[0] : err}`);
+    }
   }
 
   out.ok = missing.length === 0;
@@ -1658,8 +1674,47 @@ function renderVerifyReport(result, meta) {
 // CLI dispatch
 // ---------------------------------------------------------------------------
 
+/**
+ * Read every bead of `slug` as it is in the tracker NOW (closed ones included), with its
+ * description: `tracker.list` rows that carry none are read with `tracker.show`. Never cached
+ * (issue #642 AC-7). Any read failure is thrown, so the caller refuses rather than passes.
+ */
+function readLiveIssues(slug, issuesJson) {
+  if (issuesJson) {
+    const data = JSON.parse(fs.readFileSync(issuesJson, 'utf8'));
+    return Array.isArray(data) ? data : (data && (data.issues || data.items)) || [];
+  }
+  const { manifest } = resolveTrackerAdapter();
+  const opts = { timeoutMs: 60000, projectRoot: process.cwd(), execFileOptions: { cwd: process.cwd() } };
+  const listed = runCapabilitySync(manifest, 'tracker.list', { filter: 'all' }, opts);
+  if (!listed.ok) throw new Error(`tracker.list failed: ${listed.error && listed.error.message}`);
+  const raw = typeof listed.data === 'string' ? JSON.parse(listed.data) : listed.data;
+  const rows = Array.isArray(raw) ? raw : (raw && (raw.issues || raw.items)) || [];
+  const needle = `[trd:${slug}:`;
+  return rows.map((row) => {
+    if (!row || !String(row.title || '').includes(needle) || typeof row.description === 'string') return row;
+    const shown = runCapabilitySync(manifest, 'tracker.show', { id: row.id }, opts);
+    if (!shown.ok) throw new Error(`tracker.show ${row.id} failed: ${shown.error && shown.error.message}`);
+    const data = typeof shown.data === 'string' ? JSON.parse(shown.data) : shown.data;
+    return Object.assign({}, row, { description: data && data.description });
+  });
+}
+
+/**
+ * `check-plan <trd-path> [--prd <path>] [--issues-json <file>]` -> { ok, code, findings[], hint, stats }
+ * Issue #642: the beads that exist now must cover every TRD task, PRD requirement and PRD
+ * acceptance criterion. Exit 1 with code PLAN_INCOMPLETE when they do not.
+ */
+function runCheckPlan(argv) {
+  const { positionals, flags } = parseArgs(argv, new Set(['prd', 'issues-json']));
+  const { slug, parsed, prdContext } = loadWithPrd(positionals, flags);
+  const issues = readLiveIssues(slug, flags['issues-json'] && flags['issues-json'] !== true ? String(flags['issues-json']) : '');
+  return Object.assign({ slug }, checkPlanCoverage({ parsed, prdContext, slug, issues }));
+}
+
 const HANDLERS = {
   parse: (argv) => runParse(argv),
+  'check-plan': (argv) => runCheckPlan(argv),
   'scaffold-plan': (argv) => runScaffoldPlan(argv),
   'scaffold-calls': (argv) => runScaffoldCalls(argv),
   'scaffold-dep-args': (argv) => runScaffoldDepArgs(argv),
@@ -1704,7 +1759,7 @@ function main(argv) {
     process.stdout.write(
       JSON.stringify({
         error:
-          'Missing subcommand. Usage: trd-cli <parse|scaffold-plan|scaffold-calls|scaffold-dep-args|bead-context|phase-status|next-task|pr-plan|resolve-sdlc|resolve-bdd|validate-workstream|create-workstream-trd|workstream-plan|workstream-status|beads-label|beads-stage|quickstart|list|status|migrate-frontmatter|choices-read|choices-write|validate|analyze|req-status|verify> <trd-path> [...]   (bead-context takes --bead <id> [--trd <path>] [--issue-json <file>] instead of <trd-path>)',
+          'Missing subcommand. Usage: trd-cli <parse|check-plan|scaffold-plan|scaffold-calls|scaffold-dep-args|bead-context|phase-status|next-task|pr-plan|resolve-sdlc|resolve-bdd|validate-workstream|create-workstream-trd|workstream-plan|workstream-status|beads-label|beads-stage|quickstart|list|status|migrate-frontmatter|choices-read|choices-write|validate|analyze|req-status|verify> <trd-path> [...]   (bead-context takes --bead <id> [--trd <path>] [--issue-json <file>] instead of <trd-path>)',
       }) + '\n'
     );
     return 1;
@@ -1728,7 +1783,7 @@ function main(argv) {
     process.stdout.write(json + '\n');
     // `bead-context` reports an unusable bead as a full JSON object with ok:false; that must
     // also fail the process so shell callers (`|| stop`) cannot miss it.
-    return subcommand === 'bead-context' && result && result.ok === false ? 1 : 0;
+    return (subcommand === 'bead-context' || subcommand === 'check-plan') && result && result.ok === false ? 1 : 0;
   } catch (err) {
     const message = err && err.message ? err.message : String(err);
     process.stdout.write(JSON.stringify({ error: message }) + '\n');
