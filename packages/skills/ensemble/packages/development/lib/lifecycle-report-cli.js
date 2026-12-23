@@ -65,6 +65,8 @@ function generate(args, deps = {}) {
   if (!ledger.ok) return ledger;
   const prices = us.loadPriceList({ root });
   if (!prices.ok) return prices;
+  const definitions = lr.readPhaseDefinitions();
+  if (!definitions.ok) return definitions;
   const usage = us.readUsage({ runtime: a.runtime || 'claude', sessionDir: a['session-dir'] || defaultSessionDir(root) });
   const runReader = deps.runReader || lr.makeRunIndexReader(root, deps.exec, RUN_LOOKUP_TIMEOUT_MS);
   const report = lr.buildPhaseReport({
@@ -74,7 +76,7 @@ function generate(args, deps = {}) {
     usage,
     priceList: prices,
   });
-  const content = lr.renderReport({ tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), priceListDate: prices.date, report });
+  const content = lr.renderReport({ tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), priceListDate: prices.date, report, definitions });
   const w = lr.writeReport(root, tag.tag, content);
   if (!w.ok) return w;
   return { ok: true, reportPath: w.reportPath, unknownPhases: report.phases.filter(p => p.elapsedSec === lr.UNKNOWN).map(p => p.phase) };

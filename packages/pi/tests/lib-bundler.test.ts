@@ -635,6 +635,17 @@ describe('bundleLibs against real packages directory', () => {
     expect(new Set(outputPaths).size).toBe(outputPaths.length);
   });
 
+  it('ships the lifecycle report CLI, its libs and its config, and the vendored CLI resolves that config', async () => {
+    await bundleLibs(repoRoot, outputRoot, {});
+    const vendor = path.join(outputRoot, 'vendor');
+    for (const f of ['lib/lifecycle-report-cli.js', 'lib/lifecycle-report.js', 'lib/lifecycle-usage-sources.js', 'config/lifecycle-report.json']) {
+      expect(fs.existsSync(path.join(vendor, f))).toBe(true);
+    }
+    // The vendored library reads ../config/lifecycle-report.json from vendor/lib: the phase definitions must load from there.
+    const out = execFileSync(process.execPath, ['-e', "const r=require(process.argv[1]).readPhaseDefinitions();process.stdout.write(JSON.stringify([r.ok,r.phases&&r.phases.length]))", path.join(vendor, 'lib', 'lifecycle-report.js')], { encoding: 'utf-8' });
+    expect(JSON.parse(out)).toEqual([true, 4]);
+  });
+
   it('all results have type === "lib"', async () => {
     const results = await bundleLibs(repoRoot, outputRoot, { dryRun: true });
     for (const result of results) {

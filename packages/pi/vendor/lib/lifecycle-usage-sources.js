@@ -1,0 +1,234 @@
+'use strict';
+
+/**
+ * Lifecycle report usage source and pricing (TRD-004).
+ *
+ * readUsage reads Claude Code session transcripts and keeps ONLY timestamp, model and
+ * the four token counts. No message content ever leaves this module.
+ * Pricing turns usage into USD from an editable price list: `measured` when priced,
+ * `unknown` (never zero) when no source, no price, or a needed rate is missing.
+ * The session directory is a parameter; nothing here reads the home directory itself.
+ */
+
+const fs = require('fs');
+const path = require('path');
+
+const DEFAULT_CONFIG_PATH = path.join(__dirname, '..', 'config', 'lifecycle-report.json');
+const OVERRIDE_RELATIVE = path.join('.ensemble', 'lifecycle-report.json');
+// cache_creation_input_tokens is priced at the single cacheWrite rate (the 5-minute write rate);
+// 1-hour-TTL cache writes are not distinguished in the transcript usage fields we keep.
+const RATE_KEYS = ['input', 'output', 'cacheWrite', 'cacheRead'];
+const TOKEN_FIELD = { input: 'inputTokens', output: 'outputTokens', cacheWrite: 'cacheWriteTokens', cacheRead: 'cacheReadTokens' };
+
+function count(v) {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0;
+}
+
+function listJsonl(dir) {
+  try {
+    return fs.readdirSync(dir).filter(f => f.endsWith('.jsonl')).sort().map(f => path.join(dir, f));
+  } catch (e) {
+    return [];
+  }
+}
+
+/** Extract the allowed fields from one parsed transcript line, or null when it carries no usage. */
+function pick(obj) {
+  const msg = obj && obj.message;
+  const u = msg && msg.usage;
+  if (!u || typeof u !== 'object') return null;
+  if (typeof obj.timestamp !== 'string') return 'unusable';
+  return {
+    ts: obj.timestamp,
+    model: typeof msg.model === 'string' ? msg.model : null,
+    inputTokens: count(u.input_tokens),
+    outputTokens: count(u.output_tokens),
+    cacheReadTokens: count(u.cache_read_input_tokens),
+    cacheWriteTokens: count(u.cache_creation_input_tokens)
+  };
+}
+
+/**
+ * Read recorded usage for the project's session directory.
+ * opts: { runtime='claude', sessionDir, sessionId? }. With sessionId, reads
+ * <sessionId>.jsonl and <sessionId>/subagents/*.jsonl; without, every top-level
+ * session file and its subagents. A record repeated under one requestId counts once
+ * (the last occurrence wins, since streamed partials grow; message.id is the key when requestId is absent). Returns { ok:true, records, skippedLines } or
+ * { ok:false, status:'unavailable', reason }.
+ */
+function readUsage(opts = {}) {
+  const { runtime = 'claude', sessionDir, sessionId } = opts;
+  if (runtime !== 'claude') {
+    return { ok: false, status: 'unavailable', reason: `no usage source for runtime ${String(runtime)}` };
+  }
+  if (typeof sessionDir !== 'string' || !fs.existsSync(sessionDir)) {
+    return { ok: false, status: 'unavailable', reason: 'session directory not found' };
+  }
+  let ids;
+  if (sessionId !== undefined) {
+    if (typeof sessionId !== 'string' || !/^[A-Za-z0-9._-]+$/.test(sessionId) || /^\.+$/.test(sessionId)) {
+      return { ok: false, status: 'unavailable', reason: 'invalid session id' };
+    }
+    ids = [sessionId];
+  } else {
+    ids = listJsonl(sessionDir).map(f => path.basename(f, '.jsonl'));
+  }
+  const files = [];
+  for (const id of ids) {
+    const main = path.join(sessionDir, `${id}.jsonl`);
+    if (fs.existsSync(main)) files.push(main);
+    files.push(...listJsonl(path.join(sessionDir, id, 'subagents')));
+  }
+  if (files.length === 0) return { ok: false, status: 'unavailable', reason: 'no session transcripts found' };
+
+  const byRequest = new Map();
+  const loose = [];
+  let skippedLines = 0;
+  let skippedFiles = 0;
+  for (const file of files) {
+    let text;
+    try {
+      text = fs.readFileSync(file, 'utf8');
+    } catch (e) {
+      skippedFiles += 1;
+      continue;
+    }
+    for (const line of text.split('\n')) {
+      if (!line.trim()) continue;
+      let obj;
+      try {
+        obj = JSON.parse(line);
+      } catch (e) {
+        skippedLines += 1;
+        continue;
+      }
+      const rec = pick(obj);
+      if (!rec) continue;
+      if (rec === 'unusable') {
+        skippedLines += 1;
+        continue;
+      }
+      const key = (typeof obj.requestId === 'string' && obj.requestId) || (obj.message && typeof obj.message.id === 'string' && obj.message.id) || '';
+      if (key) byRequest.set(key, rec);
+      else loose.push(rec);
+    }
+  }
+  // Total order: parsable timestamps ascending, unparsable ones after them, ties by original index.
+  const records = [...byRequest.values(), ...loose]
+    .map((rec, i) => ({ rec, i, t: Date.parse(rec.ts) }))
+    .sort((a, b) => {
+      const an = Number.isNaN(a.t);
+      const bn = Number.isNaN(b.t);
+      if (an !== bn) return an ? 1 : -1;
+      return (an ? 0 : a.t - b.t) || a.i - b.i;
+    })
+    .map(x => x.rec);
+  return { ok: true, records, skippedLines, skippedFiles };
+}
+
+function readJson(file) {
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+/**
+ * Load the price list: shipped config with the project override merged over it
+ * (per model, per rate). Re-read on every call, so edits apply without a rebuild.
+ * Returns { ok:true, date, models } or { ok:false, code:'CONFIG_ERROR', message }.
+ */
+function loadPriceList(opts = {}) {
+  const { root, configPath = DEFAULT_CONFIG_PATH, overridePath } = opts;
+  let base;
+  try {
+    base = readJson(configPath);
+  } catch (e) {
+    return { ok: false, code: 'CONFIG_ERROR', message: `cannot read price list: ${e.message}` };
+  }
+  const merged = { date: null, models: Object.create(null) };
+  const apply = list => {
+    if (!list || typeof list !== 'object') return;
+    if (typeof list.date === 'string') merged.date = list.date;
+    const models = list.models && typeof list.models === 'object' ? list.models : {};
+    for (const [id, rates] of Object.entries(models)) {
+      if (id === '__proto__' || !rates || typeof rates !== 'object') continue;
+      const entry = merged.models[id] || Object.create(null);
+      for (const k of Object.keys(rates)) {
+        if (k !== '__proto__') entry[k] = rates[k];
+      }
+      merged.models[id] = entry;
+    }
+  };
+  apply(base.priceList);
+  const ov = overridePath || (root ? path.join(root, OVERRIDE_RELATIVE) : null);
+  if (ov && fs.existsSync(ov)) {
+    try {
+      apply(readJson(ov).priceList);
+    } catch (e) {
+      return { ok: false, code: 'CONFIG_ERROR', message: `cannot read project price override: ${e.message}` };
+    }
+  }
+  return { ok: true, date: merged.date, models: merged.models };
+}
+
+function unknown(reason, models) {
+  return { label: 'unknown', currency: 'USD', usd: null, reason, models: models || [] };
+}
+
+/**
+ * Rates for a model id: exact match, else the longest configured id that the model id
+ * extends at a hyphen boundary (claude-sonnet-4-5-20250929 uses claude-sonnet-4-5).
+ */
+function ratesFor(models, id) {
+  if (!id) return undefined;
+  if (Object.prototype.hasOwnProperty.call(models, id)) return models[id];
+  let best;
+  for (const key of Object.keys(models)) {
+    if (id.startsWith(`${key}-`) && (best === undefined || key.length > best.length)) best = key;
+  }
+  return best === undefined ? undefined : models[best];
+}
+
+/**
+ * Price recorded usage. `usage` is a readUsage result or an array of usage records
+ * (for example the records inside one phase window).
+ * Returns { label:'measured', currency:'USD', usd } or { label:'unknown', usd:null, reason, models }.
+ * Never returns zero for a missing source, price or rate.
+ */
+function priceUsage(usage, priceList) {
+  if (!usage || usage.ok === false) {
+    return unknown((usage && usage.reason) || 'no usage source available');
+  }
+  const records = Array.isArray(usage) ? usage : usage.records;
+  if (!Array.isArray(records) || records.length === 0) return unknown('no usage recorded');
+  if (!priceList || priceList.ok === false || !priceList.models) return unknown('no price list available');
+
+  const missing = new Set();
+  let usd = 0;
+  let priced = 0;
+  for (const r of records) {
+    if (RATE_KEYS.every(k => count(r[TOKEN_FIELD[k]]) === 0)) continue;
+    priced += 1;
+    const rates = ratesFor(priceList.models, r.model);
+    if (!rates) {
+      missing.add(r.model || '(unrecorded model)');
+      continue;
+    }
+    for (const k of RATE_KEYS) {
+      const tokens = count(r[TOKEN_FIELD[k]]);
+      if (tokens === 0) continue;
+      const rate = rates[k];
+      if (typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0) {
+        missing.add(r.model);
+        continue;
+      }
+      usd += (tokens / 1e6) * rate;
+    }
+  }
+  if (priced === 0) return unknown('no usage recorded');
+  if (missing.size > 0) {
+    const models = [...missing].sort();
+    return unknown(`missing price entry for ${models.join(', ')}`, models);
+  }
+  return { label: 'measured', currency: 'USD', usd };
+}
+
+module.exports = { readUsage, loadPriceList, priceUsage, DEFAULT_CONFIG_PATH, OVERRIDE_RELATIVE };
