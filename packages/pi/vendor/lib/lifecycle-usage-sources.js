@@ -124,6 +124,7 @@ function streamLines(file, limits, started, clock, totalBefore, onLine) {
       const nl = text.indexOf('\n', from);
       if (nl < 0) break;
       if (discarding) discarding = false;
+      else if (rest.length + (nl - from) > limits.maxLineChars) longLines += 1; // a complete line that is too long is skipped too
       else onLine(rest + text.slice(from, nl));
       rest = '';
       from = nl + 1;
@@ -144,7 +145,7 @@ function streamLines(file, limits, started, clock, totalBefore, onLine) {
       feed(dec.write(buf.subarray(0, n)));
     }
     feed(dec.end());
-    if (!discarding && rest) onLine(rest);
+    if (!discarding && rest) { if (rest.length > limits.maxLineChars) longLines += 1; else onLine(rest); }
   } catch (e) {
     return { error: true };
   } finally {

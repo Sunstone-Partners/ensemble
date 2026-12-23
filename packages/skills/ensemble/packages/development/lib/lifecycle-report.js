@@ -177,21 +177,59 @@ function ledgerPathFor(root, tag) {
  * config. Identical for every report: no per-feature input is accepted. Returns
  * {ok:true, phases:[{id, activities[]}]} in the fixed lifecycle order.
  */
-function readPhaseDefinitions(configPath = DEFAULT_CONFIG_PATH) {
+function readPhaseDefinitions(configPath = DEFAULT_CONFIG_PATH, projectPhases) {
   let cfg;
   try {
     cfg = JSON.parse(fs.readFileSync(configPath, 'utf8'));
   } catch (e) {
     return { ok: false, code: 'CONFIG_ERROR', message: `cannot read lifecycle report config: ${e.message}` };
   }
+  const check = (list, where) => {
+    const ids = list.map(p => p && p.id);
+    const okShape = ids.length === PHASES.length && PHASES.every((id, i) => ids[i] === id)
+      && list.every(p => Array.isArray(p.activities) && p.activities.length > 0 && p.activities.every(isString));
+    return okShape ? null : { ok: false, code: 'CONFIG_ERROR', message: `${where} must define ${PHASES.join(', ')} in order, each with a non-empty activities list` };
+  };
   const list = cfg && Array.isArray(cfg.phases) ? cfg.phases : [];
-  const ids = list.map(p => p && p.id);
-  const okShape = ids.length === PHASES.length && PHASES.every((id, i) => ids[i] === id)
-    && list.every(p => Array.isArray(p.activities) && p.activities.length > 0 && p.activities.every(isString));
-  if (!okShape) {
-    return { ok: false, code: 'CONFIG_ERROR', message: `config must define ${PHASES.join(', ')} in order, each with a non-empty activities list` };
+  const bad = check(list, 'config');
+  if (bad) return bad;
+  // A project override replaces the descriptive grouping (the activities each phase covers); the phase ids stay fixed.
+  let use = list;
+  if (projectPhases !== undefined) {
+    if (!Array.isArray(projectPhases)) return { ok: false, code: 'CONFIG_ERROR', message: 'project config phases must be a list' };
+    const badp = check(projectPhases, 'project config phases');
+    if (badp) return badp;
+    use = projectPhases;
   }
-  return { ok: true, phases: list.map(p => ({ id: p.id, activities: p.activities.slice() })) };
+  return { ok: true, phases: use.map(p => ({ id: p.id, activities: p.activities.slice() })) };
+}
+
+/**
+ * The per-project override file <root>/.ensemble/lifecycle-report.json, for the two non-price settings:
+ * `idleThresholdSec` (a finite number >= 0; default DEFAULT_IDLE_THRESHOLD_SEC) and `phases` (the activities
+ * each phase covers, same shape as the shipped config). Prices are read by lifecycle-usage-sources.
+ * Returns {ok:true, idleThresholdSec, phases?} or {ok:false, code:'CONFIG_ERROR', message}. A missing file is fine.
+ */
+function readProjectSettings(root) {
+  const out = { ok: true, idleThresholdSec: DEFAULT_IDLE_THRESHOLD_SEC };
+  if (!isString(root)) return out;
+  const file = path.join(root, '.ensemble', 'lifecycle-report.json');
+  if (!fs.existsSync(file)) return out;
+  let cfg;
+  try {
+    cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (e) {
+    return { ok: false, code: 'CONFIG_ERROR', message: `cannot read project lifecycle report config: ${e.message}` };
+  }
+  if (!cfg || typeof cfg !== 'object') return out;
+  if (cfg.idleThresholdSec !== undefined) {
+    if (typeof cfg.idleThresholdSec !== 'number' || !Number.isFinite(cfg.idleThresholdSec) || cfg.idleThresholdSec < 0) {
+      return { ok: false, code: 'CONFIG_ERROR', message: 'idleThresholdSec in the project config must be a number of seconds, 0 or more' };
+    }
+    out.idleThresholdSec = cfg.idleThresholdSec;
+  }
+  if (cfg.phases !== undefined) out.phases = cfg.phases;
+  return out;
 }
 
 const DEFAULT_IDLE_THRESHOLD_SEC = 1800;
@@ -563,7 +601,7 @@ function buildPhaseReport(input = {}) {
  * parsed JSON. `exec(file, args, input)` is injectable (default child_process.execFileSync).
  */
 function makeRunIndexReader(projectRoot, exec, timeoutMs = 15000) {
-  const run = exec || ((file, args, input) => require('child_process').execFileSync(file, args, { input, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] }));
+  const run = exec || ((file, args, input) => require('child_process').execFileSync(file, args, { input, encoding: 'utf8', timeout: typeof timeoutMs === 'function' ? timeoutMs() : timeoutMs, maxBuffer: 4 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] }));
   const cli = path.join(__dirname, 'run-index-cli.js');
   return artifactPath => {
     try {
@@ -596,6 +634,20 @@ function costFigure(c) {
     ? { label: cost.label, currency: 'USD', usd: usdFigure(cost.usd) }
     : { label: 'unknown', currency: 'USD', usd: null, reason: oneLine(cost.reason || (cost.label === 'measured' ? 'priced figure is not a finite number' : 'unavailable')), models: (cost.models || []).map(m => oneLine(m, 120)) };
 }
+/** A report path as written in the report: relative to the project root, never an absolute path or home directory. */
+function reportPath(p, root) {
+  const raw = String(p === undefined || p === null ? '' : p);
+  if (!path.isAbsolute(raw) && !/^[A-Za-z]:[\\/]/.test(raw)) return raw.replace(/\\/g, '/');
+  if (isString(root)) {
+    const rel = path.relative(path.resolve(root), raw);
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return rel.split(path.sep).join('/');
+  }
+  return path.basename(raw.replace(/\\/g, '/'));
+}
+/** Replace every absolute path in free text (an error message can name the node binary or a home directory). */
+function stripAbsolutePaths(text) {
+  return String(text === undefined || text === null ? '' : text).replace(/(^|[\s('"=:])(?:\/|[A-Za-z]:[\\/])[^\s'")]*/g, '$1<path>');
+}
 function docId(p) { return oneLine(path.basename(String(p || '').replace(/\\/g, '/')).replace(/\.md$/i, ''), 200); }
 
 /**
@@ -624,11 +676,12 @@ function figuresOf(input) {
   const usage = rep.usage || {};
   return {
     tag: i.tag,
-    prd: { id: docId(pair.prdPath), path: oneLine(pair.prdPath, 400) },
-    trd: { id: docId(pair.trdPath), path: oneLine(pair.trdPath, 400) },
+    prd: { id: docId(pair.prdPath), path: oneLine(reportPath(pair.prdPath, i.root), 400) },
+    trd: { id: docId(pair.trdPath), path: oneLine(reportPath(pair.trdPath, i.root), 400) },
     generatedAt: new Date(i.generatedAt || Date.now()).toISOString(),
     priceListDate: i.priceListDate ? oneLine(i.priceListDate, 40) : UNKNOWN,
     runs: ((rep.plan && rep.plan.runIds) || []).map(r => oneLine(r, 120)),
+    lookupErrors: ((rep.plan && rep.plan.lookupErrors) || []).map(e => oneLine(`${reportPath(e && e.path, i.root)}: ${stripAbsolutePaths(e && e.message)}`, 300)),
     phases: (rep.phases || []).map(p => ({
       phase: p.phase,
       activities: activitiesOf(p.phase),
@@ -770,6 +823,7 @@ function renderReport(input) {
   out.push('- unknown means the figure could not be measured; it is never shown as zero.');
   if (f.usage.skippedLines > 0) out.push(`- ${f.usage.skippedLines} transcript line(s) could not be read and were skipped.`);
   if (f.usage.skippedFiles > 0) out.push(`- ${f.usage.skippedFiles} transcript file(s) that can overlap the work could not be read and were skipped; cost is unknown for that reason.`);
+  for (const e of f.lookupErrors) out.push(`- Plan run lookup failed (${e}); Plan time may come from marks or be unknown.`);
   if (t.cost.excludesUnattributed) out.push('- The cost total excludes usage that fell outside every phase span (see Unattributed usage).');
   out.push('');
   return out.join('\n');
@@ -839,6 +893,7 @@ module.exports = {
   validateMark,
   ledgerPathFor,
   readPhaseDefinitions,
+  readProjectSettings,
   TAG_PATTERN,
   REF_PATTERN,
   isValidTag,

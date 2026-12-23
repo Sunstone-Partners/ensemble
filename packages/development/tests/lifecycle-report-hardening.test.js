@@ -13,6 +13,14 @@ const SKILLS = path.join(__dirname, '..', 'skills');
 const skill = n => fs.readFileSync(path.join(SKILLS, n, 'SKILL.md'), 'utf8');
 const dirs = [];
 afterAll(() => dirs.forEach(d => fs.rmSync(d, { recursive: true, force: true })));
+const hasBirthtime = (() => {
+  const f = path.join(os.tmpdir(), `lcr-birth-${process.pid}`);
+  fs.writeFileSync(f, 'x');
+  const ok = fs.statSync(f).birthtimeMs > 0;
+  fs.unlinkSync(f);
+  if (!ok) process.stderr.write('born-after-window test skipped: this filesystem reports a birth time of 0\n');
+  return ok;
+})();
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'lcr-hard-')); dirs.push(d); return d; };
 
 describe('shell safety', () => {
@@ -79,11 +87,14 @@ describe('bounded transcript reads', () => {
     expect(us.readUsage({ sessionDir: d, maxMs: 5, clock: () => (t += 10) })).toMatchObject({ ok: false, status: 'partial' });
   });
   test('an over-long line is skipped and counted without being buffered', () => {
-    const d = sessions({ 's.jsonl': `${'x'.repeat(5000)}\n${line('a')}` });
+    // A COMPLETE, valid usage line far over the cap inside one chunk: it must be skipped for its length, not parsed.
+    const long = JSON.stringify({ timestamp: '2026-12-22T10:00:00.000Z', requestId: 'long', pad: 'x'.repeat(5000), message: { model: 'claude-sonnet-5-5', usage: { input_tokens: 10, output_tokens: 1 } } });
+    const d = sessions({ 's.jsonl': `${long}\n${line('a')}${long}` }); // also a long last line with no newline
     const r = us.readUsage({ sessionDir: d, maxLineChars: 1000 });
     expect(r.ok).toBe(true);
-    expect(r.records).toHaveLength(1);
-    expect(r.skippedLines).toBe(1);
+    expect(r.records.map(x => x.requestId || x.id || 1)).toHaveLength(1);
+    expect(r.skippedLines).toBe(2);
+    expect(us.readUsage({ sessionDir: d }).records).toHaveLength(2); // under the default cap the same lines are read
   });
   test('the report states the partial reason in the usage source and keeps cost unknown', () => {
     const d = sessions({ 's.jsonl': Array.from({ length: 50 }, (_, i) => line(`r${i}`)).join('') });
@@ -219,7 +230,7 @@ describe('usage window: only transcripts that can overlap the work are read', ()
     expect(r).toMatchObject({ ok: true, filteredFiles: 1 });
     expect(r.records).toHaveLength(2);
   });
-  test('a file born after the window is skipped on its first record; a copied file with in-window records is read', () => {
+  (hasBirthtime ? test : test.skip)('a file born after the window is skipped on its first record; a copied file with in-window records is read', () => {
     const d = tmp();
     // birth time is "now", far after the 2020 window (a later mtime keeps the birth time from being pulled back), so the first record decides
     put(d, 'late.jsonl', line('l', '2031-01-01T00:00:00.000Z'), '2031-01-01T00:00:00.000Z');

@@ -32,9 +32,13 @@ afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
 /** Run the generate command exactly as Step 5b words it, with the TRD placeholder filled in. */
 function runStep5b(trd) {
-  const m = step5b.match(/`node "\$LIFECYCLE_CLI" generate (--trd '<TRD_FILE_PATH>')`/);
-  expect(m).not.toBeNull(); // Step 5b must word the generate command with the TRD placeholder only
-  const args = ['--trd', trd];
+  const m = step5b.match(/`node "\$LIFECYCLE_CLI" (generate [^`]*)`/);
+  expect(m).not.toBeNull(); // Step 5b must word a generate command
+  // Execute the command the skill words: substitute the placeholder and split on the single quotes it uses.
+  const words = m[1].replace('<TRD_FILE_PATH>', trd).match(/'[^']*'|\S+/g).map(w => w.replace(/^'|'$/g, ''));
+  expect(words[0]).toBe('generate');
+  expect(words.join(' ')).not.toMatch(/<[A-Z_]+>/); // every placeholder was filled
+  const args = words.slice(1);
   const r = spawnSync(process.execPath, [CLI_PATH, 'generate', ...args, '--root', root, '--session-dir', sessionDir], { encoding: 'utf8' });
   return { status: r.status, out: JSON.parse(r.stdout.trim().split('\n').pop()) };
 }
