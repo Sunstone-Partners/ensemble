@@ -22,13 +22,17 @@ const TIERS_FILE = path.join('scripts', 'test-tiers.json');
 
 /**
  * A pull request touching any of these runs the full suite. Written down here and in docs/ci-test-tiers.md.
- * Engine, workflows, scripts (release, generation, validation), build and jest config, and the tier list itself.
+ * Engine and every other CLI under packages/development/lib and packages/development/toolchain (the integration
+ * tests cover them), the evals and the implement-trd-tasks skill and command sources the entry evals check, workflows,
+ * scripts (release, generation, validation), build and jest config (root or workspace package.json), and the tier list.
  */
 const FULL_PATHS = [
-  /^packages\/development\/lib\/engine\//,
+  /^packages\/development\/(lib|toolchain)\//,
+  /^evals\//,
+  /^packages\/[^/]+\/(skills|commands)\/(ensemble\/)?(ensemble-)?implement-trd-tasks/,
   /^\.github\//,
   /^scripts\//,
-  /^package(-lock)?\.json$/,
+  /^(packages\/[^/]+\/)?package(-lock)?\.json$/,
   /^jest\.config\.js$/,
   /^packages\/[^/]+\/jest\.config\.js$/,
   /^packages\/development\/tests\/(helpers|fixtures)\//,
@@ -56,11 +60,14 @@ function checkTiers(root, override) {
   const problems = [];
   const all = new Set(listTestFiles(root));
   const seen = new Set();
+  let previous = null;
   for (const f of integration) {
     if (typeof f !== 'string' || !f.endsWith('.test.js') || f.startsWith('..') || path.isAbsolute(f)) problems.push(`${f}: not a repository test file path`);
     else if (seen.has(f)) problems.push(`${f}: listed more than once`);
+    else if (previous !== null && f < previous) problems.push(`${f}: out of order (the list must stay sorted)`);
     else if (!all.has(f)) problems.push(`${f}: does not exist (stale entry; a test left in the fast tier by a rename)`);
     seen.add(f);
+    if (typeof f === 'string') previous = f;
   }
   return problems;
 }

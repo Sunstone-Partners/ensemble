@@ -35,6 +35,11 @@ describe('tier definition', () => {
     expect(tiers.checkTiers(ROOT, { integration: ['../x.test.js'] }).join('\n')).toMatch(/not a repository test file/);
   });
 
+  test('an unsorted list is a problem', () => {
+    const [a, b] = tiers.loadTiers(ROOT).integration;
+    expect(tiers.checkTiers(ROOT, { integration: [b, a] }).join('\n')).toMatch(/out of order/);
+  });
+
   test('tierOf puts a listed file in integration and everything else in fast', () => {
     const f = tiers.loadTiers(ROOT).integration[0];
     expect(tiers.tierOf(f, ROOT)).toBe('integration');
@@ -58,6 +63,15 @@ describe('which tier a CI run uses (fails safe)', () => {
     'package-lock.json',
     'jest.config.js',
     'packages/development/jest.config.js',
+    'packages/development/lib/pr-review-cli.js',
+    'packages/development/toolchain/adapters/x.js',
+    'evals/tests/ensemble-engine-workdir.test.js',
+    'evals/checks/x.js',
+    'packages/development/skills/ensemble-implement-trd-tasks/SKILL.md',
+    'packages/full/skills/ensemble-implement-trd-tasks/references/x.md',
+    'packages/development/commands/implement-trd-tasks.yaml',
+    'packages/development/commands/ensemble/implement-trd-tasks.md',
+    'packages/development/package.json',
   ])('a PR touching %s runs the full suite', (file) => {
     const r = pr(['docs/x.md', file]);
     expect(r.tier).toBe('full');
@@ -141,6 +155,12 @@ describe('release safety', () => {
     expect(own.length).toBeGreaterThan(0);
     expect(ignored[0]).toBe('/node_modules/');
     expect(ignored).toHaveLength(own.length + 1);
+    // Each pattern is anchored and matches its own file and no other integration file.
+    const all = tiers.loadTiers(ROOT).integration;
+    own.forEach((f, i) => {
+      const re = new RegExp(ignored[i + 1].replace('<rootDir>/', 'packages/development/'));
+      expect(all.filter((g) => re.test(g))).toEqual([f]);
+    });
   });
 
   test('the fast tier leaves the full-only entry evals out of the root config, and they exist', () => {

@@ -50,7 +50,7 @@ A PR that changes an integration test file also runs the full suite.
 
 ## What this does not cover
 
-A PR that changes `packages/development/lib/` outside `engine/` (for example a pr-review CLI) runs the fast tier, so an integration test that exercises that code does not run on the PR. The full run on `dev` after the merge catches it before the release does. Add the path to `FULL_PATHS` if a class of such changes proves risky.
+A PR that changes only prose, docs or code outside `packages/development/lib/`, `packages/development/toolchain/`, `evals/`, the implement-trd-tasks skill and command sources, `scripts/`, `.github/` and the build and jest config runs the fast tier. Everything under those paths runs the full suite, because the integration tests and the three engine entry evals exercise them. Review of #667 (issue #668) widened the rule to the whole of `packages/development/lib/` and `toolchain/`, so the default fails safe; a maintainer can narrow it again; that is a decision for them, not a default.
 
 ## Local CI gate
 
