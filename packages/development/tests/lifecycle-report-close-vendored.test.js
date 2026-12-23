@@ -15,6 +15,7 @@ const FILES = [
   'lifecycle-report-cli.js',
   'engine/lifecycle-report-step.js',
   'engine/verbs/implement-close.js',
+  'engine/messages.js',
 ];
 
 const sha = (p) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');

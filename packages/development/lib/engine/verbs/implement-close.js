@@ -260,7 +260,9 @@ function closeHandler(call) {
   // writes one. It decides nothing: a failure is one visible line, never a change of verdict.
   const lifecycle = generateForClose(
     call,
-    overridden
+    // Only a genuinely INCOMPLETE verdict is reported as an override; skipping the criterion
+    // review of a COMPLETE verdict is not an INCOMPLETE close.
+    overridden && report.verdict === 'INCOMPLETE'
       ? { trdPath, override: { verdict: 'INCOMPLETE', gapCount: report.gapCount } }
       : { trdPath }
   );

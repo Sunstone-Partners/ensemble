@@ -84,17 +84,31 @@ function git(fx, args) {
 }
 
 /** A tagged pair (TRD names its PRD with `prd_reference`) or, with `tagged: false`, the untagged fixture. */
-function closeRepo({ tagged = true } = {}) {
+function closeRepo({ tagged = true, criteria = false } = {}) {
   const trdPath = tagged ? TRD_PATH : UNTAGGED_TRD;
   const prdPath = tagged ? PRD_PATH : 'docs/PRD/PRD-fixture.md';
-  let trd = fixtureTrd({ prd: true, satisfies: SATISFIES, targetFiles: true });
+  let trd = fixtureTrd({
+    prd: true,
+    satisfies: SATISFIES,
+    targetFiles: true,
+    ...(criteria
+      ? { validates: { 'TRD-001-TEST': 'AC-001-1, AC-001-2, AC-001-3', 'TRD-003-TEST': 'AC-002-1', 'TRD-004-TEST': 'AC-003-1' } }
+      : {}),
+  });
   if (tagged) trd = trd.replace('prd: docs/PRD/PRD-fixture.md', `prd: ${PRD_PATH}\nprd_reference: ${PRD_PATH}`);
   const fx = makeRepo({
     files: {
       'README.md': 'widget engine\n',
       'package.json': `${JSON.stringify({ name: SLUG, version: '1.0.0', scripts: { test: 'node -e "process.exit(0)"' } })}\n`,
       [trdPath]: trd,
-      [prdPath]: fixturePrd(),
+      [prdPath]: fixturePrd(criteria ? { acs: true } : {}),
+      ...(criteria
+        ? {
+            'src/render.js': 'module.exports = () => "report";\n',
+            'tests/widget-store.test.js': "test('proves it', () => {});\n",
+            'tests/widget-delete.test.js': "test('proves it', () => {});\n",
+          }
+        : {}),
       [BEADS_EXPORT]: '',
     },
     init: false,
@@ -218,6 +232,18 @@ describe('close writes the lifecycle report', () => {
     expect(envelope.data.COMMIT.committed).toBe(true);
     expect(text).toMatch(/Gap count: 1/);
     expect(git(fx, ['show', '--name-only', '--format=', 'HEAD']).split('\n')).toEqual([BEADS_EXPORT]);
+  });
+});
+
+describe('an override of the missing criterion review is not an INCOMPLETE override', () => {
+  test('review-skipped override close: ordinary report, no Close override section, no INCOMPLETE statement', () => {
+    const fx = readyRepo({ criteria: true });
+    const { envelope, exitCode } = checked(fx, close(fx, { interactive: true, args: ['--override-incomplete'], confirm: true }));
+    expect(exitCode).toBe(0);
+    expect(envelope.data).toMatchObject({ OVERRIDDEN: true, VERDICT: 'COMPLETE', LIFECYCLE_REPORT_PATH: REPORT });
+    const text = fs.readFileSync(path.join(fx.root, REPORT), 'utf8');
+    expect(text).not.toMatch(/Close override/);
+    expect(text).not.toMatch(/INCOMPLETE/);
   });
 });
 
