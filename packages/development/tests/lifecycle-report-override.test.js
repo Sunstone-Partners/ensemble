@@ -28,9 +28,255 @@ function project() {
 }
 const base = r => ({ prd: `docs/PRD/PRD-${TAG}.md`, trd: `docs/TRD/TRD-${TAG}.md`, root: r, 'session-dir': path.join(r, 'sessions') });
 const deps = { runReader: () => ({ ok: true, run: null }), now: () => new Date('2026-12-23T00:00:00.000Z') };
+const normDate = s => s.replace(/priceListDate: ".*"/, 'priceListDate: "<DATE>"').replace(/Price list date: .*/, 'Price list date: <DATE>');
+
+// Report text produced by the code as it was before the override change (commit cb633411^) for the fixture above.
+const BASELINE = `---
+lifecycleReport: 1
+tag: "2026-a3e62a03-demo-feature"
+prd:
+  id: "PRD-2026-a3e62a03-demo-feature"
+  path: "docs/PRD/PRD-2026-a3e62a03-demo-feature.md"
+trd:
+  id: "TRD-2026-a3e62a03-demo-feature"
+  path: "docs/TRD/TRD-2026-a3e62a03-demo-feature.md"
+generatedAt: "2026-12-23T00:00:00.000Z"
+priceListDate: "<DATE>"
+runs: []
+lookupErrors: []
+phases:
+  - phase: "Plan"
+    activities:
+      - "Writing and refining the PRD"
+      - "Writing and refining the TRD"
+      - "Producing and refining the task breakdown (beads plan)"
+    status: "no recorded activity"
+    elapsedSec: "unknown"
+    activeSec: "unknown"
+    idleGaps: []
+    cost:
+      label: "unknown"
+      currency: "USD"
+      usd: null
+      reason: "no session transcripts found"
+      models: []
+    usageRecords: 0
+    interruptedAttempts: 0
+    activeSharePct: null
+    costSharePct: null
+    reason: "no Plan start or end record"
+  - phase: "Implement"
+    activities:
+      - "Building the work"
+      - "Writing its tests"
+    status: "recorded"
+    elapsedSec: 3600
+    activeSec: 3600
+    idleGaps: []
+    cost:
+      label: "unknown"
+      currency: "USD"
+      usd: null
+      reason: "no session transcripts found"
+      models: []
+    usageRecords: 0
+    interruptedAttempts: 0
+    activeSharePct: 100
+    costSharePct: null
+  - phase: "Test"
+    activities:
+      - "Running test suites"
+      - "Fixing what the test runs find"
+    status: "no recorded activity"
+    elapsedSec: "unknown"
+    activeSec: "unknown"
+    idleGaps: []
+    cost:
+      label: "unknown"
+      currency: "USD"
+      usd: null
+      reason: "no session transcripts found"
+      models: []
+    usageRecords: 0
+    interruptedAttempts: 0
+    activeSharePct: null
+    costSharePct: null
+    reason: "no Test start or end record"
+  - phase: "Verification"
+    activities:
+      - "Code review of the change"
+      - "Completion verification against the PRD and TRD"
+    status: "no recorded activity"
+    elapsedSec: "unknown"
+    activeSec: "unknown"
+    idleGaps: []
+    cost:
+      label: "unknown"
+      currency: "USD"
+      usd: null
+      reason: "no session transcripts found"
+      models: []
+    usageRecords: 0
+    interruptedAttempts: 0
+    activeSharePct: null
+    costSharePct: null
+    reason: "no Verification start or end record"
+totals:
+  elapsedSec: 3600
+  activeSec: 3600
+  activeClamped: false
+  time:
+    partial: true
+    phasesKnown: 1
+    phasesUnknown: 3
+    missingPhases:
+      - "Plan"
+      - "Test"
+      - "Verification"
+  cost:
+    label: "unknown"
+    currency: "USD"
+    usd: null
+    reason: "no phase cost is known"
+    models: []
+    partial: true
+    excludesUnattributed: false
+    missingPhases:
+      - "Plan"
+      - "Implement"
+      - "Test"
+      - "Verification"
+unattributed:
+  records: 0
+  cost:
+    label: "unknown"
+    currency: "USD"
+    usd: null
+    reason: "no session transcripts found"
+    models: []
+usage:
+  status: "unavailable"
+  reason: "no session transcripts found"
+  records: 0
+  skippedLines: 0
+  skippedFiles: 0
+---
+
+# Lifecycle time and cost report: 2026-a3e62a03-demo-feature
+
+- PRD: PRD-2026-a3e62a03-demo-feature (docs/PRD/PRD-2026-a3e62a03-demo-feature.md)
+- TRD: TRD-2026-a3e62a03-demo-feature (docs/TRD/TRD-2026-a3e62a03-demo-feature.md)
+- Generated: 2026-12-23T00:00:00.000Z
+- Runs counted: none found
+- Price list date: <DATE>
+
+## Plan
+
+- Definition: Writing and refining the PRD; Writing and refining the TRD; Producing and refining the task breakdown (beads plan)
+- Status: no recorded activity
+- Elapsed: unknown
+- Active: unknown
+- Cost: unknown (no session transcripts found)
+- Usage records: 0
+- Share of active time: unknown
+- Interrupted attempts: 0
+- Share of cost: unknown
+- Idle gaps removed: none
+- Reason: no Plan start or end record
+
+## Implement
+
+- Definition: Building the work; Writing its tests
+- Status: recorded
+- Elapsed: 3600 s (1h 00m 00s) (own span; spans of different phases can overlap)
+- Active: 3600 s (1h 00m 00s)
+- Cost: unknown (no session transcripts found)
+- Usage records: 0
+- Share of active time: 100 %
+- Interrupted attempts: 0
+- Share of cost: unknown
+- Idle gaps removed: none
+
+## Test
+
+- Definition: Running test suites; Fixing what the test runs find
+- Status: no recorded activity
+- Elapsed: unknown
+- Active: unknown
+- Cost: unknown (no session transcripts found)
+- Usage records: 0
+- Share of active time: unknown
+- Interrupted attempts: 0
+- Share of cost: unknown
+- Idle gaps removed: none
+- Reason: no Test start or end record
+
+## Verification
+
+- Definition: Code review of the change; Completion verification against the PRD and TRD
+- Status: no recorded activity
+- Elapsed: unknown
+- Active: unknown
+- Cost: unknown (no session transcripts found)
+- Usage records: 0
+- Share of active time: unknown
+- Interrupted attempts: 0
+- Share of cost: unknown
+- Idle gaps removed: none
+- Reason: no Verification start or end record
+
+## Totals
+
+- Elapsed: 3600 s (1h 00m 00s) (wall-clock, earliest start to latest end) (partial: Plan, Test, Verification left out)
+- Active: 3600 s (1h 00m 00s) (partial: Plan, Test, Verification left out)
+- Cost: unknown (no phase cost is known) (partial: Plan, Implement, Test, Verification left out)
+- Cost excludes unattributed usage: no
+
+## Unattributed usage
+
+- Records: 0
+- Cost: unknown (no session transcripts found)
+
+## Usage source
+
+- Status: unavailable (no session transcripts found)
+- Records read: 0
+- Transcript lines skipped: 0
+- Transcript files skipped: 0
+
+## Notes
+
+- Cost is computed from recorded token counts and the price list dated above; it is a measured figure, not a bill.
+- Cache-creation tokens are all priced at the 5-minute cache-write rate; 1-hour cache writes are not distinguished in the transcripts, so a measured cost can understate real spend.
+- Total elapsed is the wall-clock window, not the sum of phase spans: Implement and Test can alternate, so their spans overlap. Shares use active time.
+- unknown means the figure could not be measured; it is never shown as zero.
+`;
+
 const reportFile = r => path.join(r, 'docs', 'reports', `${TAG}-lifecycle-report.md`);
 
 describe('generate with override', () => {
+  test('without override the text is identical to the pre-change baseline snapshot', () => {
+    const r = project();
+    const out = cli.generate(base(r), deps);
+    expect(normDate(fs.readFileSync(out.reportPath, 'utf8'))).toBe(BASELINE);
+  });
+
+  test('an override report contains no credential or transcript prompt text from the fixture', () => {
+    const r = project();
+    const SECRET = 'sk-ant-SECRET-0123456789abcdef';
+    const PROMPT = 'PROMPT-TEXT-SENTINEL please do the thing';
+    const line = (hm, text) => JSON.stringify({ timestamp: `2026-12-22T${hm}:00.000Z`, requestId: `r-${hm}`, message: { model: 'm', content: [{ type: 'text', text }], usage: { input_tokens: 1000, output_tokens: 10 } } });
+    fs.writeFileSync(path.join(r, 'sessions', 's1.jsonl'), `${line('09:30', `${PROMPT} key ${SECRET}`)}\nnot json ${SECRET}\n`);
+    const out = cli.generate({ ...base(r), override: { verdict: 'INCOMPLETE', gapCount: 2 } }, deps);
+    expect(out.ok).toBe(true);
+    const text = fs.readFileSync(out.reportPath, 'utf8');
+    expect(text).toContain('## Close override');
+    expect(text).not.toContain(SECRET);
+    expect(text).not.toContain('PROMPT-TEXT-SENTINEL');
+    expect(text).not.toMatch(/sk-[A-Za-z0-9_-]{8,}|api[_-]?key|password|secret/i);
+  });
+
+
   test('states verdict, overridden and gap count in body and frontmatter', () => {
     const r = project();
     const out = cli.generate({ ...base(r), override: { verdict: 'INCOMPLETE', gapCount: 2 } }, deps);
