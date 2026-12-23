@@ -552,9 +552,9 @@ function extractManualAcs(text) {
   const out = [];
   for (const value of labelledAcText(text, /Manually verified PRD ACs?:\s*(.*)$/i)) {
     const ids = value.match(new RegExp(AC_ID_PATTERN, 'gi')) || [];
-    // Only a connector that JOINS two ids is dropped; an "and" inside the reason prose stays.
+    // Only a connector run (", and", " & ") that JOINS two ids is dropped; an "and" inside the reason prose stays.
     const reason = value
-      .replace(new RegExp(`(${AC_ID_PATTERN})\\s*(?:,|;|&|\\band\\b)\\s*(?=${AC_ID_PATTERN})`, 'gi'), '$1 ')
+      .replace(new RegExp(`(${AC_ID_PATTERN})(?:[\\s,;&]|\\band\\b)+(?=${AC_ID_PATTERN})`, 'gi'), '$1 ')
       .replace(new RegExp(AC_ID_PATTERN, 'gi'), '')
       .replace(/^[\s,;&:()\u2014\u2013-]+/, '')
       .trim();
