@@ -250,3 +250,27 @@ describe('AC-5: every path that starts execution is gated', () => {
     }
   });
 });
+
+describe('issue 642: shipped skills bundle parity', () => {
+  const ROOT = path.join(__dirname, '..', '..', '..');
+  const bundle = path.join(ROOT, 'packages', 'skills', 'ensemble', 'packages', 'development');
+  const source = path.join(ROOT, 'packages', 'development');
+  const files = [
+    'lib/plan-coverage.js',
+    'lib/trd-cli.js',
+    'lib/engine/plan-gate.js',
+    'lib/engine/verbs/implement-next.js',
+    'lib/engine/verbs/implement-delegate.js',
+    'skills/ensemble-beads-build/references/phase-1-preflight.md',
+    'skills/ensemble-beads-build-wave/references/phase-1-preflight.md',
+    'skills/ensemble-implement-bead/references/phase-1-preflight.md',
+  ];
+
+  test.each(files)('bundle copy of %s matches source', (rel) => {
+    expect(fs.readFileSync(path.join(bundle, rel), 'utf8')).toBe(fs.readFileSync(path.join(source, rel), 'utf8'));
+  });
+
+  test('bundled trd-cli exposes check-plan', () => {
+    expect(fs.readFileSync(path.join(bundle, 'lib/trd-cli.js'), 'utf8')).toContain("'check-plan'");
+  });
+});
