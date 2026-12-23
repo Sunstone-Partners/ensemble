@@ -5,6 +5,7 @@
  * lifecycle-report-cli.js -- CLI over the lifecycle time and cost report.
  *
  * Usage: node lifecycle-report-cli.js generate --trd <path> [--prd <path>] [--root <dir>] [--session-dir <dir>]
+ *          [--override-incomplete [--gap-count <n>]]
  *          The PRD is resolved from the TRD's own prd_reference by default; --prd is for explicit use only
  *          and must never be filled from TRD/PRD text.
  *          `generate` builds and writes <root>/docs/reports/<tag>-lifecycle-report.md and prints
