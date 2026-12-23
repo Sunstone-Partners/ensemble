@@ -15,7 +15,6 @@ const cli = require('../lib/lifecycle-report-cli');
 const SKILLS = path.join(__dirname, '..', 'skills');
 const read = (...p) => fs.readFileSync(path.join(SKILLS, ...p), 'utf8');
 
-const ENGINE_SKILLS = ['ensemble-beads-build', 'ensemble-beads-build-wave', 'ensemble-implement-bead'];
 const TEXTS = {
   'ensemble-beads-build': read('ensemble-beads-build', 'SKILL.md'),
   'ensemble-beads-build-wave': read('ensemble-beads-build-wave', 'SKILL.md'),
