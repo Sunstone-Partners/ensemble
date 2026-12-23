@@ -327,3 +327,22 @@ describe('generate with override', () => {
     expect(fs.existsSync(reportFile(r))).toBe(false);
   });
 });
+
+describe('renderReport with a malformed override', () => {
+  const lr = require('../lib/lifecycle-report');
+  const report = () => lr.buildPhaseReport({ entries: [], usage: { ok: false, reason: 'x' }, priceList: { ok: true, models: {} } });
+  const input = override => ({ tag: TAG, pair: { prdPath: `PRD-${TAG}.md`, trdPath: `TRD-${TAG}.md` }, generatedAt: '2026-12-22T12:00:00Z', priceListDate: '2026-12-22', report: report(), override });
+
+  test.each([
+    ['a wrong verdict', { verdict: 'COMPLETE', gapCount: 1 }],
+    ['a negative gap count', { verdict: 'INCOMPLETE', gapCount: -1 }],
+    ['null', null],
+  ])('throws for %s instead of dropping the statement', (_n, override) => {
+    expect(() => lr.renderReport(input(override))).toThrow(/override/);
+  });
+
+  test('a missing override still renders without the statement and a valid one with it', () => {
+    expect(lr.renderReport(input(undefined))).not.toContain('## Close override');
+    expect(lr.renderReport(input({ verdict: 'INCOMPLETE', gapCount: 2 }))).toContain('## Close override');
+  });
+});
