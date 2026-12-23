@@ -23,13 +23,14 @@ const TIERS_FILE = path.join('scripts', 'test-tiers.json');
 /**
  * A pull request touching any of these runs the full suite. Written down here and in docs/ci-test-tiers.md.
  * Engine and every other CLI under packages/development/lib and packages/development/toolchain (the integration
- * tests cover them), the evals and the implement-trd-tasks skill and command sources the entry evals check, workflows,
+ * tests cover them), the evals, every package's skill, command, agent and hook sources (integration tests read them and
+ * their generated copies, and the entry evals check the implement-trd-tasks ones), workflows,
  * scripts (release, generation, validation), build and jest config (root or workspace package.json), and the tier list.
  */
 const FULL_PATHS = [
   /^packages\/development\/(lib|toolchain)\//,
   /^evals\//,
-  /^packages\/[^/]+\/(skills|commands)\/(ensemble\/)?(ensemble-)?implement-trd-tasks/,
+  /^packages\/[^/]+\/(skills|commands|agents|hooks)\//,
   /^\.github\//,
   /^scripts\//,
   /^(packages\/[^/]+\/)?package(-lock)?\.json$/,
@@ -41,7 +42,8 @@ const FULL_PATHS = [
 function loadTiers(root, override) {
   if (override) return override;
   const parsed = JSON.parse(fs.readFileSync(path.join(root, TIERS_FILE), 'utf8'));
-  return { integration: Array.isArray(parsed.integration) ? parsed.integration : [] };
+  const ok = Array.isArray(parsed.integration);
+  return { integration: ok ? parsed.integration : [], malformed: !ok };
 }
 
 /** Tracked and untracked (not ignored) test files, repo-relative with forward slashes. */
@@ -56,18 +58,24 @@ function tierOf(file, root, override) {
 
 /** @returns {string[]} one message per problem; empty when the definition is sound */
 function checkTiers(root, override) {
-  const { integration } = loadTiers(root, override);
+  const { integration, malformed } = loadTiers(root, override);
   const problems = [];
+  if (malformed) problems.push(`${TIERS_FILE}: "integration" is missing or not an array (every test would silently count as fast)`);
   const all = new Set(listTestFiles(root));
   const seen = new Set();
   let previous = null;
   for (const f of integration) {
-    if (typeof f !== 'string' || !f.endsWith('.test.js') || f.startsWith('..') || path.isAbsolute(f)) problems.push(`${f}: not a repository test file path`);
-    else if (seen.has(f)) problems.push(`${f}: listed more than once`);
-    else if (previous !== null && f < previous) problems.push(`${f}: out of order (the list must stay sorted)`);
-    else if (!all.has(f)) problems.push(`${f}: does not exist (stale entry; a test left in the fast tier by a rename)`);
+    if (typeof f !== 'string' || !f.endsWith('.test.js') || f.startsWith('..') || path.isAbsolute(f)) {
+      problems.push(`${f}: not a repository test file path`);
+      continue;
+    }
+    if (seen.has(f)) problems.push(`${f}: listed more than once`);
+    if (previous !== null && f < previous) problems.push(`${f}: out of order (the list must stay sorted)`);
+    if (!all.has(f)) problems.push(`${f}: does not exist (stale entry; a test left in the fast tier by a rename)`);
+    // Only packages/development/jest.config.js applies this list, so an entry elsewhere would never leave the fast tier.
+    if (!f.startsWith('packages/development/')) problems.push(`${f}: outside packages/development, whose jest config is the only one that applies the list`);
     seen.add(f);
-    if (typeof f === 'string') previous = f;
+    previous = f;
   }
   return problems;
 }

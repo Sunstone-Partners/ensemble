@@ -50,7 +50,7 @@ A PR that changes an integration test file also runs the full suite.
 
 ## What this does not cover
 
-A PR that changes only prose, docs or code outside `packages/development/lib/`, `packages/development/toolchain/`, `evals/`, the implement-trd-tasks skill and command sources, `scripts/`, `.github/` and the build and jest config runs the fast tier. Everything under those paths runs the full suite, because the integration tests and the three engine entry evals exercise them. Review of #667 (issue #668) widened the rule to the whole of `packages/development/lib/` and `toolchain/`, so the default fails safe; a maintainer can narrow it again; that is a decision for them, not a default.
+A PR that changes only prose, docs or code outside `packages/development/lib/`, `packages/development/toolchain/`, `evals/`, every package's `skills/`, `commands/`, `agents/` and `hooks/` sources, `scripts/`, `.github/` and the build and jest config runs the fast tier. Everything under those paths runs the full suite, because the integration tests and the three engine entry evals exercise them. Reviews of #667 (issues #668 and #669) widened the rule to the whole of `packages/development/lib/` and `toolchain/`, so the default fails safe; a maintainer can narrow it again; that is a decision for them, not a default.
 
 ## Local CI gate
 

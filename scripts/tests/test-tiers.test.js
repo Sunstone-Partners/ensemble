@@ -35,6 +35,18 @@ describe('tier definition', () => {
     expect(tiers.checkTiers(ROOT, { integration: ['../x.test.js'] }).join('\n')).toMatch(/not a repository test file/);
   });
 
+  test('a list that is missing or not an array is a problem, not an empty fast tier', () => {
+    expect(tiers.checkTiers(ROOT, { integration: [], malformed: true }).join('\n')).toMatch(/missing or not an array/);
+  });
+
+  test('every problem of one entry is reported, not only the first', () => {
+    const [a] = tiers.loadTiers(ROOT).integration;
+    const text = tiers.checkTiers(ROOT, { integration: [a, 'packages/core/tests/zz-missing.test.js', 'packages/core/tests/aa-missing.test.js'] }).join('\n');
+    expect(text).toMatch(/aa-missing.test.js: out of order/);
+    expect(text).toMatch(/aa-missing.test.js: does not exist/);
+    expect(text).toMatch(/aa-missing.test.js: outside packages\/development/);
+  });
+
   test('an unsorted list is a problem', () => {
     const [a, b] = tiers.loadTiers(ROOT).integration;
     expect(tiers.checkTiers(ROOT, { integration: [b, a] }).join('\n')).toMatch(/out of order/);
@@ -51,7 +63,7 @@ describe('which tier a CI run uses (fails safe)', () => {
   const pr = (files) => tiers.selectTier({ event: 'pull_request', changedFiles: files }, ROOT);
 
   test('a PR touching only docs and skill prose runs the fast tier', () => {
-    expect(pr(['docs/x.md', 'packages/development/skills/ensemble-fix-issue/SKILL.md']).tier).toBe('fast');
+    expect(pr(['docs/x.md', 'README.md', 'packages/development/README.md']).tier).toBe('fast');
   });
 
   test.each([
@@ -67,6 +79,10 @@ describe('which tier a CI run uses (fails safe)', () => {
     'packages/development/toolchain/adapters/x.js',
     'evals/tests/ensemble-engine-workdir.test.js',
     'evals/checks/x.js',
+    'packages/development/skills/ensemble-fix-issue/SKILL.md',
+    'packages/development/agents/x.yaml',
+    'packages/development/hooks/hooks.json',
+    'packages/core/skills/y/SKILL.md',
     'packages/development/skills/ensemble-implement-trd-tasks/SKILL.md',
     'packages/full/skills/ensemble-implement-trd-tasks/references/x.md',
     'packages/development/commands/implement-trd-tasks.yaml',
