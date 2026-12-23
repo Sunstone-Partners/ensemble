@@ -12,16 +12,12 @@ messaging and require an explicit user override before proceeding.
 ## Motivation
 
 A TRD was reported "complete" via `/ensemble:implement-trd-tasks`, but manual
-inspection found large swaths of missing functionality. The root cause: the
-existing completion logic trusts *self-reported* state — bead status set by
-whichever agent closed a task, checkbox ticks, and `req-verified:` comment
-tokens written by that same task-closing agent — without ever independently
-re-reading the actual codebase, test suite, or a deterministic re-parse of the
-TRD against that self-reported state. This skill closes that gap: it
-recomputes completion from first principles (deterministic TRD parse, live
-bead/checkbox state, a fresh PRD requirement scan, and a full test-suite run)
-and refuses to let the calling command declare victory when the recomputed
-state disagrees.
+inspection found large swaths of missing functionality: completion logic trusted
+*self-reported* state (bead status, checkbox ticks, `req-verified:` tokens written
+by the task-closing agent). This skill recomputes completion from first principles
+(deterministic TRD parse, live bead/checkbox state, a fresh PRD requirement scan,
+a full test-suite run) and refuses to let the calling command declare victory when
+the recomputed state disagrees.
 
 This skill is a sibling of `staleness-gate` (`packages/development/skills/staleness-gate/SKILL.md`):
 staleness-gate gates the *start* of implementation on TRD freshness; this skill
@@ -38,6 +34,12 @@ gates the *end* of implementation on independently-verified completion.
 | `TRACKING_MODE`   | string | `'beads'` or `'checkbox'` |
 | `ROOT_EPIC_ID`    | string | **Required when `TRACKING_MODE == 'beads'`.** The TRD's root epic bead id |
 | `TRD_TO_BEAD_MAP` | object | **Required when `TRACKING_MODE == 'beads'`.** Map of `taskId -> beadId` built during Scaffold |
+
+---
+
+## Lifecycle marks
+
+Resolve `$LIFECYCLE_CLI` (`packages/development/lib/lifecycle-report-cli.js`, tool-path-resolution as for `$TRD_CLI`); `<tag>` is `TRD_FILE_PATH`'s file name without the `TRD-` prefix and `.md`. Run `node "$LIFECYCLE_CLI" mark --tag <tag> --phase Verification --event start --ref completion` before Step 1 and `--event end` after Step 5 writes its report. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once and execution continues; the verdict is unaffected.
 
 ---
 
@@ -190,11 +192,8 @@ earlier phase-gate recorded:
 npm run test --workspaces --if-present
 ```
 
-This is deliberate, not redundant: a prior phase's recorded "tests passed"
-does not prove the FULL suite still passes after later phases' changes — this
-is the direct mechanism behind the reported bug (integration regressions
-introduced by a later phase going unnoticed because no phase re-runs the
-*whole* suite at the end).
+This is deliberate: a prior phase's recorded "tests passed" does not prove the
+FULL suite still passes after later phases' changes (the reported bug's mechanism).
 
 ```
 IF exit code != 0:
@@ -322,9 +321,7 @@ before any completion side effect (epic closure, checkbox sync framed as
 checkbox line that looks like `- [ ] TRD-...` (bold or not), which means a
 task line embedded in unusual prose (e.g. quoted inside a code fence as an
 example) could inflate `INDEPENDENT_COUNT` and trigger a false-positive
-`PARSE-FAILURE`. This is an accepted tradeoff: false positives here cost a
-report + a confirmation prompt, whereas the false negative this skill exists
-to prevent (silently trusting a zero-task parse) is the actual reported bug.
+`PARSE-FAILURE`. An accepted tradeoff: a false positive costs a report and a prompt; the false negative this skill exists to prevent is the reported bug.
 
 **`extractReqPriorities()` reads two MoSCoW conventions, not every PRD style.**
 Priority is a bracketed tag ending a `###`/`####`
