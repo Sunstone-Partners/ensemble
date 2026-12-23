@@ -31,7 +31,9 @@ describe('check-kata-skips evaluate (TRD-030 AC-016-2, AC-016-3)', () => {
 
 describe('check-kata-skips guardedTestFiles (#651: run only the kata-dependent tests)', () => {
   test('selects only test files that call guardKata, never the child-runner audits', () => {
-    const dir = fs.mkdtempSync(path.join(os.homedir(), '.omp', 'kata-skips-'));
+    const root = path.join(os.homedir(), '.omp');
+    fs.mkdirSync(root, { recursive: true });
+    const dir = fs.mkdtempSync(path.join(root, 'kata-skips-'));
     try {
       fs.writeFileSync(path.join(dir, 'a.test.js'), "guardKata('A', () => {});");
       fs.writeFileSync(path.join(dir, 'b.test.js'), "test('plain', () => {});");

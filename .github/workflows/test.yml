@@ -35,9 +35,7 @@ jobs:
       - name: Run tests
         run: npm test
 
-      # Engine evals test the engine, not the Node version, so one leg is enough.
       - name: Run deterministic engine entry evals
-        if: matrix.node-version == 24
         run: |
           export EVALS_WORKDIR="$HOME/.omp/ensemble-entry-eval"
           export TMPDIR="$HOME/.omp/ensemble-entry-tmp"
