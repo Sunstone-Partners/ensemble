@@ -160,6 +160,33 @@ describe('validate: acceptance-criterion coverage', () => {
     }
   });
 
+  describe('manual AC reason parsing keeps author prose intact', () => {
+    const { extractManualAcs } = require('../lib/trd-parser');
+    const manual = (v) => extractManualAcs(`Manually verified PRD ACs: ${v}`);
+
+    test('a joining "and" between ids is dropped, leaving only the reason', () => {
+      expect(manual('AC-001-1 and AC-001-2 - tbd')).toEqual([
+        { ac: 'AC-001-1', reason: 'tbd' },
+        { ac: 'AC-001-2', reason: 'tbd' },
+      ]);
+    });
+
+    test('an "and" inside reason prose is kept', () => {
+      expect(manual('AC-001-1 - UI and UX')).toEqual([{ ac: 'AC-001-1', reason: 'UI and UX' }]);
+      expect(manual('AC-001-2 - needs a human and a rendered report')).toEqual([
+        { ac: 'AC-001-2', reason: 'needs a human and a rendered report' },
+      ]);
+    });
+
+    test('a comma plus "and" id list captures every id and a clean reason', () => {
+      expect(manual('AC-001-1, AC-001-2 and AC-001-3 - reason words here')).toEqual([
+        { ac: 'AC-001-1', reason: 'reason words here' },
+        { ac: 'AC-001-2', reason: 'reason words here' },
+        { ac: 'AC-001-3', reason: 'reason words here' },
+      ]);
+    });
+  });
+
   test('a manual declaration without a reason is an error', () => {
     const r = runValidate([fx('ac-manual-no-reason.md'), '--prd', prd]);
     expect(r.ok).toBe(false);
