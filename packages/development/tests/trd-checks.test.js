@@ -160,6 +160,22 @@ describe('validate: acceptance-criterion coverage', () => {
     }
   });
 
+  describe('a wrapped AC list line is matched in linear time (#654)', () => {
+    const { extractManualAcs } = require('../lib/trd-parser');
+    const ids = (n, gap) => Array.from({ length: n }, (_, i) => `AC-1-${i + 1}`).join(gap);
+    const timed = (text) => { const t = Date.now(); const r = extractManualAcs(text); return { r, ms: Date.now() - t }; };
+
+    test.each([[26, ' '], [16, '   '], [18, '  ']])('%i ids joined by %j then prose does not backtrack', (n, gap) => {
+      const { ms } = timed(`Manually verified PRD ACs: AC-9-9\n${ids(n, gap)} then some prose\n`);
+      expect(ms).toBeLessThan(500);
+    });
+
+    test('a wrapped list of ids on the next line is still folded into the claim', () => {
+      const { r } = timed('Manually verified PRD ACs: AC-1-1,\n  AC-1-2, and AC-1-3\n  - needs a human eye');
+      expect(r.map((x) => x.ac)).toEqual(expect.arrayContaining(['AC-1-1', 'AC-1-2', 'AC-1-3']));
+    });
+  });
+
   describe('manual AC reason parsing keeps author prose intact', () => {
     const { extractManualAcs } = require('../lib/trd-parser');
     const manual = (v) => extractManualAcs(`Manually verified PRD ACs: ${v}`);
