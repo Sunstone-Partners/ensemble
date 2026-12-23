@@ -169,7 +169,7 @@ describe('generate resolves the PRD from the TRD itself', () => {
   });
   test('no --prd and no prd_reference: refused naming the gap', () => {
     const r = project();
-    const { prd, ...rest } = args(r);
+    const {  ...rest } = args(r);
     expect(cli.generate(rest, noRuns)).toMatchObject({ ok: false, code: 'INVALID_INPUT' });
   });
   test.each(['$(touch_pwned)', '`touch_pwned`', 'x;touch_pwned', '"$(id)"', 'a|b', 'a&b'])('a hostile prd_reference %s is refused as a hostile path and nothing runs or is written', ref => {
