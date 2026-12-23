@@ -162,7 +162,7 @@ describe('generate resolves the PRD from the TRD itself', () => {
   test('no --prd: the PRD comes from prd_reference and the report is written', () => {
     const r = project();
     withRef(r, `docs/PRD/PRD-${TAG}.md`);
-    const { prd, ...rest } = args(r);
+    const {  ...rest } = args(r);
     const out = cli.generate(rest, noRuns);
     expect(out.ok).toBe(true);
     expect(fs.readFileSync(out.reportPath, 'utf8')).toContain(`docs/PRD/PRD-${TAG}.md`);
