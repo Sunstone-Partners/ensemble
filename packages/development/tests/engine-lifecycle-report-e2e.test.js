@@ -236,7 +236,7 @@ describe('reported figures agree with the transcripts (AC-002-1..3)', () => {
     expect(after.figures.block.totals.elapsed.value - base.figures.block.totals.elapsed.value).toBe(MOVE_SEC);
   });
 
-  test('a record outside every span but inside the read window is unattributed and the total includes it', () => {
+  test('a record outside every span but inside the read window is unattributed and the total includes it (decision 4 of #640)', () => {
     // After the last mark (09:00) and within the one-hour margin; the file's first timestamp is inside the window.
     const extra = { files: 1, bytesPerFile: 3000, startMs: T0 + 75 * MIN, stepMs: 1000 };
     const { builds, figures, expected, text } = runKnown({ extra });
@@ -244,13 +244,16 @@ describe('reported figures agree with the transcripts (AC-002-1..3)', () => {
     expect(expected.unattributed.records).toBe(builds[1].records);
     expect(compareFigures(figures, expected)).toEqual([]);
     expect(figures.block.unattributed.records).toBe(builds[1].records);
-    expect(figures.block.totals.excludesUnattributed).toBe(false);
     expect(figures.block.unattributed.cost.value).toBeGreaterThan(0);
-    // The total is the phase costs plus the unattributed usage, which is also shown on its own line.
+    // Every record is priced, so nothing is left out: the total is the phase costs PLUS the unattributed cost, and the
+    // amount added is carried on its own.
+    expect(figures.block.totals.excludesUnattributed).toBe(false);
+    expect(figures.block.totals.includesUnattributedUsd).toBeCloseTo(figures.block.unattributed.cost.value, 3);
     const phaseCost = Object.values(figures.block.phases).reduce((a, p) => a + (p.cost.value || 0), 0);
     expect(figures.block.totals.cost.value).toBeCloseTo(phaseCost + figures.block.unattributed.cost.value, 3);
     expect(text).toMatch(/Cost excludes unattributed usage: no/);
-    expect(text).toMatch(/Cost includes unattributed usage: yes/);
+    expect(text).toMatch(/Cost includes unattributed usage: yes \(/);
+    expect(text).not.toContain('The cost total excludes usage that fell outside every phase span');
   });
 });
 

@@ -203,7 +203,7 @@ function readReportFigures(text) {
   for (const p of data.phases) {
     block.phases[p.phase] = { elapsed: sec(p.elapsedSec), active: sec(p.activeSec), cost: usd(p.cost), usageRecords: p.usageRecords };
   }
-  block.totals = { elapsed: sec(data.totals.elapsedSec), active: sec(data.totals.activeSec), cost: usd(data.totals.cost), excludesUnattributed: data.totals.cost.excludesUnattributed };
+  block.totals = { elapsed: sec(data.totals.elapsedSec), active: sec(data.totals.activeSec), cost: usd(data.totals.cost), excludesUnattributed: data.totals.cost.excludesUnattributed, includesUnattributedUsd: data.totals.cost.includesUnattributedUsd };
   block.unattributed = { records: data.unattributed.records, cost: usd(data.unattributed.cost) };
   block.usage = data.usage;
 
@@ -225,6 +225,8 @@ function readReportFigures(text) {
     active: bodySeconds(pickLine(t, 'Active')),
     cost: bodyCost(pickLine(t, 'Cost')),
     excludesUnattributed: /: yes$/.test(pickLine(t, 'Cost excludes unattributed usage')),
+    // `Cost includes unattributed usage: yes (<n> USD, ...)` is printed only when some was added to the total; 0 otherwise.
+    includesUnattributedUsd: Number((/\(([\d.]+) USD/.exec(pickLine(t, 'Cost includes unattributed usage')) || [])[1] || 0),
   };
   const u = sections['Unattributed usage'] || [];
   body.unattributed = {
@@ -270,7 +272,7 @@ function costOf(records, rates = UNIT_RATES) {
  * never read back from a report. `builds` is one or more `buildTranscriptDir` results; `spans` is the
  * `writeMarks` input. A record counts in the earliest-starting span that covers its timestamp
  * (inclusive); one no span covers is unattributed.
- * @returns {{phases: Object, totals: {elapsedSec:number, cost:number}, unattributed: {records:number, cost:number}, records:number}}
+ * @returns {{phases: Object, totals: {elapsedSec:number, cost:number, includesUnattributedUsd:number}, unattributed: {records:number, cost:number}, records:number}}
  */
 function expectedFigures({ builds, spans, rates = UNIT_RATES }) {
   const all = [].concat(builds).flatMap(b => [...b.byRequest.values()]);
@@ -296,8 +298,9 @@ function expectedFigures({ builds, spans, rates = UNIT_RATES }) {
     cost += c === null ? 0 : c;
   }
   out.unattributed = { records: unattributed.length, cost: unattributed.length === 0 ? 0 : costOf(unattributed, rates) };
-  // #640: usage outside every span is real spend, so the total includes it (it is still shown on its own line).
-  out.totals = { elapsedSec: elapsed, cost: cost + out.unattributed.cost };
+  // Decision 4 of #640: usage outside every span is priced INTO the total (and shown on its own line); here every
+  // record can be priced, so nothing is left out.
+  out.totals = { elapsedSec: elapsed, cost: cost + out.unattributed.cost, includesUnattributedUsd: out.unattributed.cost };
   return out;
 }
 
@@ -329,7 +332,9 @@ function compareFigures(figures, expected, { tolerance = USD_TOLERANCE } = {}) {
     num(`${side}.totals.cost`, f.totals.cost, expected.totals.cost, 'USD', tolerance * Math.max(1, Object.keys(expected.phases).length));
     if (f.unattributed.records !== expected.unattributed.records) bad.push(`${side}.unattributed.records: reported ${f.unattributed.records}, expected ${expected.unattributed.records}`);
     if (expected.unattributed.records > 0) num(`${side}.unattributed.cost`, f.unattributed.cost, expected.unattributed.cost, 'USD', tolerance);
+    // Every record here is priceable, so nothing is left out of the total and the whole unattributed cost is in it.
     if (f.totals.excludesUnattributed !== false) bad.push(`${side}.totals.excludesUnattributed: reported ${f.totals.excludesUnattributed}, expected false`);
+    if (typeof f.totals.includesUnattributedUsd !== 'number' || Math.abs(f.totals.includesUnattributedUsd - expected.totals.includesUnattributedUsd) > tolerance) bad.push(`${side}.totals.includesUnattributedUsd: reported ${f.totals.includesUnattributedUsd}, expected ${expected.totals.includesUnattributedUsd}`);
   }
   if (figures.block.usage.records !== expected.records) bad.push(`usage.records: reported ${figures.block.usage.records}, expected ${expected.records}`);
   return bad;
