@@ -2,7 +2,7 @@
 
 - **Document ID**: PRD-2026-a3e62a03
 - **Label**: prd-lifecycle-report
-- **Version**: 1.0.1
+- **Version**: 1.0.2
 - **Status**: Locked
 - **Date**: 2026-12-22
 - **Scale Depth**: STANDARD
@@ -67,13 +67,13 @@ The report states which part of the lifecycle each phase covers, and the same de
 
 - AC-002-1: Given any generated report, when a reader looks at a phase, then the report names the lifecycle stages or activities counted in that phase.
 - AC-002-2: Given two reports generated for different features, when their phase definitions are compared, then they are identical.
+- AC-002-3: Given a builder dispatch for a task, a test-runner delegation with the fix loop it triggers (including a builder dispatch that fixes a failing test), and a code review, when the phase marks are written, then the builder dispatch (also when it authors a test) is Implement, the test run and its fix loop are Test, and the review is Verification.
 
 ### REQ-003: Cost attributed to a phase (Must) [RISK: the runtime may not record usage for every phase]
 
-The cost of a phase is the money spent by the model work done in that phase, shown in US dollars. It is worked out from the usage the runtime recorded for that phase's work, priced from a price list the team can edit (see REQ-011). The report states how each cost figure was obtained, so a reader can tell a measured figure from an estimate: measured means recorded usage priced from the price list; estimated means any other basis.
+The cost of a phase is the money spent by the model work done in that phase, shown in US dollars. It is worked out from the usage the runtime recorded for that phase's work, priced from a price list the team can edit (see REQ-011). A cost is measured or unknown, never estimated: measured means recorded usage priced from the price list; unknown means there is no recorded usage to price or a model has no price entry. The report labels each cost figure accordingly and never fills a gap with a guess.
 
 - AC-003-1: Given a phase whose cost was measured, when the report is generated, then the figure is shown with its currency and the label "measured".
-- AC-003-2: Given a phase whose cost had to be estimated, when the report is generated, then the figure is shown with the label "estimated" and the basis of the estimate.
 - AC-003-3: Given a phase whose cost cannot be determined, when the report is generated, then the report shows "unknown" for that phase and does not show zero.
 
 ### REQ-004: Time attributed to a phase (Must) [RISK: runs can be paused, resumed and retried]
@@ -134,10 +134,11 @@ If the report cannot be produced, the completion result says so plainly and name
 
 ### REQ-011: Rates a user may want to change are editable without a rebuild (Should)
 
-Anything a team plausibly changes, such as the price used to turn usage into cost, or the grouping of stages into phases, lives in a file a user can edit and not in code that needs a release.
+Anything a team plausibly changes lives in a file a user can edit and not in code that needs a release: the price used to turn usage into cost, the activity descriptions printed for each phase, and the idle-gap threshold. The four phases themselves and the grouping of stages into them are fixed (REQ-002); only the wording of each phase's activities is editable.
 
 - AC-011-1: Given a changed price entry, when the report is generated again, then the report uses the new price without any rebuild.
 - AC-011-2: Given a price entry that is missing for a model used in a phase, when the report is generated, then that phase's cost is shown as "unknown" and the missing entry is named.
+- AC-011-3: Given a changed activity description for a phase, when the report is generated again, then the report prints the new description, and the four phases and their order are unchanged.
 
 ### REQ-012: No sensitive content in the report (Must)
 
@@ -163,7 +164,7 @@ The report is a plain document a person can read on its own, and it states its f
 
 ### REQ-015: The check can fail (Must)
 
-The acceptance checks for this feature can be shown to fail: removing a phase, mislabelling a measured cost as estimated, or writing the report under the wrong tag makes an acceptance check fail.
+The acceptance checks for this feature can be shown to fail: removing a phase, mislabelling a measured cost, or writing the report under the wrong tag makes an acceptance check fail.
 
 - AC-015-1: Given the report generator with the Test phase removed, when the acceptance checks run, then at least one fails.
 - AC-015-2: Given the report written under a tag that differs from the pair's tag, when the acceptance checks run, then at least one fails.
@@ -232,5 +233,6 @@ Cluster to deliver together: REQ-001, REQ-002, REQ-003, REQ-004 (what the report
 
 ## Changelog
 
+- 2026-12-24, 1.0.2 (#638, owner decisions in #640): the "estimated" cost label is dropped (REQ-003; AC-003-2 is removed and its id is not reused; REQ-015 wording); REQ-011 says the grouping of stages into phases is fixed and only the activity wording is editable (new AC-011-3); AC-002-3 added so the phase attribution in REQ-002 has an acceptance check. Decisions 3 and 4 of #640 (active time, unattributed cost) are separate changes and not made here.
 - 2026-12-22, 1.0.1 (refine-prd --foreman, auto-applied): resolved all 7 [NEEDS CLARIFICATION] markers with best-effort defaults. REQ-002: review counts as Verification, writing tests as Implement, running tests as Test. REQ-003: cost in US dollars from recorded usage and an editable price list. REQ-004: both wall-clock and active time shown. REQ-007: file named `<tag>-lifecycle-report.md`. REQ-013: 10-second limit kept. REQ-014: machine-readable block inside the same file. Approvals: same owner as the completion verification report. Total Requirements set to 15; readiness 4.0 to 4.5.
 - Context from the repository, not a requirement: the existing completion verification report is stored in `docs/reports/` as `<tag>-completion-<date>.md`, and the run index already records when each stage of a run was reached.
