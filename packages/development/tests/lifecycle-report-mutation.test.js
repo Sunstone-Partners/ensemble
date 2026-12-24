@@ -39,6 +39,17 @@ const MUTATIONS = {
     to: "'estimated'",
     all: true,
   },
+  // The global relabel above shows the suite notices a wholesale change; these break ONE phase's figure (#639).
+  'shows the Test phase with no usage as a measured zero': {
+    file: 'lib/lifecycle-report.js',
+    from: 'const cost = usage.ok ? priceFn(mine, input.priceList) : unavailableCost();',
+    to: "const cost = usage.ok ? (ph === 'Test' && mine.length === 0 ? { label: 'measured', currency: 'USD', usd: 0 } : priceFn(mine, input.priceList)) : unavailableCost();",
+  },
+  'attributes Test usage to Implement': {
+    file: 'lib/lifecycle-report.js',
+    from: 'if (span) (byPhase[span.phase] = byPhase[span.phase] || []).push(r);',
+    to: "if (span) { const ph = span.phase === 'Test' ? 'Implement' : span.phase; (byPhase[ph] = byPhase[ph] || []).push(r); }",
+  },
 };
 
 const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
