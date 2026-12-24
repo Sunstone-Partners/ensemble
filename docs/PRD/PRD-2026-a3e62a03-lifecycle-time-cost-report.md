@@ -71,7 +71,7 @@ The report states which part of the lifecycle each phase covers, and the same de
 
 ### REQ-003: Cost attributed to a phase (Must) [RISK: the runtime may not record usage for every phase]
 
-The cost of a phase is the money spent by the model work done in that phase, shown in US dollars. It is worked out from the usage the runtime recorded for that phase's work, priced from a price list the team can edit (see REQ-011). A cost is measured or unknown, never estimated: measured means recorded usage priced from the price list; unknown means there is no recorded usage to price or a model has no price entry. The report labels each cost figure accordingly and never fills a gap with a guess.
+The cost of a phase is the money spent by the model work done in that phase, shown in US dollars. It is worked out from the usage the runtime recorded for that phase's work, priced from a price list the team can edit (see REQ-011). A phase's cost is measured or unknown, never estimated (a total over phases some of which are unknown is labelled partial, see REQ-005): measured means recorded usage priced from the price list; unknown means there is no recorded usage to price or a model has no price entry. The report labels each cost figure accordingly and never fills a gap with a guess.
 
 - AC-003-1: Given a phase whose cost was measured, when the report is generated, then the figure is shown with its currency and the label "measured".
 - AC-003-3: Given a phase whose cost cannot be determined, when the report is generated, then the report shows "unknown" for that phase and does not show zero.
