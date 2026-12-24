@@ -34,9 +34,19 @@ function realOrSelf(p) {
   try { return fs.realpathSync(p); } catch { return p; }
 }
 
-/** Throws when `dir` is, or is under, the OS temp directory (wiped on reboot; never used for scratch). */
+
+// The operator's own home, read once at load. A scratch path under it is allowed even when that home is itself
+// under the OS temp directory (a sandboxed runner points HOME there): the home is the operator's choice.
+const HOME_AT_LOAD = os.homedir();
+function underHome(abs) {
+  const rel = path.relative(HOME_AT_LOAD, abs);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/** Throws when `dir` is, or is under, the OS temp directory (wiped on reboot; never used for scratch) and not under the operator's home. */
 function assertNotTemp(dir) {
   const abs = path.resolve(dir);
+  if (underHome(abs)) return abs;
   for (const tmp of new Set([os.tmpdir(), realOrSelf(os.tmpdir()), '/tmp', '/private/tmp'])) {
     const rel = path.relative(tmp, abs);
     if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) {

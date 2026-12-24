@@ -40,10 +40,18 @@ function realOrSelf(p) {
   try { return fs.realpathSync(p); } catch { return p; }
 }
 
+// The operator's own home, read once at load. A scratch path under it is allowed even when that home is itself
+// under the OS temp directory (a sandboxed runner points HOME there): the home is the operator's choice.
+const HOME_AT_LOAD = os.homedir();
+function underHome(abs) {
+  const rel = path.relative(HOME_AT_LOAD, abs);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
 function assertSafeDir(dir) {
   if (typeof dir !== 'string' || !dir) throw new Error('buildTranscriptDir: dir is required');
   const abs = path.resolve(dir);
-  for (const tmp of new Set([os.tmpdir(), realOrSelf(os.tmpdir()), '/tmp', '/private/tmp'])) {
+  for (const tmp of underHome(abs) ? [] : new Set([os.tmpdir(), realOrSelf(os.tmpdir()), '/tmp', '/private/tmp'])) {
     const rel = path.relative(tmp, abs);
     if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) {
       throw new Error(`buildTranscriptDir: refusing a path under the OS temp directory: ${abs}`);

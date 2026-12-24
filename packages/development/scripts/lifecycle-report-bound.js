@@ -60,8 +60,17 @@ function parseArgs(argv) {
   return { sizeMb: num('size-mb', undefined, 1), expect, budgetMs: num('budget-ms', DEFAULT_BUDGET_MS, 1), scratch: out.scratch };
 }
 
+// The operator's own home, read once at load. A scratch path under it is allowed even when that home is itself
+// under the OS temp directory (a sandboxed runner points HOME there): the home is the operator's choice.
+const HOME_AT_LOAD = os.homedir();
+function underHome(abs) {
+  const rel = path.relative(HOME_AT_LOAD, abs);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
 function underTmp(p) {
   const abs = path.resolve(p);
+  if (underHome(abs)) return false;
   let real = abs;
   try { real = fs.realpathSync(abs); } catch { /* not created yet */ }
   const tmps = new Set([os.tmpdir(), '/tmp', '/private/tmp']);

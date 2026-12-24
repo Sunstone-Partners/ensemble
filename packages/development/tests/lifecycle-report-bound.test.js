@@ -112,6 +112,20 @@ describe('lifecycle report bound script', () => {
     expect(expectationMet('any', 'unavailable', null)).toBe(true);
   });
 
+  test('underTmp allows a path under the operator home even when that home is under the temp directory, and still refuses other temp paths', () => {
+    const fakeHome = path.join(os.tmpdir(), 'sandbox-home-for-test');
+    const spy = jest.spyOn(os, 'homedir').mockReturnValue(fakeHome);
+    try {
+      jest.isolateModules(() => {
+        const { underTmp: inSandbox } = require('../scripts/lifecycle-report-bound');
+        expect(inSandbox(path.join(fakeHome, '.omp', 'lifecycle-bound'))).toBe(false);
+        expect(inSandbox(path.join(os.tmpdir(), 'elsewhere'))).toBe(true);
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   test('boundOf names the byte cap or the time cap, and nothing else', () => {
     expect(boundOf('usage source partial: a.jsonl pushes the total past the 268435456 byte limit')).toBe('byte cap');
     expect(boundOf('usage source partial: a.jsonl read exceeded the 6000 ms time limit')).toBe('time cap');

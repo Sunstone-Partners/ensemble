@@ -38,7 +38,12 @@ function sumRecords(records) {
 }
 
 afterAll(() => {
-  fs.rmSync(ROOT, { recursive: true, force: true });
+  // Only this process's own subdirectories (named <pid>-...): ROOT is shared with any other jest process on this home.
+  if (!fs.existsSync(ROOT)) return;
+  for (const entry of fs.readdirSync(ROOT)) {
+    if (entry.startsWith(`${process.pid}-`)) fs.rmSync(path.join(ROOT, entry), { recursive: true, force: true });
+  }
+  if (fs.readdirSync(ROOT).length === 0) fs.rmdirSync(ROOT);
 });
 
 afterEach(() => {
