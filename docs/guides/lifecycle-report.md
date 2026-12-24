@@ -4,7 +4,13 @@
 `docs/reports/<tag>-lifecycle-report.md`. The report says how long each phase of the work took and what it cost,
 so a feature's real effort is on record without anyone filling in a form.
 
-`completion-verification` (Step 5b) can also write the same report when it reaches the verdict COMPLETE. That is an earlier, optional trigger, not the path the report depends on: a closed TRD gets its report from `ensemble implement close`, and a run of the skill is not needed first. Both write the same file path, so a later run overwrites the earlier one.
+`completion-verification` (Step 5b) tells an agent to write the same report when it reaches the verdict COMPLETE. That is an earlier, optional trigger, not the path the report depends on: a closed TRD gets its report from `ensemble implement close`, and a run of the skill is not needed first. Both write the same file path, so a later run overwrites the earlier one.
+
+## What is enforced by code and what is an instruction
+
+- **Enforced and tested:** `ensemble implement close` generates the report in code (`engine-implement-close-report.test.js` runs a real close in a real repository); `generate` computes every figure and `mark` appends to the ledger (the CLI tests).
+- **An instruction an agent follows:** the phase marks and the `completion-verification` Step 5b trigger. The tests for them prove the skill text words commands that work against the real CLI; they cannot prove an agent runs them, and nothing in the commands or skills of this package calls `completion-verification`. A run whose agent skipped the marks gets a report with those phases `no recorded activity` or `unknown`, never an invented figure. Writing the marks from engine code is tracked in #633.
+- **A pinned table, not a verified one:** the shipped price list is tested for sane rate relationships and against the table reviewed on its date; it is not checked against the vendor's published prices. Maintainers update it with a release and the report states its date.
 
 ## How close produces it
 
@@ -36,7 +42,7 @@ The tag is the shared stem of the pair: `PRD-2026-a3e62a03-demo.md` and `TRD-202
 ## Where the time comes from
 
 The build skills (`ensemble-beads-build`, `ensemble-beads-build-wave`, `ensemble-implement-bead`) and
-`completion-verification` record phase marks with `lifecycle-report-cli.js mark`. Marks are appended to
+`completion-verification` tell the agent to record phase marks with `lifecycle-report-cli.js mark`. Marks are appended to
 `.ensemble/state/lifecycle/<tag>.jsonl`. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once and the
 work continues. Plan time comes from the beads plan run records of a `/new-feature` run; only when no run is found does it use `Plan` marks in the ledger, and it is `unknown` with neither. No skill or command writes `Plan` marks; they exist only when a person ran `mark` (see Pairs authored by hand). A phase with no marks and no recorded usage shows `no recorded activity`; a phase that started
 but never ended shows `unknown`. A start pairs with the next end that has the same `--ref` (the task id), so parallel build tracks that
