@@ -2,7 +2,7 @@
 
 - **Document ID**: PRD-2026-a3e62a03
 - **Label**: prd-lifecycle-report
-- **Version**: 1.0.2
+- **Version**: 1.0.3
 - **Status**: Locked
 - **Date**: 2026-12-22
 - **Scale Depth**: STANDARD
@@ -78,17 +78,19 @@ The cost of a phase is the money spent by the model work done in that phase, sho
 
 ### REQ-004: Time attributed to a phase (Must) [RISK: runs can be paused, resumed and retried]
 
-The elapsed time of a phase is measured from when work on that phase starts to when it ends, in hours, minutes and seconds. For each phase the report shows two figures: elapsed wall-clock time, and active time with idle gaps removed. A run that is paused, parked after a failure, or resumed later must not count the idle gap as active time, and the report says which figure is which.
+The elapsed time of a phase is measured from when work on that phase starts to when it ends, in hours, minutes and seconds. For each phase the report shows two figures: elapsed wall-clock time, and active time, which is the time inside the phase's start and end marks. A long silent wait inside a span (for example a test run or a review that takes hours with no model activity) is work in progress and counts as active; there is no idle threshold. Only a gap between spans is removed from active time: a run that is paused, parked after a failure, or resumed later must not count that gap as active time. The report says which figure is which.
 
 - AC-004-1: Given a phase that ran without interruption, when the report is generated, then its elapsed time and its active time both equal the interval between its start and end.
 - AC-004-2: Given a phase that was parked for failure and later retried, when the report is generated, then its elapsed time includes the gap, its active time excludes the gap, and the gap is named in the report.
+- AC-004-4: Given a phase span with two hours of no recorded model activity between its start and end marks, when the report is generated, then its active time equals its elapsed time and no gap is listed for the silence.
 - AC-004-3: Given a phase with a missing start or end record, when the report is generated, then its time is shown as "unknown".
 
 ### REQ-005: Totals and a derived summary (Should)
 
-The report shows a total time and a total cost for the whole pair, and each phase's share of the active time and cost totals. Total cost and total active time equal the sum of the phase figures that are known; total elapsed time is the wall-clock window (earliest start to latest end), because phase spans can overlap and summing them would exceed real time. The report says how many phases were unknown.
+The report shows a total time and a total cost for the whole pair, and each phase's share of the active time and cost totals. Total active time equals the sum of the phase figures that are known. Usage that falls outside every phase span (unattributed) is real spend: total cost equals the sum of the known phase costs plus the unattributed cost, and the unattributed usage is shown on its own line so a reader can see how much of the total no phase explains; total elapsed time is the wall-clock window (earliest start to latest end), because phase spans can overlap and summing them would exceed real time. The report says how many phases were unknown.
 
-- AC-005-1: Given a report with four known phases, when a reader adds the phase times and costs, then the cost and active-time sums equal the stated totals, and the elapsed total is the wall-clock window and never exceeds it.
+- AC-005-1: Given a report with four known phases and some usage outside every phase span, when a reader adds the phase costs and the unattributed cost shown on its own line, then the sum equals the stated total cost; the active-time sum equals the stated total active time; and the elapsed total is the wall-clock window and never exceeds it.
+- AC-005-3: Given usage outside every phase span that cannot be priced, when the totals are shown, then the total cost is labelled partial and names the unattributed usage as left out.
 - AC-005-2: Given a report with one unknown phase, when the totals are shown, then they are labelled as partial and name the phase left out.
 
 ### REQ-006: Identification of the pair and the run (Must)
@@ -134,7 +136,7 @@ If the report cannot be produced, the completion result says so plainly and name
 
 ### REQ-011: Rates a user may want to change are editable without a rebuild (Should)
 
-Anything a team plausibly changes lives in a file a user can edit and not in code that needs a release: the price used to turn usage into cost, the activity descriptions printed for each phase, and the idle-gap threshold. The four phases themselves and the grouping of stages into them are fixed (REQ-002); only the wording of each phase's activities is editable.
+Anything a team plausibly changes lives in a file a user can edit and not in code that needs a release: the price used to turn usage into cost, and the activity descriptions printed for each phase. The four phases themselves and the grouping of stages into them are fixed (REQ-002); only the wording of each phase's activities is editable.
 
 - AC-011-1: Given a changed price entry, when the report is generated again, then the report uses the new price without any rebuild.
 - AC-011-2: Given a price entry that is missing for a model used in a phase, when the report is generated, then that phase's cost is shown as "unknown" and the missing entry is named.
@@ -233,6 +235,7 @@ Cluster to deliver together: REQ-001, REQ-002, REQ-003, REQ-004 (what the report
 
 ## Changelog
 
+- 2026-12-24, 1.0.3 (#640 decisions 3 and 4): REQ-004 no longer removes idle gaps inside a span: a silent wait between a phase's start and end marks is active time, only gaps between spans are removed (AC-004-1 to AC-004-3 unchanged, new AC-004-4); the idle-gap threshold is removed from REQ-011's editable settings. REQ-005: unattributed usage is part of the total cost and shown on its own line (AC-005-1 reworded, new AC-005-3).
 - 2026-12-24, 1.0.2 (#638, owner decisions in #640): the "estimated" cost label is dropped (REQ-003; AC-003-2 is removed and its id is not reused; REQ-015 wording); REQ-011 says the grouping of stages into phases is fixed and only the activity wording is editable (new AC-011-3); AC-002-3 added so the phase attribution in REQ-002 has an acceptance check. Decisions 3 and 4 of #640 (active time, unattributed cost) are separate changes and not made here.
 - 2026-12-22, 1.0.1 (refine-prd --foreman, auto-applied): resolved all 7 [NEEDS CLARIFICATION] markers with best-effort defaults. REQ-002: review counts as Verification, writing tests as Implement, running tests as Test. REQ-003: cost in US dollars from recorded usage and an editable price list. REQ-004: both wall-clock and active time shown. REQ-007: file named `<tag>-lifecycle-report.md`. REQ-013: 10-second limit kept. REQ-014: machine-readable block inside the same file. Approvals: same owner as the completion verification report. Total Requirements set to 15; readiness 4.0 to 4.5.
 - Context from the repository, not a requirement: the existing completion verification report is stored in `docs/reports/` as `<tag>-completion-<date>.md`, and the run index already records when each stage of a run was reached.

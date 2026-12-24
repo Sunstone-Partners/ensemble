@@ -172,7 +172,6 @@ function generate(args, deps = {}) {
     runReader,
     usage,
     priceList: prices,
-    options: { idleThresholdSec: project.idleThresholdSec },
   });
   // Issue #633: generate runs for a pair that completed, so a work phase with no mark at all means the marks were skipped.
   // This check is per phase: a bead or dispatch with no mark of its own is not detected by it while another one in the

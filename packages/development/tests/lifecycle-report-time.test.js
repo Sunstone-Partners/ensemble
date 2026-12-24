@@ -13,9 +13,9 @@ describe('uninterrupted (AC-004-1)', () => {
     expect(t).toMatchObject({ elapsedSec: 3600, activeSec: 3600, gaps: [] });
   });
 
-  test('activity closer together than the threshold removes nothing', () => {
+  test('activity records inside a span change nothing', () => {
     const t = lr.computeTime([{ startMs: Date.parse(T('10:00')), endMs: Date.parse(T('11:00')) }],
-      { activity: [T('10:20'), T('10:40')], idleThresholdSec: 1800 });
+      { activity: [T('10:20'), T('10:40')] });
     expect(t).toMatchObject({ elapsedSec: 3600, activeSec: 3600, gaps: [] });
   });
 });
@@ -26,33 +26,24 @@ describe('parked gap (AC-004-2)', () => {
       e('Test', 'start', T('10:00')), e('Test', 'end', T('10:30')),
       e('Test', 'start', T('12:30')), e('Test', 'end', T('13:00')),
     ];
-    const t = lr.phaseTime(entries, 'Test', { idleThresholdSec: 1800 });
+    const t = lr.phaseTime(entries, 'Test');
     expect(t.elapsedSec).toBe(3 * 3600);
     expect(t.activeSec).toBe(3600);
     expect(t.gaps).toEqual([{ startMs: Date.parse(T('10:30')), endMs: Date.parse(T('12:30')), seconds: 7200, kind: 'parked' }]);
   });
 
-  test('2 h silence inside one span with 30 min threshold is excluded and named', () => {
+  test('a 2 h silence inside one span is active time, not a gap (#640 decision 3)', () => {
     const t = lr.phaseTime([e('Test', 'start', T('10:00')), e('Test', 'end', T('13:00'))], 'Test',
-      { idleThresholdSec: 1800, activity: [T('10:10'), T('10:30'), T('12:30'), T('12:40')] });
+      { activity: [T('10:10'), T('10:30'), T('12:30'), T('12:40')] });
     expect(t.elapsedSec).toBe(3 * 3600);
-    expect(t.activeSec).toBe(3600);
-    expect(t.gaps).toHaveLength(1);
-    expect(t.gaps[0]).toMatchObject({ seconds: 7200, kind: 'idle' });
+    expect(t.activeSec).toBe(3 * 3600);
+    expect(t.gaps).toEqual([]);
   });
 
-  test('the default threshold is 1800 s', () => {
-    expect(lr.DEFAULT_IDLE_THRESHOLD_SEC).toBe(1800);
-    const t = lr.computeTime([{ startMs: Date.parse(T('10:00')), endMs: Date.parse(T('11:00')) }], { activity: [T('10:00'), T('10:29'), T('10:59')] });
-    expect(t.gaps).toHaveLength(0);
-    const u = lr.computeTime([{ startMs: Date.parse(T('10:00')), endMs: Date.parse(T('11:00')) }], { activity: [T('10:00'), T('10:31')] });
-    expect(u.gaps).toHaveLength(1);
-    expect(u.activeSec).toBe(1740);
-  });
-
-  test('a gap of exactly the threshold is not idle', () => {
-    const t = lr.computeTime([{ startMs: Date.parse(T('10:00')), endMs: Date.parse(T('10:30')) }], { idleThresholdSec: 1800 });
-    expect(t).toMatchObject({ elapsedSec: 1800, activeSec: 1800, gaps: [] });
+  test('there is no idle threshold any more', () => {
+    expect(lr.DEFAULT_IDLE_THRESHOLD_SEC).toBeUndefined();
+    const seg = [{ startMs: Date.parse(T('10:00')), endMs: Date.parse(T('11:00')) }];
+    expect(lr.computeTime(seg, { activity: [T('10:00'), T('10:31')], idleThresholdSec: 0 })).toMatchObject({ activeSec: 3600, gaps: [] });
   });
 });
 
@@ -193,10 +184,6 @@ describe('robustness', () => {
     expect(t.elapsedSec).toBe(7200);
     expect(t.gaps).toHaveLength(1);
   });
-  test.each([[-5], [NaN], ['x'], [undefined]])('bad idleThresholdSec %p falls back to 1800', bad => {
-    const t = lr.computeTime([{ startMs: ms('10:00'), endMs: ms('11:00') }], { activity: [T('10:00'), T('10:31')], idleThresholdSec: bad });
-    expect(t.gaps).toHaveLength(1);
-  });
   test('reader keeps the CLI error envelope from a non-zero exit', () => {
     const reader = lr.makeRunIndexReader('/p', () => { const err = new Error('exit 1'); err.stdout = '{"ok":false,"code":"INVALID_INPUT","message":"bad"}'; throw err; });
     expect(reader('x')).toMatchObject({ ok: false, code: 'INVALID_INPUT' });
@@ -257,10 +244,9 @@ describe('robustness', () => {
   test('an impossible calendar date is unknown, not rolled over', () => {
     expect(lr.phaseTime([e('Test', 'start', '2026-02-30T10:00:00.000Z'), e('Test', 'end', '2026-03-02T11:00:00.000Z')], 'Test').elapsedSec).toBe('unknown');
   });
-  test('activity outside a segment is ignored; threshold 0 makes any gap idle', () => {
+  test('activity outside a segment is ignored', () => {
     const seg = [{ startMs: Date.parse(T('10:00')), endMs: Date.parse(T('11:00')) }];
     expect(lr.computeTime(seg, { activity: [T('08:00'), T('13:00')] })).toMatchObject({ activeSec: 3600, gaps: [] });
-    expect(lr.computeTime(seg, { activity: [T('10:30')], idleThresholdSec: 0 }).activeSec).toBe(0);
   });
   test('Date and numeric timestamps are accepted by computeTime', () => {
     expect(lr.computeTime([{ startMs: new Date(T('10:00')), endMs: Date.parse(T('10:10')) }]).elapsedSec).toBe(600);

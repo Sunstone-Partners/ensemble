@@ -69,7 +69,10 @@ const failed = cause => `LIFECYCLE MARK FAILED: ${String(cause).replace(/\s+/g, 
 /** Appends one mark; returns null on success or the failure line. Never throws. */
 function write(call, tag, phase, event, ref) {
   try {
-    const out = mark({ event, phase, ref, root: call.projectRoot, tag });
+    // The engine's own clock (`call.now`, epoch seconds), so a mark and the rest of the run agree on the time and a run
+    // with an injected clock writes marks on that clock.
+    const now = Number.isFinite(call.now) ? () => new Date(call.now * 1000) : undefined;
+    const out = mark({ event, phase, ref, root: call.projectRoot, tag }, now ? { now } : {});
     return out.ok ? null : failed(out.message);
   } catch (e) {
     return failed(e && e.message ? e.message : 'the mark could not be written');
