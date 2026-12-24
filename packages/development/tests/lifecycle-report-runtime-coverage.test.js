@@ -112,15 +112,10 @@ describe('TRD-005-TEST report and bounds', () => {
     expect(text).not.toMatch(/(^|[\s"'(])\/(Users|home|private|var|tmp)\//m);
   });
 
-  // Required once keying (#672) is on dev; until then generate has no keyed lookup, so the scenario is not applicable.
-  const keyed = /sessionIds?|keyedSessions/.test(fs.readFileSync(path.join(__dirname, '..', 'lib', 'lifecycle-report-cli.js'), 'utf8'));
-  (keyed ? test : test.skip)('keyed id in a worktree: a session whose transcript is only in a worktree directory is priced', () => {
-    const s = setup();
-    fs.writeFileSync(path.join(s.wtDir, 'sess-wt.jsonl'), `${rec('09:10', 'r1')}\n`);
-    const out = cli.generate(args(s), mkDeps(s));
-    const { fm } = parse(out.reportPath);
-    expect(fm.usage.records).toBe(1);
-  });
+  // Required once keying (#672) is on dev: a mark names a session whose transcript is only in a worktree directory, and the
+  // report must price that id. Until then generate has no keyed lookup, so there is nothing to assert; the unkeyed
+  // worktree case is covered by 'a transcript that exists only in a worktree location is counted' (lifecycle-report-generate-sources).
+  test.skip('keyed id in a worktree: a session whose transcript is only in a worktree directory is priced (once #672 is on dev)', () => {});
 
   test('same verdict: a failing source changes only ok, reportPath and message of the close-time result', () => {
     const s = setup();

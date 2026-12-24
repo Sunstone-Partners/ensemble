@@ -574,6 +574,8 @@ function buildPhaseReport(input = {}) {
       label: tCost.known.length === 0 ? 'unknown' : tCost.missing.length > 0 ? 'partial' : 'measured',
       currency: 'USD',
       usd: tCost.known.length > 0 ? tCost.total : null,
+      // A total built from any phase that includes other sessions' usage includes it too.
+      ...(phases.some(p => p.cost && p.cost.label === 'measured' && p.cost.note === 'includes other sessions') ? { note: 'includes other sessions' } : {}),
       partial: tCost.missing.length > 0,
       excludesUnattributed: att.unattributed.length > 0,
       phasesKnown: tCost.known.length,
@@ -702,7 +704,7 @@ function figuresOf(input) {
       activeClamped: Boolean(rep.totals && rep.totals.activeClamped),
       time: { ...(rep.totals && rep.totals.time), missingPhases: ((rep.totals && rep.totals.time && rep.totals.time.missingPhases) || []).slice() },
       cost: {
-        ...costFigure({ label: rep.totals && rep.totals.cost && rep.totals.cost.label, usd: rep.totals && rep.totals.cost && rep.totals.cost.usd, reason: 'no phase cost is known' }),
+        ...costFigure({ label: rep.totals && rep.totals.cost && rep.totals.cost.label, usd: rep.totals && rep.totals.cost && rep.totals.cost.usd, note: rep.totals && rep.totals.cost && rep.totals.cost.note, reason: 'no phase cost is known' }),
         partial: Boolean(rep.totals && rep.totals.cost && rep.totals.cost.partial),
         excludesUnattributed: Boolean(rep.totals && rep.totals.cost && rep.totals.cost.excludesUnattributed),
         missingPhases: ((rep.totals && rep.totals.cost && rep.totals.cost.missingPhases) || []).slice(),

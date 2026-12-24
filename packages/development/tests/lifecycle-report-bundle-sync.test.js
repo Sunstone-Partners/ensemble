@@ -9,7 +9,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { LIFECYCLE_LIB_FILES, LIFECYCLE_CONFIG_FILE } = require('../../../scripts/lib/lifecycle-vendor');
+const { LIFECYCLE_LIB_FILES, LIFECYCLE_RUN_INDEX_FILES, LIFECYCLE_CONFIG_FILE } = require('../../../scripts/lib/lifecycle-vendor');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
 const PACKAGES = path.join(ROOT, 'packages');
@@ -43,6 +43,15 @@ describe('AC-012-1: vendored lifecycle copies match their sources', () => {
       });
     });
   }
+
+  describe('codex run-index files the report spawns for Plan time', () => {
+    test.each(LIFECYCLE_RUN_INDEX_FILES)('lib/%s is byte-identical to its source', rel => {
+      const src = path.join(DEV, 'lib', ...rel.split('/'));
+      const copy = path.join(TARGETS.codex, 'lib', ...rel.split('/'));
+      expect(fs.existsSync(copy)).toBe(true);
+      expect(fs.readFileSync(copy).equals(fs.readFileSync(src))).toBe(true);
+    });
+  });
 
   test('a differing copy is detected (the comparison can fail)', () => {
     const src = fs.readFileSync(path.join(DEV, 'lib', 'lifecycle-report.js'));

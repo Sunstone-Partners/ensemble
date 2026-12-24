@@ -94,8 +94,8 @@ The report engine is the same for every runtime. What differs is whether the run
 | Runtime | Report produced | Cost read | Notes |
 |---|---|---|---|
 | Claude Code | Yes | Yes | Reads Claude Code session transcripts for the project (see Record locations). |
-| Codex | Yes | No (`not read`) | The Codex bundle vendors the lifecycle tooling under `.codex/skills/vendor`, and `tool-path-resolution` resolves `$LIFECYCLE_CLI` there. Phase times come from marks; cost is `unknown`. |
-| OpenCode | Time only, no marks | No (`not read`) | The bundle ships the tooling under `.opencode/skill/vendor` but not `tool-path-resolution`, so `$LIFECYCLE_CLI` is not resolved and the mark instructions take their no-marks path. A bundle check fails if the bundle names a command it does not contain. |
+| Codex | Yes | No (`not read`) | The Codex bundle vendors the lifecycle tooling under `.codex/skills/vendor`, and `tool-path-resolution` resolves `$LIFECYCLE_CLI` there. Phase times come from marks and the Plan run records (the run-index tool the lookup runs is vendored beside them); cost is `unknown`. |
+| OpenCode | No (no report text, no marks) | No (`not read`) | The bundle ships the tooling under `.opencode/skill/vendor` but not `tool-path-resolution`, so `$LIFECYCLE_CLI` is not resolved and the mark instructions take their no-marks path. A bundle check fails if the bundle names a command it does not contain. |
 | Pi | Yes | No (`not read`) | Tooling is in the Pi vendor bundle. |
 | OMP | Yes | No (`not read`) | Uses the Pi vendor bundle. |
 | Foreman | Not verified | No (`not read`) | Registered as a source only; no usage record is verified. |
@@ -115,7 +115,7 @@ The configuration directory is `CLAUDE_CONFIG_DIR` when set, otherwise `~/.claud
 
 ## OpenCode bundle
 
-Finding for the generated OpenCode output: it does not contain the Step 5b report text (the completion-verification skill is not part of the bundle), but it does contain the lifecycle mark text in the `ensemble-beads-build-wave` and `ensemble-implement-bead` skills and the tech-lead-orchestrator agent. The OpenCode generator therefore ships the lifecycle report tooling (`lifecycle-report-cli.js`, `lifecycle-report.js`, `lifecycle-usage-sources.js` and `lifecycle-report.json`) under `.opencode/skill/vendor`, beside the toolchain. The `tool-path-resolution` skill is not shipped in the OpenCode bundle, so `$LIFECYCLE_CLI` is not resolved there: the marks instructions then take their stated path of no marks, and a completion or dispatch prints no lifecycle message. A lifecycle failure line appears only if a mark genuinely fails with the tooling present.
+Finding for the generated OpenCode output: it does not contain the Step 5b report text (the completion-verification skill is not part of the bundle), but it does contain the lifecycle mark text in the `ensemble-beads-build-wave` and `ensemble-implement-bead` skills and the tech-lead-orchestrator agent. The OpenCode generator therefore ships the lifecycle report tooling (`lifecycle-report-cli.js`, `lifecycle-report.js`, `lifecycle-usage-sources.js`, `lifecycle-session-locations.js`, the run-index tool it spawns for Plan time, and `lifecycle-report.json`) under `.opencode/skill/vendor`, beside the toolchain. The `tool-path-resolution` skill is not shipped in the OpenCode bundle, so `$LIFECYCLE_CLI` is not resolved there: the marks instructions then take their stated path of no marks, and a completion or dispatch prints no lifecycle message. A lifecycle failure line appears only if a mark genuinely fails with the tooling present.
 
 ## Idle threshold
 

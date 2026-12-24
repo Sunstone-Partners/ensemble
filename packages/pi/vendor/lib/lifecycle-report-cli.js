@@ -65,6 +65,11 @@ function readCoverage({ a, root, win, remaining, budgetMs, deps }) {
   const notes = [];
   let dirs;
   let early = null;
+  if (a.runtime && String(a.runtime).toLowerCase() !== 'claude') {
+    // Only Claude Code usage is read; any other runtime named here has no usage source (the pre-registry behaviour).
+    const u = us.readUsage({ runtime: a.runtime });
+    return { usage: u, sources: [{ runtime: CLAUDE, status: 'not-read', reason: u.reason || 'no usage source for this runtime' }], locations: { checked: 0, notes } };
+  }
   if (a['session-dir']) {
     dirs = [a['session-dir']];
   } else {

@@ -77,12 +77,14 @@ describe('TRD-002 extension point with attribution', () => {
     expect(r.records.some(x => x.model === 'm-1')).toBe(false);
   });
 
-  test('cost from only a shared source says it includes other sessions; mixed sources do not', () => {
+  test('cost from only a shared source says it includes other sessions, and so does a mix with other sources', () => {
     const shared = { runtime: 'Sh', attribution: 'shared', read: () => ({ ok: true, records: [rec('m-1', 1e6)] }) };
     const r = us.readUsageSources({ sessionDir: SESSION_DIR, sources: [shared] });
     const only = r.records.filter(x => x.attribution === 'shared');
     expect(us.priceUsage(only, prices)).toMatchObject({ label: 'measured', note: 'includes other sessions' });
-    expect(us.priceUsage([...only, rec('m-1', 1)], prices).note).toBeUndefined();
+    // A phase that also holds records from a source that can be told apart still includes the shared source's other sessions.
+    expect(us.priceUsage([...only, { ...rec('m-1', 1), attribution: 'exact' }], prices).note).toBe('includes other sessions');
+    expect(us.priceUsage([{ ...rec('m-1', 1), attribution: 'exact' }], prices).note).toBeUndefined();
   });
 
   test('a model with no price in a further source is unknown and named', () => {

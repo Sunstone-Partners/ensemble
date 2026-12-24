@@ -41,6 +41,13 @@ describe('TRD-002-TEST extension point', () => {
     expect(cost).toMatchObject({ label: 'measured', usd: 1, note: 'includes other sessions' });
   });
 
+  test('shared label: a phase holding Claude Code and shared-source records is labelled too', () => {
+    const exact = { ...rec('m-1', 1e6), attribution: 'exact' };
+    const shared = { ...rec('m-1', 1e6), attribution: 'shared' };
+    expect(us.priceUsage([exact, shared], prices)).toMatchObject({ label: 'measured', usd: 2, note: 'includes other sessions' });
+    expect(us.priceUsage([exact, exact], prices)).toEqual({ label: 'measured', currency: 'USD', usd: 2 });
+  });
+
   test('unpriced model: unknown, no figure, and the model is named', () => {
     const src = { runtime: 'Synthetic', read: () => ({ ok: true, records: [rec('mystery-9', 5)] }) };
     const r = us.readUsageSources({ sessionDir: SESSION_DIR, sources: [src] });

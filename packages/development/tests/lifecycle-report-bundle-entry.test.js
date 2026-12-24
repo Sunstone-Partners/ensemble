@@ -95,7 +95,10 @@ describe('reads the bundle text, not a hardcoded command (AC-011-2)', () => {
     const cli = lifecycleCliCandidates(installed, { project, home }).find(c => fs.existsSync(c));
     const res = runCommand(changed.generate, { project, cli, home });
     expect(res.command).toContain('--bogus-flag-from-bundle');
-    expect(res.json && res.json.ok).not.toBe(true);
+    // The CLI itself started and refused the bogus flag: tooling was found and a JSON failure came back.
+    expect(res.toolingMissing).toBe(false);
+    expect(res.json).not.toBeNull();
+    expect(res.json.ok).toBe(false);
   });
 
   test('without the bundle vendor tooling the entry point reports tooling missing, not success', () => {

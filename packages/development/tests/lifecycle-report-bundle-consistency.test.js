@@ -72,9 +72,12 @@ describe('a bundle missing something fails and names the bundle and the item', (
     return r;
   };
 
+  // Removes a file from a bundle copy under os.tmpdir() (never the real packages/ tree).
+  const removeIn = (root, ...rel) => fs.rmSync(path.join(root, ...rel));
+
   test('missing tool', () => {
     const r = codexCopy();
-    fs.rmSync(path.join(r, 'skills', 'vendor', 'lib', 'lifecycle-report-cli.js'));
+    removeIn(r, 'skills', 'vendor', 'lib', 'lifecycle-report-cli.js');
     const res = checkBundle('codex', r);
     expect(res.ok).toBe(false);
     expect(res.missing).toContain('lib/lifecycle-report-cli.js');
@@ -84,7 +87,7 @@ describe('a bundle missing something fails and names the bundle and the item', (
 
   test('missing config', () => {
     const r = codexCopy();
-    fs.rmSync(path.join(r, 'skills', 'vendor', 'config', 'lifecycle-report.json'));
+    removeIn(r, 'skills', 'vendor', 'config', 'lifecycle-report.json');
     const res = checkBundle('codex', r);
     expect(res.ok).toBe(false);
     expect(res.missing).toEqual(['config/lifecycle-report.json']);

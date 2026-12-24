@@ -437,8 +437,9 @@ function priceUsage(usage, priceList) {
     return unknown(`missing price entry for ${models.join(', ')}`, models);
   }
   const measured = { label: 'measured', currency: 'USD', usd };
-  // Usage that came only from a source whose records cannot be told apart from other sessions carries that label.
-  if (records.every(r => RATE_KEYS.every(k => count(r[TOKEN_FIELD[k]]) === 0) || r.attribution === 'shared')) {
+  // Usage from any source whose records cannot be told apart from other sessions carries that label, also when
+  // the same phase holds records from a source that can (Claude Code).
+  if (records.some(r => r.attribution === 'shared' && RATE_KEYS.some(k => count(r[TOKEN_FIELD[k]]) > 0))) {
     measured.attribution = 'shared';
     measured.note = 'includes other sessions';
   }

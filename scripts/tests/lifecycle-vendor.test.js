@@ -18,13 +18,13 @@ describe('vendorLifecycleTooling', () => {
     for (const f of ['lib/lifecycle-report-cli.js', 'lib/lifecycle-report.js', 'lib/lifecycle-usage-sources.js', 'lib/lifecycle-session-locations.js', 'config/lifecycle-report.json']) {
       expect(fs.existsSync(path.join(vendorRoot, f))).toBe(true);
     }
-    expect(files).toHaveLength(5);
+    expect(files).toHaveLength(9);
   });
 
   test('dry run writes nothing', () => {
     const vendorRoot = path.join(tmp, 'vendor');
     const { files } = vendorLifecycleTooling({ sourceRoot: ROOT, vendorRoot, dryRun: true });
-    expect(files).toHaveLength(5);
+    expect(files).toHaveLength(9);
     expect(fs.existsSync(vendorRoot)).toBe(false);
   });
 
@@ -38,6 +38,24 @@ describe('vendorLifecycleTooling', () => {
     const { execFileSync } = require('child_process');
     const out = (() => { try { return execFileSync('node', [path.join(vendorRoot, 'lib', 'lifecycle-report-cli.js'), '--help'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { return String(e.stdout) + String(e.stderr); } })();
     expect(out).not.toMatch(/Cannot find module/);
+  });
+
+  test('every file the vendored CLI and report require or spawn is vendored, and the config is the one beside lib/', () => {
+    const vendorRoot = path.join(tmp, 'vendor');
+    vendorLifecycleTooling({ sourceRoot: ROOT, vendorRoot });
+    const lib = path.join(vendorRoot, 'lib');
+    const required = new Set();
+    for (const f of ['lifecycle-report-cli.js', 'lifecycle-report.js', 'lifecycle-usage-sources.js', 'lifecycle-session-locations.js', 'run-index-cli.js']) {
+      const text = fs.readFileSync(path.join(lib, f), 'utf8');
+      for (const m of text.matchAll(/require\('(\.[^']+)'\)/g)) required.add(path.join(lib, m[1]));
+    }
+    for (const base of required) {
+      expect([base, `${base}.js`, path.join(base, 'index.js')].some(c => fs.existsSync(c))).toBe(true);
+    }
+    // The CLI reads the price list and phase definitions from config/ beside lib/: the file is there and parses.
+    expect(() => JSON.parse(fs.readFileSync(path.join(vendorRoot, 'config', 'lifecycle-report.json'), 'utf8'))).not.toThrow();
+    // The run lookup spawns run-index-cli.js next to lifecycle-report.js, so it is in the same directory.
+    expect(fs.existsSync(path.join(lib, 'run-index-cli.js'))).toBe(true);
   });
 });
 
