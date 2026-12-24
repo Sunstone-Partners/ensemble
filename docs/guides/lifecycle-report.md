@@ -108,6 +108,36 @@ entry prices as `unknown`, and the report names it.
 
 **Parallel tracks.** Spans of different phases can overlap, and a usage record does not say which track made it. A record covered by several spans is assigned to the earliest-started one and counted: the phase then notes how many of its records fell in overlapping spans and that the split between phases is not exact. The total is exact either way.
 
+## Runtime coverage
+
+The report engine is the same for every runtime. What differs is whether the runtime's bundle can run the lifecycle tooling, and whether its usage (tokens, so cost) is read. Today only Claude Code usage is read. Every other runtime is registered as `not read` with the reason "no verified usage record" until a reader is added and verified.
+
+| Runtime | Report produced | Cost read | Notes |
+|---|---|---|---|
+| Claude Code | Yes | Yes | Reads Claude Code session transcripts for the project (see Record locations). |
+| Codex | Yes | No (`not read`) | The Codex bundle vendors the lifecycle tooling under `.codex/skills/vendor`, and `tool-path-resolution` resolves `$LIFECYCLE_CLI` there. Phase times come from marks and the Plan run records (the run-index tool the lookup runs is vendored beside them); cost is `unknown`. |
+| OpenCode | No (no report text, no marks) | No (`not read`) | The bundle ships the tooling under `.opencode/skill/vendor` but not `tool-path-resolution`, so `$LIFECYCLE_CLI` is not resolved and the mark instructions take their no-marks path. A bundle check fails if the bundle names a command it does not contain. |
+| Pi | Yes | No (`not read`) | Tooling is in the Pi vendor bundle. |
+| OMP | Yes | No (`not read`) | Uses the Pi vendor bundle. |
+| Foreman | Not verified | No (`not read`) | Registered as a source only; no usage record is verified. |
+
+A cost of `unknown` is never zero. The report's "Usage sources" block lists every registered runtime as `read` or `not read` with its reason, so a reader can see what was and was not counted.
+
+### Record locations
+
+For Claude Code, `generate` looks for session records in the project's own directory under `<config dir>/projects` and in the directory of every git worktree of the same repository, so work done in a worktree session is counted. At most 20 worktrees are checked; any not checked are named in the Notes. If `git worktree list` fails, only the project's own directory is read and the Notes say so. The report states how many locations were checked.
+
+The configuration directory is `CLAUDE_CONFIG_DIR` when set, otherwise `~/.claude`. The setting must be an absolute path. A relative one is reported as `not read` ("CLAUDE_CONFIG_DIR is invalid: it must be an absolute directory path"), and a set directory that does not exist or cannot be read as `not read` ("configuration directory not usable"); in both cases the report is still written and the cost is `unknown`; the setting is not silently replaced by `~/.claude`, so a mistyped setting stays visible. Only directories that exactly match the project or one of its worktrees are read, so another project's records are not counted.
+
+### Wording in the report
+
+- `not read`: the runtime's usage was not read, with the reason. Its cost is `unknown`, not zero.
+- `includes other sessions`: the usage came from a source whose records cannot be told apart from other sessions, so the figure may include work outside this run.
+
+## OpenCode bundle
+
+Finding for the generated OpenCode output: it does not contain the Step 5b report text (the completion-verification skill is not part of the bundle), but it does contain the lifecycle mark text in the `ensemble-beads-build-wave` and `ensemble-implement-bead` skills and the tech-lead-orchestrator agent. The OpenCode generator therefore ships the lifecycle report tooling (`lifecycle-report-cli.js`, `lifecycle-report.js`, `lifecycle-usage-sources.js`, `lifecycle-session-locations.js`, the run-index tool it spawns for Plan time, and `lifecycle-report.json`) under `.opencode/skill/vendor`, beside the toolchain. The `tool-path-resolution` skill is not shipped in the OpenCode bundle, so `$LIFECYCLE_CLI` is not resolved there: the marks instructions then take their stated path of no marks, and a completion or dispatch prints no lifecycle message. A lifecycle failure line appears only if a mark genuinely fails with the tooling present.
+
 ## Active time
 
 Active time is the time inside a phase's start and end marks. A long silent wait inside a span, such as a test run or a review that takes hours with no model activity, is work in progress and counts as active; there is no idle threshold. Only a gap between spans is removed (parked for a failure and resumed later), and an interrupted attempt before a retry; the report lists each removed gap with its kind (`parked` or `interrupted`). An `idleThresholdSec` left in `.ensemble/lifecycle-report.json` by an earlier version is ignored.
