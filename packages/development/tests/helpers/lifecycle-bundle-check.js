@@ -33,25 +33,48 @@ function findLifecycleInstructions(bundleRoot) {
     .map(f => path.relative(bundleRoot, f));
 }
 
-/** Relative paths of the lifecycle tooling files found under any `vendor` directory of the bundle. */
-function findShippedTooling(bundleRoot) {
+/**
+ * Resolution layouts, one per bundle kind, mirroring tool-path-resolution's order for the tier the
+ * bundle serves: a Claude Code plugin keeps tooling at `packages/development/<req>`; Pi, Codex and
+ * OpenCode bundles keep it under a `vendor/` directory. A tool counts as shipped when any layout of
+ * the bundle finds it inside the same bundle root.
+ */
+const LAYOUTS = {
+  plugin: rel => [`packages/development/${rel}`],
+  vendor: rel => [`vendor/${rel}`],
+};
+
+/** Relative paths of the lifecycle tooling files found in the bundle under the given layouts. */
+function findShippedTooling(bundleRoot, layouts = ['vendor']) {
   const shipped = new Set();
-  for (const f of walk(bundleRoot)) {
-    const rel = path.relative(bundleRoot, f).split(path.sep).join('/');
-    for (const req of REQUIRED_TOOLING) if (rel.endsWith(`vendor/${req}`)) shipped.add(req);
+  const files = new Set(walk(bundleRoot).map(f => path.relative(bundleRoot, f).split(path.sep).join('/')));
+  for (const req of REQUIRED_TOOLING) {
+    for (const name of layouts) {
+      for (const candidate of LAYOUTS[name](req)) {
+        if (files.has(candidate) || [...files].some(f => f.endsWith(`/${candidate}`))) shipped.add(req);
+      }
+    }
   }
   return [...shipped];
 }
 
 /**
- * @returns {{name: string, instructions: string[], missing: string[], ok: boolean}}
+ * @param {string} name bundle name, used in the failure message
+ * @param {string} bundleRoot
+ * @param {{layouts?: string[], instructionRoot?: string}} [opts] layouts: resolution layouts of this
+ *   bundle kind; instructionRoot: directory holding the instructions when it is a part of the bundle
+ * @returns {{name: string, instructions: string[], missing: string[], ok: boolean, message: string}}
  * ok is true when there are no lifecycle instructions or every tool they need is shipped.
  */
-function checkBundle(name, bundleRoot) {
-  const instructions = findLifecycleInstructions(bundleRoot);
-  const shipped = new Set(findShippedTooling(bundleRoot));
+function checkBundle(name, bundleRoot, opts = {}) {
+  const layouts = opts.layouts || ['vendor'];
+  const instructions = findLifecycleInstructions(opts.instructionRoot || bundleRoot);
+  const shipped = new Set(findShippedTooling(bundleRoot, layouts));
   const missing = instructions.length ? REQUIRED_TOOLING.filter(r => !shipped.has(r)) : [];
-  return { name, instructions, missing, ok: missing.length === 0 };
+  const message = missing.length
+    ? `bundle '${name}' names lifecycle tooling it does not ship: ${missing.join(', ')}`
+    : '';
+  return { name, instructions, missing, ok: missing.length === 0, message };
 }
 
-module.exports = { checkBundle, findLifecycleInstructions, findShippedTooling, REQUIRED_TOOLING };
+module.exports = { checkBundle, findLifecycleInstructions, findShippedTooling, REQUIRED_TOOLING, LAYOUTS };
