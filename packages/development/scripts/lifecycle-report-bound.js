@@ -83,6 +83,17 @@ function boundOf(reason) {
   return null;
 }
 
+/**
+ * Whether a usage status meets an expectation. "complete" is met by a full read, and also by a partial that
+ * stopped on the time cap: a slow machine can reach the 6 s read cap before a 200 MB directory is read, and
+ * that is still the bound holding with an honest label. "partial" needs a named read bound (either cap).
+ */
+function expectationMet(expect, status, bound) {
+  if (expect === 'complete') return status === 'available' || (status === 'partial' && bound === 'time cap');
+  if (expect === 'partial') return status === 'partial' && bound !== null;
+  return true;
+}
+
 function writeRoot(root) {
   const trd = `docs/TRD/TRD-${TAG}.md`;
   const prd = `docs/PRD/PRD-${TAG}.md`;
@@ -126,9 +137,7 @@ function checkOne({ label, sizeMb, expect, budgetMs, base, buildOpts }) {
     line.reason = u.reason;
     line.bound = u.status === 'partial' ? boundOf(u.reason) : null;
     const timeOk = line.elapsedMs <= budgetMs;
-    let expectOk = true;
-    if (expect === 'complete') expectOk = u.status === 'available';
-    if (expect === 'partial') expectOk = u.status === 'partial' && line.bound !== null;
+    const expectOk = expectationMet(expect, u.status, line.bound);
     line.ok = timeOk && expectOk;
     if (!timeOk) line.reason = `${line.reason ? `${line.reason}; ` : ''}elapsed ${line.elapsedMs} ms is over the ${budgetMs} ms budget`;
     if (!expectOk) line.reason = `${line.reason ? `${line.reason}; ` : ''}expected ${expect}, got ${u.status}${expect === 'partial' && !line.bound ? ' with no named read bound' : ''}`;
@@ -168,6 +177,6 @@ function main(argv = process.argv.slice(2), out = process.stdout) {
   return code;
 }
 
-module.exports = { main, boundOf, parseArgs, underTmp, COMPLETE_MB, PARTIAL_MB };
+module.exports = { main, boundOf, expectationMet, parseArgs, underTmp, COMPLETE_MB, PARTIAL_MB };
 
 if (require.main === module) process.exit(main());

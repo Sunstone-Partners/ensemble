@@ -108,7 +108,7 @@ Observed on 2026-12-23 with `npm run test:lifecycle-bound` (no `--size-mb`, so t
 | complete | 200 MB | 7 | 4.4 s (4436 ms) | `available` |
 | partial | 300 MB | 10 | 3.3 s (3324 ms) | `partial` |
 
-Both are inside the 10-second bound; the 200 MB run is also inside half of it. Times vary with the machine and disk, so treat them as one reference measurement. The 300 MB directory is above the 256 MiB total read cap, so the transcript read stops at the cap and the run is faster than the complete one.
+Both are inside the 10-second bound. Times vary with the machine and disk, so treat them as one reference measurement. On a machine slow enough to reach the 6-second read cap before the 200 MB directory is read, the check still passes when the report is labelled partial for the time cap and generation stays inside the bound. The 300 MB directory is above the 256 MiB total read cap, so the transcript read stops at the cap and the run is faster than the complete one.
 
 When a source is partial, as in the 300 MB run, cost is `unknown` with the reason (here `usage source partial: ... pushes the total past the 268435456 byte limit`), the report notes the skipped files and lines, and the bound is never reported as met by dropping data silently.
 
