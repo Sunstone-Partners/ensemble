@@ -13,7 +13,8 @@
  *        node lifecycle-report-cli.js mark --tag <tag> --phase <Plan|Implement|Test|Verification>
  *          --event <start|end> [--ref <id>] [--root <dir>]
  *
- * `mark` appends one JSON line {phase,event,ref,ts} to
+ * `mark` appends one JSON line {phase,event,ref,ts[,sessionId]} (sessionId: the session the mark was written from, when
+ * the environment names one) to
  * <root>/.ensemble/state/lifecycle/<tag>.jsonl. Output is exactly one JSON object per
  * call: {ok:true, ledgerPath, entry} or {ok:false, code, message}. It never throws and
  * writes nothing when any input is invalid.
@@ -54,7 +55,7 @@ const CLAUDE = 'Claude Code';
  * Code) is not a failure and adds nothing.
  * It never throws: a failing source or location is reported as not-read with a reason.
  */
-function readCoverage({ a, root, win, remaining, budgetMs, deps }) {
+function readCoverage({ a, root, win, remaining, budgetMs, deps, sessionIds }) {
   const winOpts = { windowStartMs: win ? win.startMs : undefined, windowEndMs: win ? win.endMs : undefined };
   const clockOpt = deps.clock ? { clock: deps.clock } : {};
   const budgetReason = `the ${budgetMs} ms generate time budget was exhausted before this location`;
@@ -77,7 +78,7 @@ function readCoverage({ a, root, win, remaining, budgetMs, deps }) {
   }
   // The project's own location is always tried (so a missing one is named); other candidates only when they exist.
   const todo = dirs.filter((d, i) => i === 0 || fs.existsSync(d));
-  const optsFor = dir => ({ sessionDir: dir, ...winOpts, maxMs: Math.min(Math.max(remaining(), 0), 6000), ...clockOpt });
+  const optsFor = dir => ({ sessionDir: dir, ...(sessionIds ? { sessionIds } : {}), ...winOpts, maxMs: Math.min(Math.max(remaining(), 0), 6000), ...clockOpt });
   const guard = fn => { try { return fn(); } catch (e) { return { ok: false, status: 'unavailable', reason: 'usage reader failed' }; } };
 
   // The first location goes through the whole registry (every source named); the rest are Claude Code locations.
@@ -106,6 +107,13 @@ function readCoverage({ a, root, win, remaining, budgetMs, deps }) {
   const sum = k => results.reduce((n, c) => n + (c[k] || 0), 0);
   const counters = { skippedLines: sum('skippedLines'), skippedFiles: sum('skippedFiles'), filteredFiles: sum('filteredFiles') };
   const partial = unreached > 0 ? `usage source partial: ${budgetReason}` : (results.find(c => c.status === 'partial') || {}).reason;
+  // Which of the run's own sessions had a transcript in any checked location (a session is missing only if none holds it).
+  const scopeOf = () => {
+    const found = [...new Set(results.flatMap(c => (Array.isArray(c.sessions) ? c.sessions : [])))];
+    return sessionIds
+      ? { scope: 'run-sessions', sessions: found, missingSessions: sessionIds.filter(id => !found.includes(id)) }
+      : { scope: 'all-sessions', sessions: found };
+  };
   let usage;
   let claude;
   if (partial) {
@@ -120,13 +128,13 @@ function readCoverage({ a, root, win, remaining, budgetMs, deps }) {
       seen.add(r.requestKey);
       return true;
     });
-    usage = { ok: true, records: [...merged, ...extra], ...counters };
+    usage = { ok: true, records: [...merged, ...extra], ...counters, ...scopeOf() };
     claude = { runtime: CLAUDE, status: 'read' };
   } else {
     const f = results[0] || { status: 'unavailable', reason: 'session directory not found' };
     // N is the number of candidate locations resolved (the project's own plus each worktree), as the TRD words it.
     const reason = dirs.length > 1 ? loc.noRecordsReason(dirs.length) : f.reason;
-    usage = extra.length > 0 ? { ok: true, records: extra, ...counters } : { ok: false, status: f.status || 'unavailable', reason, ...counters };
+    usage = extra.length > 0 ? { ok: true, records: extra, ...counters, ...scopeOf() } : { ok: false, status: f.status || 'unavailable', reason, ...counters, ...(sessionIds ? scopeOf() : {}) };
     claude = { runtime: CLAUDE, status: 'not-read', reason };
   }
   return { usage, sources: [claude, ...others], locations: { checked, notes } };
@@ -209,8 +217,29 @@ function generate(args, deps = {}) {
     return m.value;
   };
   const win = lr.usageWindow(entries, { prdPath: a.prd, trdPath: a.trd }, runReader);
-  const cover = readCoverage({ a, root, win, remaining, budgetMs, deps });
-  const usage = cover.usage;
+  const left = remaining();
+  const planLookup = lr.lookupRuns({ prdPath: a.prd, trdPath: a.trd }, runReader);
+  const keying = lr.sessionKeying(entries, planLookup.runs, planLookup.errors.length > 0);
+  const readOnce = keyed => readCoverage({ a, root, win, remaining, budgetMs, deps, ...(keyed ? { sessionIds: keying.ids } : {}) });
+  let cover;
+  let usage;
+  if (left <= 0) {
+    cover = readOnce(false);
+    usage = cover.usage;
+  } else {
+    // Keyed to the run's own sessions only when the marks name all of them and every one has a transcript; otherwise a
+    // figure keyed to some of them would be too low and still look measured, so price every session and say so.
+    cover = readOnce(keying.complete);
+    usage = cover.usage;
+    let reason = keying.complete ? null : keying.reason;
+    // ok:false too: when none of the recorded sessions has a transcript the keyed read fails, and every session is still priceable.
+    if (usage.scope === 'run-sessions' && usage.missingSessions && usage.missingSessions.length > 0 && remaining() > 0) {
+      reason = `${usage.missingSessions.length} recorded session(s) have no transcript`;
+      cover = readOnce(false);
+      usage = cover.usage;
+    }
+    if (usage.ok && usage.scope === 'all-sessions' && reason) usage = { ...usage, scopeReason: reason };
+  }
   const report = lr.buildPhaseReport({
     entries,
     pair: { prdPath: a.prd, trdPath: a.trd },
@@ -236,6 +265,9 @@ function mark(args, deps = {}) {
   const p = lr.ledgerPathFor(root, t.tag);
   if (!p.ok) return p;
   const entry = { phase: m.phase, event: m.event, ref: m.ref === undefined ? null : m.ref, ts: now().toISOString() };
+  // The session this mark was written from: the usage read keys to the run's own sessions, so it is recorded when known.
+  const sessionId = lr.resolveSessionId(deps.env || process.env);
+  if (sessionId) entry.sessionId = sessionId;
   try {
     const realRoot = fs.realpathSync(path.resolve(root));
     // Check the deepest existing ancestor BEFORE creating anything, so a symlinked .ensemble cannot send the ledger outside the root.
