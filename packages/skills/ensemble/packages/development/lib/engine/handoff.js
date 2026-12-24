@@ -454,7 +454,12 @@ function acceptResult(call, { step, resultFile, waitSeconds = 0 }) {
   writeFileSafely(target, body);
 
   // Issue #633: an accepted result ends the span its hand-off started. Once only; a failure is carried, never raised.
-  const lifecycleWarnings = lifecycleMarks.markEnd(call, { safeDir: dir => safeStateDir(call, dir), sidecarDir: path.join(dirs.run, 'lifecycle'), step });
+  const markDirs = { safeDir: dir => safeStateDir(call, dir), sidecarDir: path.join(dirs.run, 'lifecycle'), step };
+  const lifecycleWarnings = lifecycleMarks.markEnd(call, markDirs);
+  // O1: the builder's own Test and Verification dispatches are marked by the skill; the engine checks they were.
+  if (role === 'builder-wave' && result.status === 'done' && Array.isArray(brief.beads) && lifecycleWarnings.length === 0) {
+    lifecycleWarnings.push(...lifecycleMarks.checkWaveMarks(call, { ...markDirs, beads: brief.beads }));
+  }
 
   return {
     ACCEPTED: true,

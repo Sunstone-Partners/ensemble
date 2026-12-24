@@ -22,7 +22,9 @@
  * tag to write a mark under. Only a hand-off that passes `lifecycle.trd` (the builder wave and the criteria review) is marked.
  *
  * What stays with the agent: the Test and Verification dispatches INSIDE a builder wave. Those are made by the
- * beads-build skill, not by the engine, so their marks are still the skill's (see `generate`'s mark check, which
+ * beads-build skill, not by the engine, so the skill still writes their marks; the engine checks them at accept
+ * (`checkWaveMarks`: every bead the wave closed needs a completed Test and Verification span) and warns about a gap
+ * (see also `generate`'s mark check, which
  * reports a phase that ended up with no marks at all; it is a per-phase check unless the caller passes `--expect`, the refs that should each have a completed span).
  */
 
@@ -32,6 +34,9 @@ const path = require('path');
 
 const { mark } = require('../lifecycle-report-cli');
 const lr = require('../lifecycle-report');
+const { parseTitlePrefix } = require('../bead-refs');
+const { readIssues } = require('./tracker');
+const { isResult } = require('./result');
 
 const PHASE_OF_ROLE = Object.freeze({ 'builder-wave': 'Implement', 'criteria-review': 'Verification', reviewer: 'Verification' });
 
@@ -132,6 +137,48 @@ function markEnd(call, { safeDir, sidecarDir, step }) {
 }
 
 /**
+ * Issue #633 (O1): the Test and Verification dispatches inside a builder wave are made by the builder, not by the
+ * engine, so the engine cannot write their marks at the moment they happen. What it can do is check, when it accepts
+ * the wave, that every bead the wave closed has a completed Test span and a completed Verification span under its
+ * task id (the ref the skill writes), and say which ones are missing. A gap is a warning, never a refusal.
+ * @returns {string[]} `LIFECYCLE MARK MISSING: ...` lines (empty when all are present or nothing applies)
+ */
+function checkWaveMarks(call, { beads, safeDir, sidecarDir, step }) {
+  let record;
+  try {
+    record = JSON.parse(fs.readFileSync(path.join(sidecarDir, `${step}.json`), 'utf8'));
+  } catch {
+    return []; // no span was opened for this step (marks off, or the start already warned)
+  }
+  if (!record || record.phase !== 'Implement' || typeof record.tag !== 'string') return [];
+  try {
+    if (typeof safeDir === 'function') safeDir(sidecarDir);
+    const listed = readIssues(call, { all: true });
+    if (isResult(listed)) return [failed('the in-wave Test and Verification marks could not be checked: the tracker could not be read')];
+    const wanted = new Set(Array.isArray(beads) ? beads : []);
+    const refs = [];
+    for (const issue of listed.issues) {
+      if (!issue || !wanted.has(String(issue.id))) continue;
+      const info = parseTitlePrefix(String(issue.title == null ? '' : issue.title));
+      if (info && info.taskId && !refs.includes(info.taskId)) refs.push(info.taskId);
+    }
+    if (refs.length === 0) return [];
+    const ledger = lr.ledgerPathFor(call.projectRoot, record.tag);
+    if (!ledger.ok) return [];
+    let entries = [];
+    try {
+      entries = fs.readFileSync(ledger.ledgerPath, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+    } catch (e) {
+      if (!e || e.code !== 'ENOENT') return [failed('the in-wave Test and Verification marks could not be checked: the ledger is unreadable')];
+    }
+    return lr.missingRefMarks(entries, { Test: refs, Verification: refs })
+      .map(m => `LIFECYCLE MARK MISSING: ${m.phase} for ${m.ref} has no completed span in the ledger (the builder wave should have marked it)`);
+  } catch (e) {
+    return [failed(`the in-wave Test and Verification marks could not be checked: ${e.code || e.message}`)];
+  }
+}
+
+/**
  * Brackets `fn` with a start and an end mark for a phase the engine runs itself. The end is written even when
  * `fn` throws, so a verb that fails leaves a closed span, not an open one.
  * @returns {{value: *, warnings: string[]}}
@@ -153,4 +200,4 @@ function withSpan(call, { phase, ref, trd }, fn) {
   }
 }
 
-module.exports = { PHASE_OF_ROLE, markEnd, markStart, tagOfTrd, withSpan };
+module.exports = { PHASE_OF_ROLE, checkWaveMarks, markEnd, markStart, tagOfTrd, withSpan };

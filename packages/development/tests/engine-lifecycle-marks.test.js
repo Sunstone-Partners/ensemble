@@ -29,7 +29,7 @@ const git = (fx, args) => execFileSync('git', args, { cwd: fx.root, env: fx.env,
 function repo() {
   const fx = makeRepo({ files: { 'README.md': 'widget\n' }, init: false });
   // The builder-wave precondition reads the tracker: the dispatched bead must be closed when its result is accepted.
-  fx.tracker = createTrackerStub(fx.root, { issues: [{ id: 'bd-1', status: 'open', title: '[trd:w] TRD-001: one' }] });
+  fx.tracker = createTrackerStub(fx.root, { issues: [{ id: 'bd-1', status: 'open', title: '[trd:w:task:TRD-001] one' }] });
   initRepo(fx, {});
   git(fx, ['branch', '-M', 'main']);
   const pre = runMain(['tool', 'preflight', '--require', 'tracker.list', '--run-id', RUN], makeCtx({ cwd: fx.root, env: fx.env }));
@@ -181,6 +181,7 @@ describe('a mark that cannot be written never changes the dispatch', () => {
 
 describe('closing a span (#679)', () => {
   const ledgerFile = fx => path.join(fx.root, '.ensemble', 'state', 'lifecycle', `${TAG}.jsonl`);
+  const implementEntries = fx => fs.readFileSync(ledgerFile(fx), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(e => e.phase === 'Implement');
   function handedOff() {
     const fx = repo();
     fx.trd = TRD;
@@ -190,6 +191,9 @@ describe('closing a span (#679)', () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(fill(agent.resultTemplate)));
     fx.tracker.setStatus('bd-1', 'closed');
+    // The builder's own in-wave marks (O1 check at accept): present, so these tests see only the warnings they cause.
+    const marks = ['Test', 'Verification'].flatMap(phase => ['start', 'end'].map(event => JSON.stringify({ phase, event, ref: 'TRD-001', ts: new Date().toISOString() })));
+    fs.appendFileSync(ledgerFile(fx), `${marks.join('\n')}\n`);
     const accept = () => run(fx, ['implement', 'accept', '--step', agent.step, '--result-file', agent.outPath]);
     return { accept, agent, fx };
   }
@@ -217,10 +221,10 @@ describe('closing a span (#679)', () => {
     }
     expect(first.envelope.status).toBe('OK');
     expect(first.envelope.data.LIFECYCLE_WARNINGS[0]).toMatch(/^LIFECYCLE MARK FAILED: /);
-    expect(fs.readFileSync(ledgerFile(fx), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l).event)).toEqual(['start']);
+    expect(implementEntries(fx).map(e => e.event)).toEqual(['start']);
     expect(accept().envelope.status).toBe('OK');
     expect(accept().envelope.status).toBe('OK');
-    expect(fs.readFileSync(ledgerFile(fx), 'utf8').split('\n').filter(Boolean).map(l => `${JSON.parse(l).event}:${JSON.parse(l).ref}`)).toEqual([`start:${agent.step}`, `end:${agent.step}`]);
+    expect(implementEntries(fx).map(e => `${e.event}:${e.ref}`)).toEqual([`start:${agent.step}`, `end:${agent.step}`]);
   });
 
   test('an unreadable or malformed span record is carried by accept as LIFECYCLE_WARNINGS, not swallowed (#684)', () => {
@@ -242,7 +246,48 @@ describe('closing a span (#679)', () => {
     fs.rmSync(ledgerFile(fx), { recursive: true });
     fs.writeFileSync(ledgerFile(fx), saved);
     expect(accept().envelope.data.LIFECYCLE_WARNINGS).toBeUndefined();
-    expect(fs.readFileSync(ledgerFile(fx), 'utf8').split('\n').filter(Boolean).map(l => `${JSON.parse(l).event}:${JSON.parse(l).ref}`)).toEqual([`start:${agent.step}`, `end:${agent.step}`]);
+    expect(implementEntries(fx).map(e => `${e.event}:${e.ref}`)).toEqual([`start:${agent.step}`, `end:${agent.step}`]);
+  });
+});
+
+describe('the engine checks the builder wave\'s own Test and Verification marks at accept (#633 O1)', () => {
+  const addMarks = (fx, refs) => {
+    const dir = path.join(fx.root, '.ensemble', 'state', 'lifecycle');
+    fs.mkdirSync(dir, { recursive: true });
+    const lines = refs.flatMap(([phase, ref]) => ['start', 'end'].map(event => JSON.stringify({ phase, event, ref, ts: new Date().toISOString() })));
+    fs.appendFileSync(path.join(dir, `${TAG}.jsonl`), `${lines.join('\n')}\n`);
+  };
+  const buildAndAccept = (marks) => {
+    const fx = repo();
+    fx.trd = TRD;
+    const out = run(fx, ['fixture', 'build']);
+    const agent = out.envelope.data.agents[0];
+    const file = path.join(fx.root, agent.outPath);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(fill(agent.resultTemplate)));
+    fx.tracker.setStatus('bd-1', 'closed');
+    addMarks(fx, marks);
+    return run(fx, ['implement', 'accept', '--step', agent.step, '--result-file', agent.outPath]);
+  };
+
+  test('a closed bead with no Test or Verification mark is named in LIFECYCLE_WARNINGS, and the accept still succeeds', () => {
+    const out = buildAndAccept([]);
+    expect(out.envelope.status).toBe('OK');
+    expect(out.envelope.data.LIFECYCLE_WARNINGS).toEqual([
+      expect.stringMatching(/^LIFECYCLE MARK MISSING: Test for TRD-001 /),
+      expect.stringMatching(/^LIFECYCLE MARK MISSING: Verification for TRD-001 /),
+    ]);
+  });
+
+  test('only the missing phase is named when the other was marked', () => {
+    const out = buildAndAccept([['Test', 'TRD-001']]);
+    expect(out.envelope.data.LIFECYCLE_WARNINGS).toEqual([expect.stringMatching(/^LIFECYCLE MARK MISSING: Verification for TRD-001 /)]);
+  });
+
+  test('no warning when both were marked for the bead', () => {
+    const out = buildAndAccept([['Test', 'TRD-001'], ['Verification', 'TRD-001']]);
+    expect(out.envelope.status).toBe('OK');
+    expect(out.envelope.data.LIFECYCLE_WARNINGS).toBeUndefined();
   });
 });
 
