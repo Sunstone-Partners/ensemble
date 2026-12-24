@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `ensemble implement close` now generates the lifecycle report (`docs/reports/<tag>-lifecycle-report.md`) after the close commit, so a closed TRD gets its report without the `completion-verification` skill step having run (#632). The report is left untracked and the close message says it is not committed. A failure prints `LIFECYCLE REPORT FAILED: <message>` and adds it to `WARNINGS`; it never changes the verdict or the close commit. A close that overrides a genuinely INCOMPLETE completion verdict with `--override-incomplete` produces a report that states the INCOMPLETE verdict was overridden; a close that only overrode a missing per-criterion review (verdict COMPLETE) writes an ordinary report. The lifecycle report guide describes this path.
+- Lifecycle report: end-to-end and time-bound checks (#634). A real `implement close` run is checked for a report whose figures agree with the transcripts, and `npm run test:lifecycle-bound` in `packages/development` measures generation on a 200 MB and a 300 MB transcript directory against the 10-second bound (about 4.4 s and 3.3 s observed). The guide's "Measured time bound" section records the method and numbers.
 
 ## [10.4.0] - 2026-12-23
 
