@@ -242,3 +242,94 @@ describe('the total includes usage outside every phase span (#640 decision 4)', 
     expect(r.totals.cost.usd).toBe(1);
   });
 });
+
+describe('Plan runs from the run index write no marks (#674)', () => {
+  const m = (sessionId) => ({ ...e('Implement', 'start', '10:00'), sessionId });
+  test('a Plan run that names no session leaves the keying incomplete, with the reason', () => {
+    expect(lr.sessionKeying([m('a')], [{ runId: 'r1' }])).toMatchObject({ complete: false, reason: '1 Plan run(s) from the run index record no session id' });
+  });
+  test('a Plan run that names its sessions adds them and keeps the keying complete', () => {
+    expect(lr.sessionKeying([m('a')], [{ runId: 'r1', sessionIds: ['p1', 'p2'] }])).toEqual({ ids: ['a', 'p1', 'p2'], complete: true, reason: null });
+    expect(lr.sessionKeying([m('a')], [{ runId: 'r1', session_id: 'p1' }])).toMatchObject({ ids: ['a', 'p1'], complete: true });
+  });
+  test('an unusable Plan session id, or a failed lookup, is incomplete', () => {
+    expect(lr.sessionKeying([m('a')], [{ runId: 'r1', sessionId: '../x' }]).complete).toBe(false);
+    expect(lr.sessionKeying([m('a')], [], true)).toMatchObject({ complete: false, reason: 'the Plan run lookup failed, so its sessions are unknown' });
+  });
+  test('without Plan runs the marks alone decide, as before', () => {
+    expect(lr.sessionKeying([m('a')], [])).toEqual({ ids: ['a'], complete: true, reason: null });
+    expect(lr.sessionKeying([m('a')])).toEqual({ ids: ['a'], complete: true, reason: null });
+  });
+
+  const TAG = '2026-0a1b2c3d-demo';
+  function project() {
+    const root = fs.mkdtempSync(path.join(dir, 'proj-'));
+    const ledgerDir = path.join(root, '.ensemble', 'state', 'lifecycle');
+    fs.mkdirSync(ledgerDir, { recursive: true });
+    fs.writeFileSync(path.join(ledgerDir, `${TAG}.jsonl`), [e('Implement', 'start', '10:00', { sessionId: 'mine' }), e('Implement', 'end', '11:00', { sessionId: 'mine' })].map(x => JSON.stringify(x)).join('\n') + '\n');
+    const sd = path.join(root, 'sessions');
+    fs.mkdirSync(sd, { recursive: true });
+    fs.writeFileSync(path.join(sd, 'mine.jsonl'), `${transcriptLine('10:10', 'r1')}\n`);
+    fs.writeFileSync(path.join(sd, 'planner.jsonl'), `${transcriptLine('09:40', 'p1')}\n`);
+    for (const [d, k] of [['PRD', 'PRD'], ['TRD', 'TRD']]) {
+      fs.mkdirSync(path.join(root, 'docs', d), { recursive: true });
+      fs.writeFileSync(path.join(root, 'docs', d, `${k}-2026-0a1b2c3d-demo.md`), '# x\n');
+    }
+    return root;
+  }
+  const gen = (root, deps) => cli.generate({ root, trd: 'docs/TRD/TRD-2026-0a1b2c3d-demo.md', prd: 'docs/PRD/PRD-2026-0a1b2c3d-demo.md', 'session-dir': path.join(root, 'sessions') }, { now: () => new Date(T('12:00')), ...deps });
+  const planRun = { runId: 'plan-1', createdAt: T('09:30'), artifacts: [{ type: 'beads_plan', recordedAt: T('09:50') }] };
+
+  test('generate: every mark names a session but a Plan run does not, so the planning session is priced and the figure says it includes other sessions', () => {
+    const root = project();
+    const out = gen(root, { runReader: () => ({ ok: true, run: planRun }) });
+    const fm = require('js-yaml').load(/^---\n([\s\S]*?)\n---/.exec(fs.readFileSync(out.reportPath, 'utf8'))[1]);
+    expect(fm.usage.scope).toBe('all-sessions');
+    expect(fm.usage.scopeReason).toBe('1 Plan run(s) from the run index record no session id');
+    expect(fm.usage.records).toBe(2); // the planner session is now counted
+    expect(fm.totals.cost.includesOtherSessions).toBe(true);
+  });
+
+  test('generate: a Plan run that names the planning session keeps the figure keyed to the run, Plan spend included', () => {
+    const root = project();
+    const out = gen(root, { runReader: () => ({ ok: true, run: { ...planRun, sessionIds: ['planner'] } }) });
+    const fm = require('js-yaml').load(/^---\n([\s\S]*?)\n---/.exec(fs.readFileSync(out.reportPath, 'utf8'))[1]);
+    expect(fm.usage.scope).toBe('run-sessions');
+    expect(fm.usage.records).toBe(2);
+    expect(fm.totals.cost.includesOtherSessions).toBe(false);
+  });
+
+  test('generate: the time budget is spent during the keyed read and a recorded session has no transcript: cost is unknown, not a low figure', () => {
+    const root = project();
+    fs.appendFileSync(path.join(root, '.ensemble', 'state', 'lifecycle', `${TAG}.jsonl`), `${JSON.stringify(e('Test', 'start', '11:00', { sessionId: 'ghost' }))}\n`);
+    const t = { now: 0 };
+    const real = us.readUsage;
+    const spy = jest.spyOn(us, 'readUsage').mockImplementation(opts => {
+      const r = real(opts);
+      t.now += 20000; // the keyed read used up the 10 s generate budget
+      return r;
+    });
+    try {
+      const out = gen(root, { clock: () => t.now, runReader: () => ({ ok: true, run: null }) });
+      expect(out.ok).toBe(true);
+      expect(spy).toHaveBeenCalledTimes(1); // no time left for the wider read
+      const fm = require('js-yaml').load(/^---\n([\s\S]*?)\n---/.exec(fs.readFileSync(out.reportPath, 'utf8'))[1]);
+      expect(fm.usage.status).toBe('partial');
+      expect(fm.usage.reason).toMatch(/1 recorded session\(s\) have no transcript/);
+      expect(fm.totals.cost.usd).toBeNull();
+      expect(fm.totals.cost.label).toBe('unknown');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('buildPhaseReport refuses a keyed read that is missing recorded sessions', () => {
+  test('missingSessions makes the cost unknown with the reason, whoever read it', () => {
+    const usage = { ok: true, records: [rec('10:30')], scope: 'run-sessions', sessions: ['a'], missingSessions: ['b'] };
+    const r = lr.buildPhaseReport({ entries: [e('Implement', 'start', '10:00'), e('Implement', 'end', '11:00')], pair: {}, usage, priceList: PL });
+    expect(byName(r, 'Implement').cost).toMatchObject({ label: 'unknown', usd: null });
+    expect(r.usage.status).toBe('partial');
+    expect(r.totals.cost.label).toBe('unknown');
+  });
+});

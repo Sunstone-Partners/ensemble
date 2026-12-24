@@ -128,7 +128,8 @@ function generate(args, deps = {}) {
   };
   const win = lr.usageWindow(entries, { prdPath: a.prd, trdPath: a.trd }, runReader);
   const left = remaining();
-  const keying = lr.sessionKeying(entries);
+  const planLookup = lr.lookupRuns({ prdPath: a.prd, trdPath: a.trd }, runReader);
+  const keying = lr.sessionKeying(entries, planLookup.runs, planLookup.errors.length > 0);
   const readUsageOnce = keyed => us.readUsage({
     runtime: a.runtime || 'claude',
     sessionDir: a['session-dir'] || defaultSessionDir(root),

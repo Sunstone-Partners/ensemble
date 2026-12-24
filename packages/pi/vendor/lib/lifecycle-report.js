@@ -175,11 +175,12 @@ const MAX_RUN_SESSIONS = 50;
 
 /**
  * The run's own sessions, from its marks. `complete` is true only when the figure keyed to them is the run's whole spend:
- * every mark names a valid session and there are at most MAX_RUN_SESSIONS of them. Otherwise `ids` is still the valid ones,
+ * every mark names a valid session, the Plan runs of the run index (which write no marks) name theirs, the lookup of those
+ * runs did not fail, and there are at most MAX_RUN_SESSIONS of them. Otherwise `ids` is still the valid ones,
  * `complete` is false and `reason` says why, and the caller prices every session and labels the cost instead of showing a
  * figure that may be too low as measured.
  */
-function sessionKeying(entries) {
+function sessionKeying(entries, planRuns, planLookupFailed) {
   const ids = [];
   let unmarked = 0;
   let invalid = 0;
@@ -189,11 +190,22 @@ function sessionKeying(entries) {
     if (!validateSessionId(e.sessionId)) { invalid += 1; continue; }
     if (!ids.includes(e.sessionId)) ids.push(e.sessionId);
   }
+  // The Plan run found in the run index writes no marks. Its sessions count as the run's own only when the record names
+  // them (sessionIds, sessionId or session_id); a run that does not leaves Plan spend outside the keyed set.
+  let planUnkeyed = 0;
+  for (const run of Array.isArray(planRuns) ? planRuns : []) {
+    const named = [].concat(run && run.sessionIds, run && run.sessionId, run && run.session_id).filter(v => v !== undefined && v !== null);
+    const good = named.filter(validateSessionId);
+    if (good.length === 0 || good.length !== named.length) planUnkeyed += 1;
+    for (const id of good) if (!ids.includes(id)) ids.push(id);
+  }
   const capped = ids.length > MAX_RUN_SESSIONS;
   let reason = null;
   if (list.length === 0 || ids.length === 0) reason = 'no mark records a session id';
   else if (unmarked > 0) reason = `${unmarked} mark(s) record no session id`;
   else if (invalid > 0) reason = `${invalid} mark(s) record an unusable session id`;
+  else if (planLookupFailed) reason = 'the Plan run lookup failed, so its sessions are unknown';
+  else if (planUnkeyed > 0) reason = `${planUnkeyed} Plan run(s) from the run index record no session id`;
   else if (capped) reason = `the marks name more than ${MAX_RUN_SESSIONS} sessions`;
   return { ids: capped ? ids.slice(0, MAX_RUN_SESSIONS) : ids, complete: reason === null, reason };
 }
@@ -551,7 +563,13 @@ function buildPhaseReport(input = {}) {
   const entries = Array.isArray(input.entries) ? input.entries : [];
   const options = input.options || {};
   const priceFn = input.priceUsage || require('./lifecycle-usage-sources').priceUsage;
-  const usage = input.usage || { ok: false, status: 'unavailable', reason: 'no usage source' };
+  let usage = input.usage || { ok: false, status: 'unavailable', reason: 'no usage source' };
+  // A read keyed to recorded sessions, where some recorded session has no transcript, is missing that session's spend: the
+  // figure would be too low and look measured. Whoever read it could not widen it (CLI: the time budget was spent), so
+  // the cost is unknown with that reason, never a partial figure.
+  if (usage.ok && Array.isArray(usage.missingSessions) && usage.missingSessions.length > 0) {
+    usage = { ok: false, status: 'partial', reason: `usage source partial: ${usage.missingSessions.length} recorded session(s) have no transcript, so the cost of this run's own sessions is incomplete`, skippedLines: usage.skippedLines || 0, skippedFiles: usage.skippedFiles || 0 };
+  }
   const records = usage.ok ? usage.records || [] : [];
 
   const plan = planTime(input.pair || {}, input.runReader, entries, options);
