@@ -206,7 +206,7 @@ describe('full-size gate decision (TRD-009)', () => {
     expect(r.status).toBe(0);
     const l = r.lines[0];
     expect(l.usageStatus).toBe('partial');
-    expect(['byte cap', 'time cap']).toContain(l.bound);
+    expect(l.bound).toBe('byte cap');
     expect(l.elapsedMs).toBeLessThanOrEqual(BOUND_MS);
   });
 

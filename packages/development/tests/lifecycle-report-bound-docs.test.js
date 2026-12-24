@@ -25,8 +25,10 @@ function section(text, heading) {
   return lines.slice(start, end).join('\n');
 }
 
+const BODY = section(GUIDE, '## Measured time bound');
+
 describe('lifecycle report guide: measured time bound', () => {
-  const body = section(GUIDE, '## Measured time bound');
+  const body = BODY;
 
   test('guide has the section', () => {
     expect(body).not.toBe('');
@@ -47,18 +49,27 @@ describe('lifecycle report guide: measured time bound', () => {
 });
 
 describe('changelog references the issue', () => {
-  test('the section holding the entry mentions #634, wherever it sits', () => {
-    const lines = CHANGELOG.split('\n');
-    const idx = lines.findIndex((l) => l.includes('#634'));
+  const ENTRY_RE = /^- Lifecycle report: end-to-end and time-bound checks \(#634\)\./;
+  const lines = CHANGELOG.split('\n');
+  const idx = lines.findIndex((l) => ENTRY_RE.test(l));
+
+  test('the entry for #634 exists, and no other number that starts with 634 stands in for it', () => {
     expect(idx).toBeGreaterThan(-1);
+    expect(lines[idx]).not.toMatch(/#634\d/);
+  });
+
+  test('the entry sits under an Unreleased or a version heading', () => {
     let h = idx;
     while (h >= 0 && !/^## /.test(lines[h])) h -= 1;
     expect(h).toBeGreaterThanOrEqual(0);
-    let e = lines.length;
-    for (let i = h + 1; i < lines.length; i += 1) {
-      if (/^## /.test(lines[i])) { e = i; break; }
-    }
-    expect(lines.slice(h, e).join('\n')).toMatch(/#634/);
+    expect(lines[h]).toMatch(/^## \[?(Unreleased|\d+\.\d+\.\d+)/i);
+  });
+
+  test('the seconds the entry states are the guide table figures, rounded to a tenth of a second', () => {
+    const guideMs = [...BODY.matchAll(/^\| (?:complete|partial) \|.*?\((\d+) ms\)/gm)].map((m) => Number(m[1]));
+    expect(guideMs).toHaveLength(2);
+    const said = [...lines[idx].matchAll(/\b(\d+\.\d) s\b/g)].map((m) => Number(m[1]));
+    expect(said).toEqual(guideMs.map((ms) => Math.round(ms / 100) / 10));
   });
 });
 

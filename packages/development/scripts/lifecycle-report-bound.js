@@ -111,12 +111,12 @@ function checkOne({ label, sizeMb, expect, budgetMs, base, buildOpts }) {
     line.files = built.files;
     const trd = writeRoot(root);
     const t0 = process.hrtime.bigint();
-    const r = spawnSync(process.execPath, [CLI, 'generate', '--trd', trd, '--root', root, '--session-dir', sessions], { encoding: 'utf8', maxBuffer: 16 * MB });
+    const r = spawnSync(process.execPath, [CLI, 'generate', '--trd', trd, '--root', root, '--session-dir', sessions], { encoding: 'utf8', maxBuffer: 16 * MB, timeout: Math.max(budgetMs * 3, 30000) });
     line.elapsedMs = Math.round(Number(process.hrtime.bigint() - t0) / 1e6);
     let result = null;
     try { result = JSON.parse(String(r.stdout).trim().split('\n').pop()); } catch { /* handled below */ }
     if (!result || !result.ok) {
-      line.reason = `generate failed: ${result ? `${result.code}: ${result.message}` : `exit ${r.status}, no JSON`}`;
+      line.reason = `generate failed: ${result ? `${result.code}: ${result.message}` : `${r.error && r.error.code === 'ETIMEDOUT' ? 'timed out' : `exit ${r.status}`}, no JSON`}`;
       return line;
     }
     const u = readStatus(result.reportPath);
@@ -126,10 +126,10 @@ function checkOne({ label, sizeMb, expect, budgetMs, base, buildOpts }) {
     const timeOk = line.elapsedMs <= budgetMs;
     let expectOk = true;
     if (expect === 'complete') expectOk = u.status === 'available';
-    if (expect === 'partial') expectOk = u.status === 'partial' && line.bound !== null;
+    if (expect === 'partial') expectOk = u.status === 'partial' && line.bound === 'byte cap';
     line.ok = timeOk && expectOk;
     if (!timeOk) line.reason = `${line.reason ? `${line.reason}; ` : ''}elapsed ${line.elapsedMs} ms is over the ${budgetMs} ms budget`;
-    if (!expectOk) line.reason = `${line.reason ? `${line.reason}; ` : ''}expected ${expect}, got ${u.status}${expect === 'partial' && !line.bound ? ' with no named read bound' : ''}`;
+    if (!expectOk) line.reason = `${line.reason ? `${line.reason}; ` : ''}expected ${expect}, got ${u.status}${expect === 'partial' && line.bound !== 'byte cap' ? ' without stopping on the byte cap' : ''}`;
     return line;
   } catch (e) {
     line.reason = `check failed: ${e.message}`;

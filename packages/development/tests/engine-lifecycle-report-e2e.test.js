@@ -270,7 +270,6 @@ describe('layout unchanged (TRD-012-TEST)', () => {
 
 describe('repeatable and traceless (AC-003-1, AC-003-2)', () => {
   test('twice in a row in one process: both pass and the scratch directory is gone after each', () => {
-    const before = scratchEntries();
     for (let i = 0; i < 2; i += 1) {
       const { result, home, exists, text } = runKnown();
       expect(result.exitCode).toBe(0);
@@ -279,8 +278,8 @@ describe('repeatable and traceless (AC-003-1, AC-003-2)', () => {
       expect(fs.existsSync(home)).toBe(false);
       expect(scratchEntries()).toEqual(expect.not.arrayContaining([path.basename(home)]));
     }
-    // Nothing that this test created is left under the scratch base.
-    expect(scratchEntries().filter(e => !before.includes(e))).toEqual([]);
+    // Only this test's own homes are checked above: the scratch base is shared with other jest workers and with
+    // the mutation suite's child runs, so a diff of the whole base would race with them.
   });
 
   test('both runs state identical figures', () => {
@@ -291,9 +290,15 @@ describe('repeatable and traceless (AC-003-1, AC-003-2)', () => {
   });
 
   test('a scenario that fails midway still leaves no scratch directory', () => {
-    const before = scratchEntries();
-    expect(() => withScratchHome(() => { readyCloseRepo(); throw new Error('midway'); })).toThrow('midway');
-    expect(scratchEntries().filter(e => !before.includes(e))).toEqual([]);
+    // A private base inside the scratch base, so nothing another process creates can show up in it.
+    fs.mkdirSync(SCRATCH_BASE, { recursive: true });
+    const base = fs.mkdtempSync(path.join(SCRATCH_BASE, 'midway-'));
+    try {
+      expect(() => withScratchHome(() => { readyCloseRepo(); throw new Error('midway'); }, { base })).toThrow('midway');
+      expect(scratchEntries(base)).toEqual([]);
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
   });
 
   test('the real repository is untouched: same status before and after, and no new report under docs/reports/', () => {

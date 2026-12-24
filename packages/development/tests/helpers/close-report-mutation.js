@@ -40,7 +40,7 @@ const CALL_REPLACEMENT = "const lifecycle = { ok: true, reportPath: 'docs/report
 const FAILURE_LINE = 'const failed = MESSAGES.lifecycleReportFailed(lifecycle.message);';
 const OVERRIDE_ARG = "? { trdPath, override: { verdict: 'INCOMPLETE', gapCount: report.gapCount } }";
 
-// Blocks one second of wall-clock time per call, so eleven calls dwell past the 10 s bound.
+// Blocks eleven seconds of wall-clock time per call, so a single call already dwells past the 10 s bound.
 const DELAY = "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 11000);";
 const PARTIAL_REASON = 'reason: `usage source partial: ${path.basename(file)} ${over.exceeded}`,';
 
