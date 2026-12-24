@@ -324,8 +324,32 @@ function compareFigures(figures, expected, { tolerance = USD_TOLERANCE } = {}) {
   return bad;
 }
 
+/** The real repository this checkout belongs to (never a scenario repo). */
+const realRepo = () => execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: __dirname, encoding: 'utf8' }).trim();
+
+/** `git status --porcelain` of the real repository, as a sorted list of lines. */
+function realRepoStatus() {
+  return execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: realRepo(), encoding: 'utf8' })
+    .split('\n').filter(Boolean).sort();
+}
+
+/** Report files present under the real repository's `docs/reports/`. */
+function realReports() {
+  const dir = path.join(realRepo(), 'docs', 'reports');
+  return fs.existsSync(dir) ? fs.readdirSync(dir).sort() : [];
+}
+
+/** Entries currently under the scratch base (`~/.omp/lifecycle-e2e/`). */
+function scratchEntries(base = SCRATCH_BASE) {
+  return fs.existsSync(base) ? fs.readdirSync(base).sort() : [];
+}
+
 module.exports = {
   DEFAULT_NOW,
+  realRepo,
+  realRepoStatus,
+  realReports,
+  scratchEntries,
   PRICED_MODEL,
   UNIT_RATES,
   compareFigures,

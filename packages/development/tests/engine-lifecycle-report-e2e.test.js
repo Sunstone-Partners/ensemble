@@ -15,12 +15,16 @@ const path = require('path');
 const { TAG } = require('./helpers/close-repo-fixture');
 const {
   PHASES,
+  realRepo,
   SCRATCH_BASE,
   closeAndRead,
   compareFigures,
   expectedFigures,
   readReportFigures,
   readyCloseRepo,
+  realReports,
+  realRepoStatus,
+  scratchEntries,
   sessionDirFor,
   withScratchHome,
   writePriceOverride,
@@ -171,7 +175,7 @@ describe('a closed TRD produces a lifecycle report through the real entry point'
  * (for a record placed outside every span). Expected figures come from the builders' records only.
  */
 function runKnown({ spans = SPANS, extra = null } = {}) {
-  return withScratchHome(() => {
+  return withScratchHome(home => {
     const fx = readyCloseRepo();
     writePriceOverride(fx.root);
     writeMarks(fx.root, TAG, spans);
@@ -179,7 +183,7 @@ function runKnown({ spans = SPANS, extra = null } = {}) {
     const builds = [main];
     if (extra) builds.push(writeTranscripts(fx.root, { seed: 2, ...extra }));
     const closed = closeAndRead(fx);
-    return { fx, builds, spans, ...closed, figures: readReportFigures(closed.text), expected: expectedFigures({ builds, spans }) };
+    return { fx, home, builds, spans, ...closed, figures: readReportFigures(closed.text), expected: expectedFigures({ builds, spans }) };
   });
 }
 
@@ -247,5 +251,43 @@ describe('reported figures agree with the transcripts (AC-002-1..3)', () => {
     expect(figures.block.totals.cost.value).toBeCloseTo(phaseCost, 3);
     expect(text).toMatch(/Cost excludes unattributed usage: yes/);
     expect(text).toContain('The cost total excludes usage that fell outside every phase span');
+  });
+});
+
+describe('repeatable and traceless (AC-003-1, AC-003-2)', () => {
+  test('twice in a row in one process: both pass and the scratch directory is gone after each', () => {
+    const before = scratchEntries();
+    for (let i = 0; i < 2; i += 1) {
+      const { result, home, exists, text } = runKnown();
+      expect(result.exitCode).toBe(0);
+      expect(exists).toBe(true);
+      expect(text).toContain('## Totals');
+      expect(fs.existsSync(home)).toBe(false);
+      expect(scratchEntries()).toEqual(expect.not.arrayContaining([path.basename(home)]));
+    }
+    // Nothing that this test created is left under the scratch base.
+    expect(scratchEntries().filter(e => !before.includes(e))).toEqual([]);
+  });
+
+  test('both runs state identical figures', () => {
+    const a = runKnown();
+    const b = runKnown();
+    expect(b.figures.block.phases).toEqual(a.figures.block.phases);
+    expect(b.figures.block.totals).toEqual(a.figures.block.totals);
+  });
+
+  test('a scenario that fails midway still leaves no scratch directory', () => {
+    const before = scratchEntries();
+    expect(() => withScratchHome(() => { readyCloseRepo(); throw new Error('midway'); })).toThrow('midway');
+    expect(scratchEntries().filter(e => !before.includes(e))).toEqual([]);
+  });
+
+  test('the real repository is untouched: same status before and after, and no new report under docs/reports/', () => {
+    const status = realRepoStatus();
+    const reports = realReports();
+    const run = runKnown();
+    expect(path.relative(realRepo(), run.reportPath).startsWith('..')).toBe(true); // the report was written outside the real repository
+    expect(realRepoStatus()).toEqual(status);
+    expect(realReports()).toEqual(reports);
   });
 });
