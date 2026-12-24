@@ -105,6 +105,52 @@ test('the job summary shows the change per eval', () => {
   assert.ok(text.indexOf('| b | $6.00') < text.indexOf('| a | $4.00 | $4.00'));
 });
 
-test('a malformed perEval is refused instead of being ignored', () => {
-  assert.throws(() => compare(report(10), { ...report(10), perEval: [] }), /perEval must be an object/);
+const malformed = {
+  'an array': [],
+  'a non-object entry': { a: 5 },
+  'a null entry': { a: null },
+  'a missing costUsd': { a: { runs: 1, modelUsage: {} } },
+  'a negative costUsd': { a: { costUsd: -1, runs: 1, modelUsage: {} } },
+  'a null model usage': { a: { costUsd: 1, runs: 1, modelUsage: { sonnet: null } } },
+};
+
+for (const [name, perEval] of Object.entries(malformed)) {
+  test(`a malformed perEval (${name}) is ignored and never changes the gate decision`, () => {
+    const plain = compare(report(10), report(12));
+    for (const [baseline, current] of [[report(10), { ...report(12), perEval }], [{ ...report(10), perEval }, report(12)]]) {
+      const result = compare(baseline, current);
+      assert.equal(result.approvalRequired, plain.approvalRequired);
+      assert.equal(result.increaseUsd, plain.increaseUsd);
+      assert.equal(result.perEvalDeltas, null);
+      assert.match(summaryMarkdown(result), /per-eval breakdown was ignored/);
+    }
+  });
+}
+
+test('main writes approval_required and increase_usd even when a perEval is malformed or the summary cannot be written', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spend-gate-'));
+  try {
+    const write = (name, value) => { const file = path.join(dir, name); fs.writeFileSync(file, JSON.stringify(value)); return file; };
+    const baseline = write('baseline.json', { ...report(10), perEval: { a: { costUsd: 10, runs: 1, modelUsage: { sonnet: null } } } });
+    const current = write('current.json', report(12));
+    const outputFile = path.join(dir, 'output');
+    const saved = { out: process.env.GITHUB_OUTPUT, summary: process.env.GITHUB_STEP_SUMMARY, log: console.log, err: console.error };
+    process.env.GITHUB_OUTPUT = outputFile;
+    process.env.GITHUB_STEP_SUMMARY = path.join(dir, 'missing-dir', 'summary');
+    console.log = () => {};
+    console.error = () => {};
+    let code;
+    try { code = require('../release-spend-gate').main(['--baseline', baseline, '--current', current]); } finally {
+      console.log = saved.log; console.error = saved.err;
+      if (saved.out === undefined) delete process.env.GITHUB_OUTPUT; else process.env.GITHUB_OUTPUT = saved.out;
+      if (saved.summary === undefined) delete process.env.GITHUB_STEP_SUMMARY; else process.env.GITHUB_STEP_SUMMARY = saved.summary;
+    }
+    assert.equal(code, 10);
+    assert.equal(fs.readFileSync(outputFile, 'utf8'), 'approval_required=true\nincrease_usd=2.00\n');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

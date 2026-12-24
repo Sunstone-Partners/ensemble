@@ -41,10 +41,20 @@ function totals(report) {
   const modelCost = Object.values(byModel).reduce((sum, usage) => sum + usage.costUsd, 0);
   const judgeCostUsd = number(report.judgeCostUsd ?? 0, 'judgeCostUsd');
   if (Math.abs(modelCost + judgeCostUsd - totalCostUsd) > 0.000001) throw new Error('totalCostUsd does not reconcile with modelUsage and judge costs');
-  return { totalCostUsd, byModel, provenance: report.provenance, perEval: perEvalOf(report) };
+  // The per-eval breakdown is information only: a corrupt one is dropped and named in perEvalError, never thrown,
+  // so it cannot stop the gate before approval_required and increase_usd are written.
+  let perEval = null;
+  let perEvalError = null;
+  try {
+    perEval = perEvalOf(report);
+  } catch (error) {
+    perEvalError = error.message;
+  }
+  return { totalCostUsd, byModel, provenance: report.provenance, perEval, perEvalError };
 }
 
-// The per-eval breakdown is information only. Reports from before it existed have none, and that is not an error.
+// Reports from before the breakdown existed have none, and that is not an error. A malformed one throws here and
+// totals() turns that into perEvalError.
 function perEvalOf(report) {
   if (report.perEval === undefined) return null;
   if (!report.perEval || typeof report.perEval !== 'object' || Array.isArray(report.perEval)) throw new Error('perEval must be an object keyed by eval id');
@@ -52,7 +62,10 @@ function perEvalOf(report) {
   for (const [evalId, entry] of Object.entries(report.perEval)) {
     if (!entry || typeof entry !== 'object') throw new Error(`perEval ${evalId} must be an object`);
     const byModel = {};
-    for (const [model, usage] of Object.entries(entry.modelUsage || {})) byModel[model] = number(usage.costUSD ?? usage.costUsd ?? 0, `perEval ${evalId} ${model} cost`);
+    for (const [model, usage] of Object.entries(entry.modelUsage || {})) {
+      if (!usage || typeof usage !== 'object') throw new Error(`perEval ${evalId} ${model} must be an object`);
+      byModel[model] = number(usage.costUSD ?? usage.costUsd ?? 0, `perEval ${evalId} ${model} cost`);
+    }
     byEval[evalId] = { costUsd: number(entry.costUsd, `perEval ${evalId} costUsd`), runs: number(entry.runs ?? 0, `perEval ${evalId} runs`), byModel };
   }
   return byEval;
@@ -81,9 +94,12 @@ function summaryMarkdown(result) {
     for (const [evalId, entry] of Object.entries(after.perEval).sort((a, b) => b[1].costUsd - a[1].costUsd || a[0].localeCompare(b[0]))) {
       lines.push(`| ${evalId} | ${usd(entry.costUsd)} | ${entry.runs} | ${Object.entries(entry.byModel).map(([m, c]) => `${m} ${usd(c)}`).join(', ')} |`);
     }
+  } else if (after.perEvalError) {
+    lines.push(`The current report's per-eval breakdown was ignored: ${after.perEvalError}.`);
   } else {
     lines.push('The current report has no per-eval breakdown.');
   }
+  if (before.perEvalError) lines.push('', `The baseline's per-eval breakdown was ignored: ${before.perEvalError}.`);
   lines.push('', `### Change against ${before.provenance.releaseVersion}`, '');
   if (!deltas) {
     lines.push('No per-eval comparison: a report has no per-eval breakdown.');
@@ -158,8 +174,15 @@ function main(argv = process.argv.slice(2)) {
     const result = compare(baseline, current, { noiseUsd: options.noiseusd ?? 1, noisePercent: options.noisepercent ?? 0.05 });
     const output = { ...result, approvalRequired: result.approvalRequired ? 'true' : 'false' };
     console.log(JSON.stringify(output, null, 2));
-    if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summaryMarkdown(result));
+    // The decision outputs come first; the per-eval summary is information only and must never drop them.
     if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `approval_required=${output.approvalRequired}\nincrease_usd=${result.increaseUsd.toFixed(2)}\n`);
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      try {
+        fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summaryMarkdown(result));
+      } catch (error) {
+        console.error(`per-eval summary not written: ${error.message}`);
+      }
+    }
     return result.approvalRequired ? 10 : 0;
   } catch (error) {
     console.error(error.message);
