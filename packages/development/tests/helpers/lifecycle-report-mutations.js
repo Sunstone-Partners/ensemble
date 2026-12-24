@@ -47,8 +47,8 @@ const MUTATIONS = {
   },
   'attributes Test usage to Implement': {
     file: 'lib/lifecycle-report.js',
-    from: 'if (span) (byPhase[span.phase] = byPhase[span.phase] || []).push(r);',
-    to: "if (span) { const ph = span.phase === 'Test' ? 'Implement' : span.phase; (byPhase[ph] = byPhase[ph] || []).push(r); }",
+    from: '(byPhase[span.phase] = byPhase[span.phase] || []).push(r);',
+    to: "(byPhase[span.phase === 'Test' ? 'Implement' : span.phase] = byPhase[span.phase === 'Test' ? 'Implement' : span.phase] || []).push(r);",
   },
 };
 

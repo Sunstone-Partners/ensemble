@@ -7,12 +7,14 @@
  */
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const lr = require('../lib/lifecycle-report');
 const us = require('../lib/lifecycle-usage-sources');
 const cli = require('../lib/lifecycle-report-cli');
 
-const BASE = path.join(__dirname, 'fixtures', '.tmp-lifecycle-sessions');
+// Outside the package tree: another suite copies tests/ while this one runs, and a directory appearing under it mid-copy breaks that copy.
+const BASE = path.join(os.tmpdir(), `lifecycle-sessions-${process.pid}`);
 const T = hm => `2026-12-22T${hm}:00.000Z`;
 const e = (phase, event, hm, extra = {}) => ({ phase, event, ref: null, ts: T(hm), ...extra });
 const PL = { ok: true, models: { m: { input: 1, output: 0, cacheWrite: 0, cacheRead: 0 } } };
@@ -26,6 +28,7 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(BASE, 'case-'));
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+afterAll(() => fs.rmSync(BASE, { recursive: true, force: true }));
 
 describe('session ids', () => {
   test('validateSessionId accepts file-name-safe ids only', () => {
