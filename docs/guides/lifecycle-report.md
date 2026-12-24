@@ -24,7 +24,7 @@ so a feature's real effort is on record without anyone filling in a form.
 
 - Four phases: **Plan** (PRD, TRD, task breakdown), **Implement** (building the work and its tests, including authoring a test task), **Test**
   (running suites, fixing what they find: marked around each test-runner delegation and the fix loop it triggers) and **Verification** (code review and completion verification).
-- Per phase: elapsed time (the phase's own span; spans of different phases can overlap, for example when Implement and Test alternate per task), active time (idle gaps removed), its share of total active time, cost in USD, and whether the cost is `measured`,
+- Per phase: elapsed time (the phase's own span; spans of different phases can overlap, for example when Implement and Test alternate per task), active time (the time inside its spans, with gaps between spans removed), its share of total active time, cost in USD, and whether the cost is `measured`,
   `partial` or `unknown`. A figure that cannot be measured is shown as `unknown`, never as zero.
 - Totals (the cost total includes any usage that no phase span covers; that usage is also listed on its own as unattributed, and is left out of the total only when it cannot be priced), the usage source, the date of the price
   list, and the definition of each phase. Each phase section carries a `Definition:` line (and an `activities` list in the
@@ -108,9 +108,9 @@ entry prices as `unknown`, and the report names it.
 
 **Parallel tracks.** Spans of different phases can overlap, and a usage record does not say which track made it. A record covered by several spans is assigned to the earliest-started one and counted: the phase then notes how many of its records fell in overlapping spans and that the split between phases is not exact. The total is exact either way.
 
-## Idle threshold
+## Active time
 
-Active time removes idle gaps from a phase's elapsed time. Inside a span, a gap longer than the idle threshold between two recorded activity timestamps (transcript usage records) is removed; the time between one span's end and the next span's start (parked, resumed later) and an interrupted attempt before a retry are removed too, and the report lists each gap with its kind. The threshold defaults to 30 minutes (1800 seconds). To change it for one project, set `idleThresholdSec` (a number of seconds, 0 or more) in `.ensemble/lifecycle-report.json`, next to the price list; a value that is not such a number makes `generate` fail with `CONFIG_ERROR`. There is no command flag for it. With no activity records inside a span there is no evidence of idleness, so the whole span counts as active.
+Active time is the time inside a phase's start and end marks. A long silent wait inside a span, such as a test run or a review that takes hours with no model activity, is work in progress and counts as active; there is no idle threshold. Only a gap between spans is removed (parked for a failure and resumed later), and an interrupted attempt before a retry; the report lists each removed gap with its kind (`parked` or `interrupted`). An `idleThresholdSec` left in `.ensemble/lifecycle-report.json` by an earlier version is ignored.
 
 ## Time limit
 
