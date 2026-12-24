@@ -17,10 +17,13 @@ const {
   PHASES,
   SCRATCH_BASE,
   closeAndRead,
+  compareFigures,
+  expectedFigures,
   readReportFigures,
   readyCloseRepo,
   sessionDirFor,
   withScratchHome,
+  writePriceOverride,
   writeMarks,
   writeTranscripts,
 } = require('./helpers/lifecycle-e2e');
@@ -159,5 +162,90 @@ describe('a closed TRD produces a lifecycle report through the real entry point'
   test('the scratch home is gone after the scenario', () => {
     const { home } = runScenario();
     expect(fs.existsSync(home)).toBe(false);
+  });
+});
+
+/**
+ * A scenario with known transcripts: priced at whole USD per token, so the reported cost pins the exact token
+ * totals. `spans` are the marks; `extra` is an optional second transcript file built after the first
+ * (for a record placed outside every span). Expected figures come from the builders' records only.
+ */
+function runKnown({ spans = SPANS, extra = null } = {}) {
+  return withScratchHome(() => {
+    const fx = readyCloseRepo();
+    writePriceOverride(fx.root);
+    writeMarks(fx.root, TAG, spans);
+    const main = writeTranscripts(fx.root, { files: 2, bytesPerFile: 20000, startMs: T0 + MIN, stepMs: 90 * 1000, seed: 1 });
+    const builds = [main];
+    if (extra) builds.push(writeTranscripts(fx.root, { seed: 2, ...extra }));
+    const closed = closeAndRead(fx);
+    return { fx, builds, spans, ...closed, figures: readReportFigures(closed.text), expected: expectedFigures({ builds, spans }) };
+  });
+}
+
+describe('reported figures agree with the transcripts (AC-002-1..3)', () => {
+  test('usage equals the builder totals: every phase time, record count and cost matches', () => {
+    const { builds, figures, expected, result } = runKnown();
+    expect(result.exitCode).toBe(0);
+    expect(builds[0].records).toBeGreaterThan(0);
+    expect(expected.unattributed.records).toBe(0);
+    expect(expected.totals.cost).toBeGreaterThan(1000); // whole-USD-per-token pricing makes cost pin the tokens
+    expect(compareFigures(figures, expected)).toEqual([]);
+  });
+
+  test('the expected cost is derived from the builder token totals, not from the report', () => {
+    const { builds, expected } = runKnown();
+    const t = builds[0].totals;
+    expect(expected.totals.cost).toBeCloseTo(t.input * 1 + t.output * 2 + t.cacheRead * 3 + t.cacheWrite * 5, 6);
+  });
+
+  test('a changed token figure is detected: the comparison fails when the reported cost is one token off', () => {
+    const { figures, expected } = runKnown();
+    const wrong = JSON.parse(JSON.stringify(figures));
+    wrong.block.phases.Implement.cost.value += 1; // one input token
+    const bad = compareFigures(wrong, expected);
+    expect(bad.length).toBeGreaterThan(0);
+    expect(bad[0]).toMatch(/block\.Implement\.cost: reported .* USD, expected .* USD/);
+  });
+
+  test('a mismatch in seconds or in record count is reported with its unit', () => {
+    const { figures, expected } = runKnown();
+    const wrong = JSON.parse(JSON.stringify(figures));
+    wrong.body.phases.Test.elapsed.value += 1;
+    wrong.block.phases.Test.usageRecords += 1;
+    const bad = compareFigures(wrong, expected);
+    expect(bad.join('\n')).toMatch(/body\.Test\.elapsed: reported 1201 s, expected 1200 s/);
+    expect(bad.join('\n')).toMatch(/block\.Test\.usageRecords/);
+  });
+
+  test('moving one mark changes that phase time by the same amount and no other phase', () => {
+    const base = runKnown();
+    const MOVE_SEC = 150;
+    const moved = SPANS.map(sp => (sp.phase === 'Verification' ? { ...sp, end: sp.end + MOVE_SEC * 1000 } : sp));
+    const after = runKnown({ spans: moved });
+    expect(compareFigures(base.figures, base.expected)).toEqual([]);
+    expect(compareFigures(after.figures, after.expected)).toEqual([]);
+    for (const phase of Object.keys(EXPECTED_SEC)) {
+      const delta = after.figures.block.phases[phase].elapsed.value - base.figures.block.phases[phase].elapsed.value;
+      expect(delta).toBe(phase === 'Verification' ? MOVE_SEC : 0);
+    }
+    expect(after.figures.block.totals.elapsed.value - base.figures.block.totals.elapsed.value).toBe(MOVE_SEC);
+  });
+
+  test('a record outside every span but inside the read window is unattributed and the total excludes it', () => {
+    // After the last mark (09:00) and within the one-hour margin; the file's first timestamp is inside the window.
+    const extra = { files: 1, bytesPerFile: 3000, startMs: T0 + 75 * MIN, stepMs: 1000 };
+    const { builds, figures, expected, text } = runKnown({ extra });
+    expect(builds[1].records).toBeGreaterThan(0);
+    expect(expected.unattributed.records).toBe(builds[1].records);
+    expect(compareFigures(figures, expected)).toEqual([]);
+    expect(figures.block.unattributed.records).toBe(builds[1].records);
+    expect(figures.block.totals.excludesUnattributed).toBe(true);
+    expect(figures.block.unattributed.cost.value).toBeGreaterThan(0);
+    // The phase totals exclude it: they equal the span-only expectation, not the all-records cost.
+    const phaseCost = Object.values(figures.block.phases).reduce((a, p) => a + (p.cost.value || 0), 0);
+    expect(figures.block.totals.cost.value).toBeCloseTo(phaseCost, 3);
+    expect(text).toMatch(/Cost excludes unattributed usage: yes/);
+    expect(text).toContain('The cost total excludes usage that fell outside every phase span');
   });
 });

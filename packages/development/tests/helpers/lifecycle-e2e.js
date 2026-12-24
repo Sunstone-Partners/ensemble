@@ -224,8 +224,114 @@ function readReportFigures(text) {
   return { block, body, frontmatter: data };
 }
 
+/**
+ * Price rates (USD per million tokens) that make every token count to the dollar: one token of each
+ * kind costs a whole number of USD, so a single token missing from (or added to) a reported cost is a
+ * difference far larger than the report's 4-decimal rounding.
+ */
+const UNIT_RATES = { input: 1e6, output: 2e6, cacheRead: 3e6, cacheWrite: 5e6 };
+const PRICED_MODEL = 'claude-sonnet-4-5';
+
+/** Write the project price override (read by the report generator) for `model` under `root`. */
+function writePriceOverride(root, rates = UNIT_RATES, model = PRICED_MODEL) {
+  const file = path.join(root, '.ensemble', 'lifecycle-report.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify({ priceList: { models: { [model]: rates } } }, null, 2)}\n`);
+  return file;
+}
+
+const toMs = t => (typeof t === 'number' ? t : Date.parse(t));
+const SPAN_ORDER = p => { const i = PHASES.indexOf(p); return i < 0 ? PHASES.length : i; };
+
+/** Cost in USD of builder records `[{usage:{input_tokens,...}}]` at `rates` (USD per million tokens). */
+function costOf(records, rates = UNIT_RATES) {
+  let usd = 0;
+  for (const r of records) {
+    usd += (r.usage.input_tokens / 1e6) * rates.input
+      + (r.usage.output_tokens / 1e6) * rates.output
+      + (r.usage.cache_read_input_tokens / 1e6) * rates.cacheRead
+      + (r.usage.cache_creation_input_tokens / 1e6) * rates.cacheWrite;
+  }
+  return usd;
+}
+
+/**
+ * The figures a report must state, computed ONLY from the builder's own records and the marks' spans,
+ * never read back from a report. `builds` is one or more `buildTranscriptDir` results; `spans` is the
+ * `writeMarks` input. A record counts in the earliest-starting span that covers its timestamp
+ * (inclusive); one no span covers is unattributed.
+ * @returns {{phases: Object, totals: {elapsedSec:number, cost:number}, unattributed: {records:number, cost:number}, records:number}}
+ */
+function expectedFigures({ builds, spans, rates = UNIT_RATES }) {
+  const all = [].concat(builds).flatMap(b => [...b.byRequest.values()]);
+  const order = spans.map(s => ({ phase: s.phase, start: toMs(s.start), end: toMs(s.end) }))
+    .sort((a, b) => a.start - b.start || SPAN_ORDER(a.phase) - SPAN_ORDER(b.phase));
+  const phases = {};
+  for (const sp of order) phases[sp.phase] = { elapsedSec: (sp.end - sp.start) / 1000, mine: [] };
+  const unattributed = [];
+  for (const r of all) {
+    const t = Date.parse(r.ts);
+    const sp = order.find(s => t >= s.start && t <= s.end);
+    if (sp) phases[sp.phase].mine.push(r);
+    else unattributed.push(r);
+  }
+  const out = { phases: {}, records: all.length };
+  let elapsed = 0;
+  let cost = 0;
+  for (const [phase, p] of Object.entries(phases)) {
+    // A phase with no usage records states its cost as unknown (null), never as zero.
+    const c = p.mine.length === 0 ? null : costOf(p.mine, rates);
+    out.phases[phase] = { elapsedSec: p.elapsedSec, records: p.mine.length, cost: c };
+    elapsed += p.elapsedSec;
+    cost += c === null ? 0 : c;
+  }
+  out.totals = { elapsedSec: elapsed, cost };
+  out.unattributed = { records: unattributed.length, cost: unattributed.length === 0 ? 0 : costOf(unattributed, rates) };
+  return out;
+}
+
+const USD_TOLERANCE = 1e-3;
+
+/**
+ * Compare a parsed report (`readReportFigures` result) with `expectedFigures` output. Returns a list of
+ * human-readable mismatches, empty when every figure agrees; each phase's seconds and USD carry their
+ * units. Both renderings (machine-readable block and readable body) are checked.
+ */
+function compareFigures(figures, expected, { tolerance = USD_TOLERANCE } = {}) {
+  const bad = [];
+  const num = (where, got, want, unit, tol) => {
+    if (got.unit !== unit) bad.push(`${where}: unit ${got.unit} !== ${unit}`);
+    if (want === null) { if (got.value !== null) bad.push(`${where}: reported ${got.value} ${unit}, expected unknown`); return; }
+    if (typeof got.value !== 'number') bad.push(`${where}: reported ${got.value}, expected ${want} ${unit}`);
+    else if (Math.abs(got.value - want) > tol) bad.push(`${where}: reported ${got.value} ${unit}, expected ${want} ${unit}`);
+  };
+  for (const [side, f] of [['block', figures.block], ['body', figures.body]]) {
+    for (const [phase, want] of Object.entries(expected.phases)) {
+      const got = f.phases[phase];
+      if (!got) { bad.push(`${side}.${phase}: phase missing from the report`); continue; }
+      num(`${side}.${phase}.elapsed`, got.elapsed, want.elapsedSec, 's', 0.0005);
+      num(`${side}.${phase}.active`, got.active, want.elapsedSec, 's', 0.0005);
+      num(`${side}.${phase}.cost`, got.cost, want.cost, 'USD', tolerance);
+      if (got.usageRecords !== want.records) bad.push(`${side}.${phase}.usageRecords: reported ${got.usageRecords}, expected ${want.records}`);
+    }
+    num(`${side}.totals.elapsed`, f.totals.elapsed, expected.totals.elapsedSec, 's', 0.0005);
+    num(`${side}.totals.cost`, f.totals.cost, expected.totals.cost, 'USD', tolerance * Math.max(1, Object.keys(expected.phases).length));
+    if (f.unattributed.records !== expected.unattributed.records) bad.push(`${side}.unattributed.records: reported ${f.unattributed.records}, expected ${expected.unattributed.records}`);
+    if (expected.unattributed.records > 0) num(`${side}.unattributed.cost`, f.unattributed.cost, expected.unattributed.cost, 'USD', tolerance);
+    if (f.totals.excludesUnattributed !== (expected.unattributed.records > 0)) bad.push(`${side}.totals.excludesUnattributed: reported ${f.totals.excludesUnattributed}, expected ${expected.unattributed.records > 0}`);
+  }
+  if (figures.block.usage.records !== expected.records) bad.push(`usage.records: reported ${figures.block.usage.records}, expected ${expected.records}`);
+  return bad;
+}
+
 module.exports = {
   DEFAULT_NOW,
+  PRICED_MODEL,
+  UNIT_RATES,
+  compareFigures,
+  costOf,
+  expectedFigures,
+  writePriceOverride,
   PHASES,
   REAL_HOME,
   SCRATCH_BASE,
