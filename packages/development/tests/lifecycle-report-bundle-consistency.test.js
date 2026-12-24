@@ -60,6 +60,8 @@ describe('every bundle ships what its lifecycle instructions name', () => {
 
   test('OpenCode passes', () => {
     const r = checkBundle('opencode', opencodeOut, { layouts: ['vendor'] });
+    // The OpenCode skills carry the mark text, so the check really had instructions to follow.
+    expect(r.instructions.length).toBeGreaterThan(0);
     expect(r.message).toBe('');
     expect(r.ok).toBe(true);
   });

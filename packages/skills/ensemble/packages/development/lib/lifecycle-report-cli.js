@@ -115,7 +115,15 @@ function readCoverage({ a, root, win, remaining, budgetMs, deps }) {
     usage = { ok: false, status: 'partial', reason: partial, ...counters };
     claude = { runtime: CLAUDE, status: 'not-read', reason: partial };
   } else if (results.some(c => c.ok)) {
-    usage = { ok: true, records: [...results.filter(c => c.ok).flatMap(c => c.records), ...extra], ...counters };
+    // A request that two locations both hold (a transcript copied or resumed across checkouts) is priced once.
+    const seen = new Set();
+    const merged = results.filter(c => c.ok).flatMap(c => c.records).filter(r => {
+      if (!r.requestKey) return true;
+      if (seen.has(r.requestKey)) return false;
+      seen.add(r.requestKey);
+      return true;
+    });
+    usage = { ok: true, records: [...merged, ...extra], ...counters };
     claude = { runtime: CLAUDE, status: 'read' };
   } else {
     const f = results[0] || { status: 'unavailable', reason: 'session directory not found' };

@@ -226,8 +226,11 @@ function readUsage(opts = {}) {
       return;
     }
     const key = (typeof obj.requestId === 'string' && obj.requestId) || (obj.message && typeof obj.message.id === 'string' && obj.message.id) || '';
-    if (key) byRequest.set(key, rec);
-    else loose.push(rec);
+    if (key) {
+      // The key travels with the record (not enumerable, so it never reaches a figure) so a request read from more than one location counts once.
+      Object.defineProperty(rec, 'requestKey', { value: key, enumerable: false });
+      byRequest.set(key, rec);
+    } else loose.push(rec);
   };
   for (const file of files) {
     const verdict = inWindow(file, win);

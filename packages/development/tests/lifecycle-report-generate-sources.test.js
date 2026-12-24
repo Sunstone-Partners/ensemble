@@ -99,6 +99,15 @@ describe('generate with locations and sources', () => {
     expect(fm.totals.cost.label).toBe('unknown');
   });
 
+  test('a request present in two locations is counted once', () => {
+    const s = setup();
+    fs.writeFileSync(path.join(s.own, 'a.jsonl'), `${rec('09:10', 'dup-1')}\n${rec('09:11', 'own-2')}\n`);
+    fs.writeFileSync(path.join(s.wtDir, 'w.jsonl'), `${rec('09:10', 'dup-1')}\n${rec('09:12', 'wt-3')}\n`);
+    const out = cli.generate(args(s), mkDeps(s));
+    const { fm } = parse(out.reportPath);
+    expect(fm.usage.records).toBe(3);
+  });
+
   test('--session-dir reads that one directory only', () => {
     const s = setup();
     const only = path.join(s.top, 'only');

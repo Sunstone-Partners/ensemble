@@ -54,8 +54,20 @@ describe('AC-012-1: vendored lifecycle copies match their sources', () => {
   });
 
   test('a differing copy is detected (the comparison can fail)', () => {
-    const src = fs.readFileSync(path.join(DEV, 'lib', 'lifecycle-report.js'));
-    expect(src.equals(Buffer.concat([src, Buffer.from('\n// drift')]))).toBe(false);
+    const os = require('os');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lcr-sync-'));
+    try {
+      // Two files in the temp directory differ by one line: the comparison used above reports them as different.
+      const one = path.join(tmp, 'one.js');
+      const two = path.join(tmp, 'two.js');
+      fs.writeFileSync(one, 'module.exports = 1;\n');
+      fs.writeFileSync(two, 'module.exports = 1;\n// drift\n');
+      const same = (x, y) => fs.readFileSync(x).equals(fs.readFileSync(y));
+      expect(same(one, one)).toBe(true);
+      expect(same(one, two)).toBe(false);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
 
