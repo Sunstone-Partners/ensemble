@@ -146,6 +146,8 @@ function generate(args, deps = {}) {
     options: { idleThresholdSec: project.idleThresholdSec },
   });
   // Issue #633: generate runs for a pair that completed, so a work phase with no mark at all means the marks were skipped.
+  // This is a per-phase check only: a bead or dispatch with no mark of its own is NOT detected while another one in the
+  // same phase has a mark (generate is given no list of the beads or dispatches that were expected).
   const missingMarks = lr.WORK_PHASES.filter(ph => !entries.some(e => e && e.phase === ph));
   const content = lr.renderReport({ root, tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), override: a.override, priceListDate: prices.date, report, definitions, missingMarks });
   const w = lr.writeReport(root, tag.tag, content);

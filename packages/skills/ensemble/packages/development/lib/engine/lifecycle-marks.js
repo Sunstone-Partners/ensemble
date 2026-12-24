@@ -108,12 +108,22 @@ function markEnd(call, { safeDir, sidecarDir, step }) {
     return [];
   }
   if (!open || open.open !== true) return [];
-  const line = write(call, open.tag, open.phase, 'end', open.step);
-  if (line) return [line];
+  // Close the record first, so a record that cannot be rewritten leaves no end behind: a repeated accept then retries
+  // the whole close instead of writing a second end for the same span.
   try {
     writeSafely(file, `${JSON.stringify({ ...open, open: false })}\n`);
   } catch (e) {
-    return [failed(`the span of ${step} ended but its record cannot be updated: ${e.code || e.message}`)];
+    return [failed(`the span of ${step} cannot be closed: its record cannot be updated: ${e.code || e.message}`)];
+  }
+  const line = write(call, open.tag, open.phase, 'end', open.step);
+  if (line) {
+    // The end was not written, so the span is still open: put the record back so a repeated accept can try again.
+    try {
+      writeSafely(file, `${JSON.stringify(open)}\n`);
+    } catch {
+      // The failure line below already says the end is missing.
+    }
+    return [line];
   }
   return [];
 }

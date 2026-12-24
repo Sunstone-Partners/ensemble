@@ -255,10 +255,12 @@ describe('the suite run is a Test span the engine writes (issue #633)', () => {
   });
 
   test('a verify that stops before the suite writes no Test mark', () => {
-    const fx = verifyRepo({ trdPath: TAGGED_TRD });
+    // A TRD the parser cannot read stops the steps that depend on it, the suite run among them.
+    const fx = verifyRepo({ trdPath: TAGGED_TRD, trd: '# not a TRD\n' });
     const { envelope } = run(fx);
     expect(envelope.data.verdict).toBe('INCOMPLETE');
-    expect(ledgerOf(fx).map(e => e.event).length % 2).toBe(0);
+    expect(envelope.data.SUITE_OUTPUT).toBeNull();
+    expect(ledgerOf(fx)).toEqual([]); // no Test mark at all: not a start, and not a start with its end
   });
 });
 

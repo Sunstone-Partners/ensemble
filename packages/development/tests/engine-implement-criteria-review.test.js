@@ -92,7 +92,7 @@ function writeWorkflowAdapter(fx) {
 function scaffoldCalls(fx) {
   const out = execFileSync(
     process.execPath,
-    [path.join(__dirname, '..', 'lib', 'trd-cli.js'), 'scaffold-calls', TRD_PATH, '--json'],
+    [path.join(__dirname, '..', 'lib', 'trd-cli.js'), 'scaffold-calls', fx.trdPath || TRD_PATH, '--json'],
     { cwd: fx.root, env: fx.env, encoding: 'utf8' }
   );
   return JSON.parse(out);
@@ -103,7 +103,7 @@ function git(fx, args) {
 }
 
 /** A finished build of the criteria-bearing PRD: every mechanical check is clean. */
-function repo() {
+function repo(trdPath = TRD_PATH) {
   const files = {
     'README.md': 'widget engine\n',
     'package.json': `${JSON.stringify({
@@ -111,7 +111,7 @@ function repo() {
       version: '1.0.0',
       scripts: { test: 'node -e "process.exit(0)"' },
     })}\n`,
-    [TRD_PATH]: fixtureTrd({ prd: true, satisfies: SATISFIES, targetFiles: true, validates: VALIDATES }),
+    [trdPath]: fixtureTrd({ prd: true, satisfies: SATISFIES, targetFiles: true, validates: VALIDATES }),
     [PRD_PATH]: fixturePrd({ acs: true }),
     [BEADS_EXPORT]: '',
     'src/render.js': 'module.exports = () => "report";\nmodule.exports.phases = () => ["a"];\n',
@@ -119,6 +119,7 @@ function repo() {
     'tests/widget-delete.test.js': "test('proves it', () => {});\n",
   };
   const fx = makeRepo({ files, init: false });
+  fx.trdPath = trdPath;
   fx.tracker = createTrackerStub(fx.root);
   writeWorkflowAdapter(fx);
   writeToolchainYaml(
@@ -390,5 +391,24 @@ describe('close needs the review to have been done and to have passed', () => {
     expect(envelope.status).toBe('REFUSED');
     expect(envelope.error.code).toBe('COMPLETION_INCOMPLETE');
     expect(closedEpic(fx)).toBe(false);
+  });
+});
+
+describe('the shipped review-criteria verb writes its Verification span (issue #679)', () => {
+  const TAGGED = 'docs/TRD/TRD-2026-aaaa1111-widget-engine.md';
+  const ledger = fx => {
+    const file = path.join(fx.root, '.ensemble', 'state', 'lifecycle', '2026-aaaa1111-widget-engine.jsonl');
+    return (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : []).filter(e => e.phase === 'Verification');
+  };
+
+  test('the hand-off of the real verb starts it and the accepted result ends it', () => {
+    const fx = repo(TAGGED);
+    const { envelope } = run(fx, 'review-criteria', [TAGGED]);
+    expect(envelope.status).toBe('NEEDS_AGENT');
+    const agent = envelope.data.agents[0];
+    expect(ledger(fx).map(e => [e.phase, e.event, e.ref])).toEqual([['Verification', 'start', agent.step]]);
+    writeResult(fx, agent, covered);
+    expect(accept(fx, agent).envelope.status).toBe('OK');
+    expect(ledger(fx).map(e => [e.phase, e.event, e.ref])).toEqual([['Verification', 'start', agent.step], ['Verification', 'end', agent.step]]);
   });
 });

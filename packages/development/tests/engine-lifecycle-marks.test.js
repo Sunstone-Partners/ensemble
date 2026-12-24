@@ -179,6 +179,63 @@ describe('a mark that cannot be written never changes the dispatch', () => {
   });
 });
 
+describe('closing a span (#679)', () => {
+  const ledgerFile = fx => path.join(fx.root, '.ensemble', 'state', 'lifecycle', `${TAG}.jsonl`);
+  function handedOff() {
+    const fx = repo();
+    fx.trd = TRD;
+    const out = run(fx, ['fixture', 'build']);
+    const agent = out.envelope.data.agents[0];
+    const file = path.join(fx.root, agent.outPath);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(fill(agent.resultTemplate)));
+    fx.tracker.setStatus('bd-1', 'closed');
+    const accept = () => run(fx, ['implement', 'accept', '--step', agent.step, '--result-file', agent.outPath]);
+    return { accept, agent, fx };
+  }
+
+  test('an end mark that cannot be written is carried by accept as LIFECYCLE_WARNINGS, and the accept still succeeds', () => {
+    const { accept, fx } = handedOff();
+    // Appending to a directory fails: the ledger file is replaced by one.
+    fs.rmSync(ledgerFile(fx));
+    fs.mkdirSync(ledgerFile(fx));
+    const out = accept();
+    expect(out.envelope.status).toBe('OK');
+    expect(out.envelope.data.LIFECYCLE_WARNINGS).toHaveLength(1);
+    expect(out.envelope.data.LIFECYCLE_WARNINGS[0]).toMatch(/^LIFECYCLE MARK FAILED: /);
+  });
+
+  test('a span record that cannot be rewritten writes no end, so a repeated accept writes exactly one', () => {
+    const { accept, agent, fx } = handedOff();
+    const dir = path.join(fx.root, '.ensemble', 'state', 'engine', RUN, 'lifecycle');
+    fs.chmodSync(dir, 0o500); // the record cannot be replaced
+    let first;
+    try {
+      first = accept();
+    } finally {
+      fs.chmodSync(dir, 0o700);
+    }
+    expect(first.envelope.status).toBe('OK');
+    expect(first.envelope.data.LIFECYCLE_WARNINGS[0]).toMatch(/^LIFECYCLE MARK FAILED: /);
+    expect(fs.readFileSync(ledgerFile(fx), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l).event)).toEqual(['start']);
+    expect(accept().envelope.status).toBe('OK');
+    expect(accept().envelope.status).toBe('OK');
+    expect(fs.readFileSync(ledgerFile(fx), 'utf8').split('\n').filter(Boolean).map(l => `${JSON.parse(l).event}:${JSON.parse(l).ref}`)).toEqual([`start:${agent.step}`, `end:${agent.step}`]);
+  });
+
+  test('an end mark that fails leaves the record open, so the next accept retries it', () => {
+    const { accept, agent, fx } = handedOff();
+    const saved = fs.readFileSync(ledgerFile(fx), 'utf8');
+    fs.rmSync(ledgerFile(fx));
+    fs.mkdirSync(ledgerFile(fx));
+    expect(accept().envelope.data.LIFECYCLE_WARNINGS).toHaveLength(1);
+    fs.rmSync(ledgerFile(fx), { recursive: true });
+    fs.writeFileSync(ledgerFile(fx), saved);
+    expect(accept().envelope.data.LIFECYCLE_WARNINGS).toBeUndefined();
+    expect(fs.readFileSync(ledgerFile(fx), 'utf8').split('\n').filter(Boolean).map(l => `${JSON.parse(l).event}:${JSON.parse(l).ref}`)).toEqual([`start:${agent.step}`, `end:${agent.step}`]);
+  });
+});
+
 describe('the span record is written only inside the state directory (#678)', () => {
   test('a symlinked run lifecycle directory is not written through: the hand-off warns and the outside stays empty', () => {
     const fx = repo();
@@ -219,12 +276,5 @@ describe('the span record is written only inside the state directory (#678)', ()
   });
 });
 
-describe('the shipped verbs pass their TRD to the hand-off', () => {
-  const lib = path.join(__dirname, '..', 'lib', 'engine', 'verbs');
-  test.each([
-    ['implement-delegate.js', /lifecycle: \{ trd: /],
-    ['implement-review-criteria.js', /lifecycle: \{ trd: /],
-  ])('%s', (file, re) => {
-    expect(fs.readFileSync(path.join(lib, file), 'utf8')).toMatch(re);
-  });
-});
+// That the shipped verbs pass their TRD to the hand-off is proven by driving them: engine-implement-delegate.test.js
+// (Implement) and engine-implement-criteria-review.test.js (Verification) each read the ledger after the real verb runs.
