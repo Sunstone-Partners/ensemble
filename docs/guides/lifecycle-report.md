@@ -87,6 +87,32 @@ entry prices as `unknown`, and the report names it.
 
 `generate` reads Claude Code session transcripts for the project, but only those that can overlap the work: the window is the earliest to the latest ledger mark plus the Plan run's window, widened by one hour each side. A transcript last modified before the window, or born (and, for a copied file, starting) after it, is never opened; the report counts nothing from it. Transcripts are read in bounded chunks, never loaded whole, and the size limits apply to the files that remain: a file over 64 MiB, more than 256 MiB in total or more than 6 seconds of reading makes the usage source `partial`. A transcript that overlaps the window but cannot be read also makes it `partial`, naming how many files. In both cases cost is `unknown` with that reason, never a partial figure or zero, and the report notes the skipped files and lines. A model id is copied into the report only when it is letters, digits and `. _ : / -` (up to 100 characters). With no marks and no Plan run there is no window and every transcript is read.
 
+## Runtime coverage
+
+The report engine is the same for every runtime. What differs is whether the runtime's bundle can run the lifecycle tooling, and whether its usage (tokens, so cost) is read. Today only Claude Code usage is read. Every other runtime is registered as `not read` with the reason "no verified usage record" until a reader is added and verified.
+
+| Runtime | Report produced | Cost read | Notes |
+|---|---|---|---|
+| Claude Code | Yes | Yes | Reads Claude Code session transcripts for the project (see Record locations). |
+| Codex | Yes | No (`not read`) | The Codex bundle vendors the lifecycle tooling under `.codex/skills/vendor`, and `tool-path-resolution` resolves `$LIFECYCLE_CLI` there. Phase times come from marks; cost is `unknown`. |
+| OpenCode | Time only, no marks | No (`not read`) | The bundle ships the tooling under `.opencode/skill/vendor` but not `tool-path-resolution`, so `$LIFECYCLE_CLI` is not resolved and the mark instructions take their no-marks path. A bundle check fails if the bundle names a command it does not contain. |
+| Pi | Yes | No (`not read`) | Tooling is in the Pi vendor bundle. |
+| OMP | Yes | No (`not read`) | Uses the Pi vendor bundle. |
+| Foreman | Not verified | No (`not read`) | Registered as a source only; no usage record is verified. |
+
+A cost of `unknown` is never zero. The report's "Usage sources" block lists every registered runtime as `read` or `not read` with its reason, so a reader can see what was and was not counted.
+
+### Record locations
+
+For Claude Code, `generate` looks for session records in the project's own directory under `<config dir>/projects` and in the directory of every git worktree of the same repository, so work done in a worktree session is counted. At most 20 worktrees are checked; any not checked are named in the Notes. If `git worktree list` fails, only the project's own directory is read and the Notes say so. The report states how many locations were checked.
+
+The configuration directory is `CLAUDE_CONFIG_DIR` when set, otherwise `~/.claude`. The setting must be an absolute path; a relative one is refused with `INVALID_INPUT`. A set directory that does not exist or cannot be read is reported as `not read` ("configuration directory not usable") and is not silently replaced by `~/.claude`, so a mistyped setting stays visible. Only directories that exactly match the project or one of its worktrees are read, so another project's records are not counted.
+
+### Wording in the report
+
+- `not read`: the runtime's usage was not read, with the reason. Its cost is `unknown`, not zero.
+- `includes other sessions`: the usage came from a source whose records cannot be told apart from other sessions, so the figure may include work outside this run.
+
 ## OpenCode bundle
 
 Finding for the generated OpenCode output: it does not contain the Step 5b report text (the completion-verification skill is not part of the bundle), but it does contain the lifecycle mark text in the `ensemble-beads-build-wave` and `ensemble-implement-bead` skills and the tech-lead-orchestrator agent. The OpenCode generator therefore ships the lifecycle report tooling (`lifecycle-report-cli.js`, `lifecycle-report.js`, `lifecycle-usage-sources.js` and `lifecycle-report.json`) under `.opencode/skill/vendor`, beside the toolchain. The `tool-path-resolution` skill is not shipped in the OpenCode bundle, so `$LIFECYCLE_CLI` is not resolved there: the marks instructions then take their stated path of no marks, and a completion or dispatch prints no lifecycle message. A lifecycle failure line appears only if a mark genuinely fails with the tooling present.
