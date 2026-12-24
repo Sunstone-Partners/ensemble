@@ -118,4 +118,6 @@ jobs:
         run: npm run validate
 
       - name: Run tests
+        env:
+          LIFECYCLE_BOUND_FULL: '1'
         run: npm test

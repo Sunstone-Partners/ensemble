@@ -6,6 +6,7 @@
   "scripts": {
     "test": "jest --passWithNoTests",
     "refresh:review-baseline": "node scripts/refresh-pr-review-baseline-fixture.js",
+    "test:lifecycle-bound": "node scripts/lifecycle-report-bound.js",
     "test:coverage": "jest --coverage",
     "lint": "eslint ."
   },
