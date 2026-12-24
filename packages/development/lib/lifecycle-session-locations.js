@@ -37,14 +37,48 @@ function parseWorktrees(out) {
   return paths;
 }
 
+const CONFIG_ENV = 'CLAUDE_CONFIG_DIR';
+const CONFIG_UNUSABLE = 'configuration directory not usable';
+
+function defaultUsable(dir) {
+  try {
+    if (!fs.statSync(dir).isDirectory()) return false;
+    fs.accessSync(dir, fs.constants.R_OK | fs.constants.X_OK);
+    return true;
+  } catch (e) { return false; }
+}
+
+/**
+ * The configuration directory setting: unset or empty means the default; otherwise it must be an absolute
+ * path without NUL. Returns {ok:true, dir|null} or {ok:false, code:'INVALID_INPUT', message}. The value is
+ * never echoed back (it is user input from outside the project).
+ */
+function parseConfigDir(env) {
+  const v = (env || {})[CONFIG_ENV];
+  if (v === undefined || v === null || v === '') return { ok: true, dir: null };
+  if (typeof v !== 'string' || v.includes('\0') || !path.isAbsolute(v)) {
+    return { ok: false, code: 'INVALID_INPUT', message: `${CONFIG_ENV} is invalid: it must be an absolute directory path` };
+  }
+  return { ok: true, dir: path.normalize(v) };
+}
+
 function resolveSessionLocations(opts) {
   const o = opts || {};
   const root = path.resolve(o.root || process.cwd());
   const home = o.home || require('os').homedir();
   const exec = o.exec || defaultExec;
-  const projectsDir = path.join(home, '.claude', 'projects');
+  const cfg = parseConfigDir(o.env || process.env);
+  if (!cfg.ok) {
+    return { ok: false, code: cfg.code, message: cfg.message, setting: CONFIG_ENV, locations: [], notes: [] };
+  }
+  if (cfg.dir && !(o.usable || defaultUsable)(cfg.dir)) {
+    // A mistyped setting stays visible: no fallback to the default location.
+    return { ok: true, setting: CONFIG_ENV, unusable: CONFIG_UNUSABLE, locations: [], notes: [] };
+  }
+  const projectsDir = path.join(cfg.dir || path.join(home, '.claude'), 'projects');
   const locations = [{ dir: path.join(projectsDir, encodeProjectDir(root)), reason: 'project root' }];
   const notes = [];
+  const base = cfg.dir ? { setting: CONFIG_ENV } : {};
   const seen = new Set([encodeProjectDir(root)]);
 
   let worktrees;
@@ -52,7 +86,7 @@ function resolveSessionLocations(opts) {
     worktrees = parseWorktrees(exec('git', ['-C', root, 'worktree', 'list', '--porcelain']));
   } catch (e) {
     notes.push('git worktree list failed; only the project root location was checked');
-    return { locations, notes };
+    return { ok: true, ...base, locations, notes };
   }
   let skipped = 0;
   let added = 0;
@@ -65,7 +99,7 @@ function resolveSessionLocations(opts) {
     locations.push({ dir: path.join(projectsDir, name), reason: 'git worktree' });
   }
   if (skipped > 0) notes.push(`${skipped} more worktrees were not checked (limit ${MAX_WORKTREES})`);
-  return { locations, notes };
+  return { ok: true, ...base, locations, notes };
 }
 
 /** The candidates whose directory exists. */
@@ -98,4 +132,14 @@ function readLocations(locations, readUsage) {
   return { ok: true, records };
 }
 
-module.exports = { readLocations, resolveSessionLocations, existingLocations, noRecordsReason, encodeProjectDir, MAX_WORKTREES };
+/**
+ * Read a resolveSessionLocations result. An invalid setting is {ok:false, code:'INVALID_INPUT'}; an unusable
+ * configuration directory is not-read with its setting named; otherwise as readLocations.
+ */
+function readResolved(resolved, readUsage) {
+  if (!resolved.ok) return { ok: false, status: 'invalid', code: resolved.code, setting: resolved.setting, reason: resolved.message };
+  if (resolved.unusable) return { ok: false, status: 'not-read', setting: resolved.setting, reason: `${resolved.unusable} (${resolved.setting})` };
+  return readLocations(resolved.locations, readUsage);
+}
+
+module.exports = { readResolved, parseConfigDir, CONFIG_ENV, CONFIG_UNUSABLE, readLocations, resolveSessionLocations, existingLocations, noRecordsReason, encodeProjectDir, MAX_WORKTREES };
