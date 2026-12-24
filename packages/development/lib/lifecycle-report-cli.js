@@ -124,7 +124,8 @@ function readCoverage({ a, root, win, remaining, budgetMs, deps }) {
     claude = { runtime: CLAUDE, status: 'read' };
   } else {
     const f = results[0] || { status: 'unavailable', reason: 'session directory not found' };
-    const reason = results.length > 1 ? `no session records found in ${results.length} locations` : f.reason;
+    // N is the number of candidate locations resolved (the project's own plus each worktree), as the TRD words it.
+    const reason = dirs.length > 1 ? loc.noRecordsReason(dirs.length) : f.reason;
     usage = extra.length > 0 ? { ok: true, records: extra, ...counters } : { ok: false, status: f.status || 'unavailable', reason, ...counters };
     claude = { runtime: CLAUDE, status: 'not-read', reason };
   }

@@ -73,6 +73,14 @@ describe('generate with locations and sources', () => {
     expect(fm.locationsChecked).toBe(2);
   });
 
+  test('no records anywhere names the number of candidate locations resolved', () => {
+    const s = setup();
+    const out = cli.generate(args(s), mkDeps(s));
+    const { fm } = parse(out.reportPath);
+    expect(fm.usage_sources[0].status).toBe('not-read');
+    expect(fm.usage_sources[0].reason).toBe('no session records found in 2 locations');
+  });
+
   test('a shared source marks the phase and the total cost as including other sessions, also next to Claude Code records', () => {
     const s = setup();
     fs.writeFileSync(path.join(s.own, 'a.jsonl'), `${rec('09:10', 'r1')}\n`);

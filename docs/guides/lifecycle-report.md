@@ -106,7 +106,7 @@ A cost of `unknown` is never zero. The report's "Usage sources" block lists ever
 
 For Claude Code, `generate` looks for session records in the project's own directory under `<config dir>/projects` and in the directory of every git worktree of the same repository, so work done in a worktree session is counted. At most 20 worktrees are checked; any not checked are named in the Notes. If `git worktree list` fails, only the project's own directory is read and the Notes say so. The report states how many locations were checked.
 
-The configuration directory is `CLAUDE_CONFIG_DIR` when set, otherwise `~/.claude`. The setting must be an absolute path. A relative one, a set directory that does not exist and one that cannot be read are all reported as `not read` ("configuration directory not usable"), the report is still written, and the cost is `unknown`; the setting is not silently replaced by `~/.claude`, so a mistyped setting stays visible. Only directories that exactly match the project or one of its worktrees are read, so another project's records are not counted.
+The configuration directory is `CLAUDE_CONFIG_DIR` when set, otherwise `~/.claude`. The setting must be an absolute path. A relative one is reported as `not read` ("CLAUDE_CONFIG_DIR is invalid: it must be an absolute directory path"), and a set directory that does not exist or cannot be read as `not read` ("configuration directory not usable"); in both cases the report is still written and the cost is `unknown`; the setting is not silently replaced by `~/.claude`, so a mistyped setting stays visible. Only directories that exactly match the project or one of its worktrees are read, so another project's records are not counted.
 
 ### Wording in the report
 
