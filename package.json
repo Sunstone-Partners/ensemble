@@ -1,6 +1,6 @@
 {
   "name": "ensemble-plugins",
-  "version": "10.4.0",
+  "version": "10.5.0",
   "private": true,
   "description": "Ensemble Plugin Ecosystem - Modular Claude Code plugins for development workflows",
   "workspaces": [
@@ -13,7 +13,8 @@
     "lint": "npm run lint --workspaces --if-present",
     "lint:eslint": "eslint .",
     "lint:md": "markdownlint .",
-    "validate": "node scripts/validate-all.js && node scripts/validate-version-sync.js && node scripts/lint-model-ids.js && node scripts/lint-provider-refs.js && node scripts/check-taxonomy-coverage.js && node scripts/generate-contract-docs.js --check && node scripts/validate-skills.js",
+    "validate": "node scripts/validate-all.js && node scripts/check-test-tiers.js && node scripts/validate-version-sync.js && node scripts/lint-model-ids.js && node scripts/lint-provider-refs.js && node scripts/check-taxonomy-coverage.js && node scripts/generate-contract-docs.js --check && node scripts/validate-skills.js",
+    "check:test-tiers": "node scripts/check-test-tiers.js",
     "validate:skills": "node scripts/validate-skills.js",
     "lint:model-ids": "node scripts/lint-model-ids.js",
     "lint:provider-refs": "node scripts/lint-provider-refs.js",

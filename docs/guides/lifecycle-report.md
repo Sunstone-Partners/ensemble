@@ -1,16 +1,32 @@
 # Lifecycle time and cost report
 
-When `completion-verification` reaches the verdict COMPLETE for a PRD and TRD pair, it writes one extra file:
+`ensemble implement close` generates the lifecycle report. After the close commit, the close step writes one file:
 `docs/reports/<tag>-lifecycle-report.md`. The report says how long each phase of the work took and what it cost,
 so a feature's real effort is on record without anyone filling in a form.
+
+`completion-verification` (Step 5b) tells an agent to write the same report when it reaches the verdict COMPLETE. That is an earlier, optional trigger, not the path the report depends on: a closed TRD gets its report from `ensemble implement close`, and a run of the skill is not needed first. Both write the same file path, so a later run overwrites the earlier one.
+
+## What is enforced by code and what is an instruction
+
+- **Enforced and tested:** `ensemble implement close` generates the report in code (`engine-implement-close-report.test.js` runs a real close in a real repository); `generate` computes every figure and `mark` appends to the ledger (the CLI tests).
+- **An instruction an agent follows:** the phase marks and the `completion-verification` Step 5b trigger. The tests for them prove the skill text words commands that work against the real CLI; they cannot prove an agent runs them, and nothing in the commands or skills of this package calls `completion-verification`. A run whose agent skipped the marks gets a report with those phases `no recorded activity` or `unknown`, never an invented figure. Writing the marks from engine code is tracked in #633.
+- **A pinned table, not a verified one:** the shipped price list is tested for sane rate relationships and against the table reviewed on its date; it is not checked against the vendor's published prices. Maintainers update it with a release and the report states its date.
+
+## How close produces it
+
+- The report is generated only after the close commit, so a refused close writes no report.
+- It is generated for a `COMPLETE` verdict, and also when an operator overrides an `INCOMPLETE` verdict with `--override-incomplete` (see below). A non-interactive `INCOMPLETE` is still refused and writes none.
+- On success the close message adds `Lifecycle report written to <path> (not committed).` and the result carries `LIFECYCLE_REPORT_PATH`. The report is left untracked: close does not stage or commit it, so the maintainer commits it (or not) afterwards.
+- On failure the close message adds `LIFECYCLE REPORT FAILED: <message>`, and the same line is added to the result's `WARNINGS` list. The verdict, the close commit and the exit status are unchanged, and no report is claimed. A report that takes longer than its 10 second budget is a failure of this kind.
+- Override: when the close overrides a genuinely `INCOMPLETE` completion verdict with `--override-incomplete`, the report states that the INCOMPLETE verdict was overridden: a `## Close override` section (verdict `INCOMPLETE`, close `overridden`, gap count) and an `override` entry in the frontmatter. A close that was not overridden has neither, and neither does a close that only overrode a missing per-criterion review (verdict `COMPLETE`): it writes an ordinary report. By hand, `generate --override-incomplete [--gap-count <n>]` produces the same statement.
 
 ## What the report contains
 
 - Four phases: **Plan** (PRD, TRD, task breakdown), **Implement** (building the work and its tests, including authoring a test task), **Test**
   (running suites, fixing what they find: marked around each test-runner delegation and the fix loop it triggers) and **Verification** (code review and completion verification).
-- Per phase: elapsed time (the phase's own span; spans of different phases can overlap, for example when Implement and Test alternate per task), active time (idle gaps removed), its share of total active time, cost in USD, and whether the cost is `measured`,
+- Per phase: elapsed time (the phase's own span; spans of different phases can overlap, for example when Implement and Test alternate per task), active time (the time inside its spans, with gaps between spans removed), its share of total active time, cost in USD, and whether the cost is `measured`,
   `partial` or `unknown`. A figure that cannot be measured is shown as `unknown`, never as zero.
-- Totals, any usage that no phase span covers (listed as unattributed), the usage source, the date of the price
+- Totals (the cost total includes any usage that no phase span covers; that usage is also listed on its own as unattributed, and is left out of the total only when it cannot be priced), the usage source, the date of the price
   list, and the definition of each phase. Each phase section carries a `Definition:` line (and an `activities` list in the
   frontmatter) read from the shipped config, identical for every report unless the project overrides it. To change the activities listed for each phase, give `phases` in `.ensemble/lifecycle-report.json` in the same shape as the shipped file (all four phases, in order, each with a non-empty `activities` list). The phase names and the marks that feed them are fixed.
 - A frontmatter block with the same figures in machine-readable form.
@@ -26,15 +42,26 @@ The tag is the shared stem of the pair: `PRD-2026-a3e62a03-demo.md` and `TRD-202
 ## Where the time comes from
 
 The build skills (`ensemble-beads-build`, `ensemble-beads-build-wave`, `ensemble-implement-bead`) and
-`completion-verification` record phase marks with `lifecycle-report-cli.js mark`. Marks are appended to
+`completion-verification` tell the agent to record phase marks with `lifecycle-report-cli.js mark`. Marks are appended to
 `.ensemble/state/lifecycle/<tag>.jsonl`. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once and the
-work continues. Plan time comes from the beads plan run records; only when no run is found does it fall back to `Plan` marks in the ledger (and is `unknown` with neither). A phase with no marks and no recorded usage shows `no recorded activity`; a phase that started
+work continues. Plan time comes from the beads plan run records of a `/new-feature` run; only when no run is found does it use `Plan` marks in the ledger, and it is `unknown` with neither. No skill or command writes `Plan` marks; they exist only when a person ran `mark` (see Pairs authored by hand). A phase with no marks and no recorded usage shows `no recorded activity`; a phase that started
 but never ended shows `unknown`. A start pairs with the next end that has the same `--ref` (the task id), so parallel build tracks that
 each write their own start and end are paired correctly; their overlapping time is counted once, as a union, not added up.
 Marks with no ref pair in order. A trailing start with no later mark for its ref, or an end with no start for its ref, makes only that phase `unknown`.
 A start that a later start for the same ref supersedes is an interrupted attempt (crashed, parked, retried): it does not make the phase `unknown`.
 The report counts it under `Interrupted attempts`, the time from that start to the first completed segment stays in elapsed time as an `interrupted` gap, and active time excludes it. An interrupted attempt that began after the phase's first completed segment lies inside the phase's span; it is counted in `Interrupted attempts`, but its time is not listed as a gap.
 Marks are only ever appended, so the retry's end is what turns the phase from `unknown` to known.
+
+## Pairs authored by hand
+
+A pair written with `create-prd`, `create-trd` and `implement-trd-tasks` instead of `/ensemble-feature new` has no run record and no Plan marks, so its Plan time and cost are `unknown`, and the report says so with the reason `no new-feature run records this pair and no Plan marks were written`. The other three phases are measured as usual. This is deliberate: nothing in the repository can tell when planning started or stopped for such a pair (file or commit times span days of unrelated work and would give a wrong time and, through the transcript window, a wrong cost). To get a Plan figure, either run the pair through `/ensemble-feature new`, or record the span yourself, once, with the same CLI the other marks use:
+
+```
+node packages/development/lib/lifecycle-report-cli.js mark --tag '<tag>' --phase Plan --event start
+node packages/development/lib/lifecycle-report-cli.js mark --tag '<tag>' --phase Plan --event end
+```
+
+`<tag>` is the shared stem of the pair (see The tag). Run the first when planning starts and the second when it ends; the report then reads Plan from the ledger.
 
 ## Totals
 
@@ -77,18 +104,39 @@ entry prices as `unknown`, and the report names it.
 
 `generate` reads Claude Code session transcripts for the project, but only those that can overlap the work: the window is the earliest to the latest ledger mark plus the Plan run's window, widened by one hour each side. A transcript last modified before the window, or born (and, for a copied file, starting) after it, is never opened; the report counts nothing from it. Transcripts are read in bounded chunks, never loaded whole, and the size limits apply to the files that remain: a file over 64 MiB, more than 256 MiB in total or more than 6 seconds of reading makes the usage source `partial`. A transcript that overlaps the window but cannot be read also makes it `partial`, naming how many files. In both cases cost is `unknown` with that reason, never a partial figure or zero, and the report notes the skipped files and lines. A model id is copied into the report only when it is letters, digits and `. _ : / -` (up to 100 characters). With no marks and no Plan run there is no window and every transcript is read.
 
-## Idle threshold
+**Which sessions are priced.** Each mark records the session id it was written from (`ENSEMBLE_SESSION_ID`, `CLAUDE_SESSION_ID` or `CLAUDE_CODE_SESSION_ID`, when set and file-name safe). `generate` prices only those sessions and their subagents, so other sessions running at the same time are not counted. The cost is keyed only when every mark names a session, there are at most 50 of them, the Plan run found in the run index names its sessions (that run writes no marks, and the index does not record its sessions today, so a pair with a Plan run is priced from every session and labelled), and each recorded session has a transcript. If a recorded session has no transcript and the time budget is spent before every session can be read, the cost is `unknown`. When any mark has no session id, the Plan run names no session, a recorded session has no transcript, or there are more than 50, keying would give a figure that is too low and still looks measured, so every session in the window is priced instead and the report says the cost "includes other sessions", with the reason (in the phase and total cost lines, the Usage source section and the Notes); it can then be too high. When no transcript is found at all the cost is `unknown`.
 
-Active time removes idle gaps from a phase's elapsed time. Inside a span, a gap longer than the idle threshold between two recorded activity timestamps (transcript usage records) is removed; the time between one span's end and the next span's start (parked, resumed later) and an interrupted attempt before a retry are removed too, and the report lists each gap with its kind. The threshold defaults to 30 minutes (1800 seconds). To change it for one project, set `idleThresholdSec` (a number of seconds, 0 or more) in `.ensemble/lifecycle-report.json`, next to the price list; a value that is not such a number makes `generate` fail with `CONFIG_ERROR`. There is no command flag for it. With no activity records inside a span there is no evidence of idleness, so the whole span counts as active.
+**Parallel tracks.** Spans of different phases can overlap, and a usage record does not say which track made it. A record covered by several spans is assigned to the earliest-started one and counted: the phase then notes how many of its records fell in overlapping spans and that the split between phases is not exact. The total is exact either way.
+
+## Active time
+
+Active time is the time inside a phase's start and end marks. A long silent wait inside a span, such as a test run or a review that takes hours with no model activity, is work in progress and counts as active; there is no idle threshold. Only a gap between spans is removed (parked for a failure and resumed later), and an interrupted attempt before a retry; the report lists each removed gap with its kind (`parked` or `interrupted`). An `idleThresholdSec` left in `.ensemble/lifecycle-report.json` by an earlier version is ignored.
 
 ## Time limit
 
 `generate` has one overall limit of 10 seconds. Each run lookup is capped at 3 seconds and remembered (a failed lookup is not repeated), and the transcript read gets what is left, up to 6 seconds. When the limit is reached the affected source is reported as unknown or `partial` with the reason (a Notes line for a failed Plan run lookup, the usage source status for the transcript read), never silently.
 
+## Measured time bound
+
+The 10-second limit above is measured, not assumed. `packages/development/scripts/lifecycle-report-bound.js` (run as `npm run test:lifecycle-bound` in `packages/development`) builds a directory of streamed synthetic transcripts under `~/.omp/lifecycle-bound/`, runs the real `lifecycle-report-cli.js generate` as a child process with process start included in the measured time, prints one JSON line per directory and removes the directory. It exits 1 when a run is over the budget or does not give the expected usage status.
+
+Options: `--size-mb <n>` builds one directory of about that size; `--expect any|complete|partial` states the usage status the run must show (default `any` with `--size-mb`); `--budget-ms <n>` changes the bound (default 10000); `--scratch <dir>` moves the scratch directory (a path under the OS temp directory is refused). With no `--size-mb`, the script builds the full-size pair. The test `tests/lifecycle-report-bound.test.js` uses a reduced size by default and runs the full-size pair only when `LIFECYCLE_BOUND_FULL=1` is set. The release gate sets it. `LIFECYCLE_BOUND_SKIP_FULL=1` opts out of the full-size pair even when `LIFECYCLE_BOUND_FULL=1` is set; the decision is printed either way.
+
+Observed on 2026-12-23 with `npm run test:lifecycle-bound` (no `--size-mb`, so the full pair) on an Apple M5 Max, 18 cores, macOS 27.3, Node 26.15.1:
+
+| Directory | Size | Files | Observed time | Usage source |
+|---|---|---|---|---|
+| complete | 200 MB | 7 | 4.4 s (4436 ms) | `available` |
+| partial | 300 MB | 10 | 3.3 s (3324 ms) | `partial` |
+
+Both are inside the 10-second bound. Times vary with the machine and disk, so treat them as one reference measurement. On a machine slow enough to reach the 6-second read cap before the 200 MB directory is read, the check still passes when the report is labelled partial for the time cap and generation stays inside the bound. The 300 MB directory is above the 256 MiB total read cap, so the transcript read stops at the cap and the run is faster than the complete one.
+
+When a source is partial, as in the 300 MB run, cost is `unknown` with the reason (here `usage source partial: ... pushes the total past the 268435456 byte limit`), the report notes the skipped files and lines, and the bound is never reported as met by dropping data silently.
+
 ## Failure never blocks completion
 
-If the report cannot be written, `completion-verification` prints `LIFECYCLE REPORT FAILED: <message>`, leaves the
-verdict unchanged and does not claim a report exists. An INCOMPLETE verdict writes no report.
+If the report cannot be written, `ensemble implement close` prints `LIFECYCLE REPORT FAILED: <message>`, adds it to `WARNINGS`, leaves the
+verdict and the close commit unchanged and does not claim a report exists. The `completion-verification` step prints the same line when it is the one that failed. An INCOMPLETE verdict writes no report unless the close was overridden.
 
 ## Running it by hand
 

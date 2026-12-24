@@ -127,11 +127,9 @@ describe('main and the run lookup bound', () => {
 });
 
 describe('end to end through the CLI process', () => {
-  test('generate writes a file holding all four phases, exit 0, within 10 s', () => {
+  test('generate writes a file holding all four phases and exits 0 (a small project; the 10 s bound is the realistic-size test below)', () => {
     const r = project();
-    const t0 = Date.now();
     const p = spawnSync(process.execPath, [CLI_PATH, 'generate', '--prd', `docs/PRD/PRD-${TAG}.md`, '--trd', `docs/TRD/TRD-${TAG}.md`, '--root', r, '--session-dir', path.join(r, 'sessions')], { encoding: 'utf8', cwd: r });
-    expect(Date.now() - t0).toBeLessThan(10000);
     expect(p.status).toBe(0);
     const out = JSON.parse(p.stdout.trim());
     expect(out.ok).toBe(true);
@@ -140,6 +138,41 @@ describe('end to end through the CLI process', () => {
     expect(fm.phases.map(x => x.phase)).toEqual(['Plan', 'Implement', 'Test', 'Verification']);
     for (const h of ['## Plan', '## Implement', '## Test', '## Verification']) expect(text).toContain(h);
     expect(fm.phases.find(x => x.phase === 'Implement').cost).toMatchObject({ label: 'measured', usd: 2 });
+  });
+  test('AC-013-2: a realistic project (many marks, ~60k usage records across 6 transcripts) is read in full, inside 10 s', () => {
+    const r = project();
+    const sd = path.join(r, 'sessions');
+    const ts = (i) => new Date(Date.parse('2026-12-22T09:00:00.000Z') + (i % 3000) * 1000).toISOString();
+    const rec = (f, i) => `${JSON.stringify({ timestamp: ts(i), requestId: `f${f}-r${i}`, message: { model: 'claude-sonnet-5-5', usage: { input_tokens: 1000, output_tokens: 50, cache_read_input_tokens: 4000 } } })}\n`;
+    for (let f = 0; f < 6; f += 1) {
+      let text = '';
+      for (let i = 0; i < 10000; i += 1) text += rec(f, i);
+      fs.writeFileSync(path.join(sd, `s${f}.jsonl`), text);
+    }
+    // Many marks: a long build alternates Implement and Test per task, 300 tasks.
+    const ledger = path.join(r, '.ensemble', 'state', 'lifecycle', `${TAG}.jsonl`);
+    const marks = [];
+    for (let k = 0; k < 300; k += 1) {
+      const base = Date.parse('2026-12-22T09:00:00.000Z') + k * 10000;
+      for (const [phase, off] of [['Implement', 0], ['Test', 5000]]) {
+        marks.push({ phase, event: 'start', ref: `t${k}`, ts: new Date(base + off).toISOString() });
+        marks.push({ phase, event: 'end', ref: `t${k}`, ts: new Date(base + off + 4000).toISOString() });
+      }
+    }
+    fs.appendFileSync(ledger, marks.map(m => JSON.stringify(m)).join('\n') + '\n');
+    const bytes = fs.readdirSync(sd).reduce((a, n) => a + fs.statSync(path.join(sd, n)).size, 0);
+    expect(bytes).toBeGreaterThan(10 * 1024 * 1024); // the fixture is realistic in size, not a few lines
+    const t0 = Date.now();
+    const p = spawnSync(process.execPath, [CLI_PATH, 'generate', '--prd', `docs/PRD/PRD-${TAG}.md`, '--trd', `docs/TRD/TRD-${TAG}.md`, '--root', r, '--session-dir', sd], { encoding: 'utf8', cwd: r });
+    const elapsed = Date.now() - t0;
+    expect(p.status).toBe(0);
+    const out = JSON.parse(p.stdout.trim());
+    expect(out.ok).toBe(true);
+    const fm = yaml.load(/^---\n([\s\S]*?)\n---/.exec(fs.readFileSync(out.reportPath, 'utf8'))[1]);
+    expect(fm.usage.status).toBe('available'); // read in full: a partial read would make the cost unknown
+    expect(fm.usage.records).toBe(60000);
+    expect(fm.totals.cost.label).not.toBe('unknown');
+    expect(elapsed).toBeLessThan(10000);
   });
   test('a failure prints ok:false JSON and exits 1', () => {
     const r = project();
