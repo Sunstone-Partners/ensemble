@@ -254,6 +254,20 @@ describe('reported figures agree with the transcripts (AC-002-1..3)', () => {
   });
 });
 
+describe('layout unchanged (TRD-012-TEST)', () => {
+  test('the end-to-end report lists the headings in the fixed order the render suite pins', () => {
+    const { text } = runKnown();
+    const headings = text.split('\n').filter(l => /^## /.test(l));
+    // The render suite pins the first four in this order; the same order holds on a report from a real close.
+    expect(headings.slice(0, 4)).toEqual(['## Plan', '## Implement', '## Test', '## Verification']);
+    // Totals follows the phases, and no heading is repeated.
+    expect(headings.indexOf('## Totals')).toBeGreaterThan(3);
+    expect(new Set(headings).size).toBe(headings.length);
+    expect(headings).toContain('## Usage source');
+    expect(headings.indexOf('## Usage source')).toBeGreaterThan(headings.indexOf('## Totals'));
+  });
+});
+
 describe('repeatable and traceless (AC-003-1, AC-003-2)', () => {
   test('twice in a row in one process: both pass and the scratch directory is gone after each', () => {
     const before = scratchEntries();
