@@ -20,7 +20,6 @@
  */
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const lr = require('./lifecycle-report');
 const us = require('./lifecycle-usage-sources');
@@ -45,17 +44,14 @@ function readLedger(ledgerPath) {
   return entries;
 }
 
-/** Claude Code's project session directory for a root: ~/.claude/projects/<root with non-alphanumerics as '-'>. */
-function defaultSessionDir(root) {
-  return path.join(os.homedir(), '.claude', 'projects', path.resolve(root).replace(/[^A-Za-z0-9]/g, '-'));
-}
-
 const CLAUDE = 'Claude Code';
 
 /**
  * Read every usage location through the source registry inside the shared budget (REQ-001, REQ-009).
  * Returns { usage, sources, locations:{checked, notes} }. `usage` is the readUsage-shaped result the report
- * engine prices: a location that cannot be read in full makes the whole figure unknown, never partial.
+ * engine prices: a location with transcripts that cannot be read in full, or that the budget never reached, makes the
+ * whole figure unknown, never partial. A location that simply holds no transcripts (a worktree never used with Claude
+ * Code) is not a failure and adds nothing.
  * It never throws: a failing source or location is reported as not-read with a reason.
  */
 function readCoverage({ a, root, win, remaining, budgetMs, deps }) {
@@ -94,7 +90,8 @@ function readCoverage({ a, root, win, remaining, budgetMs, deps }) {
   const first = us.readUsageSources({ ...(reached ? optsFor(todo[0]) : { ...winOpts, ...clockOpt }), ...(deps.sources ? { sources: deps.sources } : {}) });
   others = first.sources.filter(s => s.runtime !== CLAUDE);
   const firstClaude = first.results[CLAUDE];
-  extra = first.records.filter(r => !(firstClaude && Array.isArray(firstClaude.records) && firstClaude.records.includes(r)));
+  const claudeRecords = new Set(firstClaude && Array.isArray(firstClaude.records) ? firstClaude.records : []);
+  extra = first.records.filter(r => !claudeRecords.has(r));
   if (early) results.push({ ok: false, status: 'unavailable', reason: early });
   else if (todo.length === 0) results.push({ ok: false, status: 'unavailable', reason: 'session directory not found' });
   else if (!reached) unreached += todo.length;

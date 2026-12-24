@@ -165,7 +165,7 @@
     "ensemble/packages/development/lib/estimate-actual.js": "7d9929aa8d81a8de0eae45d671287f6b4d5cd184703202ef40aacd6709a2ecb4",
     "ensemble/packages/development/lib/index.js": "123b731b13e5feaa17062c74304cbfe0b21456736f06061dd3ee643871c7065d",
     "ensemble/packages/development/lib/issue-run-index-cli.js": "460da4e4957bef7e873b9cc872b7daa5b27240cf93ff7d2d0a795bc5085ef7ab",
-    "ensemble/packages/development/lib/lifecycle-report-cli.js": "6a883533a40777d2a5e34e1422b035ff17050b5eb6af2bcee58ce93d1ab7c7ea",
+    "ensemble/packages/development/lib/lifecycle-report-cli.js": "14bc8290a1ab8e5f1e3af15286174834b31549d6c3a726815558c6bf28956831",
     "ensemble/packages/development/lib/lifecycle-report.js": "21a0a0b61ffdb7d203276a5ad101d91813ce7cdd0267b3e3154f4c4f5faffc6f",
     "ensemble/packages/development/lib/lifecycle-session-locations.js": "b8352171df98aeb4dd480e0350e2b812d1ef22c29ea38dfd5ef2d60611c9ef6e",
     "ensemble/packages/development/lib/lifecycle-usage-sources.js": "54cf3ce6af080ad92b0c35c439b00c56225807e094141857bb91b3afdf5a1cdf",
