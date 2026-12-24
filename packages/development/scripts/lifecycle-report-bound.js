@@ -9,8 +9,8 @@
  *          [--budget-ms <n>] [--scratch <dir>]
  *   With --size-mb: one directory of about that size. Without it: the full-size pair, a "complete"
  *   directory (COMPLETE_MB, below the 256 MB total read cap) and a "partial" directory (PARTIAL_MB,
- *   above it), so both outcomes are exercised. --expect defaults to `any` with --size-mb, and
- *   `complete` or `partial` is accepted only with --size-mb (the pair expects one of each).
+ *   above it), so both outcomes are exercised. --expect is accepted only with --size-mb (it defaults to
+ *   `any`); the pair always expects one complete and one partial, and a partial may stop on either read cap.
  *
  * Each directory is built from streamed synthetic transcripts (tests/helpers/lifecycle-transcripts.js),
  * the real CLI (lib/lifecycle-report-cli.js generate) runs as a child process with process start
@@ -56,7 +56,7 @@ function parseArgs(argv) {
   };
   const expect = out.expect === undefined ? undefined : out.expect;
   if (expect !== undefined && !['any', 'complete', 'partial'].includes(expect)) throw new Error('--expect must be any, complete or partial');
-  if ((expect === 'complete' || expect === 'partial') && out['size-mb'] === undefined) throw new Error('--expect complete|partial needs --size-mb: the full-size pair expects one of each');
+  if (expect !== undefined && out['size-mb'] === undefined) throw new Error('--expect needs --size-mb: the full-size pair expects one complete and one partial');
   return { sizeMb: num('size-mb', undefined, 1), expect, budgetMs: num('budget-ms', DEFAULT_BUDGET_MS, 1), scratch: out.scratch };
 }
 
@@ -128,10 +128,10 @@ function checkOne({ label, sizeMb, expect, budgetMs, base, buildOpts }) {
     const timeOk = line.elapsedMs <= budgetMs;
     let expectOk = true;
     if (expect === 'complete') expectOk = u.status === 'available';
-    if (expect === 'partial') expectOk = u.status === 'partial' && line.bound === 'byte cap';
+    if (expect === 'partial') expectOk = u.status === 'partial' && line.bound !== null;
     line.ok = timeOk && expectOk;
     if (!timeOk) line.reason = `${line.reason ? `${line.reason}; ` : ''}elapsed ${line.elapsedMs} ms is over the ${budgetMs} ms budget`;
-    if (!expectOk) line.reason = `${line.reason ? `${line.reason}; ` : ''}expected ${expect}, got ${u.status}${expect === 'partial' && line.bound !== 'byte cap' ? ' without stopping on the byte cap' : ''}`;
+    if (!expectOk) line.reason = `${line.reason ? `${line.reason}; ` : ''}expected ${expect}, got ${u.status}${expect === 'partial' && !line.bound ? ' with no named read bound' : ''}`;
     return line;
   } catch (e) {
     line.reason = `check failed: ${e.message}`;

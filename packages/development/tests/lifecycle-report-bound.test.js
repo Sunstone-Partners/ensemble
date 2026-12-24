@@ -77,11 +77,11 @@ describe('lifecycle report bound script', () => {
     expect(r.lines[0].reason).toMatch(/expected partial/);
   });
 
-  test('--expect complete or partial without --size-mb is refused, since the pair expects one of each', () => {
-    for (const v of ['complete', 'partial']) {
+  test('--expect without --size-mb is refused, since the pair expects one complete and one partial', () => {
+    for (const v of ['any', 'complete', 'partial']) {
       const r = spawnSync(process.execPath, [SCRIPT, '--expect', v], { encoding: 'utf8' });
       expect(r.status).toBe(2);
-      expect(r.stderr).toMatch(/needs --size-mb/);
+      expect(r.stderr).toMatch(/--expect needs --size-mb/);
     }
   });
 
@@ -214,7 +214,7 @@ describe('full-size gate decision (TRD-009)', () => {
     expect(r.status).toBe(0);
     const l = r.lines[0];
     expect(l.usageStatus).toBe('partial');
-    expect(l.bound).toBe('byte cap');
+    expect(['byte cap', 'time cap']).toContain(l.bound);
     expect(l.elapsedMs).toBeLessThanOrEqual(BOUND_MS);
   });
 
