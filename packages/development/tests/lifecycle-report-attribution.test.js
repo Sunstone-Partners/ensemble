@@ -41,11 +41,24 @@ describe('no double count', () => {
     expect(phaseSum + r.unattributed.cost.usd).toBeCloseTo(records.length, 9);
     expect(r.phases.reduce((a, p) => a + p.usageRecords, 0) + r.unattributed.records).toBe(records.length);
     expect(r.unattributed.records).toBe(1);
-    expect(r.totals.cost.excludesUnattributed).toBe(true);
+    expect(r.totals.cost.includesUnattributed).toBe(true);
+    // The total is the real spend: phases plus the usage no span covers (#640 decision 4).
+    expect(r.totals.cost.usd).toBeCloseTo(records.length, 9);
+    expect(r.totals.cost.label).toBe('partial'); // Plan has no span; its cost is unknown
   });
-  test('no unattributed usage: the total says nothing is excluded', () => {
+  test('no unattributed usage: the total is the phase sum and says nothing was added', () => {
     const r = build([...span('Implement', '10:00', '11:00')], [rec('10:30')]);
-    expect(r.totals.cost.excludesUnattributed).toBe(false);
+    expect(r.totals.cost.includesUnattributed).toBe(false);
+    expect(r.totals.cost.usd).toBe(1);
+  });
+  test('unattributed usage that cannot be priced makes the total partial, not silently short', () => {
+    const priceUsage = recs => (recs.length === 1 && recs[0].ts === T('15:00') ? { label: 'unknown', usd: null, reason: 'no price' } : { label: 'measured', usd: recs.length });
+    const r = build([...span('Implement', '10:00', '11:00')], [rec('10:30'), rec('15:00')], { priceUsage });
+    expect(r.totals.cost).toMatchObject({ label: 'partial', partial: true, unattributedUnknown: true, usd: 1 });
+  });
+  test('only unattributed usage is priced: the total is that usage', () => {
+    const r = build([...span('Implement', '10:00', '11:00')], [rec('15:00')], { priceUsage: recs => ({ label: 'measured', usd: recs.length }) });
+    expect(r.totals.cost.usd).toBe(1);
   });
   test('a non-finite phase figure makes the phase unknown, not a poisoned total', () => {
     const r = build([...span('Implement', '10:00', '11:00')], [rec('10:30')], { priceUsage: () => ({ label: 'measured', usd: NaN }) });
@@ -106,12 +119,12 @@ describe('usage source and activity', () => {
     const r = build([...span('Implement', '10:00', '11:00')], [rec('10:30')], { usage: { ok: true, records: [rec('10:30')], skippedLines: 3 } });
     expect(r.usage.skippedLines).toBe(3);
   });
-  test('usage timestamps reach idle detection: a 2 h silence inside a span is removed from active time', () => {
-    const r = build([...span('Implement', '10:00', '13:00')], [rec('10:10'), rec('10:20'), rec('12:50')], { options: { idleThresholdSec: 1800 } });
+  test('a 2 h silence inside a span stays active time (#640 decision 3)', () => {
+    const r = build([...span('Implement', '10:00', '13:00')], [rec('10:10'), rec('10:20'), rec('12:50')]);
     const p = byName(r, 'Implement');
     expect(p.elapsedSec).toBe(3 * 3600);
-    expect(p.activeSec).toBeLessThan(p.elapsedSec);
-    expect(p.gaps.some(g => g.kind === 'idle')).toBe(true);
+    expect(p.activeSec).toBe(p.elapsedSec);
+    expect(p.gaps).toEqual([]);
   });
   test('Plan uses a run-index window and its segments feed attribution', () => {
     const run = { runId: 'r1', createdAt: T('08:00'), artifacts: [{ type: 'trd', path: 'docs/TRD/TRD-x.md', documentId: 'TRD-x', version: '1', producingStage: 'beads_plan', recordedAt: T('09:00') }] };

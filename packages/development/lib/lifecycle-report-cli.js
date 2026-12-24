@@ -143,7 +143,6 @@ function generate(args, deps = {}) {
     runReader,
     usage,
     priceList: prices,
-    options: { idleThresholdSec: project.idleThresholdSec },
   });
   const content = lr.renderReport({ root, tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), override: a.override, priceListDate: prices.date, report, definitions });
   const w = lr.writeReport(root, tag.tag, content);

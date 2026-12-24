@@ -5,8 +5,8 @@
  *
  * This module holds tag derivation, the PRD/TRD pair check and input validation
  * (TRD-001), the span ledger helpers (TRD-002), time arithmetic (TRD-003) and
- * attribution and totals (TRD-005). Rendering and writing the report is TRD-006. Idle gaps inside a span are
- * detected from activity timestamps (options.activity); buildPhaseReport passes them.
+ * attribution and totals (TRD-005). Rendering and writing the report is TRD-006. Silence inside a span is
+ * active time; only gaps between spans are removed (#640 decision 3).
  * Pure except readPhaseDefinitions, which reads the shipped config file.
  * Callers pass paths and text in, and get plain results back.
  */
@@ -205,13 +205,14 @@ function readPhaseDefinitions(configPath = DEFAULT_CONFIG_PATH, projectPhases) {
 }
 
 /**
- * The per-project override file <root>/.ensemble/lifecycle-report.json, for the two non-price settings:
- * `idleThresholdSec` (a finite number >= 0; default DEFAULT_IDLE_THRESHOLD_SEC) and `phases` (the activities
- * each phase covers, same shape as the shipped config). Prices are read by lifecycle-usage-sources.
- * Returns {ok:true, idleThresholdSec, phases?} or {ok:false, code:'CONFIG_ERROR', message}. A missing file is fine.
+ * The per-project override file <root>/.ensemble/lifecycle-report.json, for the one non-price setting:
+ * `phases` (the activities each phase covers, same shape as the shipped config). Prices are read by
+ * lifecycle-usage-sources. An `idleThresholdSec` left in an older file is ignored: silence inside a span
+ * is active time (owner decision 3 of #640).
+ * Returns {ok:true, phases?} or {ok:false, code:'CONFIG_ERROR', message}. A missing file is fine.
  */
 function readProjectSettings(root) {
-  const out = { ok: true, idleThresholdSec: DEFAULT_IDLE_THRESHOLD_SEC };
+  const out = { ok: true };
   if (!isString(root)) return out;
   const file = path.join(root, '.ensemble', 'lifecycle-report.json');
   if (!fs.existsSync(file)) return out;
@@ -222,17 +223,10 @@ function readProjectSettings(root) {
     return { ok: false, code: 'CONFIG_ERROR', message: `cannot read project lifecycle report config: ${e.message}` };
   }
   if (!cfg || typeof cfg !== 'object') return out;
-  if (cfg.idleThresholdSec !== undefined) {
-    if (typeof cfg.idleThresholdSec !== 'number' || !Number.isFinite(cfg.idleThresholdSec) || cfg.idleThresholdSec < 0) {
-      return { ok: false, code: 'CONFIG_ERROR', message: 'idleThresholdSec in the project config must be a number of seconds, 0 or more' };
-    }
-    out.idleThresholdSec = cfg.idleThresholdSec;
-  }
   if (cfg.phases !== undefined) out.phases = cfg.phases;
   return out;
 }
 
-const DEFAULT_IDLE_THRESHOLD_SEC = 1800;
 const UNKNOWN = 'unknown';
 const ISO_TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 
@@ -293,22 +287,18 @@ function segmentsFromEntries(entries, phase) {
  * Elapsed (wall-clock) and active time, in seconds, for closed segments.
  *  - elapsed: this phase's own span, first start (including an interrupted attempt) to last end, so it
  *    includes every gap. Spans of different phases can overlap, so they are not summed (see buildPhaseReport).
- *  - active: elapsed with idle gaps removed. A gap is (a) the time between one segment's end
- *    and the next segment's start (paused, parked for failure, resumed later), or (b) a span
- *    longer than idleThresholdSec between activity timestamps inside a segment (with no
- *    activity timestamps there is no evidence of idleness, so the span counts as active).
+ *  - active: the time inside the phase's start/end spans. Everything inside a span counts as active, however
+ *    long the model was silent (a long wait for a test run or a review is work in progress; owner decision 3 of
+ *    #640). Only a gap BETWEEN spans is removed: the time between one segment's end and the next segment's start
+ *    (paused, parked for failure, resumed later), and an interrupted attempt before a retry.
  *  Every removed gap is listed in `gaps` ({startMs,endMs,seconds,kind}) so none is silent.
  * A negative delta (end before start) is clamped to 0, as run-trace.js does.
- * `activity` is an optional list of timestamps that show work was happening.
  */
 function computeTime(segments, options = {}) {
-  const threshold = Number.isFinite(options.idleThresholdSec) && options.idleThresholdSec >= 0
-    ? options.idleThresholdSec : DEFAULT_IDLE_THRESHOLD_SEC;
   const segs = (Array.isArray(segments) ? segments : []).map(s => ({ startMs: toMs(s && s.startMs), endMs: toMs(s && s.endMs) }));
   if (segs.length === 0 || segs.some(s => !Number.isFinite(s.startMs) || !Number.isFinite(s.endMs))) {
     return unknownTime('missing start or end record');
   }
-  const acts = (Array.isArray(options.activity) ? options.activity : []).map(toMs).filter(Number.isFinite).sort((a, b) => a - b);
   // Clamp negative deltas, then merge overlapping segments so shared time is counted once.
   const ordered = [];
   segs.map(s => ({ startMs: s.startMs, endMs: Math.max(s.startMs, s.endMs) }))
@@ -331,15 +321,7 @@ function computeTime(segments, options = {}) {
   const gaps = [];
   let activeMs = 0;
   ordered.forEach((s, i) => {
-    const { endMs: end } = s; // clamped to >= start when merging
-    const inside = acts.filter(t => t > s.startMs && t < end);
-    // With no activity records there is no evidence of idleness: the span counts as active.
-    const points = inside.length > 0 ? [s.startMs, ...inside, end] : [s.startMs, end];
-    for (let k = 1; k < points.length; k += 1) {
-      const d = points[k] - points[k - 1];
-      if (inside.length > 0 && d > threshold * 1000) gaps.push({ startMs: points[k - 1], endMs: points[k], seconds: d / 1000, kind: 'idle' });
-      else activeMs += d;
-    }
+    activeMs += s.endMs - s.startMs; // clamped to >= start when merging; silence inside a span is active
     if (i > 0) {
       const prevEnd = ordered[i - 1].endMs;
       const d = s.startMs - prevEnd;
@@ -489,10 +471,10 @@ function sumKnown(phases, pick) {
  *   usage       readUsage result ({ok, records, skippedLines} or {ok:false, reason})
  *   priceList   loadPriceList result
  *   priceUsage  optional pricing function (default: lifecycle-usage-sources.priceUsage)
- *   options     {idleThresholdSec}
+ *   options     (none used now; kept for callers)
  * Every phase is present. A phase with no span is marked `no recorded activity` and its
- * time and cost are unknown (never zero). Each phase's usage timestamps are passed to
- * computeTime as `activity`, so idle gaps inside a span are detected.
+ * time and cost are unknown (never zero). Usage that falls outside every span is `unattributed`; it is
+ * part of the total cost and shown on its own line (owner decision 4 of #640).
  */
 function buildPhaseReport(input = {}) {
   const entries = Array.isArray(input.entries) ? input.entries : [];
@@ -531,7 +513,7 @@ function buildPhaseReport(input = {}) {
     const mine = att.byPhase[ph] || [];
     const hasEntries = entries.some(e => e && e.phase === ph);
     let time;
-    if (segs.length > 0) time = computeTime(segs, { ...options, activity: mine.map(r => r.ts), interrupted: interruptedOf[ph] });
+    if (segs.length > 0) time = computeTime(segs, { ...options, interrupted: interruptedOf[ph] });
     else time = unknownTime(reasonOf[ph] || `no ${ph} start or end record`);
     const cost = usage.ok ? priceFn(mine, input.priceList) : unavailableCost();
     const status = segs.length === 0 && !hasEntries && !(ph === 'Plan' && plan.runIds.length > 0) ? NO_ACTIVITY
@@ -562,10 +544,22 @@ function buildPhaseReport(input = {}) {
   const wallSec = marks.length > 0 ? (Math.max(...marks) - Math.min(...marks)) / 1000 : null;
   const tActive = sumKnown(phases, p => num(p.activeSec));
   const tCost = sumKnown(phases, p => (p.cost.label === 'measured' ? num(p.cost.usd) : null));
+  // Usage outside every span is real spend: it goes into the total and is shown on its own line (#640 decision 4).
+  const unattributed = {
+    records: att.unattributed.length,
+    cost: !usage.ok ? unavailableCost()
+      : att.unattributed.length === 0 ? { label: 'measured', currency: 'USD', usd: 0 }
+        : priceFn(att.unattributed, input.priceList),
+  };
+  const unattribUsd = unattributed.cost.label === 'measured' ? num(unattributed.cost.usd) : null;
+  const unattribKnown = unattribUsd !== null;
+  const totalUsd = tCost.total + (unattribKnown ? unattribUsd : 0);
+  const anyCostKnown = tCost.known.length > 0 || (att.unattributed.length > 0 && unattribKnown);
+  const costPartial = tCost.missing.length > 0 || !unattribKnown;
   for (const p of phases) {
     p.share = {
       active: num(p.activeSec) !== null && tActive.total > 0 ? p.activeSec / tActive.total : null,
-      cost: num(p.cost.label === 'measured' ? p.cost.usd : null) !== null && tCost.total > 0 ? p.cost.usd / tCost.total : null,
+      cost: num(p.cost.label === 'measured' ? p.cost.usd : null) !== null && totalUsd > 0 ? p.cost.usd / totalUsd : null,
     };
   }
   // Active time of different phases sums correctly unless parallel tracks overlap; never report more than wall-clock.
@@ -576,21 +570,16 @@ function buildPhaseReport(input = {}) {
     activeClamped,
     time: { partial: tElapsed.missing.length > 0, phasesKnown: tElapsed.known.length, phasesUnknown: tElapsed.missing.length, missingPhases: tElapsed.missing },
     cost: {
-      label: tCost.known.length === 0 ? 'unknown' : tCost.missing.length > 0 ? 'partial' : 'measured',
+      label: !anyCostKnown ? 'unknown' : costPartial ? 'partial' : 'measured',
       currency: 'USD',
-      usd: tCost.known.length > 0 ? tCost.total : null,
-      partial: tCost.missing.length > 0,
-      excludesUnattributed: att.unattributed.length > 0,
+      usd: anyCostKnown ? totalUsd : null,
+      partial: costPartial,
+      includesUnattributed: att.unattributed.length > 0 && unattribKnown,
+      unattributedUnknown: att.unattributed.length > 0 && !unattribKnown,
       phasesKnown: tCost.known.length,
       phasesUnknown: tCost.missing.length,
       missingPhases: tCost.missing,
     },
-  };
-  const unattributed = {
-    records: att.unattributed.length,
-    cost: !usage.ok ? unavailableCost()
-      : att.unattributed.length === 0 ? { label: 'measured', currency: 'USD', usd: 0 }
-        : priceFn(att.unattributed, input.priceList),
   };
   return {
     phases,
@@ -709,7 +698,8 @@ function figuresOf(input) {
       cost: {
         ...costFigure({ label: rep.totals && rep.totals.cost && rep.totals.cost.label, usd: rep.totals && rep.totals.cost && rep.totals.cost.usd, reason: 'no phase cost is known' }),
         partial: Boolean(rep.totals && rep.totals.cost && rep.totals.cost.partial),
-        excludesUnattributed: Boolean(rep.totals && rep.totals.cost && rep.totals.cost.excludesUnattributed),
+        includesUnattributed: Boolean(rep.totals && rep.totals.cost && rep.totals.cost.includesUnattributed),
+        unattributedUnknown: Boolean(rep.totals && rep.totals.cost && rep.totals.cost.unattributedUnknown),
         missingPhases: ((rep.totals && rep.totals.cost && rep.totals.cost.missingPhases) || []).slice(),
       },
     },
@@ -837,8 +827,9 @@ function renderReport(input) {
   out.push('## Totals', '');
   out.push(`- Elapsed: ${fmtSeconds(t.elapsedSec)} (wall-clock, earliest start to latest end)${t.time.partial ? ` (partial: ${t.time.missingPhases.join(', ')} left out)` : ''}`);
   out.push(`- Active: ${fmtSeconds(t.activeSec)}${t.time.partial ? ` (partial: ${t.time.missingPhases.join(', ')} left out)` : ''}`);
-  out.push(`- Cost: ${fmtCost(t.cost)}${t.cost.partial ? ` (partial: ${t.cost.missingPhases.join(', ')} left out)` : ''}`);
-  out.push(`- Cost excludes unattributed usage: ${t.cost.excludesUnattributed ? 'yes' : 'no'}`, '');
+  const costLeftOut = [...t.cost.missingPhases, ...(t.cost.unattributedUnknown ? ['unattributed usage'] : [])];
+  out.push(`- Cost: ${fmtCost(t.cost)}${t.cost.partial ? ` (partial: ${costLeftOut.join(', ')} left out)` : ''}`);
+  out.push(`- Unattributed usage: ${fmtCost(f.unattributed.cost)} (${f.unattributed.records} record(s)${t.cost.includesUnattributed ? '; included in the total cost' : ''})`, '');
   out.push('## Unattributed usage', '');
   out.push(`- Records: ${f.unattributed.records}`);
   out.push(`- Cost: ${fmtCost(f.unattributed.cost)}`, '');
@@ -857,7 +848,8 @@ function renderReport(input) {
   if (f.usage.skippedLines > 0) out.push(`- ${f.usage.skippedLines} transcript line(s) could not be read and were skipped.`);
   if (f.usage.skippedFiles > 0) out.push(`- ${f.usage.skippedFiles} transcript file(s) that can overlap the work could not be read and were skipped; cost is unknown for that reason.`);
   for (const e of f.lookupErrors) out.push(`- Plan run lookup failed (${e}); Plan time may come from marks or be unknown.`);
-  if (t.cost.excludesUnattributed) out.push('- The cost total excludes usage that fell outside every phase span (see Unattributed usage).');
+  if (t.cost.includesUnattributed) out.push('- The cost total includes usage that fell outside every phase span, shown on its own line under Totals and in Unattributed usage.');
+  if (t.cost.unattributedUnknown) out.push('- Usage outside every phase span could not be priced, so the cost total is partial.');
   out.push('');
   return out.join('\n');
 }
@@ -912,7 +904,6 @@ module.exports = {
   attributeUsage,
   buildPhaseReport,
   makeRunIndexReader,
-  DEFAULT_IDLE_THRESHOLD_SEC,
   UNKNOWN,
   segmentsFromEntries,
   computeTime,

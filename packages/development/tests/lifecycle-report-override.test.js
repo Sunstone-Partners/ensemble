@@ -140,7 +140,8 @@ totals:
     reason: "no phase cost is known"
     models: []
     partial: true
-    excludesUnattributed: false
+    includesUnattributed: false
+    unattributedUnknown: false
     missingPhases:
       - "Plan"
       - "Implement"
@@ -230,7 +231,7 @@ usage:
 - Elapsed: 3600 s (1h 00m 00s) (wall-clock, earliest start to latest end) (partial: Plan, Test, Verification left out)
 - Active: 3600 s (1h 00m 00s) (partial: Plan, Test, Verification left out)
 - Cost: unknown (no phase cost is known) (partial: Plan, Implement, Test, Verification left out)
-- Cost excludes unattributed usage: no
+- Unattributed usage: unknown (no session transcripts found) (0 record(s))
 
 ## Unattributed usage
 

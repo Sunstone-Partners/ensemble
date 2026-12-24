@@ -24,9 +24,9 @@ so a feature's real effort is on record without anyone filling in a form.
 
 - Four phases: **Plan** (PRD, TRD, task breakdown), **Implement** (building the work and its tests, including authoring a test task), **Test**
   (running suites, fixing what they find: marked around each test-runner delegation and the fix loop it triggers) and **Verification** (code review and completion verification).
-- Per phase: elapsed time (the phase's own span; spans of different phases can overlap, for example when Implement and Test alternate per task), active time (idle gaps removed), its share of total active time, cost in USD, and whether the cost is `measured`,
+- Per phase: elapsed time (the phase's own span; spans of different phases can overlap, for example when Implement and Test alternate per task), active time (the time inside its spans, with gaps between spans removed), its share of total active time, cost in USD, and whether the cost is `measured`,
   `partial` or `unknown`. A figure that cannot be measured is shown as `unknown`, never as zero.
-- Totals, any usage that no phase span covers (listed as unattributed), the usage source, the date of the price
+- Totals (the total cost includes any usage that no phase span covers, which is also shown on its own line as unattributed usage), the usage source, the date of the price
   list, and the definition of each phase. Each phase section carries a `Definition:` line (and an `activities` list in the
   frontmatter) read from the shipped config, identical for every report unless the project overrides it. To change the activities listed for each phase, give `phases` in `.ensemble/lifecycle-report.json` in the same shape as the shipped file (all four phases, in order, each with a non-empty `activities` list). The phase names and the marks that feed them are fixed.
 - A frontmatter block with the same figures in machine-readable form.
@@ -104,9 +104,13 @@ entry prices as `unknown`, and the report names it.
 
 `generate` reads Claude Code session transcripts for the project, but only those that can overlap the work: the window is the earliest to the latest ledger mark plus the Plan run's window, widened by one hour each side. A transcript last modified before the window, or born (and, for a copied file, starting) after it, is never opened; the report counts nothing from it. Transcripts are read in bounded chunks, never loaded whole, and the size limits apply to the files that remain: a file over 64 MiB, more than 256 MiB in total or more than 6 seconds of reading makes the usage source `partial`. A transcript that overlaps the window but cannot be read also makes it `partial`, naming how many files. In both cases cost is `unknown` with that reason, never a partial figure or zero, and the report notes the skipped files and lines. A model id is copied into the report only when it is letters, digits and `. _ : / -` (up to 100 characters). With no marks and no Plan run there is no window and every transcript is read.
 
-## Idle threshold
+## Active time
 
-Active time removes idle gaps from a phase's elapsed time. Inside a span, a gap longer than the idle threshold between two recorded activity timestamps (transcript usage records) is removed; the time between one span's end and the next span's start (parked, resumed later) and an interrupted attempt before a retry are removed too, and the report lists each gap with its kind. The threshold defaults to 30 minutes (1800 seconds). To change it for one project, set `idleThresholdSec` (a number of seconds, 0 or more) in `.ensemble/lifecycle-report.json`, next to the price list; a value that is not such a number makes `generate` fail with `CONFIG_ERROR`. There is no command flag for it. With no activity records inside a span there is no evidence of idleness, so the whole span counts as active.
+Active time is the time inside a phase's start and end marks. A long silent wait inside a span, such as a test run or a review that takes hours with no model activity, is work in progress and counts as active; there is no idle threshold. Only a gap between spans is removed (parked for a failure and resumed later), and an interrupted attempt before a retry; the report lists each removed gap with its kind (`parked` or `interrupted`). An `idleThresholdSec` left in `.ensemble/lifecycle-report.json` by an earlier version is ignored.
+
+## Unattributed usage
+
+Usage recorded outside every phase span still cost money, so it is added to the total cost and shown on its own `Unattributed usage` line under Totals, so you can see how much of the total no phase explains. If that usage cannot be priced the total is labelled `partial` and names it.
 
 ## Time limit
 
