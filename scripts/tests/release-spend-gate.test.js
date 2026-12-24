@@ -73,3 +73,38 @@ test('evidence identity mismatches fail closed', () => {
   assert.throws(() => assertIdentity(candidate, { sourceCommit: 'shipped-commit' }), /sourceCommit/);
   assert.throws(() => assertIdentity(candidate, { packagesTree: 'previous-tree' }, 'baseline'), /baseline/);
 });
+
+const { summaryMarkdown } = require('../release-spend-gate');
+const withPerEval = (base, perEval) => ({ ...base, perEval: Object.fromEntries(Object.entries(perEval).map(([id, cost]) => [id, { costUsd: cost, runs: 1, modelUsage: { sonnet: { costUSD: cost } } }])) });
+
+test('per-eval deltas list the largest growth first and do not change the approval decision', () => {
+  const baseline = withPerEval(report(10), { a: 5, b: 3, c: 2 });
+  const current = withPerEval(report(10.5), { a: 4, b: 5, c: 1.5 });
+  const plain = compare(report(10), report(10.5));
+  const result = compare(baseline, current);
+  assert.deepEqual(result.perEvalDeltas.map((row) => row.evalId), ['b', 'c', 'a']);
+  assert.equal(result.perEvalDeltas[0].deltaUsd, 2);
+  assert.equal(result.approvalRequired, plain.approvalRequired);
+  assert.equal(result.thresholdUsd, plain.thresholdUsd);
+  assert.equal(result.increaseUsd, plain.increaseUsd);
+});
+
+test('a baseline without perEval still loads and the per-eval part is skipped', () => {
+  const result = compare(report(10), withPerEval(report(12), { a: 12 }));
+  assert.equal(result.perEvalDeltas, null);
+  assert.equal(result.approvalRequired, true);
+  const text = summaryMarkdown(result);
+  assert.match(text, /No per-eval comparison/);
+  assert.match(text, /\| a \| \$12\.00 \| 1 \| sonnet \$12\.00 \|/);
+});
+
+test('the job summary shows the change per eval', () => {
+  const result = compare(withPerEval(report(10), { a: 4, b: 6 }), withPerEval(report(13), { a: 4, b: 9 }));
+  const text = summaryMarkdown(result);
+  assert.match(text, /\| b \| \$6\.00 \| \$9\.00 \| \+\$3\.00 \|/);
+  assert.ok(text.indexOf('| b | $6.00') < text.indexOf('| a | $4.00 | $4.00'));
+});
+
+test('a malformed perEval is refused instead of being ignored', () => {
+  assert.throws(() => compare(report(10), { ...report(10), perEval: [] }), /perEval must be an object/);
+});
