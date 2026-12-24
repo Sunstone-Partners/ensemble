@@ -55,4 +55,15 @@ describe('OpenCode bundle lifecycle consistency', () => {
       expect(r.missing.length).toBeGreaterThan(0);
     } finally { fs.rmSync(bare, { recursive: true, force: true }); }
   });
+
+  test('the resolution skill has a tier naming where the OpenCode bundle vendors the lifecycle CLI (#686)', () => {
+    const shipped = findShippedTooling(outDir);
+    expect(shipped).toContain('lib/lifecycle-report-cli.js');
+    const skill = fs.readFileSync(path.join(ROOT, 'packages', 'development', 'skills', 'tool-path-resolution', 'SKILL.md'), 'utf8');
+    expect(skill).toContain('.opencode/skill/vendor/lib/<file>');
+    // The vendor root the generator writes is the one the tier names.
+    expect(fs.existsSync(path.join(outDir, '.opencode', 'skill', 'vendor', 'lib', 'lifecycle-report-cli.js'))).toBe(true);
+    const copied = path.join(outDir, '.opencode', 'skill', 'tool-path-resolution', 'SKILL.md');
+    if (fs.existsSync(copied)) expect(fs.readFileSync(copied, 'utf8')).toContain('.opencode/skill/vendor/lib/<file>');
+  });
 });

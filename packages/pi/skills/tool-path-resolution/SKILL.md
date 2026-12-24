@@ -63,7 +63,12 @@ Try each tier in order. The first path that exists on disk wins.
    into the target project), else `${CODEX_HOME:-~/.codex}/skills/vendor/lib/<file>`.
    Tried after the plugin and Pi/OMP tiers.
 
-If none of the five tiers resolve (and, for Node-based tools, `which node`
+6. **OpenCode vendor bundle:** for a `packages/development/lib/<file>` target,
+   `<project>/.opencode/skill/vendor/lib/<file>` (the OpenCode installer copies `.opencode/`
+   into the target project), else `${XDG_CONFIG_HOME:-~/.config}/opencode/skill/vendor/lib/<file>`.
+   Tried after the Codex tier.
+
+If none of the six tiers resolve (and, for Node-based tools, `which node`
 fails), the calling command prints its own error message and HALTs/exits —
 this skill defines the resolution *order* only. Each caller's error text and
 follow-on behavior (smoke-checks, HALT wording, etc.) stays with the caller.
