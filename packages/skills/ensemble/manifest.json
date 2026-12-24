@@ -540,6 +540,9 @@
     "review-run.js": [
       "packages/development/lib/engine/verbs/review-run.js"
     ],
+    "review-snapshot.js": [
+      "packages/development/lib/engine/verbs/review-snapshot.js"
+    ],
     "verification.js": [
       "packages/development/lib/engine/verification.js"
     ],

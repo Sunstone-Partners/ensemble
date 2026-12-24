@@ -68,7 +68,7 @@ const fill = t => JSON.parse(JSON.stringify(t), (k, v) => (typeof v === 'string'
 function ledger(fx, tag = TAG) {
   const file = path.join(fx.root, '.ensemble', 'state', 'lifecycle', `${tag}.jsonl`);
   if (!fs.existsSync(file)) return [];
-  return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+  return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => { const { sessionId, ...rest } = JSON.parse(l); return rest; }); // the session id is the report's concern, not these tests'
 }
 
 /** Hand off `verb`, write the agent's filled-in result and accept it. */

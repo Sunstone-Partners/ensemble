@@ -5,15 +5,16 @@
  * lifecycle-report-cli.js -- CLI over the lifecycle time and cost report.
  *
  * Usage: node lifecycle-report-cli.js generate --trd <path> [--prd <path>] [--root <dir>] [--session-dir <dir>]
- *          [--override-incomplete [--gap-count <n>]]
+ *          [--override-incomplete [--gap-count <n>]] [--expect 'Implement=bd-1,bd-2;Verification=bd-1']
  *          The PRD is resolved from the TRD's own prd_reference by default; --prd is for explicit use only
  *          and must never be filled from TRD/PRD text.
  *          `generate` builds and writes <root>/docs/reports/<tag>-lifecycle-report.md and prints
- *          {ok:true, reportPath, unknownPhases, missingMarks} or {ok:false, code, message}; exit 0 / 1, never throws.
+ *          {ok:true, reportPath, unknownPhases, missingMarks, missingRefMarks} or {ok:false, code, message}; exit 0 / 1, never throws.
  *        node lifecycle-report-cli.js mark --tag <tag> --phase <Plan|Implement|Test|Verification>
  *          --event <start|end> [--ref <id>] [--root <dir>]
  *
- * `mark` appends one JSON line {phase,event,ref,ts} to
+ * `mark` appends one JSON line {phase,event,ref,ts[,sessionId]} (sessionId: the session the mark was written from, when
+ * the environment names one) to
  * <root>/.ensemble/state/lifecycle/<tag>.jsonl. Output is exactly one JSON object per
  * call: {ok:true, ledgerPath, entry} or {ok:false, code, message}. It never throws and
  * writes nothing when any input is invalid.
@@ -47,6 +48,18 @@ function readLedger(ledgerPath) {
 /** Claude Code's project session directory for a root: ~/.claude/projects/<root with non-alphanumerics as '-'>. */
 function defaultSessionDir(root) {
   return path.join(os.homedir(), '.claude', 'projects', path.resolve(root).replace(/[^A-Za-z0-9]/g, '-'));
+}
+
+/** `Phase=ref,ref;Phase=ref` -> `{ Phase: [ref, ...] }`; anything malformed is ignored. */
+function parseExpect(text) {
+  const out = {};
+  if (typeof text !== 'string') return out;
+  for (const part of text.split(';')) {
+    const [phase, list] = part.split('=');
+    if (!phase || !list || !lr.WORK_PHASES.includes(phase.trim())) continue;
+    out[phase.trim()] = list.split(',').map(r => r.trim()).filter(Boolean);
+  }
+  return out;
 }
 
 function generate(args, deps = {}) {
@@ -127,16 +140,32 @@ function generate(args, deps = {}) {
   };
   const win = lr.usageWindow(entries, { prdPath: a.prd, trdPath: a.trd }, runReader);
   const left = remaining();
-  const usage = left <= 0
-    ? { ok: false, status: 'partial', reason: `usage source partial: the ${budgetMs} ms generate time budget was exhausted before the transcript read`, skippedLines: 0, skippedFiles: 0 }
-    : us.readUsage({
-      runtime: a.runtime || 'claude',
-      sessionDir: a['session-dir'] || defaultSessionDir(root),
-      windowStartMs: win ? win.startMs : undefined,
-      windowEndMs: win ? win.endMs : undefined,
-      maxMs: Math.min(left, 6000),
-      ...(deps.clock ? { clock: deps.clock } : {}),
-    });
+  const planLookup = lr.lookupRuns({ prdPath: a.prd, trdPath: a.trd }, runReader);
+  const keying = lr.sessionKeying(entries, planLookup.runs, planLookup.errors.length > 0);
+  const readUsageOnce = keyed => us.readUsage({
+    runtime: a.runtime || 'claude',
+    sessionDir: a['session-dir'] || defaultSessionDir(root),
+    ...(keyed ? { sessionIds: keying.ids } : {}),
+    windowStartMs: win ? win.startMs : undefined,
+    windowEndMs: win ? win.endMs : undefined,
+    maxMs: Math.min(remaining(), 6000),
+    ...(deps.clock ? { clock: deps.clock } : {}),
+  });
+  let usage;
+  if (left <= 0) {
+    usage = { ok: false, status: 'partial', reason: `usage source partial: the ${budgetMs} ms generate time budget was exhausted before the transcript read`, skippedLines: 0, skippedFiles: 0 };
+  } else {
+    // Keyed to the run's own sessions only when the marks name all of them and every one has a transcript; otherwise a
+    // figure keyed to some of them would be too low and still look measured, so price every session and say so.
+    usage = keying.complete ? readUsageOnce(true) : readUsageOnce(false);
+    let reason = keying.complete ? null : keying.reason;
+    // ok:false too: when none of the recorded sessions has a transcript the keyed read fails, and every session is still priceable.
+    if (usage.scope === 'run-sessions' && usage.missingSessions && usage.missingSessions.length > 0 && remaining() > 0) {
+      reason = `${usage.missingSessions.length} recorded session(s) have no transcript`;
+      usage = readUsageOnce(false);
+    }
+    if (usage.ok && usage.scope === 'all-sessions' && reason) usage = { ...usage, scopeReason: reason };
+  }
   const report = lr.buildPhaseReport({
     entries,
     pair: { prdPath: a.prd, trdPath: a.trd },
@@ -146,13 +175,17 @@ function generate(args, deps = {}) {
     options: { idleThresholdSec: project.idleThresholdSec },
   });
   // Issue #633: generate runs for a pair that completed, so a work phase with no mark at all means the marks were skipped.
-  // This is a per-phase check only: a bead or dispatch with no mark of its own is NOT detected while another one in the
-  // same phase has a mark (generate is given no list of the beads or dispatches that were expected).
+  // This check is per phase: a bead or dispatch with no mark of its own is not detected by it while another one in the
+  // same phase has a mark. When the caller passes the expected refs (`--expect`), `missingRefMarks` names each one
+  // that has no completed span.
   const missingMarks = lr.WORK_PHASES.filter(ph => !entries.some(e => e && e.phase === ph));
-  const content = lr.renderReport({ root, tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), override: a.override, priceListDate: prices.date, report, definitions, missingMarks });
+  // `--expect 'Implement=bd-1,bd-2;Verification=bd-1'` (or `expectedRefs`): the dispatches that should have a completed span.
+  const expected = a.expectedRefs || parseExpect(a.expect);
+  const missingRefMarks = lr.missingRefMarks(entries, expected);
+  const content = lr.renderReport({ root, tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), override: a.override, priceListDate: prices.date, report, definitions, missingMarks, missingRefMarks });
   const w = lr.writeReport(root, tag.tag, content);
   if (!w.ok) return w;
-  return { ok: true, reportPath: w.reportPath, unknownPhases: report.phases.filter(p => p.elapsedSec === lr.UNKNOWN).map(p => p.phase), missingMarks };
+  return { ok: true, reportPath: w.reportPath, unknownPhases: report.phases.filter(p => p.elapsedSec === lr.UNKNOWN).map(p => p.phase), missingMarks, missingRefMarks };
 }
 
 function mark(args, deps = {}) {
@@ -166,6 +199,9 @@ function mark(args, deps = {}) {
   const p = lr.ledgerPathFor(root, t.tag);
   if (!p.ok) return p;
   const entry = { phase: m.phase, event: m.event, ref: m.ref === undefined ? null : m.ref, ts: now().toISOString() };
+  // The session this mark was written from: the usage read keys to the run's own sessions, so it is recorded when known.
+  const sessionId = lr.resolveSessionId(deps.env || process.env);
+  if (sessionId) entry.sessionId = sessionId;
   try {
     const realRoot = fs.realpathSync(path.resolve(root));
     // Check the deepest existing ancestor BEFORE creating anything, so a symlinked .ensemble cannot send the ledger outside the root.

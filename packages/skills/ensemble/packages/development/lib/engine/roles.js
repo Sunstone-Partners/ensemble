@@ -184,11 +184,15 @@ function checkEvidence(call, rawFile, line) {
   if (file.startsWith('/') || file.split('/').includes('..') || file.includes('\\')) {
     return 'the path is outside the repository';
   }
-  if (PLANNING_PATH_RE.test(file)) return 'a planning document is not evidence; cite the code or test';
+  // `./docs/TRD/x.md` names the same blob as `docs/TRD/x.md`, so test the path git will resolve.
+  if (PLANNING_PATH_RE.test(path.posix.normalize(file))) return 'a planning document is not evidence; cite the code or test';
   const shown = gitProbe(call, ['show', `HEAD:${file}`]);
   if (isResult(shown)) return shown.message || 'git could not be read';
   if (shown.exit !== 0) return 'the file does not exist at HEAD';
-  if (/^tree HEAD:/.test(shown.stdout)) return 'a directory is not a file; cite the file and line';
+  // `git show HEAD:<dir>` exits 0 and prints a tree listing, so a directory would pass as evidence.
+  const kind = gitProbe(call, ['cat-file', '-t', `HEAD:${file}`]);
+  if (isResult(kind)) return kind.message || 'git could not be read';
+  if (kind.exit !== 0 || kind.stdout.trim() !== 'blob') return 'the path is not a file at HEAD; cite a file';
   const lines = shown.stdout.split('\n').length - (shown.stdout.endsWith('\n') ? 1 : 0);
   if (line > lines) return `line ${line} is past the end of the file (${lines} lines)`;
   return null;
