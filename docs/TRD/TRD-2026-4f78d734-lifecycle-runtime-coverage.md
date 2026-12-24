@@ -2,8 +2,8 @@
 document_id: TRD-2026-4f78d734
 label: trd-lifecycle-runtime-coverage
 kind: trd
-prd_reference: docs/PRD/PRD-2026-4f78d734-lifecycle-report-runtime-coverage.md
-version: 1.0.1
+prd_reference: docs/PRD/PRD-2026-4f78d734-lifecycle-runtime-coverage.md
+version: 1.0.2
 status: Draft
 date: 2026-12-24
 design_readiness_score: 4.3
@@ -17,7 +17,7 @@ ensemble_implement_trd_beads:
 
 # TRD-2026-4f78d734: Lifecycle Report Runtime Coverage
 
-Based on PRD: docs/PRD/PRD-2026-4f78d734-lifecycle-report-runtime-coverage.md
+Based on PRD: docs/PRD/PRD-2026-4f78d734-lifecycle-runtime-coverage.md
 
 ## Architecture Decision
 
@@ -388,3 +388,4 @@ Constitution compliance: passed
 
 - 2026-12-24, 1.0.0: created from PRD-2026-4f78d734 v1.0.1 under `--foreman`; architecture Option C auto-selected.
 - 2026-12-24, 1.0.1 (refine-trd --foreman, 5 findings auto-applied; no task added or removed, 24; estimates unchanged): (1) the "includes other sessions" label is tied to the flag and text pull request #672 sets, with a fallback that defines them identically; (2) session ids recorded on marks (issue #635) are looked up in every resolved location, with an AC and a scenario in TRD-005; (3) the Codex tier names its two paths (`<project>/.codex/...`, `${CODEX_HOME:-~/.codex}/...`) after the installer's layout; (4) worktree discovery is bounded to 20 with a counted note (TRD-003); (5) the Plan-time limit for Codex was verified against the default run reader. Readiness 4.3 unchanged.
+- 2026-12-24, 1.0.2 (during implementation): renamed the PRD and TRD files from `...-lifecycle-report-runtime-coverage` to `...-lifecycle-runtime-coverage`. The engine labels every bead with the TRD file's slug and the tracker refuses a label over 50 characters; the old slug was 51. Document ids, tasks, estimates and acceptance criteria are unchanged.
