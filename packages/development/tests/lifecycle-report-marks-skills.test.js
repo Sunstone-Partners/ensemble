@@ -1,11 +1,14 @@
 'use strict';
 
 /**
- * TRD-008-TEST: phase marks are written by the real skills (for the dispatches INSIDE a builder wave, which the skill makes).
- * This file only reads skill text and runs the CLI, so it would pass if no agent ever wrote a mark: the engine's own
- * dispatches are proven by `engine-lifecycle-marks.test.js` (a real dispatch, then the ledger) and `engine-implement-verify.test.js`. The assertions read the source
- * SKILL.md files (and the references they point to) and then run the exact `mark` commands
- * they specify against the real CLI in a synthetic temp project.
+ * TRD-008-TEST: the skills INSTRUCT an agent to write phase marks (for the dispatches INSIDE a builder wave, which the skill makes), and the `mark` commands they word work. The assertions
+ * read the source SKILL.md files (and the references they point to) and then run the exact `mark` commands they specify
+ * against the real CLI in a synthetic temp project.
+ *
+ * What this does not prove: that a mark is ever written. A skill is prose an agent follows or does not, so these tests
+ * would pass if no run ever marked. The engine's own dispatches are proven by `engine-lifecycle-marks.test.js` (a real
+ * dispatch, then the ledger) and `engine-implement-verify.test.js`; the report that `ensemble implement close`
+ * generates in code is proven in engine-implement-close-report.test.js.
  */
 
 const fs = require('fs');
@@ -28,7 +31,7 @@ const DISPATCH_REFS = {
   'ensemble-implement-bead': read('ensemble-implement-bead', 'references', 'phase-2-execute.md'),
 };
 
-describe('TRD-008-TEST: skill text invokes mark for its phase', () => {
+describe('TRD-008-TEST: skill text tells the agent to mark its phase', () => {
   test('the wave skill spells out the full mark command, phases, tag and ref rules', () => {
     const t = TEXTS['ensemble-beads-build-wave'];
     expect(t).toMatch(/lifecycle-report-cli\.js/);
@@ -135,7 +138,7 @@ describe('TRD-008-TEST: a failing mark never stops the skill', () => {
   });
 });
 
-describe('TRD-008-TEST: the skills drive the real CLI', () => {
+describe('TRD-008-TEST: the commands the skills word run against the real CLI', () => {
   const TAG = '2026-a3e62a03-demo-feature';
   let root;
   beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'lcr-marks-')); });
