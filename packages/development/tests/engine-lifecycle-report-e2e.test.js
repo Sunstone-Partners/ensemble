@@ -42,6 +42,9 @@ const SPANS = [
   { phase: 'Test', start: T0 + 30 * MIN, end: T0 + 50 * MIN },
   { phase: 'Verification', start: T0 + 50 * MIN, end: T0 + 60 * MIN },
 ];
+// `implement close` runs the verify suite, and the engine marks that run as a Test span on its own clock (#633). Close at
+// a time inside the fixture's Test span so the engine's mark sits within it and the pinned phase times stay exact.
+const CLOSE_NOW = Math.floor((T0 + 40 * MIN) / 1000);
 const EXPECTED_SEC = { Implement: 1800, Test: 1200, Verification: 600 };
 
 /** One scenario: a ready repo, marks, transcripts inside the spans, then the real close. */
@@ -50,7 +53,7 @@ function runScenario() {
     const fx = readyCloseRepo();
     writeMarks(fx.root, TAG, SPANS);
     const built = writeTranscripts(fx.root, { files: 2, bytesPerFile: 20000, startMs: T0 + MIN, stepMs: 20 * 1000 });
-    const closed = closeAndRead(fx);
+    const closed = closeAndRead(fx, { now: CLOSE_NOW });
     return { fx, built, home, ...closed };
   });
 }
@@ -182,7 +185,7 @@ function runKnown({ spans = SPANS, extra = null } = {}) {
     const main = writeTranscripts(fx.root, { files: 2, bytesPerFile: 20000, startMs: T0 + MIN, stepMs: 90 * 1000, seed: 1 });
     const builds = [main];
     if (extra) builds.push(writeTranscripts(fx.root, { seed: 2, ...extra }));
-    const closed = closeAndRead(fx);
+    const closed = closeAndRead(fx, { now: CLOSE_NOW });
     return { fx, home, builds, spans, ...closed, figures: readReportFigures(closed.text), expected: expectedFigures({ builds, spans }) };
   });
 }

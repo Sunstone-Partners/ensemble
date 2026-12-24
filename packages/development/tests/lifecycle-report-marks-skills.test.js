@@ -1,13 +1,14 @@
 'use strict';
 
 /**
- * TRD-008-TEST: the skills INSTRUCT an agent to write phase marks, and the `mark` commands they word work. The assertions
+ * TRD-008-TEST: the skills INSTRUCT an agent to write phase marks (for the dispatches INSIDE a builder wave, which the skill makes), and the `mark` commands they word work. The assertions
  * read the source SKILL.md files (and the references they point to) and then run the exact `mark` commands they specify
  * against the real CLI in a synthetic temp project.
  *
  * What this does not prove: that a mark is ever written. A skill is prose an agent follows or does not, so these tests
- * would pass if no run ever marked. Marks stay agent-written until the engine writes them (issue #633); the report that
- * `ensemble implement close` generates in code is proven in engine-implement-close-report.test.js.
+ * would pass if no run ever marked. The engine's own dispatches are proven by `engine-lifecycle-marks.test.js` (a real
+ * dispatch, then the ledger) and `engine-implement-verify.test.js`; the report that `ensemble implement close`
+ * generates in code is proven in engine-implement-close-report.test.js.
  */
 
 const fs = require('fs');
