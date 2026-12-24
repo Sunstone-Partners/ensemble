@@ -179,6 +179,46 @@ describe('a mark that cannot be written never changes the dispatch', () => {
   });
 });
 
+describe('the span record is written only inside the state directory (#678)', () => {
+  test('a symlinked run lifecycle directory is not written through: the hand-off warns and the outside stays empty', () => {
+    const fx = repo();
+    fx.trd = TRD;
+    const outside = fs.mkdtempSync(path.join(path.dirname(fx.root), 'outside-'));
+    try {
+      const runDir = path.join(fx.root, '.ensemble', 'state', 'engine', RUN);
+      fs.mkdirSync(runDir, { recursive: true });
+      fs.symlinkSync(outside, path.join(runDir, 'lifecycle'), 'dir');
+      const out = run(fx, ['fixture', 'build']);
+      expect(out.envelope.status).toBe('NEEDS_AGENT');
+      expect(out.envelope.data.lifecycleWarnings.join('\n')).toMatch(/LIFECYCLE MARK FAILED/);
+      expect(fs.readdirSync(outside)).toEqual([]);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test('a symlinked span record is replaced, not written through, when the span ends', () => {
+    const fx = repo();
+    fx.trd = TRD;
+    const out = run(fx, ['fixture', 'build']);
+    const agent = out.envelope.data.agents[0];
+    const record = path.join(fx.root, '.ensemble', 'state', 'engine', RUN, 'lifecycle', `${agent.step}.json`);
+    const target = path.join(fx.root, 'victim.txt');
+    const open = `${JSON.stringify({ open: true, phase: 'Implement', step: agent.step, tag: TAG })}\n`;
+    fs.writeFileSync(target, open);
+    fs.rmSync(record);
+    fs.symlinkSync(target, record);
+    const file = path.join(fx.root, agent.outPath);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(fill(agent.resultTemplate)));
+    fx.tracker.setStatus('bd-1', 'closed');
+    run(fx, ['implement', 'accept', '--step', agent.step, '--result-file', agent.outPath]);
+    expect(fs.readFileSync(target, 'utf8')).toBe(open); // the link's target was never rewritten
+    expect(fs.lstatSync(record).isSymbolicLink()).toBe(false); // the link itself was replaced by the closed record
+    expect(JSON.parse(fs.readFileSync(record, 'utf8')).open).toBe(false);
+  });
+});
+
 describe('the shipped verbs pass their TRD to the hand-off', () => {
   const lib = path.join(__dirname, '..', 'lib', 'engine', 'verbs');
   test.each([

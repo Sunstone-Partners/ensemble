@@ -201,7 +201,7 @@ function handOff(call, { role, agents, lifecycle }) {
 
   // Issue #633: the dispatch is where the engine starts the phase span; accept ends it.
   const sidecarDir = path.join(dirs.run, 'lifecycle');
-  const lifecycleWarnings = manifest.flatMap(agent => lifecycleMarks.markStart(call, { lifecycle, role, sidecarDir, step: agent.step }));
+  const lifecycleWarnings = manifest.flatMap(agent => lifecycleMarks.markStart(call, { lifecycle, role, safeDir: dir => safeStateDir(call, dir), sidecarDir, step: agent.step }));
 
   return needsAgent(
     { agents: manifest, baseHead: head, dispatch: DISPATCH_NOTE, ...(lifecycleWarnings.length > 0 ? { lifecycleWarnings } : {}), runId },
@@ -454,7 +454,7 @@ function acceptResult(call, { step, resultFile, waitSeconds = 0 }) {
   writeFileSafely(target, body);
 
   // Issue #633: an accepted result ends the span its hand-off started. Once only; a failure is carried, never raised.
-  const lifecycleWarnings = lifecycleMarks.markEnd(call, { sidecarDir: path.join(dirs.run, 'lifecycle'), step });
+  const lifecycleWarnings = lifecycleMarks.markEnd(call, { safeDir: dir => safeStateDir(call, dir), sidecarDir: path.join(dirs.run, 'lifecycle'), step });
 
   return {
     ACCEPTED: true,

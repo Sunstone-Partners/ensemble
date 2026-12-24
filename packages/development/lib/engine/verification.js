@@ -586,7 +586,11 @@ function runVerification(call, { beads, parsed, slug, text, trdPath }) {
     const span = withSpan(call, { phase: 'Test', ref: 'implement-verify', trd: trdPath }, () => suiteGap(call));
     markWarnings.push(...span.warnings);
     const step4 = span.value;
-    if (step4.result) return step4.result;
+    if (step4.result) {
+      // A gate answer ends the verb here; the failed marks around the suite are still carried, in its details.
+      if (markWarnings.length === 0) return step4.result;
+      return { ...step4.result, details: { ...(step4.result.details || {}), LIFECYCLE_WARNINGS: markWarnings } };
+    }
     suite.output = step4.output;
     suite.passed = step4.gap === null;
     if (step4.gap) gaps.push(step4.gap);

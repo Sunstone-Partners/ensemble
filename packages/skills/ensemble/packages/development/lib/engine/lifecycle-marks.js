@@ -18,11 +18,15 @@
  * The start of a span that never ends stays open on purpose (a crashed or stalled dispatch), and the report
  * then says so rather than inventing an end.
  *
+ * `review run` dispatches are not marked here: a review is keyed by a PR and its run id, not a TRD, so there is no report
+ * tag to write a mark under. Only a hand-off that passes `lifecycle.trd` (the builder wave and the criteria review) is marked.
+ *
  * What stays with the agent: the Test and Verification dispatches INSIDE a builder wave. Those are made by the
  * beads-build skill, not by the engine, so their marks are still the skill's (see `generate`'s mark check, which
- * reports a phase that ended up with no marks at all).
+ * reports a phase that ended up with no marks at all; it is a per-phase check, since it cannot know which beads completed).
  */
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
@@ -40,6 +44,21 @@ function tagOfTrd(trdPath) {
   return v.ok ? v.tag : null;
 }
 
+/**
+ * Write without following a link: a fresh exclusive temp file renamed over the target, so a link at the target is
+ * replaced rather than written through (the same rule as the hand-off's own files).
+ */
+function writeSafely(target, body) {
+  const tmp = `${target}.${crypto.randomBytes(8).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmp, body, { flag: 'wx' });
+    fs.renameSync(tmp, target);
+  } catch (err) {
+    fs.rmSync(tmp, { force: true });
+    throw err;
+  }
+}
+
 const failed = cause => `LIFECYCLE MARK FAILED: ${String(cause).replace(/\s+/g, ' ').trim()}`;
 
 /** Appends one mark; returns null on success or the failure line. Never throws. */
@@ -53,19 +72,20 @@ function write(call, tag, phase, event, ref) {
 }
 
 /**
- * The start of the span for one handed-out step. `sidecarDir` is a directory the caller has already proven to be
- * inside the project's state directory; it holds what `markEnd` needs to close the span.
+ * The start of the span for one handed-out step. `sidecarDir` holds what `markEnd` needs to close the span; `safeDir`
+ * proves it (and creates it) inside the project's state directory and throws when it resolves outside.
  * @returns {string[]} failure lines (empty when nothing failed or nothing applies)
  */
-function markStart(call, { lifecycle, role, sidecarDir, step }) {
+function markStart(call, { lifecycle, role, safeDir, sidecarDir, step }) {
   const phase = PHASE_OF_ROLE[role];
   const tag = tagOfTrd(lifecycle && lifecycle.trd);
   if (!phase || !tag) return [];
   const line = write(call, tag, phase, 'start', step);
   if (line) return [line];
   try {
-    fs.mkdirSync(sidecarDir, { recursive: true });
-    fs.writeFileSync(path.join(sidecarDir, `${step}.json`), `${JSON.stringify({ open: true, phase, step, tag })}\n`);
+    if (typeof safeDir === 'function') safeDir(sidecarDir);
+    else fs.mkdirSync(sidecarDir, { recursive: true });
+    writeSafely(path.join(sidecarDir, `${step}.json`), `${JSON.stringify({ open: true, phase, step, tag })}\n`);
   } catch (e) {
     return [failed(`the span of ${step} was started but cannot be closed later: ${e.code || e.message}`)];
   }
@@ -73,8 +93,14 @@ function markStart(call, { lifecycle, role, sidecarDir, step }) {
 }
 
 /** The end of the span `markStart` opened for `step`; once only, so a repeated accept never writes a second end. */
-function markEnd(call, { sidecarDir, step }) {
+function markEnd(call, { safeDir, sidecarDir, step }) {
   const file = path.join(sidecarDir, `${step}.json`);
+  if (!fs.existsSync(sidecarDir)) return []; // nothing was ever opened for this run
+  try {
+    if (typeof safeDir === 'function') safeDir(sidecarDir);
+  } catch (e) {
+    return [failed(`the span of ${step} cannot be closed: ${e.code || e.message}`)];
+  }
   let open;
   try {
     open = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -85,7 +111,7 @@ function markEnd(call, { sidecarDir, step }) {
   const line = write(call, open.tag, open.phase, 'end', open.step);
   if (line) return [line];
   try {
-    fs.writeFileSync(file, `${JSON.stringify({ ...open, open: false })}\n`);
+    writeSafely(file, `${JSON.stringify({ ...open, open: false })}\n`);
   } catch (e) {
     return [failed(`the span of ${step} ended but its record cannot be updated: ${e.code || e.message}`)];
   }

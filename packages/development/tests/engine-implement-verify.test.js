@@ -713,4 +713,18 @@ describe('a tracker or toolchain that cannot answer is never a verdict', () => {
     // No verdict was reached, so no report claims one.
     expect(fs.existsSync(path.join(fx.root, 'docs', 'reports'))).toBe(false);
   });
+
+  test('a refusal from the suite run still carries a failed Test mark, never drops it (#678)', () => {
+    const tagged = 'docs/TRD/TRD-2026-aaaa1111-widget-engine.md';
+    const fx = verifyRepo({ stub: { packageRunnerExtraArg: true }, trdPath: tagged });
+    closeEveryTask(fx);
+    // A file where the ledger directory belongs makes every mark fail.
+    fs.mkdirSync(path.join(fx.root, '.ensemble', 'state'), { recursive: true });
+    fs.writeFileSync(path.join(fx.root, '.ensemble', 'state', 'lifecycle'), 'a file where the ledger directory belongs');
+
+    const { envelope } = run(fx);
+
+    expect(envelope.error.code).toBe('INVALID_ARG');
+    expect(envelope.error.details.LIFECYCLE_WARNINGS[0]).toMatch(/^LIFECYCLE MARK FAILED: /);
+  });
 });
