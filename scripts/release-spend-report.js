@@ -35,6 +35,8 @@ function build(resultsDir, metadata = {}) {
   let judgeCostUsd = 0;
   let recordCount = 0;
   const evalIds = new Set();
+  // The same runs again, keyed by eval id, so a reviewer can see which eval spent what on which model.
+  const perEval = {};
   for (const name of files) {
     const report = JSON.parse(fs.readFileSync(path.join(resultsDir, name), 'utf8'));
     if (!report || !Array.isArray(report.records) || !report.records.length) throw new Error(`${name} has no eval records; refusing an incomplete spend report`);
@@ -53,7 +55,13 @@ function build(resultsDir, metadata = {}) {
       // A run reused from the cache is charged $0 to the suite but keeps what the original run measured.
       const cost = finite(run.cached && typeof run.reusedCostUsd === 'number' ? run.reusedCostUsd : run.costUsd, `${name} costUsd`);
       const usageModels = run.modelUsage && typeof run.modelUsage === 'object' ? Object.entries(run.modelUsage) : [[run.model, { costUSD: cost, inputTokens: run.inputTokens, outputTokens: run.outputTokens, cacheCreationInputTokens: run.cacheCreationInputTokens, cacheReadInputTokens: run.cacheReadInputTokens }]];
-      for (const [model, usage] of usageModels) addUsage(modelUsage, model, usage, usageModels.length === 1 ? cost : 0);
+      const evalEntry = perEval[run.evalId] || (perEval[run.evalId] = { costUsd: 0, runs: 0, modelUsage: {} });
+      for (const [model, usage] of usageModels) {
+        addUsage(modelUsage, model, usage, usageModels.length === 1 ? cost : 0);
+        addUsage(evalEntry.modelUsage, model, usage, usageModels.length === 1 ? cost : 0);
+      }
+      evalEntry.costUsd += cost;
+      evalEntry.runs += 1;
       judgeCostUsd += finite(run.judgeCostUsd || 0, `${name} judgeCostUsd`);
       totalCostUsd += cost;
       recordCount += 1;
@@ -68,6 +76,7 @@ function build(resultsDir, metadata = {}) {
     judgeCostUsd,
     coverage: { evalIds: [...evalIds].sort(), evalSetHash: crypto.createHash('sha256').update([...evalIds].sort().join('\n')).digest('hex') },
     modelUsage,
+    perEval: Object.fromEntries(Object.keys(perEval).sort().map((id) => [id, perEval[id]])),
   };
 }
 
