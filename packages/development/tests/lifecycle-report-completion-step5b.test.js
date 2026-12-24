@@ -1,8 +1,13 @@
 'use strict';
 
 /**
- * TRD-009-TEST: Step 5b is reachable through the real completion-verification skill. The command
- * the skill text specifies is extracted and run against the real CLI on a synthetic pair.
+ * TRD-009-TEST: what the completion-verification skill's Step 5b WORDS works. The command the skill text specifies is
+ * extracted and run against the real CLI on a synthetic pair, and the text's gating sentences are checked.
+ *
+ * What this does not prove: that anything calls the skill. No command or skill source in this package names
+ * `completion-verification`, and a skill is prose an agent chooses to follow, so these tests would pass if the skill were
+ * never run. The path that is reached in code is `ensemble implement close`, proven in
+ * engine-implement-close-report.test.js (a real close in a real repository writes the report).
  */
 
 const fs = require('fs');
@@ -43,8 +48,8 @@ function runStep5b(trd) {
   return { status: r.status, out: JSON.parse(r.stdout.trim().split('\n').pop()) };
 }
 
-describe('TRD-009-TEST: Step 5b through the skill', () => {
-  test('COMPLETE path: following Step 5b with the CLI writes the report', () => {
+describe('TRD-009-TEST: the command Step 5b words runs against the real CLI (not that the skill is invoked)', () => {
+  test('COMPLETE path: the command Step 5b words, run against the CLI, writes the report', () => {
     expect(step5b).toMatch(/only when the verdict is COMPLETE/);
     const { status, out } = runStep5b(`docs/TRD/TRD-${TAG}.md`);
     expect(status).toBe(0);

@@ -4,7 +4,13 @@
 `docs/reports/<tag>-lifecycle-report.md`. The report says how long each phase of the work took and what it cost,
 so a feature's real effort is on record without anyone filling in a form.
 
-`completion-verification` (Step 5b) can also write the same report when it reaches the verdict COMPLETE. That is an earlier, optional trigger, not the path the report depends on: a closed TRD gets its report from `ensemble implement close`, and a run of the skill is not needed first. Both write the same file path, so a later run overwrites the earlier one.
+`completion-verification` (Step 5b) tells an agent to write the same report when it reaches the verdict COMPLETE. That is an earlier, optional trigger, not the path the report depends on: a closed TRD gets its report from `ensemble implement close`, and a run of the skill is not needed first. Both write the same file path, so a later run overwrites the earlier one.
+
+## What is enforced by code and what is an instruction
+
+- **Enforced and tested:** `ensemble implement close` generates the report in code (`engine-implement-close-report.test.js` runs a real close in a real repository); `generate` computes every figure and `mark` appends to the ledger (the CLI tests).
+- **An instruction an agent follows:** the phase marks and the `completion-verification` Step 5b trigger. The tests for them prove the skill text words commands that work against the real CLI; they cannot prove an agent runs them, and nothing in the commands or skills of this package calls `completion-verification`. A run whose agent skipped the marks gets a report with those phases `no recorded activity` or `unknown`, never an invented figure. Writing the marks from engine code is tracked in #633.
+- **A pinned table, not a verified one:** the shipped price list is tested for sane rate relationships and against the table reviewed on its date; it is not checked against the vendor's published prices. Maintainers update it with a release and the report states its date.
 
 ## How close produces it
 
@@ -36,15 +42,26 @@ The tag is the shared stem of the pair: `PRD-2026-a3e62a03-demo.md` and `TRD-202
 ## Where the time comes from
 
 The build skills (`ensemble-beads-build`, `ensemble-beads-build-wave`, `ensemble-implement-bead`) and
-`completion-verification` record phase marks with `lifecycle-report-cli.js mark`. Marks are appended to
+`completion-verification` tell the agent to record phase marks with `lifecycle-report-cli.js mark`. Marks are appended to
 `.ensemble/state/lifecycle/<tag>.jsonl`. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once and the
-work continues. Plan time comes from the beads plan run records; only when no run is found does it fall back to `Plan` marks in the ledger (and is `unknown` with neither). A phase with no marks and no recorded usage shows `no recorded activity`; a phase that started
+work continues. Plan time comes from the beads plan run records of a `/new-feature` run; only when no run is found does it use `Plan` marks in the ledger, and it is `unknown` with neither. No skill or command writes `Plan` marks; they exist only when a person ran `mark` (see Pairs authored by hand). A phase with no marks and no recorded usage shows `no recorded activity`; a phase that started
 but never ended shows `unknown`. A start pairs with the next end that has the same `--ref` (the task id), so parallel build tracks that
 each write their own start and end are paired correctly; their overlapping time is counted once, as a union, not added up.
 Marks with no ref pair in order. A trailing start with no later mark for its ref, or an end with no start for its ref, makes only that phase `unknown`.
 A start that a later start for the same ref supersedes is an interrupted attempt (crashed, parked, retried): it does not make the phase `unknown`.
 The report counts it under `Interrupted attempts`, the time from that start to the first completed segment stays in elapsed time as an `interrupted` gap, and active time excludes it. An interrupted attempt that began after the phase's first completed segment lies inside the phase's span; it is counted in `Interrupted attempts`, but its time is not listed as a gap.
 Marks are only ever appended, so the retry's end is what turns the phase from `unknown` to known.
+
+## Pairs authored by hand
+
+A pair written with `create-prd`, `create-trd` and `implement-trd-tasks` instead of `/ensemble-feature new` has no run record and no Plan marks, so its Plan time and cost are `unknown`, and the report says so with the reason `no new-feature run records this pair and no Plan marks were written`. The other three phases are measured as usual. This is deliberate: nothing in the repository can tell when planning started or stopped for such a pair (file or commit times span days of unrelated work and would give a wrong time and, through the transcript window, a wrong cost). To get a Plan figure, either run the pair through `/ensemble-feature new`, or record the span yourself, once, with the same CLI the other marks use:
+
+```
+node packages/development/lib/lifecycle-report-cli.js mark --tag '<tag>' --phase Plan --event start
+node packages/development/lib/lifecycle-report-cli.js mark --tag '<tag>' --phase Plan --event end
+```
+
+`<tag>` is the shared stem of the pair (see The tag). Run the first when planning starts and the second when it ends; the report then reads Plan from the ledger.
 
 ## Totals
 
