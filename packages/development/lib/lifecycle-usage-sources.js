@@ -201,7 +201,12 @@ function readUsage(opts = {}) {
     files.push(...listJsonl(path.join(sessionDir, id, 'subagents')));
     if (files.length > before) found.push(id);
   }
-  if (files.length === 0) return { ok: false, status: 'unavailable', reason: 'no session transcripts found' };
+  if (files.length === 0) {
+    // A keyed read names the sessions it looked for, so the caller can widen to every session instead of giving up.
+    return scope === 'run-sessions'
+      ? { ok: false, status: 'unavailable', reason: 'no session transcripts found', scope, sessions: [], missingSessions: ids }
+      : { ok: false, status: 'unavailable', reason: 'no session transcripts found' };
+  }
 
   const win = {
     startMs: Number.isFinite(opts.windowStartMs) ? opts.windowStartMs : NaN,

@@ -147,7 +147,8 @@ function generate(args, deps = {}) {
     // figure keyed to some of them would be too low and still look measured, so price every session and say so.
     usage = keying.complete ? readUsageOnce(true) : readUsageOnce(false);
     let reason = keying.complete ? null : keying.reason;
-    if (usage.ok && usage.scope === 'run-sessions' && usage.missingSessions && usage.missingSessions.length > 0 && remaining() > 0) {
+    // ok:false too: when none of the recorded sessions has a transcript the keyed read fails, and every session is still priceable.
+    if (usage.scope === 'run-sessions' && usage.missingSessions && usage.missingSessions.length > 0 && remaining() > 0) {
       reason = `${usage.missingSessions.length} recorded session(s) have no transcript`;
       usage = readUsageOnce(false);
     }

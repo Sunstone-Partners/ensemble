@@ -116,6 +116,10 @@ describe('readUsage keyed to sessions', () => {
   test('ids with no transcript on disk are unavailable, not an empty measured cost', () => {
     expect(us.readUsage({ sessionDir: sessions(), sessionIds: ['nope'] })).toMatchObject({ ok: false, status: 'unavailable' });
   });
+  test('when none of the ids has a transcript the failure still names them, so the caller can widen (#677)', () => {
+    expect(us.readUsage({ sessionDir: sessions(), sessionIds: ['nope', 'gone'] })).toMatchObject({ ok: false, status: 'unavailable', scope: 'run-sessions', sessions: [], missingSessions: ['nope', 'gone'] });
+    expect(us.readUsage({ sessionDir: sessions() }).missingSessions).toEqual([]); // an all-sessions read never has a missing one
+  });
 });
 
 describe('generate keys the cost to the run sessions', () => {
@@ -331,5 +335,59 @@ describe('buildPhaseReport refuses a keyed read that is missing recorded session
     expect(byName(r, 'Implement').cost).toMatchObject({ label: 'unknown', usd: null });
     expect(r.usage.status).toBe('partial');
     expect(r.totals.cost.label).toBe('unknown');
+  });
+});
+
+describe('every recorded session has no transcript (#677)', () => {
+  const TAG = '2026-0a1b2c3d-demo';
+  const yaml = require('js-yaml');
+  const made = [];
+  afterAll(() => made.forEach(d => fs.rmSync(d, { recursive: true, force: true })));
+  function project() {
+    const root = fs.mkdtempSync(path.join(BASE, 'allmiss-'));
+    made.push(root);
+    const ledgerDir = path.join(root, '.ensemble', 'state', 'lifecycle');
+    fs.mkdirSync(ledgerDir, { recursive: true });
+    fs.writeFileSync(path.join(ledgerDir, `${TAG}.jsonl`), [e('Implement', 'start', '10:00', { sessionId: 'ghost' }), e('Implement', 'end', '11:00', { sessionId: 'ghost' })].map(x => JSON.stringify(x)).join('\n') + '\n');
+    const sd = path.join(root, 'sessions');
+    fs.mkdirSync(sd, { recursive: true });
+    fs.writeFileSync(path.join(sd, 'other.jsonl'), `${transcriptLine('10:10', 'r1')}\n`);
+    for (const k of ['PRD', 'TRD']) {
+      fs.mkdirSync(path.join(root, 'docs', k), { recursive: true });
+      fs.writeFileSync(path.join(root, 'docs', k, `${k}-${TAG}.md`), '# x\n');
+    }
+    return root;
+  }
+  const gen = (root, deps) => cli.generate({ root, trd: `docs/TRD/TRD-${TAG}.md`, prd: `docs/PRD/PRD-${TAG}.md`, 'session-dir': path.join(root, 'sessions') }, { now: () => new Date(T('12:00')), runReader: () => ({ ok: true, run: null }), ...deps });
+  const front = out => yaml.load(/^---\n([\s\S]*?)\n---/.exec(fs.readFileSync(out.reportPath, 'utf8'))[1]);
+
+  test('generate widens to every session and says why, as the guide states', () => {
+    const out = gen(project());
+    expect(out.ok).toBe(true);
+    const fm = front(out);
+    expect(fm.usage.scope).toBe('all-sessions');
+    expect(fm.usage.scopeReason).toBe('1 recorded session(s) have no transcript');
+    expect(fm.usage.records).toBe(1);
+    expect(fm.totals.cost.includesOtherSessions).toBe(true);
+  });
+
+  test('with the time budget spent after the keyed read there is no widening, and the cost is unknown', () => {
+    const t = { now: 0 };
+    const real = us.readUsage;
+    const spy = jest.spyOn(us, 'readUsage').mockImplementation(opts => {
+      const r = real(opts);
+      t.now += 20000;
+      return r;
+    });
+    try {
+      const out = gen(project(), { clock: () => t.now });
+      expect(out.ok).toBe(true);
+      expect(spy).toHaveBeenCalledTimes(1);
+      const fm = front(out);
+      expect(fm.totals.cost.label).toBe('unknown');
+      expect(fm.totals.cost.usd).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
