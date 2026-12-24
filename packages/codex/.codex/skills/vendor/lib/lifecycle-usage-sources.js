@@ -271,6 +271,52 @@ function readUsage(opts = {}) {
   return { ok: true, records, skippedLines, skippedFiles, filteredFiles };
 }
 
+/**
+ * Source registry (REQ-001). Each entry names a runtime and, when a verified usage reader exists, reads it.
+ * Only Claude Code has a reader; the others are registered as not-read until one is added and verified.
+ */
+const SOURCE_REGISTRY = [
+  { runtime: 'Claude Code', read: opts => readUsage({ ...opts, runtime: 'claude' }) },
+  { runtime: 'Codex' },
+  { runtime: 'OpenCode' },
+  { runtime: 'Pi' },
+  { runtime: 'OMP' },
+  { runtime: 'Foreman' }
+];
+const USAGE_SOURCE_RUNTIMES = SOURCE_REGISTRY.map(s => s.runtime);
+
+/** Keep a reason free of absolute paths and the home directory. */
+function scrubReason(text) {
+  let out = String(text);
+  const home = require('os').homedir();
+  if (home) out = out.split(home).join('~');
+  return out.replace(/(^|[\s(])(?:\/|[A-Za-z]:\\)[^\s,)]*/g, '$1<path>').replace(/~[^\s,)]*/g, '<path>');
+}
+
+/**
+ * Read every registered usage source. Returns { sources:[{runtime, status:'read'|'not-read', reason?}], records }.
+ * A runtime with no reader, or whose reader fails, is `not-read` with a reason and contributes no records
+ * (its cost is unknown, never zero). A reader that opened its records is `read` even if none fell in the window.
+ */
+function readUsageSources(opts = {}) {
+  const sources = [];
+  const records = [];
+  for (const entry of SOURCE_REGISTRY) {
+    if (typeof entry.read !== 'function') {
+      sources.push({ runtime: entry.runtime, status: 'not-read', reason: `no verified usage record for ${entry.runtime}` });
+      continue;
+    }
+    const res = entry.read(opts);
+    if (res && res.ok) {
+      sources.push({ runtime: entry.runtime, status: 'read' });
+      records.push(...res.records);
+    } else {
+      sources.push({ runtime: entry.runtime, status: 'not-read', reason: scrubReason((res && res.reason) || `no verified usage record for ${entry.runtime}`) });
+    }
+  }
+  return { sources, records };
+}
+
 function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
@@ -376,4 +422,4 @@ function priceUsage(usage, priceList) {
   return { label: 'measured', currency: 'USD', usd };
 }
 
-module.exports = { readUsage, loadPriceList, priceUsage, DEFAULT_CONFIG_PATH, OVERRIDE_RELATIVE };
+module.exports = { readUsage, readUsageSources, USAGE_SOURCE_RUNTIMES, loadPriceList, priceUsage, DEFAULT_CONFIG_PATH, OVERRIDE_RELATIVE };
