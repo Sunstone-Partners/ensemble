@@ -64,7 +64,7 @@ phases:
     interruptedAttempts: 0
     activeSharePct: null
     costSharePct: null
-    reason: "no Plan start or end record"
+    reason: "no new-feature run records this pair and no Plan marks were written; a pair authored by hand has neither (see the guide, Pairs authored by hand)"
   - phase: "Implement"
     activities:
       - "Building the work"
@@ -203,7 +203,7 @@ locationNotes: []
 - Interrupted attempts: 0
 - Share of cost: unknown
 - Idle gaps removed: none
-- Reason: no Plan start or end record
+- Reason: no new-feature run records this pair and no Plan marks were written; a pair authored by hand has neither (see the guide, Pairs authored by hand)
 
 ## Implement
 

@@ -451,6 +451,7 @@ function usageWindow(entries, pair, reader) {
 }
 
 const NO_ACTIVITY = 'no recorded activity';
+const HAND_RUN_PLAN_REASON = 'no new-feature run records this pair and no Plan marks were written; a pair authored by hand has neither (see the guide, Pairs authored by hand)';
 
 /**
  * Attribute usage records to phase spans. `spans` is [{phase, startMs, endMs}]. A record
@@ -509,6 +510,10 @@ function buildPhaseReport(input = {}) {
       segmentsOf[ph] = plan.segments;
       interruptedOf[ph] = plan.interrupted || [];
       reasonOf[ph] = plan.reason;
+      // Issue #636: no run, no failed lookup and no Plan mark is what a pair authored by hand looks like. Say so,
+      // and say what to do, instead of a bare "no record". Any other reason (an open start, a failed lookup) keeps its own.
+      if (plan.source === 'none' && plan.runIds.length === 0 && plan.skippedRunIds.length === 0 && plan.lookupErrors.length === 0
+        && plan.reason === `no Plan start or end record`) reasonOf[ph] = HAND_RUN_PLAN_REASON;
     } else {
       const seg = segmentsFromEntries(entries, ph);
       segmentsOf[ph] = seg.ok ? seg.segments : [];
