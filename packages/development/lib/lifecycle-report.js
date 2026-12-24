@@ -858,6 +858,8 @@ function renderReport(input) {
   if (f.usage.skippedFiles > 0) out.push(`- ${f.usage.skippedFiles} transcript file(s) that can overlap the work could not be read and were skipped; cost is unknown for that reason.`);
   for (const e of f.lookupErrors) out.push(`- Plan run lookup failed (${e}); Plan time may come from marks or be unknown.`);
   if (t.cost.excludesUnattributed) out.push('- The cost total excludes usage that fell outside every phase span (see Unattributed usage).');
+  const missing = Array.isArray(input && input.missingMarks) ? input.missingMarks.filter(ph => WORK_PHASES.includes(ph)) : [];
+  if (missing.length > 0) out.push(`- Mark check: ${missing.join(', ')} ${missing.length === 1 ? 'has' : 'have'} no recorded marks although the pair completed. The engine writes these marks around its own dispatches (implement delegate, verify, review-criteria) and the build skills write the rest, so this run skipped them; the figures for ${missing.length === 1 ? 'that phase are' : 'those phases are'} unknown, not zero.`);
   out.push('');
   return out.join('\n');
 }
@@ -902,7 +904,11 @@ function writeReport(root, tag, content) {
   return { ok: true, reportPath: p.reportPath };
 }
 
+/** The phases whose marks are expected for a completed pair (Plan time can also come from the run index). */
+const WORK_PHASES = Object.freeze(['Implement', 'Test', 'Verification']);
+
 module.exports = {
+  WORK_PHASES,
   figuresOf,
   toYaml,
   renderReport,

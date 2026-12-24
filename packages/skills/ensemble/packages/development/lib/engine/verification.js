@@ -28,6 +28,7 @@ const path = require('path');
 const MESSAGES = require('./messages');
 const { reviewOutcome } = require('./criteria-review');
 const { redact } = require('./envelope');
+const { withSpan } = require('./lifecycle-marks');
 const { callCapability, classify, isClosed, isTaskLevel } = require('./tracker');
 const { resolveCallerPath } = require('./validate');
 const { resolvePrdPath, toProjectRelative } = require('./trd-source');
@@ -556,6 +557,7 @@ function runVerification(call, { beads, parsed, slug, text, trdPath }) {
   let toReview = [];
   let prdFile = null;
   const suite = { output: null, passed: null };
+  const markWarnings = [];
   if (trusted) {
     const step2 = inventoryGaps({ beadByTask, tasksById });
     checked = step2.checked;
@@ -580,7 +582,10 @@ function runVerification(call, { beads, parsed, slug, text, trdPath }) {
       gaps.push(...review.gaps);
     }
 
-    const step4 = suiteGap(call);
+    // Issue #633: the engine runs the suite itself, so it writes the Test span around it.
+    const span = withSpan(call, { phase: 'Test', ref: 'implement-verify', trd: trdPath }, () => suiteGap(call));
+    markWarnings.push(...span.warnings);
+    const step4 = span.value;
     if (step4.result) return step4.result;
     suite.output = step4.output;
     suite.passed = step4.gap === null;
@@ -610,6 +615,7 @@ function runVerification(call, { beads, parsed, slug, text, trdPath }) {
     PRD_FILE_PATH: prdFile,
     SUITE_OUTPUT: suite.output,
     TASKS_CHECKED: checked,
+    ...(markWarnings.length > 0 ? { LIFECYCLE_WARNINGS: markWarnings } : {}),
     TRACKING_MODE: 'beads',
     gapCount: gaps.length,
     gaps,

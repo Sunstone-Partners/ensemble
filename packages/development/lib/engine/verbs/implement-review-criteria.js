@@ -87,6 +87,7 @@ function handler(call) {
         name: 'criteria',
       },
     ],
+    lifecycle: { trd: trdPath },
     role: 'criteria-review',
   });
 }

@@ -95,6 +95,7 @@ const spec = {
     additionalProperties: false,
     properties: {
       CRITERIA_REVIEW: { enum: ['not-required', 'missing', 'complete'], type: 'string' },
+      LIFECYCLE_WARNINGS: { items: { type: 'string' }, type: 'array' },
       MESSAGE: { type: 'string' },
       ROOT_EPIC_ID: { type: ['string', 'null'] },
       SUITE_OUTPUT: { type: ['string', 'null'] },

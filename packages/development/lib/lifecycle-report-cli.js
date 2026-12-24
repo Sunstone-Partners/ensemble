@@ -9,7 +9,7 @@
  *          The PRD is resolved from the TRD's own prd_reference by default; --prd is for explicit use only
  *          and must never be filled from TRD/PRD text.
  *          `generate` builds and writes <root>/docs/reports/<tag>-lifecycle-report.md and prints
- *          {ok:true, reportPath, unknownPhases} or {ok:false, code, message}; exit 0 / 1, never throws.
+ *          {ok:true, reportPath, unknownPhases, missingMarks} or {ok:false, code, message}; exit 0 / 1, never throws.
  *        node lifecycle-report-cli.js mark --tag <tag> --phase <Plan|Implement|Test|Verification>
  *          --event <start|end> [--ref <id>] [--root <dir>]
  *
@@ -145,10 +145,12 @@ function generate(args, deps = {}) {
     priceList: prices,
     options: { idleThresholdSec: project.idleThresholdSec },
   });
-  const content = lr.renderReport({ root, tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), override: a.override, priceListDate: prices.date, report, definitions });
+  // Issue #633: generate runs for a pair that completed, so a work phase with no mark at all means the marks were skipped.
+  const missingMarks = lr.WORK_PHASES.filter(ph => !entries.some(e => e && e.phase === ph));
+  const content = lr.renderReport({ root, tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), override: a.override, priceListDate: prices.date, report, definitions, missingMarks });
   const w = lr.writeReport(root, tag.tag, content);
   if (!w.ok) return w;
-  return { ok: true, reportPath: w.reportPath, unknownPhases: report.phases.filter(p => p.elapsedSec === lr.UNKNOWN).map(p => p.phase) };
+  return { ok: true, reportPath: w.reportPath, unknownPhases: report.phases.filter(p => p.elapsedSec === lr.UNKNOWN).map(p => p.phase), missingMarks };
 }
 
 function mark(args, deps = {}) {

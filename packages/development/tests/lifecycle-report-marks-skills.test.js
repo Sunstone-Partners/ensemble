@@ -1,7 +1,9 @@
 'use strict';
 
 /**
- * TRD-008-TEST: phase marks are written by the real skills. The assertions read the source
+ * TRD-008-TEST: phase marks are written by the real skills (for the dispatches INSIDE a builder wave, which the skill makes).
+ * This file only reads skill text and runs the CLI, so it would pass if no agent ever wrote a mark: the engine's own
+ * dispatches are proven by `engine-lifecycle-marks.test.js` (a real dispatch, then the ledger) and `engine-implement-verify.test.js`. The assertions read the source
  * SKILL.md files (and the references they point to) and then run the exact `mark` commands
  * they specify against the real CLI in a synthetic temp project.
  */

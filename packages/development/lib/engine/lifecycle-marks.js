@@ -1,0 +1,117 @@
+'use strict';
+
+/**
+ * Issue #633: phase marks written by the engine, not by an agent following prose.
+ *
+ * A hand-off is the engine dispatching work, and `implement accept` is the work coming back, so those two
+ * are where a phase span starts and ends:
+ *
+ *   builder-wave     -> Implement      (the whole wave: the engine cannot see inside it)
+ *   criteria-review  -> Verification
+ *   reviewer         -> Verification
+ *
+ * The Test span of `implement verify` is written by that verb around its own suite run (`withSpan`).
+ * A role that is not a phase (pr-prose) writes nothing.
+ *
+ * Nothing here can change a dispatch or a verdict: every function returns instead of throwing, and a mark
+ * that cannot be written comes back as a `LIFECYCLE MARK FAILED: <cause>` line for the caller to carry.
+ * The start of a span that never ends stays open on purpose (a crashed or stalled dispatch), and the report
+ * then says so rather than inventing an end.
+ *
+ * What stays with the agent: the Test and Verification dispatches INSIDE a builder wave. Those are made by the
+ * beads-build skill, not by the engine, so their marks are still the skill's (see `generate`'s mark check, which
+ * reports a phase that ended up with no marks at all).
+ */
+
+const fs = require('fs');
+const path = require('path');
+
+const { mark } = require('../lifecycle-report-cli');
+const lr = require('../lifecycle-report');
+
+const PHASE_OF_ROLE = Object.freeze({ 'builder-wave': 'Implement', 'criteria-review': 'Verification', reviewer: 'Verification' });
+
+/** The report tag of a TRD path (`docs/TRD/TRD-<tag>.md`), or null when its name carries none. */
+function tagOfTrd(trdPath) {
+  if (typeof trdPath !== 'string' || !trdPath) return null;
+  const base = path.basename(trdPath.replace(/\\/g, '/')).replace(/\.md$/i, '');
+  if (!base.startsWith('TRD-')) return null;
+  const v = lr.validateTag(base.slice(4));
+  return v.ok ? v.tag : null;
+}
+
+const failed = cause => `LIFECYCLE MARK FAILED: ${String(cause).replace(/\s+/g, ' ').trim()}`;
+
+/** Appends one mark; returns null on success or the failure line. Never throws. */
+function write(call, tag, phase, event, ref) {
+  try {
+    const out = mark({ event, phase, ref, root: call.projectRoot, tag });
+    return out.ok ? null : failed(out.message);
+  } catch (e) {
+    return failed(e && e.message ? e.message : 'the mark could not be written');
+  }
+}
+
+/**
+ * The start of the span for one handed-out step. `sidecarDir` is a directory the caller has already proven to be
+ * inside the project's state directory; it holds what `markEnd` needs to close the span.
+ * @returns {string[]} failure lines (empty when nothing failed or nothing applies)
+ */
+function markStart(call, { lifecycle, role, sidecarDir, step }) {
+  const phase = PHASE_OF_ROLE[role];
+  const tag = tagOfTrd(lifecycle && lifecycle.trd);
+  if (!phase || !tag) return [];
+  const line = write(call, tag, phase, 'start', step);
+  if (line) return [line];
+  try {
+    fs.mkdirSync(sidecarDir, { recursive: true });
+    fs.writeFileSync(path.join(sidecarDir, `${step}.json`), `${JSON.stringify({ open: true, phase, step, tag })}\n`);
+  } catch (e) {
+    return [failed(`the span of ${step} was started but cannot be closed later: ${e.code || e.message}`)];
+  }
+  return [];
+}
+
+/** The end of the span `markStart` opened for `step`; once only, so a repeated accept never writes a second end. */
+function markEnd(call, { sidecarDir, step }) {
+  const file = path.join(sidecarDir, `${step}.json`);
+  let open;
+  try {
+    open = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return [];
+  }
+  if (!open || open.open !== true) return [];
+  const line = write(call, open.tag, open.phase, 'end', open.step);
+  if (line) return [line];
+  try {
+    fs.writeFileSync(file, `${JSON.stringify({ ...open, open: false })}\n`);
+  } catch (e) {
+    return [failed(`the span of ${step} ended but its record cannot be updated: ${e.code || e.message}`)];
+  }
+  return [];
+}
+
+/**
+ * Brackets `fn` with a start and an end mark for a phase the engine runs itself. The end is written even when
+ * `fn` throws, so a verb that fails leaves a closed span, not an open one.
+ * @returns {{value: *, warnings: string[]}}
+ */
+function withSpan(call, { phase, ref, trd }, fn) {
+  const tag = tagOfTrd(trd);
+  const warnings = [];
+  if (!tag) return { value: fn(), warnings };
+  const s = write(call, tag, phase, 'start', ref);
+  if (s) warnings.push(s);
+  try {
+    return { value: fn(), warnings };
+  } finally {
+    // Only close a span that was opened: an end with no start makes the phase unknown.
+    if (!s) {
+      const e = write(call, tag, phase, 'end', ref);
+      if (e) warnings.push(e);
+    }
+  }
+}
+
+module.exports = { PHASE_OF_ROLE, markEnd, markStart, tagOfTrd, withSpan };
