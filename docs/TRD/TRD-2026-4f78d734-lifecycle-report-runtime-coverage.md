@@ -10,7 +10,7 @@ design_readiness_score: 4.3
 Source-Issue: #637
 Constitution compliance: passed
 ensemble_implement_trd_beads:
-  branch_name: feature/issue-637-lifecycle-report-runtime-coverage
+  branch_name: feature/trd-2026-4f78d734-lifecycle-report-runtime-coverage
   use_proposed: true
   stacked_prs: false
 ---
