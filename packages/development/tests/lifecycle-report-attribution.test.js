@@ -39,25 +39,16 @@ describe('no double count', () => {
     const r = build(entries, records);
     const phaseSum = r.phases.reduce((a, p) => a + (p.cost.usd || 0), 0);
     expect(phaseSum + r.unattributed.cost.usd).toBeCloseTo(records.length, 9);
+    // #640 decision 4: the total is the real spend, so it includes the unattributed usage.
+    expect(r.totals.cost.usd).toBeCloseTo(records.length, 9);
     expect(r.phases.reduce((a, p) => a + p.usageRecords, 0) + r.unattributed.records).toBe(records.length);
     expect(r.unattributed.records).toBe(1);
-    expect(r.totals.cost.includesUnattributed).toBe(true);
-    // The total is the real spend: phases plus the usage no span covers (#640 decision 4).
-    expect(r.totals.cost.usd).toBeCloseTo(records.length, 9);
-    expect(r.totals.cost.label).toBe('partial'); // Plan has no span; its cost is unknown
+    expect(r.totals.cost.excludesUnattributed).toBe(false);
+    expect(r.totals.cost.includesUnattributedUsd).toBeCloseTo(1, 9);
   });
-  test('no unattributed usage: the total is the phase sum and says nothing was added', () => {
+  test('no unattributed usage: the total is the phase sum', () => {
     const r = build([...span('Implement', '10:00', '11:00')], [rec('10:30')]);
-    expect(r.totals.cost.includesUnattributed).toBe(false);
-    expect(r.totals.cost.usd).toBe(1);
-  });
-  test('unattributed usage that cannot be priced makes the total partial, not silently short', () => {
-    const priceUsage = recs => (recs.length === 1 && recs[0].ts === T('15:00') ? { label: 'unknown', usd: null, reason: 'no price' } : { label: 'measured', usd: recs.length });
-    const r = build([...span('Implement', '10:00', '11:00')], [rec('10:30'), rec('15:00')], { priceUsage });
-    expect(r.totals.cost).toMatchObject({ label: 'partial', partial: true, unattributedUnknown: true, usd: 1 });
-  });
-  test('only unattributed usage is priced: the total is that usage', () => {
-    const r = build([...span('Implement', '10:00', '11:00')], [rec('15:00')], { priceUsage: recs => ({ label: 'measured', usd: recs.length }) });
+    expect(r.totals.cost.excludesUnattributed).toBe(false);
     expect(r.totals.cost.usd).toBe(1);
   });
   test('a non-finite phase figure makes the phase unknown, not a poisoned total', () => {

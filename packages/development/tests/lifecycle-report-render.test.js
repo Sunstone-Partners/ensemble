@@ -68,7 +68,8 @@ describe('machine block', () => {
     const section = body.split('## Implement')[1].split('## Test')[0];
     expect(section).toContain('Elapsed: 3600 s');
     expect(section).toContain('Cost: 2 USD (measured)');
-    expect(fm.totals.cost.usd).toBe(4); // 3 USD of phases plus 1 USD unattributed
+    // The total is the real spend: the phases (3) plus the unattributed usage (1), which is also shown on its own line.
+    expect(fm.totals.cost.usd).toBe(4);
     expect(body.split('## Totals')[1]).toContain('Cost: 4 USD');
     expect(fm.unattributed.records).toBe(1);
     expect(fm.unattributed.cost.usd).toBe(1);
@@ -84,9 +85,11 @@ describe('machine block', () => {
   test('skipped lines and the unattributed line are shown', () => {
     const { fm, body } = split(lr.renderReport(report({ skipped: 3 })));
     expect(fm.usage.skippedLines).toBe(3);
-    expect(fm.totals.cost.includesUnattributed).toBe(true);
+    expect(fm.totals.cost.excludesUnattributed).toBe(false);
+    expect(fm.totals.cost.includesUnattributedUsd).toBeGreaterThan(0);
     expect(body).toContain('Transcript lines skipped: 3');
-    expect(body.split('## Totals')[1].split('## Unattributed')[0]).toMatch(/- Unattributed usage: .* included in the total cost/);
+    expect(body).toContain('Cost includes unattributed usage: yes');
+    expect(body).toContain('## Unattributed usage');
   });
   test('partial totals name the phase left out', () => {
     const { fm, body } = split(lr.renderReport(report()));

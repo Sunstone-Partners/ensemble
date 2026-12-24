@@ -13,7 +13,8 @@
  *        node lifecycle-report-cli.js mark --tag <tag> --phase <Plan|Implement|Test|Verification>
  *          --event <start|end> [--ref <id>] [--root <dir>]
  *
- * `mark` appends one JSON line {phase,event,ref,ts} to
+ * `mark` appends one JSON line {phase,event,ref,ts[,sessionId]} (sessionId: the session the mark was written from, when
+ * the environment names one) to
  * <root>/.ensemble/state/lifecycle/<tag>.jsonl. Output is exactly one JSON object per
  * call: {ok:true, ledgerPath, entry} or {ok:false, code, message}. It never throws and
  * writes nothing when any input is invalid.
@@ -127,16 +128,32 @@ function generate(args, deps = {}) {
   };
   const win = lr.usageWindow(entries, { prdPath: a.prd, trdPath: a.trd }, runReader);
   const left = remaining();
-  const usage = left <= 0
-    ? { ok: false, status: 'partial', reason: `usage source partial: the ${budgetMs} ms generate time budget was exhausted before the transcript read`, skippedLines: 0, skippedFiles: 0 }
-    : us.readUsage({
-      runtime: a.runtime || 'claude',
-      sessionDir: a['session-dir'] || defaultSessionDir(root),
-      windowStartMs: win ? win.startMs : undefined,
-      windowEndMs: win ? win.endMs : undefined,
-      maxMs: Math.min(left, 6000),
-      ...(deps.clock ? { clock: deps.clock } : {}),
-    });
+  const planLookup = lr.lookupRuns({ prdPath: a.prd, trdPath: a.trd }, runReader);
+  const keying = lr.sessionKeying(entries, planLookup.runs, planLookup.errors.length > 0);
+  const readUsageOnce = keyed => us.readUsage({
+    runtime: a.runtime || 'claude',
+    sessionDir: a['session-dir'] || defaultSessionDir(root),
+    ...(keyed ? { sessionIds: keying.ids } : {}),
+    windowStartMs: win ? win.startMs : undefined,
+    windowEndMs: win ? win.endMs : undefined,
+    maxMs: Math.min(remaining(), 6000),
+    ...(deps.clock ? { clock: deps.clock } : {}),
+  });
+  let usage;
+  if (left <= 0) {
+    usage = { ok: false, status: 'partial', reason: `usage source partial: the ${budgetMs} ms generate time budget was exhausted before the transcript read`, skippedLines: 0, skippedFiles: 0 };
+  } else {
+    // Keyed to the run's own sessions only when the marks name all of them and every one has a transcript; otherwise a
+    // figure keyed to some of them would be too low and still look measured, so price every session and say so.
+    usage = keying.complete ? readUsageOnce(true) : readUsageOnce(false);
+    let reason = keying.complete ? null : keying.reason;
+    // ok:false too: when none of the recorded sessions has a transcript the keyed read fails, and every session is still priceable.
+    if (usage.scope === 'run-sessions' && usage.missingSessions && usage.missingSessions.length > 0 && remaining() > 0) {
+      reason = `${usage.missingSessions.length} recorded session(s) have no transcript`;
+      usage = readUsageOnce(false);
+    }
+    if (usage.ok && usage.scope === 'all-sessions' && reason) usage = { ...usage, scopeReason: reason };
+  }
   const report = lr.buildPhaseReport({
     entries,
     pair: { prdPath: a.prd, trdPath: a.trd },
@@ -161,6 +178,9 @@ function mark(args, deps = {}) {
   const p = lr.ledgerPathFor(root, t.tag);
   if (!p.ok) return p;
   const entry = { phase: m.phase, event: m.event, ref: m.ref === undefined ? null : m.ref, ts: now().toISOString() };
+  // The session this mark was written from: the usage read keys to the run's own sessions, so it is recorded when known.
+  const sessionId = lr.resolveSessionId(deps.env || process.env);
+  if (sessionId) entry.sessionId = sessionId;
   try {
     const realRoot = fs.realpathSync(path.resolve(root));
     // Check the deepest existing ancestor BEFORE creating anything, so a symlinked .ensemble cannot send the ledger outside the root.

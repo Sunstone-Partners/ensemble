@@ -61,6 +61,7 @@ phases:
       reason: "no session transcripts found"
       models: []
     usageRecords: 0
+    ambiguousRecords: 0
     interruptedAttempts: 0
     activeSharePct: null
     costSharePct: null
@@ -80,6 +81,7 @@ phases:
       reason: "no session transcripts found"
       models: []
     usageRecords: 0
+    ambiguousRecords: 0
     interruptedAttempts: 0
     activeSharePct: 100
     costSharePct: null
@@ -98,6 +100,7 @@ phases:
       reason: "no session transcripts found"
       models: []
     usageRecords: 0
+    ambiguousRecords: 0
     interruptedAttempts: 0
     activeSharePct: null
     costSharePct: null
@@ -117,6 +120,7 @@ phases:
       reason: "no session transcripts found"
       models: []
     usageRecords: 0
+    ambiguousRecords: 0
     interruptedAttempts: 0
     activeSharePct: null
     costSharePct: null
@@ -140,8 +144,9 @@ totals:
     reason: "no phase cost is known"
     models: []
     partial: true
-    includesUnattributed: false
-    unattributedUnknown: false
+    excludesUnattributed: false
+    includesUnattributedUsd: 0
+    includesOtherSessions: false
     missingPhases:
       - "Plan"
       - "Implement"
@@ -161,6 +166,9 @@ usage:
   records: 0
   skippedLines: 0
   skippedFiles: 0
+  scope: "unknown"
+  scopeReason: null
+  sessions: 0
 ---
 
 # Lifecycle time and cost report: 2026-a3e62a03-demo-feature
@@ -231,7 +239,7 @@ usage:
 - Elapsed: 3600 s (1h 00m 00s) (wall-clock, earliest start to latest end) (partial: Plan, Test, Verification left out)
 - Active: 3600 s (1h 00m 00s) (partial: Plan, Test, Verification left out)
 - Cost: unknown (no phase cost is known) (partial: Plan, Implement, Test, Verification left out)
-- Unattributed usage: unknown (no session transcripts found) (0 record(s))
+- Cost excludes unattributed usage: no
 
 ## Unattributed usage
 
@@ -241,6 +249,7 @@ usage:
 ## Usage source
 
 - Status: unavailable (no session transcripts found)
+- Sessions: unknown
 - Records read: 0
 - Transcript lines skipped: 0
 - Transcript files skipped: 0
