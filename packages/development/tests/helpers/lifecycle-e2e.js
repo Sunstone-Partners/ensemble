@@ -324,6 +324,81 @@ function compareFigures(figures, expected, { tolerance = USD_TOLERANCE } = {}) {
   return bad;
 }
 
+const STEP_MODULE = '../../lib/engine/lifecycle-report-step';
+const CLI_MODULE = '../../lib/lifecycle-report-cli';
+const VERDICT_FIELDS = ['VERDICT', 'OVERRIDDEN', 'REVIEW', 'MODE', 'EPIC_ID', 'TRD_SLUG', 'REPORT_PATH'];
+const LIFECYCLE_FIELDS = ['LIFECYCLE_REPORT_PATH', 'COMMIT', 'HEAD_SHA'];
+
+/**
+ * Split a close result's data: the fields that carry the verdict (VERDICT, the gap list read from the
+ * completion report at REPORT_PATH, OVERRIDDEN, REVIEW, MODE, ...) apart from the lifecycle fields
+ * (MESSAGE's lifecycle lines, LIFECYCLE_REPORT_PATH, COMMIT, HEAD_SHA). The reason text has the commit id masked,
+ * since each scenario repository has its own.
+ */
+function splitCloseData(data, root) {
+  const verdict = {};
+  for (const k of VERDICT_FIELDS) verdict[k] = data[k];
+  verdict.REASON = typeof data.REASON === 'string' ? data.REASON.replace(/HEAD [0-9a-f]{7,40}/g, 'HEAD <sha>') : data.REASON;
+  const reportFile = data.REPORT_PATH ? path.join(root, data.REPORT_PATH) : null;
+  verdict.GAPS = reportFile && fs.existsSync(reportFile)
+    ? fs.readFileSync(reportFile, 'utf8').split('\n').filter(l => /gap/i.test(l) || /^\s*[-*] .*(FAIL|MISSING|UNCOVERED)/i.test(l))
+    : null;
+  const lines = String(data.MESSAGE || '').split('\n');
+  const lifecycle = { MESSAGE_LIFECYCLE: lines.slice(1) };
+  for (const k of LIFECYCLE_FIELDS) lifecycle[k] = data[k];
+  return { verdict, lifecycle, verdictMessage: lines[0] };
+}
+
+/**
+ * Close `fx` with report generation in `mode`:
+ *   real    the real `generateForClose`
+ *   off     the step module is replaced by one that writes nothing and reports "generation disabled"
+ *   throws  the real step runs and the report generator under it throws (the step's contract is to turn a
+ *           generator failure into a failure line; a step that itself throws is not a case the close verb handles,
+ *           it surfaces as INTERNAL_ERROR, so it is not what "generation that throws" means here)
+ * Mocks are installed with `jest.doMock` inside `jest.isolateModules` BEFORE the engine is required (the
+ * close verb requires the step when it loads), and unmocked and reset afterwards.
+ * @returns {{result: object, reportPath: string, exists: boolean, text: string|null, verdict: object, lifecycle: object, verdictMessage: string, mode: string}}
+ */
+/* `envNonInteractive`: pre-confirm through ENSEMBLE_NON_INTERACTIVE=1 instead of the --non-interactive flag, which --override-incomplete needs. */
+function closeWithGeneration(fx, mode, { args = [], now = DEFAULT_NOW, tag = TAG, envNonInteractive = false } = {}) {
+  if (!['real', 'off', 'throws'].includes(mode)) throw new Error(`closeWithGeneration: unknown mode ${mode}`);
+  let engine;
+  if (mode === 'real') engine = require('./engine-run');
+  else {
+    jest.isolateModules(() => {
+      if (mode === 'off') {
+        jest.doMock(STEP_MODULE, () => ({
+          DEFAULT_BUDGET_MS: 10000,
+          generateForClose: () => ({ ok: false, message: 'generation disabled' }),
+        }));
+      } else {
+        jest.doMock(CLI_MODULE, () => ({
+          ...jest.requireActual(CLI_MODULE),
+          generate: () => { throw new Error('generation exploded'); },
+        }));
+      }
+      engine = require('./engine-run');
+    });
+  }
+  try {
+    const env = envNonInteractive ? { ...fx.env, ENSEMBLE_NON_INTERACTIVE: '1' } : fx.env;
+    const globals = envNonInteractive ? ['--run-id', 'r1'] : ['--run-id', 'r1', '--non-interactive'];
+    const ctx = engine.makeCtx({ cwd: fx.root, env, now });
+    const result = engine.runMain([...globals, 'implement', 'close', fx.trdPath, ...args], ctx);
+    const reportPath = path.join(fx.root, 'docs', 'reports', `${tag}-lifecycle-report.md`);
+    const exists = fs.existsSync(reportPath);
+    const split = result.envelope && result.envelope.data ? splitCloseData(result.envelope.data, fx.root) : { verdict: null, lifecycle: null, verdictMessage: null };
+    return { result, reportPath, exists, text: exists ? fs.readFileSync(reportPath, 'utf8') : null, mode, ...split };
+  } finally {
+    if (mode !== 'real') {
+      jest.dontMock(STEP_MODULE);
+      jest.dontMock(CLI_MODULE);
+      jest.resetModules();
+    }
+  }
+}
+
 /** The real repository this checkout belongs to (never a scenario repo). */
 const realRepo = () => execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: __dirname, encoding: 'utf8' }).trim();
 
@@ -346,6 +421,8 @@ function scratchEntries(base = SCRATCH_BASE) {
 
 module.exports = {
   DEFAULT_NOW,
+  closeWithGeneration,
+  splitCloseData,
   realRepo,
   realRepoStatus,
   realReports,
