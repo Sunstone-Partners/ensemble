@@ -3,8 +3,8 @@ document_id: TRD-2026-a3e62a03
 label: trd-lifecycle-report
 kind: trd
 prd_reference: docs/PRD/PRD-2026-a3e62a03-lifecycle-time-cost-report.md
-version: 1.0.2
-status: Draft
+version: 1.0.3
+status: Locked
 date: 2026-12-22
 design_readiness_score: 4.5
 Source-Issue: #630
@@ -24,9 +24,9 @@ Based on PRD: docs/PRD/PRD-2026-a3e62a03-lifecycle-time-cost-report.md
 **Chosen approach (Option C, balanced):** a small deterministic report engine in `packages/development/lib/`, driven by a CLI, called from the existing completion gate (`completion-verification`) once a pair is judged COMPLETE. Phase windows come from a span ledger that the workflow skills write through the same CLI; usage comes from the runtime's own session records; prices come from an editable JSON file.
 
 - `lib/lifecycle-report.js` (pure functions): tag derivation and pair check, window and active-time arithmetic, usage attribution, totals, markdown rendering. No I/O except through injected readers, so it is testable without a real session.
-- `lib/lifecycle-report-cli.js`: `mark` (append a phase span event), `generate` (read ledger, run index, usage and prices; write the report), one JSON result per call, never throws past the CLI boundary.
+- `lib/lifecycle-report-cli.js`: `mark` (append a phase span event) and `generate` (read ledger, run index, usage and prices; write the report), both driven by command-line flags (see Interfaces), one JSON result per call, never throws past the CLI boundary.
 - `lib/lifecycle-usage-sources.js`: reads recorded usage and returns `[{ts, model, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens}]`. One source ships: Claude Code session transcripts for the project. Other runtimes return `unavailable`, which yields `unknown` cost, never zero.
-- `config/lifecycle-report.json` (shipped default, user-overridable by `.ensemble/lifecycle-report.json`): the activities listed for each phase (the four phases themselves are fixed), the idle-gap threshold (`idleThresholdSec`, default 1800), and the price list (USD per million tokens, per model id).
+- `config/lifecycle-report.json` (shipped default, user-overridable by `.ensemble/lifecycle-report.json`): the activity descriptions listed for each phase (the four phases, their order and the stages grouped into them are fixed; only the wording of the activities is editable), the idle-gap threshold (`idleThresholdSec`, default 1800), and the price list (USD per million tokens, per model id).
 - `skills/completion-verification/SKILL.md` gains a Step 5b that runs `generate` only when the verdict is COMPLETE, reports a failure plainly, and never changes the verdict.
 
 **Why code for the arithmetic, files for the policy (Constitution Rule 8):** summing tokens and clock intervals must be exact and testable, so it is code. Which model costs what, and which activity belongs to which phase, are things a maintainer plausibly changes, so they live in a JSON file edited without a rebuild.
@@ -38,10 +38,10 @@ Based on PRD: docs/PRD/PRD-2026-a3e62a03-lifecycle-time-cost-report.md
 
 ## Domain Analysis
 
-- **Phase windows.** Plan: from the run's creation to the `beads_plan` artifact in the run index (existing data, no marks needed). Implement, Test and Verification: spans written by `mark` around task dispatch (a builder dispatch is Implement, including authoring a `TRD-NNN-TEST` task, as PRD REQ-002 counts writing a test as Implement; a test-runner delegation and the fix loop it triggers is Test) and around code review and completion verification (Verification). Spans may overlap when tasks run concurrently, so usage and time are attributed by a sweep line to the earliest-started covering span; instants covered by no span are reported as `unattributed`.
+- **Phase windows.** Plan: from the run's creation to the `beads_plan` artifact in the run index (existing data, no marks needed). `mark --phase Plan` is accepted, and Plan time falls back to such marks when no run is found, but no shipped skill writes Plan marks: the fallback serves marks written by hand, and without a run or marks Plan is `unknown`. Implement, Test and Verification: spans written by `mark` around task dispatch (a builder dispatch is Implement, including authoring a `TRD-NNN-TEST` task, as PRD REQ-002 counts writing a test as Implement; a test-runner delegation and the fix loop it triggers is Test) and around code review and completion verification (Verification). Spans may overlap when tasks run concurrently, so usage and time are attributed by a sweep line to the earliest-started covering span; instants covered by no span are reported as `unattributed`.
 - **Active time.** A window's active time is its elapsed time minus every gap longer than the idle threshold (default 30 minutes) in which no span event, ledger mark or recorded usage fell. The gap is named in the report.
 - **Usage record format (verified in refinement against a live session directory).** Each assistant line of a Claude Code session file carries `timestamp`, `message.model`, `requestId` and `message.usage` with `input_tokens`, `output_tokens`, `cache_creation_input_tokens` and `cache_read_input_tokens`; sub-agent sessions are separate files under `<session>/subagents/`. This is an undocumented runtime detail, so the reader is isolated and tolerant (see Risk Register).
-- **Cost label.** `measured` = recorded usage priced from the price list; `estimated` = not produced by this version (the label exists so a later source can use it); `unknown` = no usage source, or a model with no price entry.
+- **Cost label.** `measured` = recorded usage priced from the price list; `unknown` = no usage source, or a model with no price entry. There is no `estimated` label (PRD 1.0.2, owner decision in #640): a cost is measured or unknown. A report total over phases of which some are `unknown` is labelled `partial`.
 - **Tag.** The PRD and TRD file names share `<year>-<micro_uuid>-<slug>`; that is the tag. A pair whose stems differ gets no report (AC-007-3).
 
 ## Companion Artifacts
@@ -72,15 +72,15 @@ None. This TRD creates no standalone design documents.
 
 ### Data flow
 
-1. Workflow steps call `mark --tag T --phase P --event start|end --ref R` (appends one JSON line; failure to append is swallowed with one notice).
-2. `completion-verification` reaches verdict COMPLETE, writes its own report, then runs `generate --trd <path>`.
+1. Workflow steps call `mark --tag T --phase P --event start|end --ref R` (flags, not stdin JSON; `P` is `Plan`, `Implement`, `Test` or `Verification`; appends one JSON line; failure to append is swallowed with one notice).
+2. `completion-verification` reaches verdict COMPLETE, writes its own report, then runs `generate --trd <path>` (the engine's `implement close` also runs it, see TRD-2026-618a7d9b).
 3. `generate` derives the tag, checks the PRD and TRD share it, reads ledger, run index, usage and prices, computes the figures, and writes `docs/reports/<tag>-lifecycle-report.md` (overwriting the same path on regeneration).
 4. The CLI result `{ok, reportPath, unknownPhases[]}` or `{ok:false, code, message}` is printed by the skill. A failure prints `LIFECYCLE REPORT FAILED: <message>` and does not change the verdict or block completion.
 
 ### Interfaces
 
-- `mark` stdin JSON: `{tag, phase: "plan"|"implement"|"test"|"verification", event: "start"|"end", ref?, ts?}`. Validation: `tag` matches `^[0-9]{4}-[0-9a-f]{8}-[a-z0-9-]+$`; `ref` is at most 64 characters of `[A-Za-z0-9._-]`; anything else returns `{ok:false, code:"INVALID_INPUT"}`.
-- `generate` stdin JSON: `{trdPath, root?}`. The write target is always `docs/reports/<tag>-lifecycle-report.md` under the project root; a tag or path that would escape `docs/reports` is refused (`PATH_ESCAPE`).
+- `mark --tag <tag> --phase <Plan|Implement|Test|Verification> --event <start|end> [--ref <id>] [--root <dir>]`: flags, with capitalised phase ids; no stdin JSON and no caller-supplied timestamp (the CLI stamps it). Validation: `tag` matches `^[0-9]{4}-[0-9a-f]{8}-[a-z0-9-]+$`; `ref` is at most 64 characters of `[A-Za-z0-9._-]`; anything else returns `{ok:false, code:"INVALID_INPUT"}`.
+- `generate --trd <path> [--prd <path>] [--root <dir>] [--session-dir <dir>] [--override-incomplete [--gap-count <n>]]`: flags, not stdin JSON. The PRD is read from the TRD's own `prd_reference`; `--prd` is for explicit use by a person only. The write target is always `docs/reports/<tag>-lifecycle-report.md` under the project root; a tag or path that would escape `docs/reports` is refused (`PATH_ESCAPE`).
 - Report: a frontmatter block with the machine-readable figures (`plan_elapsed_s`, `plan_active_s`, `plan_cost_usd`, `plan_cost_basis`, and the same for the other phases, plus totals), then a human table and the phase definitions.
 
 ### Error handling
@@ -139,7 +139,7 @@ The report engine reads local session records and writes one markdown file. No n
     - [ ] Given a span start without an end, when time is computed, then both figures are `unknown`
     - [ ] Given the Plan phase and a run index record, when time is computed, then the window runs from run creation to the `beads_plan` artifact
     - [ ] Given a negative wall delta, when time is computed, then it is clamped to 0 as `run-trace.js` does
-    - [ ] Given a pair, when its runs are looked up, then every run whose indexed artifacts include the pair's PRD or TRD path is found through `run-index-cli resolve-by-artifact`, and each run id is returned for the report; with no such run, Plan time is taken from marks if present, else `unknown`
+    - [ ] Given a pair, when its runs are looked up, then every run whose indexed artifacts include the pair's PRD or TRD path is found through `run-index-cli resolve-by-artifact`, and each run id is returned for the report; with no such run, Plan time is taken from `Plan` marks if present (none is written by a shipped skill; see Domain Analysis), else `unknown`
 
 - [ ] **TRD-003-TEST** Time arithmetic [Verifies TRD-003] [Satisfies REQ-004] [Depends: TRD-003] (3h)
   - Target Files: packages/development/tests/lifecycle-report-time.test.js
@@ -150,25 +150,27 @@ The report engine reads local session records and writes one markdown file. No n
     - [ ] Scenario: unfinished -- Given a start with no end, When computed, Then both are unknown
 
 - [ ] **TRD-004** Usage source, price list and cost labels (`lifecycle-usage-sources.js`, `config/lifecycle-report.json`) [satisfies REQ-003] [satisfies REQ-011] [satisfies REQ-012] [Depends: TRD-002] (5h)
-  - Validates PRD ACs: AC-003-1, AC-003-2, AC-003-3, AC-011-1, AC-011-2, AC-012-1
+  - Validates PRD ACs: AC-003-1, AC-003-3, AC-011-1, AC-011-2, AC-011-3, AC-012-1
   - Implementation AC:
     - [ ] Given recorded usage and a price for its model, when cost is computed, then the figure is USD, labelled `measured`
     - [ ] Given no usage source for the runtime, when cost is computed, then the phase cost is `unknown`, never zero
     - [ ] Given a model with no price entry, when cost is computed, then that phase cost is `unknown` and the model id is named
     - [ ] Given a project override of a price, when the report is generated again, then the new price applies with no rebuild
+    - [ ] Given a project override of a phase's activity descriptions, when the report is generated again, then the new wording is printed and the four phases and their order are unchanged
     - [ ] Given a transcript line, when the usage reader returns it, then only timestamp, model and token counts are kept; no message content leaves the reader
     - [ ] Given the project's session directory (`~/.claude/projects/<encoded-cwd>/`), when usage is read, then both `<session>.jsonl` and `<session>/subagents/*.jsonl` are read, each line's `message.usage` fields `input_tokens`, `output_tokens`, `cache_creation_input_tokens` and `cache_read_input_tokens` are kept, and a record repeated under the same `requestId` is counted once
     - [ ] Given a price entry, when it is read, then it carries separate USD-per-million-token rates for input, output, cache write and cache read, and a model missing any rate it needs is `unknown`
     - [ ] Given a transcript line that cannot be parsed, when usage is read, then it is skipped and counted, and the count is shown in the report when non-zero
 
 - [ ] **TRD-004-TEST** Cost and privacy [Verifies TRD-004] [Satisfies REQ-003] [Satisfies REQ-011] [Satisfies REQ-012] [Depends: TRD-004] (3h)
-  - Target Files: packages/development/tests/lifecycle-report-usage.test.js
-  - Validates PRD ACs: AC-003-1, AC-003-2, AC-003-3, AC-011-1, AC-011-2, AC-012-1
+  - Target Files: packages/development/tests/lifecycle-report-usage.test.js, packages/development/tests/lifecycle-report-deadline-config.test.js
+  - Validates PRD ACs: AC-003-1, AC-003-3, AC-011-1, AC-011-2, AC-011-3, AC-012-1
   - Test AC:
     - [ ] Scenario: measured -- Given 1,000,000 input tokens at a stated price, When priced, Then the figure matches and is `measured`
     - [ ] Scenario: unknown not zero -- Given an unavailable source, When priced, Then cost is unknown
     - [ ] Scenario: missing price -- Given an unpriced model, When priced, Then unknown and the model is named
     - [ ] Scenario: override -- Given a changed price in the project file, When regenerated, Then the figure changes
+    - [ ] Scenario: activity override -- Given custom activity wording in the project file, When regenerated, Then the report prints it and the phases stay the four fixed ones in order
     - [ ] Scenario: no content -- Given a transcript containing a secret-looking string in message text, When the report is generated, Then the string is absent from the report
     - [ ] Scenario: sub-agents and repeats -- Given a session with a sub-agent file and one request recorded twice, When usage is read, Then both files are counted and the repeat once
     - [ ] Scenario: synthetic fixtures -- Given the test suite, When it runs, Then it reads only fixture transcripts under the tests directory, never the developer's own session directory
@@ -227,7 +229,7 @@ The report engine reads local session records and writes one markdown file. No n
 **Shippable State:** Completing a PRD/TRD pair through `completion-verification` produces the lifecycle report with no extra step, a failing report is stated plainly without changing the verdict, and the generated artifacts for every runtime match their sources.
 
 - [ ] **TRD-008** Write phase marks in the build engine and completion gate (`packages/development/skills/ensemble-beads-build/SKILL.md`, `ensemble-beads-build-wave/SKILL.md`, `ensemble-implement-bead/SKILL.md`, `completion-verification/SKILL.md`) [satisfies REQ-002] [Depends: TRD-007] (3h)
-  - Validates PRD ACs: AC-002-1
+  - Validates PRD ACs: AC-002-1, AC-002-3
   - Implementation AC:
     - [ ] Given the builder step of `ensemble-beads-build`, `ensemble-beads-build-wave` or `ensemble-implement-bead`, when a task bead is dispatched, then an `implement` start and end mark are written (also for a `TRD-NNN-TEST` task, which is test authoring), and each test-runner delegation with the fix loop it triggers writes `test` marks, with the task id as `ref`
     - [ ] Given the code-review step of those skills and `completion-verification`, when they run, then `verification` marks are written
@@ -236,10 +238,11 @@ The report engine reads local session records and writes one markdown file. No n
 
 - [ ] **TRD-008-TEST** Marks are written by the real skills [Verifies TRD-008] [Satisfies REQ-002] [Depends: TRD-008] (2h)
   - Target Files: packages/development/tests/lifecycle-report-marks-skills.test.js
-  - Validates PRD ACs: AC-002-1
+  - Validates PRD ACs: AC-002-1, AC-002-3
   - Test AC:
     - [ ] Scenario: skill text -- Given each source SKILL.md, When read, Then it invokes the `mark` command for its phase
     - [ ] Scenario: mark failure tolerated -- Given a failing `mark`, When the skill text is read, Then it states execution continues
+    - [ ] Scenario: phase attribution -- Given each build skill, When read, Then the builder dispatch (test authoring too) is marked Implement, each test-runner delegation with its fix loop is marked Test and the code review is marked Verification
 
 - [ ] **TRD-009** Step 5b in `completion-verification`: generate on COMPLETE, state failures (`packages/development/skills/completion-verification/SKILL.md`) [satisfies REQ-009] [satisfies REQ-010] [satisfies REQ-013] [Depends: TRD-007] (3h)
   - Validates PRD ACs: AC-009-1, AC-009-2, AC-010-1, AC-010-2, AC-013-1
@@ -250,19 +253,21 @@ The report engine reads local session records and writes one markdown file. No n
     - [ ] Given the return contract, when read, then it carries `lifecycleReportPath` only when the report was written
 
 - [ ] **TRD-009-TEST** Reachable through the entry point [Verifies TRD-009] [Satisfies REQ-009] [Satisfies REQ-010] [Satisfies REQ-013] [Depends: TRD-009] (3h)
-  - Target Files: packages/development/tests/lifecycle-report-completion-step5b.test.js
+  - Target Files: packages/development/tests/lifecycle-report-completion-step5b.test.js, packages/development/tests/engine-lifecycle-report-step.test.js
   - Validates PRD ACs: AC-009-1, AC-009-2, AC-010-1, AC-010-2, AC-013-1
   - Test AC:
     - [ ] Scenario: COMPLETE path -- Given the skill text and a fixture pair, When Step 5b is followed with the CLI, Then the report exists
     - [ ] Scenario: INCOMPLETE path -- Given an INCOMPLETE verdict, When the skill text is read, Then Step 5b is gated on COMPLETE
     - [ ] Scenario: failure text -- Given a failing CLI, When the skill text is read, Then the failure line and the unchanged verdict are specified
+    - [ ] Scenario: same verdict either way (AC-013-1) -- Given the close-time report step run once with a generator that succeeds and once with one that fails, When the two results are compared, Then they differ only in `ok`, `reportPath` and `message`, so neither can change the completion verdict
 
-- [ ] **TRD-010** Mutation checks proving the acceptance checks can fail (`packages/development/tests/lifecycle-report-mutation.test.js`) [satisfies REQ-015] [Depends: TRD-009] (3h)
+- [ ] **TRD-010** Mutation checks proving the acceptance checks can fail (`packages/development/tests/helpers/lifecycle-report-mutations.js`: the mutations, the temp copy and the suite runner) [satisfies REQ-015] [Depends: TRD-009] (3h)
+  - Target Files: packages/development/tests/helpers/lifecycle-report-mutations.js
   - Validates PRD ACs: AC-015-1, AC-015-2
   - Implementation AC:
     - [ ] Given the generator with the Test phase removed, when the suite runs against it, then at least one check fails
     - [ ] Given a report written under a tag other than the pair's, when the suite runs, then at least one check fails
-    - [ ] Given a `measured` label replaced by `estimated`, when the suite runs, then at least one check fails
+    - [ ] Given a `measured` label replaced by any other label, when the suite runs, then at least one check fails
 
 - [ ] **TRD-010-TEST** The mutation harness itself [Verifies TRD-010] [Satisfies REQ-015] [Depends: TRD-010] (1h)
   - Target Files: packages/development/tests/lifecycle-report-mutation.test.js
@@ -271,15 +276,15 @@ The report engine reads local session records and writes one markdown file. No n
     - [ ] Scenario: unmutated passes -- Given the real generator, When the suite runs, Then it passes
     - [ ] Scenario: each mutation fails -- Given each mutated generator, When the suite runs, Then the suite fails
 
-- [ ] **TRD-011** Generated artifacts, docs, changelog and version sync [satisfies REQ-009] [Depends: TRD-010] (2h)
-  - Validates PRD ACs: AC-009-1
+- [ ] **TRD-011** Generated artifacts, docs, changelog and version sync [satisfies REQ-011] [Depends: TRD-010] (2h)
+  - Validates PRD ACs: AC-011-1, AC-011-3
   - Implementation AC:
     - [ ] Given the changed source skills, when `npm run generate` and its runtime variants run, then the generated Pi, Codex and OpenCode output matches the sources
     - [ ] Given the changed package, when versions are read, then `package.json`, `.claude-plugin/plugin.json` and the `marketplace.json` entry agree
     - [ ] Given the user guide, when read, then it explains the report, the price file and the idle threshold
 
-- [ ] **TRD-011-TEST** Repository gates pass [Verifies TRD-011] [Satisfies REQ-009] [Depends: TRD-011] (1h)
-  - Validates PRD ACs: AC-009-1
+- [ ] **TRD-011-TEST** Repository gates pass [Verifies TRD-011] [Satisfies REQ-011] [Depends: TRD-011] (1h)
+  - Validates PRD ACs: AC-011-1, AC-011-3
   - Test AC:
     - [ ] Scenario: generation drift -- Given a clean tree after generation, When `npm run generate:validate` runs, Then it exits 0
     - [ ] Scenario: validate -- Given the changes, When `npm run validate` runs, Then it exits 0
@@ -313,9 +318,9 @@ TRD-008 to TRD-011 and their tests. Informational grouping only.
 | REQ-006 | Identification of pair and run | TRD-001, TRD-006 | TRD-001-TEST, TRD-006-TEST |
 | REQ-007 | Stored under the shared tag | TRD-001, TRD-006 | TRD-001-TEST, TRD-006-TEST |
 | REQ-008 | Regeneration does not duplicate | TRD-006 | TRD-006-TEST |
-| REQ-009 | Generated on completion, no extra step | TRD-009, TRD-011 | TRD-009-TEST, TRD-011-TEST |
+| REQ-009 | Generated on completion, no extra step | TRD-009 | TRD-009-TEST |
 | REQ-010 | A missing report is a visible failure | TRD-009 | TRD-009-TEST |
-| REQ-011 | Editable rates | TRD-004 | TRD-004-TEST |
+| REQ-011 | Editable rates and wording | TRD-004, TRD-011 | TRD-004-TEST, TRD-011-TEST |
 | REQ-012 | No sensitive content | TRD-004, TRD-006 | TRD-004-TEST, TRD-006-TEST |
 | REQ-013 | Cheap, never changes the verdict | TRD-007, TRD-009 | TRD-007-TEST, TRD-009-TEST |
 | REQ-014 | Readable by people and tools | TRD-006 | TRD-006-TEST |
@@ -370,3 +375,4 @@ Constitution compliance: passed
 - 2026-12-22, 1.0.0: created from PRD-2026-a3e62a03 v1.0.1 under `--foreman`; architecture Option C auto-selected.
 - 2026-12-22, 1.0.1 (refine-trd --foreman, 5 findings auto-applied): (1) TRD-003 now finds the pair's runs through `resolve-by-artifact` and returns run ids for AC-006-2; (2) TRD-008 now names the real dispatch points (`ensemble-beads-build`, `-wave`, `ensemble-implement-bead`, `completion-verification`) instead of `implement-trd-tasks`; (3) TRD-004 reads sub-agent session files, counts a repeated request once, keeps the four token fields and counts unparseable lines, and tests use synthetic fixtures only; (4) price entries carry separate input, output, cache write and cache read rates; (5) the report states the date of the price list. Usage record format verified against a live session directory. No tasks added or removed (22); estimates unchanged; readiness 4.3 to 4.5.
 - 2026-12-22, 1.0.2 (during implementation): added `Target Files` to TRD-001-TEST through TRD-010-TEST so the phase quality gate runs the lifecycle test files; without them the gate ran `jest .` over all 734 repository test files and its JSON output overflowed the runner. No task, estimate or acceptance criterion changed.
+- 2026-12-24, 1.0.3 (#638, owner decisions in #640; no task added or removed, 22): (1) the `estimated` cost label is dropped: cost is measured or unknown, AC-003-2 removed (PRD 1.0.2); (2) REQ-011: only activity wording, prices and the idle threshold are editable, the phase grouping is fixed, new AC-011-3 covered by TRD-004/TRD-004-TEST; (3) the `mark` and `generate` interfaces now describe the shipped CLI: flags, capitalised phase ids, no stdin JSON; (4) traceability: TRD-011 satisfies REQ-011 (the guide documents the price file, activities and threshold), not REQ-009; TRD-008 also validates the new AC-002-3 (phase attribution); AC-013-1 now has a measurable check (`engine-lifecycle-report-step.test.js`, "same verdict either way"); TRD-010 now delivers the harness in `tests/helpers/lifecycle-report-mutations.js` and TRD-010-TEST runs it in `lifecycle-report-mutation.test.js`, so they no longer share a target file; the Plan-marks fallback is stated as serving hand-written marks, since no skill writes them; (5) the header status is Locked to match the PRD. Decisions 3 and 4 of #640 (active time, unattributed usage) are separate changes and not made here.
