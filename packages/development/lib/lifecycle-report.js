@@ -953,8 +953,34 @@ function renderReport(input) {
   if (t.cost.excludesUnattributed) out.push('- The cost total excludes usage that fell outside every phase span because it could not be priced (see Unattributed usage).');
   if (t.cost.includesOtherSessions) out.push(`- The run's sessions could not all be identified (${f.usage.scopeReason || 'no recorded session ids'}), so every session in the project window was priced: the cost includes other sessions and can be too high.`);
   for (const p of f.phases) if (p.ambiguousRecords > 0) out.push(`- ${p.phase}: ${p.ambiguousRecords} usage record(s) fell in spans of more than one phase (parallel tracks) and were assigned to the earliest-started span; the split between phases is not exact, the total is.`);
+  const missing = Array.isArray(input && input.missingMarks) ? input.missingMarks.filter(ph => WORK_PHASES.includes(ph)) : [];
+  if (missing.length > 0) out.push(`- Mark check: ${missing.join(', ')} ${missing.length === 1 ? 'has' : 'have'} no recorded marks although the pair completed. The engine writes these marks around its own dispatches (implement delegate, verify, review-criteria) and the build skills write the rest, so this run skipped them; the figures for ${missing.length === 1 ? 'that phase are' : 'those phases are'} unknown, not zero.`);
+  const refs = Array.isArray(input && input.missingRefMarks) ? input.missingRefMarks : [];
+  if (refs.length > 0) out.push(`- Mark check: ${refs.length} expected dispatch(es) have no completed span (a start and an end for the same ref): ${refs.map(r => `${r.phase} ${r.ref}`).join(', ')}. Their time is not in the figures above.`);
   out.push('');
   return out.join('\n');
+}
+
+/**
+ * The expected refs (`{ phase: [ref, ...] }`) that have no completed span in the ledger: a `start` and a later `end`
+ * with the same ref in that phase. Unlike a per-phase check, one bead with marks does not hide another without.
+ * @returns {{phase: string, ref: string}[]}
+ */
+function missingRefMarks(entries, expected) {
+  const out = [];
+  for (const phase of WORK_PHASES) {
+    for (const ref of (expected && Array.isArray(expected[phase]) ? expected[phase] : [])) {
+      let started = false;
+      let done = false;
+      for (const e of entries) {
+        if (!e || e.phase !== phase || e.ref !== ref) continue;
+        if (e.event === 'start') started = true;
+        else if (e.event === 'end' && started) done = true;
+      }
+      if (!done) out.push({ phase, ref });
+    }
+  }
+  return out;
 }
 
 /**
@@ -997,7 +1023,12 @@ function writeReport(root, tag, content) {
   return { ok: true, reportPath: p.reportPath };
 }
 
+/** The phases whose marks are expected for a completed pair (Plan time can also come from the run index). */
+const WORK_PHASES = Object.freeze(['Implement', 'Test', 'Verification']);
+
 module.exports = {
+  WORK_PHASES,
+  missingRefMarks,
   figuresOf,
   toYaml,
   renderReport,

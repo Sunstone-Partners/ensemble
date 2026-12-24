@@ -81,3 +81,16 @@ test('lists every scoped bead lacking references and refuses before dispatch', (
   ]);
   expect(fs.existsSync(path.join(fx.root, '.ensemble', 'state', 'engine', 'r1', 'briefs'))).toBe(false);
 });
+
+test('the real delegate verb starts the Implement span under the TRD report tag (issue #679)', () => {
+  const tagged = 'docs/TRD/TRD-2026-aaaa1111-widget-engine.md';
+  fs.copyFileSync(path.join(fx.root, TRD), path.join(fx.root, tagged));
+  // The beads are scoped by the TRD file's slug, which a tagged name changes.
+  fx.tracker.restore(fx.tracker.snapshot().split('[trd:widget-engine').join('[trd:trd-2026-aaaa1111-widget-engine'));
+  const out = run(['implement', 'delegate', tagged, '--root-epic-id', shared.epic]);
+  expect(out.envelope.status).toBe('NEEDS_AGENT');
+  const step = out.envelope.data.agents[0].step;
+  const file = path.join(fx.root, '.ensemble', 'state', 'lifecycle', '2026-aaaa1111-widget-engine.jsonl');
+  const marks = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+  expect(marks.map(e => [e.phase, e.event, e.ref])).toEqual([['Implement', 'start', step]]);
+});

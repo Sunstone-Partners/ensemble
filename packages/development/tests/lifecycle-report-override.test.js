@@ -30,7 +30,8 @@ const base = r => ({ prd: `docs/PRD/PRD-${TAG}.md`, trd: `docs/TRD/TRD-${TAG}.md
 const deps = { runReader: () => ({ ok: true, run: null }), now: () => new Date('2026-12-23T00:00:00.000Z') };
 const normDate = s => s.replace(/priceListDate: ".*"/, 'priceListDate: "<DATE>"').replace(/Price list date: .*/, 'Price list date: <DATE>');
 
-// Report text produced by the code as it was before the override change (commit cb633411^) for the fixture above.
+// Report text produced by the code as it was before the override change (commit cb633411^) for the fixture above, plus the
+// one `Mark check` note issue #633 added (this fixture has Implement marks only, so Test and Verification are named).
 const BASELINE = `---
 lifecycleReport: 1
 tag: "2026-a3e62a03-demo-feature"
@@ -292,6 +293,7 @@ locationNotes: []
 - Total elapsed is the wall-clock window, not the sum of phase spans: Implement and Test can alternate, so their spans overlap. Shares use active time.
 - unknown means the figure could not be measured; it is never shown as zero.
 - A runtime listed as not read has unknown cost, never zero.
+- Mark check: Test, Verification have no recorded marks although the pair completed. The engine writes these marks around its own dispatches (implement delegate, verify, review-criteria) and the build skills write the rest, so this run skipped them; the figures for those phases are unknown, not zero.
 `;
 
 const reportFile = r => path.join(r, 'docs', 'reports', `${TAG}-lifecycle-report.md`);

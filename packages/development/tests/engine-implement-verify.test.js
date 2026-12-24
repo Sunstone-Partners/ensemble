@@ -76,6 +76,7 @@ function verifyRepo(options = {}) {
     preflight = true,
     stub = {},
     trd = fixtureTrd({ prd: true, satisfies: SATISFIES, targetFiles: true }),
+    trdPath = TRD_PATH,
   } = options;
   const files = {
     'README.md': 'widget engine\n',
@@ -84,11 +85,12 @@ function verifyRepo(options = {}) {
       version: '1.0.0',
       scripts: { test: 'node -e "process.exit(0)"' },
     })}\n`,
-    [TRD_PATH]: trd,
+    [trdPath]: trd,
     [BEADS_EXPORT]: '',
   };
   if (prd !== null) files[PRD_PATH] = prd;
   const fx = makeRepo({ files, init: false });
+  fx.trdPath = trdPath;
   fx.tracker = createTrackerStub(fx.root, stub);
   // The engine's own config has nothing to say here; the toolchain config the stub wrote
   // already names every adapter this verb reaches.
@@ -109,7 +111,7 @@ function verifyRepo(options = {}) {
 function scaffoldCalls(fx) {
   const out = execFileSync(
     process.execPath,
-    [path.join(__dirname, '..', 'lib', 'trd-cli.js'), 'scaffold-calls', TRD_PATH, '--json'],
+    [path.join(__dirname, '..', 'lib', 'trd-cli.js'), 'scaffold-calls', fx.trdPath || TRD_PATH, '--json'],
     { cwd: fx.root, env: fx.env, encoding: 'utf8' }
   );
   return JSON.parse(out);
@@ -117,7 +119,7 @@ function scaffoldCalls(fx) {
 
 function run(fx, argv = [], globals = ['--run-id', 'r1', '--non-interactive']) {
   return runMain(
-    [...globals, 'implement', 'verify', TRD_PATH, ...argv],
+    [...globals, 'implement', 'verify', fx.trdPath || TRD_PATH, ...argv],
     makeCtx({ cwd: fx.root, env: fx.env, now: NOW })
   );
 }
@@ -222,6 +224,43 @@ describe('a finished TRD verifies as complete', () => {
     expect(MESSAGES.VERDICT_COMPLETE).toBe('**VERDICT: COMPLETE (0 gaps)**');
     expect(cv).toContain('**VERDICT: INCOMPLETE (<N> gaps found)**');
     expect(MESSAGES.verdictIncomplete(2)).toBe('**VERDICT: INCOMPLETE (2 gaps found)**');
+  });
+});
+
+const TAGGED_TRD = 'docs/TRD/TRD-2026-aaaa1111-widget-engine.md';
+describe('the suite run is a Test span the engine writes (issue #633)', () => {
+  const ledgerOf = fx => {
+    const dir = path.join(fx.root, '.ensemble', 'state', 'lifecycle');
+    const files = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+    return files.flatMap(f => fs.readFileSync(path.join(dir, f), 'utf8').split('\n').filter(Boolean).map(l => ({ file: f, ...JSON.parse(l) })));
+  };
+
+  test('verify writes Test start and end around its own suite run, and no other phase', () => {
+    const fx = verifyRepo({ trdPath: TAGGED_TRD });
+    closeEveryTask(fx);
+    const { envelope } = run(fx);
+    expect(envelope.data.verdict).toBe('COMPLETE');
+    const entries = ledgerOf(fx);
+    expect(entries.map(e => [e.phase, e.event, e.ref])).toEqual([['Test', 'start', 'implement-verify'], ['Test', 'end', 'implement-verify']]);
+    expect(entries[0].file).toBe('2026-aaaa1111-widget-engine.jsonl');
+  });
+
+  test('a failing suite still leaves a closed Test span', () => {
+    const fx = verifyRepo({ trdPath: TAGGED_TRD });
+    closeEveryTask(fx);
+    fx.tracker.setSuite({ exitCode: 1, output: 'FAIL tests/widget-store.test.js\n' });
+    const { envelope } = run(fx);
+    expect(envelope.data.verdict).toBe('INCOMPLETE');
+    expect(ledgerOf(fx).map(e => e.event)).toEqual(['start', 'end']);
+  });
+
+  test('a verify that stops before the suite writes no Test mark', () => {
+    // A TRD the parser cannot read stops the steps that depend on it, the suite run among them.
+    const fx = verifyRepo({ trdPath: TAGGED_TRD, trd: '# not a TRD\n' });
+    const { envelope } = run(fx);
+    expect(envelope.data.verdict).toBe('INCOMPLETE');
+    expect(envelope.data.SUITE_OUTPUT).toBeNull();
+    expect(ledgerOf(fx)).toEqual([]); // no Test mark at all: not a start, and not a start with its end
   });
 });
 
@@ -675,5 +714,19 @@ describe('a tracker or toolchain that cannot answer is never a verdict', () => {
     expect(envelope.error.code).toBe('INVALID_ARG');
     // No verdict was reached, so no report claims one.
     expect(fs.existsSync(path.join(fx.root, 'docs', 'reports'))).toBe(false);
+  });
+
+  test('a refusal from the suite run still carries a failed Test mark, never drops it (#678)', () => {
+    const tagged = 'docs/TRD/TRD-2026-aaaa1111-widget-engine.md';
+    const fx = verifyRepo({ stub: { packageRunnerExtraArg: true }, trdPath: tagged });
+    closeEveryTask(fx);
+    // A file where the ledger directory belongs makes every mark fail.
+    fs.mkdirSync(path.join(fx.root, '.ensemble', 'state'), { recursive: true });
+    fs.writeFileSync(path.join(fx.root, '.ensemble', 'state', 'lifecycle'), 'a file where the ledger directory belongs');
+
+    const { envelope } = run(fx);
+
+    expect(envelope.error.code).toBe('INVALID_ARG');
+    expect(envelope.error.details.LIFECYCLE_WARNINGS[0]).toMatch(/^LIFECYCLE MARK FAILED: /);
   });
 });
