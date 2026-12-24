@@ -5,11 +5,11 @@
  * lifecycle-report-cli.js -- CLI over the lifecycle time and cost report.
  *
  * Usage: node lifecycle-report-cli.js generate --trd <path> [--prd <path>] [--root <dir>] [--session-dir <dir>]
- *          [--override-incomplete [--gap-count <n>]]
+ *          [--override-incomplete [--gap-count <n>]] [--expect 'Implement=bd-1,bd-2;Verification=bd-1']
  *          The PRD is resolved from the TRD's own prd_reference by default; --prd is for explicit use only
  *          and must never be filled from TRD/PRD text.
  *          `generate` builds and writes <root>/docs/reports/<tag>-lifecycle-report.md and prints
- *          {ok:true, reportPath, unknownPhases, missingMarks} or {ok:false, code, message}; exit 0 / 1, never throws.
+ *          {ok:true, reportPath, unknownPhases, missingMarks, missingRefMarks} or {ok:false, code, message}; exit 0 / 1, never throws.
  *        node lifecycle-report-cli.js mark --tag <tag> --phase <Plan|Implement|Test|Verification>
  *          --event <start|end> [--ref <id>] [--root <dir>]
  *
@@ -47,6 +47,18 @@ function readLedger(ledgerPath) {
 /** Claude Code's project session directory for a root: ~/.claude/projects/<root with non-alphanumerics as '-'>. */
 function defaultSessionDir(root) {
   return path.join(os.homedir(), '.claude', 'projects', path.resolve(root).replace(/[^A-Za-z0-9]/g, '-'));
+}
+
+/** `Phase=ref,ref;Phase=ref` -> `{ Phase: [ref, ...] }`; anything malformed is ignored. */
+function parseExpect(text) {
+  const out = {};
+  if (typeof text !== 'string') return out;
+  for (const part of text.split(';')) {
+    const [phase, list] = part.split('=');
+    if (!phase || !list || !lr.WORK_PHASES.includes(phase.trim())) continue;
+    out[phase.trim()] = list.split(',').map(r => r.trim()).filter(Boolean);
+  }
+  return out;
 }
 
 function generate(args, deps = {}) {
@@ -146,13 +158,17 @@ function generate(args, deps = {}) {
     options: { idleThresholdSec: project.idleThresholdSec },
   });
   // Issue #633: generate runs for a pair that completed, so a work phase with no mark at all means the marks were skipped.
-  // This is a per-phase check only: a bead or dispatch with no mark of its own is NOT detected while another one in the
-  // same phase has a mark (generate is given no list of the beads or dispatches that were expected).
+  // This check is per phase: a bead or dispatch with no mark of its own is not detected by it while another one in the
+  // same phase has a mark. When the caller passes the expected refs (`--expect`), `missingRefMarks` names each one
+  // that has no completed span.
   const missingMarks = lr.WORK_PHASES.filter(ph => !entries.some(e => e && e.phase === ph));
-  const content = lr.renderReport({ root, tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), override: a.override, priceListDate: prices.date, report, definitions, missingMarks });
+  // `--expect 'Implement=bd-1,bd-2;Verification=bd-1'` (or `expectedRefs`): the dispatches that should have a completed span.
+  const expected = a.expectedRefs || parseExpect(a.expect);
+  const missingRefMarks = lr.missingRefMarks(entries, expected);
+  const content = lr.renderReport({ root, tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), override: a.override, priceListDate: prices.date, report, definitions, missingMarks, missingRefMarks });
   const w = lr.writeReport(root, tag.tag, content);
   if (!w.ok) return w;
-  return { ok: true, reportPath: w.reportPath, unknownPhases: report.phases.filter(p => p.elapsedSec === lr.UNKNOWN).map(p => p.phase), missingMarks };
+  return { ok: true, reportPath: w.reportPath, unknownPhases: report.phases.filter(p => p.elapsedSec === lr.UNKNOWN).map(p => p.phase), missingMarks, missingRefMarks };
 }
 
 function mark(args, deps = {}) {

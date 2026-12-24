@@ -223,6 +223,16 @@ describe('closing a span (#679)', () => {
     expect(fs.readFileSync(ledgerFile(fx), 'utf8').split('\n').filter(Boolean).map(l => `${JSON.parse(l).event}:${JSON.parse(l).ref}`)).toEqual([`start:${agent.step}`, `end:${agent.step}`]);
   });
 
+  test('an unreadable or malformed span record is carried by accept as LIFECYCLE_WARNINGS, not swallowed (#684)', () => {
+    const { accept, agent, fx } = handedOff();
+    const file = path.join(fx.root, '.ensemble', 'state', 'engine', RUN, 'lifecycle', `${agent.step}.json`);
+    fs.writeFileSync(file, '{not json');
+    const out = accept();
+    expect(out.envelope.status).toBe('OK');
+    expect(out.envelope.data.LIFECYCLE_WARNINGS).toHaveLength(1);
+    expect(out.envelope.data.LIFECYCLE_WARNINGS[0]).toMatch(/^LIFECYCLE MARK FAILED: .*unreadable/);
+  });
+
   test('an end mark that fails leaves the record open, so the next accept retries it', () => {
     const { accept, agent, fx } = handedOff();
     const saved = fs.readFileSync(ledgerFile(fx), 'utf8');

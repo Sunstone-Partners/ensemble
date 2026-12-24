@@ -71,4 +71,23 @@ describe('generate reports expected versus recorded marks', () => {
     const fm = fs.readFileSync(withMissing.reportPath, 'utf8').split('\n---\n')[0];
     expect(fm).not.toMatch(/missingMarks|markCheck/);
   });
+
+  test('--expect names a dispatch with no completed span even when another one in the phase has marks', () => {
+    const lines = [
+      ...FULL.filter(l => !l.includes('"Implement"')),
+      JSON.stringify({ phase: 'Implement', event: 'start', ref: 'bd-1', ts: '2026-12-22T09:00:00.000Z' }),
+      JSON.stringify({ phase: 'Implement', event: 'end', ref: 'bd-1', ts: '2026-12-22T09:30:00.000Z' }),
+      JSON.stringify({ phase: 'Implement', event: 'start', ref: 'bd-3', ts: '2026-12-22T09:30:00.000Z' }),
+    ];
+    const r = project(lines);
+    const out = cli.generate({ prd: `docs/PRD/PRD-${TAG}.md`, trd: `docs/TRD/TRD-${TAG}.md`, root: r, 'session-dir': path.join(r, 'sessions'), expect: 'Implement=bd-1,bd-2,bd-3' }, { runReader: () => ({ ok: true, run: null }) });
+    expect(out.ok).toBe(true);
+    expect(out.missingMarks).toEqual([]);
+    expect(out.missingRefMarks).toEqual([{ phase: 'Implement', ref: 'bd-2' }, { phase: 'Implement', ref: 'bd-3' }]);
+    expect(fs.readFileSync(out.reportPath, 'utf8')).toMatch(/Implement bd-2, Implement bd-3/);
+  });
+
+  test('without --expect no per-ref check runs', () => {
+    expect(gen(project(FULL)).missingRefMarks).toEqual([]);
+  });
 });

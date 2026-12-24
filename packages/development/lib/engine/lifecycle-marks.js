@@ -23,7 +23,7 @@
  *
  * What stays with the agent: the Test and Verification dispatches INSIDE a builder wave. Those are made by the
  * beads-build skill, not by the engine, so their marks are still the skill's (see `generate`'s mark check, which
- * reports a phase that ended up with no marks at all; it is a per-phase check, since it cannot know which beads completed).
+ * reports a phase that ended up with no marks at all; it is a per-phase check unless the caller passes `--expect`, the refs that should each have a completed span).
  */
 
 const crypto = require('crypto');
@@ -104,8 +104,11 @@ function markEnd(call, { safeDir, sidecarDir, step }) {
   let open;
   try {
     open = JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return [];
+  } catch (e) {
+    // No record means nothing was opened for this step (its start failed and already warned). A record that is there
+    // but cannot be read or parsed leaves the start open, so say so instead of hiding it.
+    if (e && e.code === 'ENOENT') return [];
+    return [failed(`the span of ${step} cannot be closed: its record is unreadable: ${e.code || e.message}`)];
   }
   if (!open || open.open !== true) return [];
   // Close the record first, so a record that cannot be rewritten leaves no end behind: a repeated accept then retries
