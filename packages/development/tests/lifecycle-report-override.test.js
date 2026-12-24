@@ -160,6 +160,27 @@ usage:
   records: 0
   skippedLines: 0
   skippedFiles: 0
+usage_sources:
+  - runtime: "Claude Code"
+    status: "not-read"
+    reason: "no session transcripts found"
+  - runtime: "Codex"
+    status: "not-read"
+    reason: "no verified usage record for Codex"
+  - runtime: "OpenCode"
+    status: "not-read"
+    reason: "no verified usage record for OpenCode"
+  - runtime: "Pi"
+    status: "not-read"
+    reason: "no verified usage record for Pi"
+  - runtime: "OMP"
+    status: "not-read"
+    reason: "no verified usage record for OMP"
+  - runtime: "Foreman"
+    status: "not-read"
+    reason: "no verified usage record for Foreman"
+locationsChecked: 1
+locationNotes: []
 ---
 
 # Lifecycle time and cost report: 2026-a3e62a03-demo-feature
@@ -244,12 +265,23 @@ usage:
 - Transcript lines skipped: 0
 - Transcript files skipped: 0
 
+## Usage sources
+
+- Claude Code: not read (no session transcripts found)
+- Codex: not read (no verified usage record for Codex)
+- OpenCode: not read (no verified usage record for OpenCode)
+- Pi: not read (no verified usage record for Pi)
+- OMP: not read (no verified usage record for OMP)
+- Foreman: not read (no verified usage record for Foreman)
+- Locations checked: 1
+
 ## Notes
 
 - Cost is computed from recorded token counts and the price list dated above; it is a measured figure, not a bill.
 - Cache-creation tokens are all priced at the 5-minute cache-write rate; 1-hour cache writes are not distinguished in the transcripts, so a measured cost can understate real spend.
 - Total elapsed is the wall-clock window, not the sum of phase spans: Implement and Test can alternate, so their spans overlap. Shares use active time.
 - unknown means the figure could not be measured; it is never shown as zero.
+- A runtime listed as not read has unknown cost, never zero.
 `;
 
 const reportFile = r => path.join(r, 'docs', 'reports', `${TAG}-lifecycle-report.md`);

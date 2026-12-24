@@ -716,8 +716,21 @@ function figuresOf(input) {
       skippedLines: usage.skippedLines || 0,
       skippedFiles: usage.skippedFiles || 0,
     },
+    usage_sources: usageSourcesFigure(i.usageSources),
+    locationsChecked: Number.isInteger(i.locations && i.locations.checked) ? i.locations.checked : 0,
+    locationNotes: ((i.locations && i.locations.notes) || []).map(n => oneLine(n, 200)),
     ...(i.override !== undefined ? { override: overrideFigure(i.override) } : {}),
   };
+}
+
+/** Each usage source as read or not read, with its reason; the body and the frontmatter are both made from this. */
+function usageSourcesFigure(list) {
+  return (Array.isArray(list) ? list : []).filter(x => x && typeof x === 'object').map(x => ({
+    runtime: oneLine(x.runtime || '(unnamed source)', 80),
+    status: x.status === 'read' ? 'read' : 'not-read',
+    reason: x.reason ? oneLine(x.reason, 200) : null,
+    ...(x.attribution === 'shared' ? { attribution: 'shared' } : {}),
+  }));
 }
 
 /** The override figure; a malformed marker throws rather than silently dropping the statement. */
@@ -842,6 +855,10 @@ function renderReport(input) {
   out.push(`- Records read: ${f.usage.records}`);
   out.push(`- Transcript lines skipped: ${f.usage.skippedLines}`);
   out.push(`- Transcript files skipped: ${f.usage.skippedFiles}`, '');
+  out.push('## Usage sources', '');
+  if (f.usage_sources.length === 0) out.push('- none reported');
+  for (const x of f.usage_sources) out.push(`- ${x.runtime}: ${x.status === 'read' ? 'read' : 'not read'}${x.reason ? ` (${x.reason})` : ''}${x.attribution === 'shared' ? ' (includes other sessions)' : ''}`);
+  out.push(`- Locations checked: ${f.locationsChecked}`, '');
   out.push('## Notes', '');
   out.push('- Cost is computed from recorded token counts and the price list dated above; it is a measured figure, not a bill.');
   out.push('- Cache-creation tokens are all priced at the 5-minute cache-write rate; 1-hour cache writes are not distinguished in the transcripts, so a measured cost can understate real spend.');
@@ -851,6 +868,8 @@ function renderReport(input) {
   out.push('- unknown means the figure could not be measured; it is never shown as zero.');
   if (f.usage.skippedLines > 0) out.push(`- ${f.usage.skippedLines} transcript line(s) could not be read and were skipped.`);
   if (f.usage.skippedFiles > 0) out.push(`- ${f.usage.skippedFiles} transcript file(s) that can overlap the work could not be read and were skipped; cost is unknown for that reason.`);
+  for (const n of f.locationNotes) out.push(`- ${n}.`);
+  if (f.usage_sources.some(x => x.status !== 'read')) out.push('- A runtime listed as not read has unknown cost, never zero.');
   for (const e of f.lookupErrors) out.push(`- Plan run lookup failed (${e}); Plan time may come from marks or be unknown.`);
   if (t.cost.excludesUnattributed) out.push('- The cost total excludes usage that fell outside every phase span (see Unattributed usage).');
   out.push('');

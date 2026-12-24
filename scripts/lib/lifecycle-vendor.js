@@ -8,6 +8,7 @@
  *   <vendorRoot>/lib/lifecycle-report-cli.js
  *   <vendorRoot>/lib/lifecycle-report.js
  *   <vendorRoot>/lib/lifecycle-usage-sources.js
+ *   <vendorRoot>/lib/lifecycle-session-locations.js
  *   <vendorRoot>/config/lifecycle-report.json   (lifecycle-report.js reads ../config relative to lib/)
  *
  * @module scripts/lib/lifecycle-vendor
@@ -18,7 +19,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const LIFECYCLE_LIB_FILES = ['lifecycle-report-cli.js', 'lifecycle-report.js', 'lifecycle-usage-sources.js'];
+const LIFECYCLE_LIB_FILES = ['lifecycle-report-cli.js', 'lifecycle-report.js', 'lifecycle-usage-sources.js', 'lifecycle-session-locations.js'];
 const LIFECYCLE_CONFIG_FILE = 'lifecycle-report.json';
 
 function copyEnsured(src, dest, dryRun) {

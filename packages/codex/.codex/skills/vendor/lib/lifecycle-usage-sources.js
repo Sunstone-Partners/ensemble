@@ -301,6 +301,7 @@ function scrubReason(text) {
 function readUsageSources(opts = {}) {
   const sources = [];
   const records = [];
+  const results = {};
   // Further sources arrive as opts.sources: [{runtime, read(opts), attribution}] (TRD-002). They are read and priced
   // exactly like Claude Code records; a source that throws or returns an unrecognised shape is not-read.
   const extra = Array.isArray(opts.sources) ? opts.sources.filter(s => s && typeof s === 'object') : [];
@@ -319,6 +320,7 @@ function readUsageSources(opts = {}) {
       sources.push(status('not-read', scrubReason(`usage reader failed: ${(e && e.message) || 'error'}`)));
       continue;
     }
+    results[runtime] = res;
     if (res && res.ok === true && Array.isArray(res.records) && res.records.every(r => r && typeof r === 'object')) {
       sources.push(status('read'));
       // Records from a shared source cannot be told apart from other work in the same period: mark them.
@@ -329,7 +331,7 @@ function readUsageSources(opts = {}) {
       sources.push(status('not-read', scrubReason((res && res.reason) || `no verified usage record for ${runtime}`)));
     }
   }
-  return { sources, records };
+  return { sources, records, results };
 }
 
 function readJson(file) {

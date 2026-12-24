@@ -24,6 +24,7 @@ const os = require('os');
 const path = require('path');
 const lr = require('./lifecycle-report');
 const us = require('./lifecycle-usage-sources');
+const loc = require('./lifecycle-session-locations');
 
 // The whole command is bounded (10 s for an ordinary pair): each run lookup is capped well below that.
 const RUN_LOOKUP_TIMEOUT_MS = 3000;
@@ -47,6 +48,77 @@ function readLedger(ledgerPath) {
 /** Claude Code's project session directory for a root: ~/.claude/projects/<root with non-alphanumerics as '-'>. */
 function defaultSessionDir(root) {
   return path.join(os.homedir(), '.claude', 'projects', path.resolve(root).replace(/[^A-Za-z0-9]/g, '-'));
+}
+
+const CLAUDE = 'Claude Code';
+
+/**
+ * Read every usage location through the source registry inside the shared budget (REQ-001, REQ-009).
+ * Returns { usage, sources, locations:{checked, notes} }. `usage` is the readUsage-shaped result the report
+ * engine prices: a location that cannot be read in full makes the whole figure unknown, never partial.
+ * It never throws: a failing source or location is reported as not-read with a reason.
+ */
+function readCoverage({ a, root, win, remaining, budgetMs, deps }) {
+  const winOpts = { windowStartMs: win ? win.startMs : undefined, windowEndMs: win ? win.endMs : undefined };
+  const clockOpt = deps.clock ? { clock: deps.clock } : {};
+  const budgetReason = `the ${budgetMs} ms generate time budget was exhausted before this location`;
+  const notes = [];
+  let dirs;
+  let early = null;
+  if (a['session-dir']) {
+    dirs = [a['session-dir']];
+  } else {
+    const resolved = loc.resolveSessionLocations({ root, env: deps.env || process.env, home: deps.home, exec: deps.gitExec });
+    if (!resolved.ok) early = resolved.message;
+    else if (resolved.unusable) early = `${resolved.unusable} (${resolved.setting})`;
+    dirs = early ? [] : resolved.locations.map(l => l.dir);
+    if (resolved.notes) notes.push(...resolved.notes);
+  }
+  // The project's own location is always tried (so a missing one is named); other candidates only when they exist.
+  const todo = dirs.filter((d, i) => i === 0 || fs.existsSync(d));
+  const optsFor = dir => ({ sessionDir: dir, ...winOpts, maxMs: Math.min(Math.max(remaining(), 0), 6000), ...clockOpt });
+  const guard = fn => { try { return fn(); } catch (e) { return { ok: false, status: 'unavailable', reason: 'usage reader failed' }; } };
+
+  // The first location goes through the whole registry (every source named); the rest are Claude Code locations.
+  let others = [];
+  let extra = [];
+  const results = [];
+  let unreached = 0;
+  let checked = 0;
+  const reached = todo.length > 0 && remaining() > 0;
+  const first = us.readUsageSources({ ...(reached ? optsFor(todo[0]) : { ...winOpts, ...clockOpt }), ...(deps.sources ? { sources: deps.sources } : {}) });
+  others = first.sources.filter(s => s.runtime !== CLAUDE);
+  const firstClaude = first.results[CLAUDE];
+  extra = first.records.filter(r => !(firstClaude && Array.isArray(firstClaude.records) && firstClaude.records.includes(r)));
+  if (early) results.push({ ok: false, status: 'unavailable', reason: early });
+  else if (todo.length === 0) results.push({ ok: false, status: 'unavailable', reason: 'session directory not found' });
+  else if (!reached) unreached += todo.length;
+  else { checked += 1; results.push(firstClaude || { ok: false, status: 'unavailable', reason: 'no verified usage record for Claude Code' }); }
+  for (const dir of todo.slice(1)) {
+    if (remaining() <= 0) { unreached += 1; continue; }
+    checked += 1;
+    results.push(guard(() => us.readUsage({ ...optsFor(dir), runtime: 'claude' })));
+  }
+  if (unreached > 0) notes.push(`${unreached} location(s) not reached: ${budgetReason}`);
+
+  const sum = k => results.reduce((n, c) => n + (c[k] || 0), 0);
+  const counters = { skippedLines: sum('skippedLines'), skippedFiles: sum('skippedFiles'), filteredFiles: sum('filteredFiles') };
+  const partial = unreached > 0 ? `usage source partial: ${budgetReason}` : (results.find(c => c.status === 'partial') || {}).reason;
+  let usage;
+  let claude;
+  if (partial) {
+    usage = { ok: false, status: 'partial', reason: partial, ...counters };
+    claude = { runtime: CLAUDE, status: 'not-read', reason: partial };
+  } else if (results.some(c => c.ok)) {
+    usage = { ok: true, records: [...results.filter(c => c.ok).flatMap(c => c.records), ...extra], ...counters };
+    claude = { runtime: CLAUDE, status: 'read' };
+  } else {
+    const f = results[0] || { status: 'unavailable', reason: 'session directory not found' };
+    const reason = results.length > 1 ? `no session records found in ${results.length} locations` : f.reason;
+    usage = extra.length > 0 ? { ok: true, records: extra, ...counters } : { ok: false, status: f.status || 'unavailable', reason, ...counters };
+    claude = { runtime: CLAUDE, status: 'not-read', reason };
+  }
+  return { usage, sources: [claude, ...others], locations: { checked, notes } };
 }
 
 function generate(args, deps = {}) {
@@ -126,17 +198,8 @@ function generate(args, deps = {}) {
     return m.value;
   };
   const win = lr.usageWindow(entries, { prdPath: a.prd, trdPath: a.trd }, runReader);
-  const left = remaining();
-  const usage = left <= 0
-    ? { ok: false, status: 'partial', reason: `usage source partial: the ${budgetMs} ms generate time budget was exhausted before the transcript read`, skippedLines: 0, skippedFiles: 0 }
-    : us.readUsage({
-      runtime: a.runtime || 'claude',
-      sessionDir: a['session-dir'] || defaultSessionDir(root),
-      windowStartMs: win ? win.startMs : undefined,
-      windowEndMs: win ? win.endMs : undefined,
-      maxMs: Math.min(left, 6000),
-      ...(deps.clock ? { clock: deps.clock } : {}),
-    });
+  const cover = readCoverage({ a, root, win, remaining, budgetMs, deps });
+  const usage = cover.usage;
   const report = lr.buildPhaseReport({
     entries,
     pair: { prdPath: a.prd, trdPath: a.trd },
@@ -145,7 +208,7 @@ function generate(args, deps = {}) {
     priceList: prices,
     options: { idleThresholdSec: project.idleThresholdSec },
   });
-  const content = lr.renderReport({ root, tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), override: a.override, priceListDate: prices.date, report, definitions });
+  const content = lr.renderReport({ root, tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), override: a.override, priceListDate: prices.date, report, definitions, usageSources: cover.sources, locations: cover.locations });
   const w = lr.writeReport(root, tag.tag, content);
   if (!w.ok) return w;
   return { ok: true, reportPath: w.reportPath, unknownPhases: report.phases.filter(p => p.elapsedSec === lr.UNKNOWN).map(p => p.phase) };

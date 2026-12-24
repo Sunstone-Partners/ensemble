@@ -15,16 +15,16 @@ describe('vendorLifecycleTooling', () => {
   test('vendors the three libs and the config beside them', () => {
     const vendorRoot = path.join(tmp, 'vendor');
     const { files } = vendorLifecycleTooling({ sourceRoot: ROOT, vendorRoot });
-    for (const f of ['lib/lifecycle-report-cli.js', 'lib/lifecycle-report.js', 'lib/lifecycle-usage-sources.js', 'config/lifecycle-report.json']) {
+    for (const f of ['lib/lifecycle-report-cli.js', 'lib/lifecycle-report.js', 'lib/lifecycle-usage-sources.js', 'lib/lifecycle-session-locations.js', 'config/lifecycle-report.json']) {
       expect(fs.existsSync(path.join(vendorRoot, f))).toBe(true);
     }
-    expect(files).toHaveLength(4);
+    expect(files).toHaveLength(5);
   });
 
   test('dry run writes nothing', () => {
     const vendorRoot = path.join(tmp, 'vendor');
     const { files } = vendorLifecycleTooling({ sourceRoot: ROOT, vendorRoot, dryRun: true });
-    expect(files).toHaveLength(4);
+    expect(files).toHaveLength(5);
     expect(fs.existsSync(vendorRoot)).toBe(false);
   });
 
@@ -44,7 +44,7 @@ describe('vendorLifecycleTooling', () => {
 describe('generated Codex bundle and tool-path-resolution tier', () => {
   test('.codex vendor tree holds the lifecycle tooling', () => {
     const v = path.join(ROOT, 'packages', 'codex', '.codex', 'skills', 'vendor');
-    for (const f of ['lib/lifecycle-report-cli.js', 'lib/lifecycle-report.js', 'lib/lifecycle-usage-sources.js', 'config/lifecycle-report.json']) {
+    for (const f of ['lib/lifecycle-report-cli.js', 'lib/lifecycle-report.js', 'lib/lifecycle-usage-sources.js', 'lib/lifecycle-session-locations.js', 'config/lifecycle-report.json']) {
       expect(fs.existsSync(path.join(v, f))).toBe(true);
     }
   });

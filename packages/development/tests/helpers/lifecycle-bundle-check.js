@@ -13,7 +13,7 @@ const path = require('path');
 
 const INSTRUCTION_RE = /lifecycle-report-cli\.js|\$LIFECYCLE_CLI|LIFECYCLE_CLI\b|Step 5b|LIFECYCLE MARK FAILED|lifecycle report/;
 const TEXT_EXT = new Set(['.md', '.json', '.yaml', '.yml', '.txt']);
-const REQUIRED_TOOLING = ['lib/lifecycle-report-cli.js', 'lib/lifecycle-report.js', 'lib/lifecycle-usage-sources.js', 'config/lifecycle-report.json'];
+const REQUIRED_TOOLING = ['lib/lifecycle-report-cli.js', 'lib/lifecycle-report.js', 'lib/lifecycle-usage-sources.js', 'lib/lifecycle-session-locations.js', 'config/lifecycle-report.json'];
 
 function walk(dir, out = []) {
   if (!fs.existsSync(dir)) return out;
