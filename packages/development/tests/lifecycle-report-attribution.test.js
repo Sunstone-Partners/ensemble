@@ -39,9 +39,12 @@ describe('no double count', () => {
     const r = build(entries, records);
     const phaseSum = r.phases.reduce((a, p) => a + (p.cost.usd || 0), 0);
     expect(phaseSum + r.unattributed.cost.usd).toBeCloseTo(records.length, 9);
+    // #640 decision 4: the total is the real spend, so it includes the unattributed usage.
+    expect(r.totals.cost.usd).toBeCloseTo(records.length, 9);
     expect(r.phases.reduce((a, p) => a + p.usageRecords, 0) + r.unattributed.records).toBe(records.length);
     expect(r.unattributed.records).toBe(1);
-    expect(r.totals.cost.excludesUnattributed).toBe(true);
+    expect(r.totals.cost.excludesUnattributed).toBe(false);
+    expect(r.totals.cost.includesUnattributedUsd).toBeCloseTo(1, 9);
   });
   test('no unattributed usage: the total says nothing is excluded', () => {
     const r = build([...span('Implement', '10:00', '11:00')], [rec('10:30')]);

@@ -156,9 +156,10 @@ function streamLines(file, limits, started, clock, totalBefore, onLine) {
 
 /**
  * Read recorded usage for the project's session directory.
- * opts: { runtime='claude', sessionDir, sessionId? }. With sessionId, reads
- * <sessionId>.jsonl and <sessionId>/subagents/*.jsonl; without, every top-level
- * session file and its subagents. A record repeated under one requestId counts once
+ * opts: { runtime='claude', sessionDir, sessionId?, sessionIds? }. With sessionId or sessionIds (a list, each checked
+ * like sessionId), reads <id>.jsonl and <id>/subagents/*.jsonl for those sessions only and the result's `scope` is
+ * 'run-sessions' and `missingSessions` lists the ids with no transcript; without, every top-level session file and its subagents and `scope` is 'all-sessions' (the figures can
+ * include other sessions). `sessions` lists the ids that had a transcript. A record repeated under one requestId counts once
  * (the last occurrence wins, since streamed partials grow; message.id is the key when requestId is absent). Returns { ok:true, records, skippedLines } or
  * { ok:false, status:'unavailable', reason }, or { ok:false, status:'partial', reason } when a
  * size or time bound (opts.maxFileBytes, maxTotalBytes, maxMs, maxLineChars) is exceeded, or
@@ -171,26 +172,34 @@ function streamLines(file, limits, started, clock, totalBefore, onLine) {
  */
 function readUsage(opts = {}) {
   const { runtime = 'claude', sessionDir, sessionId } = opts;
+  const sessionIds = Array.isArray(opts.sessionIds) ? opts.sessionIds : undefined;
   if (runtime !== 'claude') {
     return { ok: false, status: 'unavailable', reason: `no usage source for runtime ${String(runtime)}` };
   }
   if (typeof sessionDir !== 'string' || !fs.existsSync(sessionDir)) {
     return { ok: false, status: 'unavailable', reason: 'session directory not found' };
   }
+  const validId = id => typeof id === 'string' && /^[A-Za-z0-9._-]+$/.test(id) && !/^\.+$/.test(id);
   let ids;
-  if (sessionId !== undefined) {
-    if (typeof sessionId !== 'string' || !/^[A-Za-z0-9._-]+$/.test(sessionId) || /^\.+$/.test(sessionId)) {
+  let scope = 'all-sessions';
+  if (sessionIds !== undefined || sessionId !== undefined) {
+    const wanted = sessionIds !== undefined ? sessionIds : [sessionId];
+    if (wanted.length === 0 || !wanted.every(validId)) {
       return { ok: false, status: 'unavailable', reason: 'invalid session id' };
     }
-    ids = [sessionId];
+    ids = [...new Set(wanted)];
+    scope = 'run-sessions';
   } else {
     ids = listJsonl(sessionDir).map(f => path.basename(f, '.jsonl'));
   }
   const files = [];
+  const found = [];
   for (const id of ids) {
+    const before = files.length;
     const main = path.join(sessionDir, `${id}.jsonl`);
     if (fs.existsSync(main)) files.push(main);
     files.push(...listJsonl(path.join(sessionDir, id, 'subagents')));
+    if (files.length > before) found.push(id);
   }
   if (files.length === 0) return { ok: false, status: 'unavailable', reason: 'no session transcripts found' };
 
@@ -268,7 +277,7 @@ function readUsage(opts = {}) {
       return (an ? 0 : a.t - b.t) || a.i - b.i;
     })
     .map(x => x.rec);
-  return { ok: true, records, skippedLines, skippedFiles, filteredFiles };
+  return { ok: true, records, skippedLines, skippedFiles, filteredFiles, scope, sessions: found, missingSessions: ids.filter(id => !found.includes(id)) };
 }
 
 function readJson(file) {

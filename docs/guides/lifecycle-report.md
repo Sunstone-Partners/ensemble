@@ -20,7 +20,7 @@ so a feature's real effort is on record without anyone filling in a form.
   (running suites, fixing what they find: marked around each test-runner delegation and the fix loop it triggers) and **Verification** (code review and completion verification).
 - Per phase: elapsed time (the phase's own span; spans of different phases can overlap, for example when Implement and Test alternate per task), active time (idle gaps removed), its share of total active time, cost in USD, and whether the cost is `measured`,
   `partial` or `unknown`. A figure that cannot be measured is shown as `unknown`, never as zero.
-- Totals, any usage that no phase span covers (listed as unattributed), the usage source, the date of the price
+- Totals (the cost total includes any usage that no phase span covers; that usage is also listed on its own as unattributed, and is left out of the total only when it cannot be priced), the usage source, the date of the price
   list, and the definition of each phase. Each phase section carries a `Definition:` line (and an `activities` list in the
   frontmatter) read from the shipped config, identical for every report unless the project overrides it. To change the activities listed for each phase, give `phases` in `.ensemble/lifecycle-report.json` in the same shape as the shipped file (all four phases, in order, each with a non-empty `activities` list). The phase names and the marks that feed them are fixed.
 - A frontmatter block with the same figures in machine-readable form.
@@ -97,6 +97,10 @@ entry prices as `unknown`, and the report names it.
 ## Usage source
 
 `generate` reads Claude Code session transcripts for the project, but only those that can overlap the work: the window is the earliest to the latest ledger mark plus the Plan run's window, widened by one hour each side. A transcript last modified before the window, or born (and, for a copied file, starting) after it, is never opened; the report counts nothing from it. Transcripts are read in bounded chunks, never loaded whole, and the size limits apply to the files that remain: a file over 64 MiB, more than 256 MiB in total or more than 6 seconds of reading makes the usage source `partial`. A transcript that overlaps the window but cannot be read also makes it `partial`, naming how many files. In both cases cost is `unknown` with that reason, never a partial figure or zero, and the report notes the skipped files and lines. A model id is copied into the report only when it is letters, digits and `. _ : / -` (up to 100 characters). With no marks and no Plan run there is no window and every transcript is read.
+
+**Which sessions are priced.** Each mark records the session id it was written from (`ENSEMBLE_SESSION_ID`, `CLAUDE_SESSION_ID` or `CLAUDE_CODE_SESSION_ID`, when set and file-name safe). `generate` prices only those sessions and their subagents, so other sessions running at the same time are not counted. The cost is keyed only when every mark names a session, there are at most 50 of them, and each has a transcript. When any mark has no session id, a recorded session has no transcript, or there are more than 50, keying would give a figure that is too low and still looks measured, so every session in the window is priced instead and the report says the cost "includes other sessions", with the reason (in the phase and total cost lines, the Usage source section and the Notes); it can then be too high. When no transcript is found at all the cost is `unknown`.
+
+**Parallel tracks.** Spans of different phases can overlap, and a usage record does not say which track made it. A record covered by several spans is assigned to the earliest-started one and counted: the phase then notes how many of its records fell in overlapping spans and that the split between phases is not exact. The total is exact either way.
 
 ## Idle threshold
 
