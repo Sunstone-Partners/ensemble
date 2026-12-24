@@ -631,7 +631,7 @@ function oneLine(v, max = 300) {
 function costFigure(c) {
   const cost = c || {};
   return (cost.label === 'measured' || cost.label === 'partial') && typeof cost.usd === 'number' && Number.isFinite(cost.usd)
-    ? { label: cost.label, currency: 'USD', usd: usdFigure(cost.usd) }
+    ? { label: cost.label, currency: 'USD', usd: usdFigure(cost.usd), ...(cost.note === 'includes other sessions' ? { note: cost.note } : {}) }
     : { label: 'unknown', currency: 'USD', usd: null, reason: oneLine(cost.reason || (cost.label === 'measured' ? 'priced figure is not a finite number' : 'unavailable')), models: (cost.models || []).map(m => oneLine(m, 120)) };
 }
 /** A report path as written in the report: relative to the project root, never an absolute path or home directory. */
@@ -786,7 +786,7 @@ function fmtCost(c) {
     const models = c.models && c.models.length > 0 ? `; models: ${c.models.join(', ')}` : '';
     return `unknown${c.reason ? ` (${c.reason}${models})` : ''}`;
   }
-  return `${c.usd} USD (${c.label})`;
+  return `${c.usd} USD (${c.label}${c.note ? `; ${c.note}` : ''})`;
 }
 function fmtPct(v) { return v === null || v === undefined ? 'unknown' : `${v} %`; }
 

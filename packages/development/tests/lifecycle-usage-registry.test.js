@@ -55,3 +55,40 @@ describe('readUsageSources', () => {
     }
   });
 });
+
+describe('TRD-002 extension point with attribution', () => {
+  const rec = (model, input) => ({ ts: '2026-01-01T00:00:00Z', model, inputTokens: input, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
+  const prices = { ok: true, models: { 'm-1': { input: 1, output: 1, cacheWrite: 1, cacheRead: 1 } } };
+
+  test('a supplied source is merged, priced like Claude records, and read', () => {
+    const src = { runtime: 'Zed', attribution: 'exact', read: () => ({ ok: true, records: [rec('m-1', 1e6)] }) };
+    const r = us.readUsageSources({ sessionDir: SESSION_DIR, sources: [src] });
+    expect(r.sources.find(s => s.runtime === 'Zed')).toEqual({ runtime: 'Zed', status: 'read' });
+    const mine = r.records.filter(x => x.model === 'm-1');
+    expect(us.priceUsage(mine, prices)).toEqual({ label: 'measured', currency: 'USD', usd: 1 });
+  });
+
+  test('a throwing or unrecognised source is not-read with a reason and no records', () => {
+    const boom = { runtime: 'Boom', read: () => { throw new Error('bad'); } };
+    const odd = { runtime: 'Odd', read: () => ({ ok: true, records: 'nope' }) };
+    const r = us.readUsageSources({ sessionDir: SESSION_DIR, sources: [boom, odd] });
+    expect(r.sources.find(s => s.runtime === 'Boom')).toMatchObject({ status: 'not-read', reason: expect.stringContaining('bad') });
+    expect(r.sources.find(s => s.runtime === 'Odd')).toMatchObject({ status: 'not-read', reason: expect.any(String) });
+    expect(r.records.some(x => x.model === 'm-1')).toBe(false);
+  });
+
+  test('cost from only a shared source says it includes other sessions; mixed sources do not', () => {
+    const shared = { runtime: 'Sh', attribution: 'shared', read: () => ({ ok: true, records: [rec('m-1', 1e6)] }) };
+    const r = us.readUsageSources({ sessionDir: SESSION_DIR, sources: [shared] });
+    const only = r.records.filter(x => x.attribution === 'shared');
+    expect(us.priceUsage(only, prices)).toMatchObject({ label: 'measured', note: 'includes other sessions' });
+    expect(us.priceUsage([...only, rec('m-1', 1)], prices).note).toBeUndefined();
+  });
+
+  test('a model with no price in a further source is unknown and named', () => {
+    const src = { runtime: 'Zed', read: () => ({ ok: true, records: [rec('mystery-9', 5)] }) };
+    const r = us.readUsageSources({ sessionDir: SESSION_DIR, sources: [src] });
+    const c = us.priceUsage(r.records.filter(x => x.model === 'mystery-9'), prices);
+    expect(c).toMatchObject({ label: 'unknown', usd: null, models: ['mystery-9'] });
+  });
+});

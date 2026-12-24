@@ -271,6 +271,67 @@ function readUsage(opts = {}) {
   return { ok: true, records, skippedLines, skippedFiles, filteredFiles };
 }
 
+/**
+ * Source registry (REQ-001). Each entry names a runtime and, when a verified usage reader exists, reads it.
+ * Only Claude Code has a reader; the others are registered as not-read until one is added and verified.
+ */
+const SOURCE_REGISTRY = [
+  { runtime: 'Claude Code', read: opts => readUsage({ ...opts, runtime: 'claude' }) },
+  { runtime: 'Codex' },
+  { runtime: 'OpenCode' },
+  { runtime: 'Pi' },
+  { runtime: 'OMP' },
+  { runtime: 'Foreman' }
+];
+const USAGE_SOURCE_RUNTIMES = SOURCE_REGISTRY.map(s => s.runtime);
+
+/** Keep a reason free of absolute paths and the home directory. */
+function scrubReason(text) {
+  let out = String(text);
+  const home = require('os').homedir();
+  if (home) out = out.split(home).join('~');
+  return out.replace(/(^|[\s(])(?:\/|[A-Za-z]:\\)[^\s,)]*/g, '$1<path>').replace(/~[^\s,)]*/g, '<path>');
+}
+
+/**
+ * Read every registered usage source. Returns { sources:[{runtime, status:'read'|'not-read', reason?}], records }.
+ * A runtime with no reader, or whose reader fails, is `not-read` with a reason and contributes no records
+ * (its cost is unknown, never zero). A reader that opened its records is `read` even if none fell in the window.
+ */
+function readUsageSources(opts = {}) {
+  const sources = [];
+  const records = [];
+  // Further sources arrive as opts.sources: [{runtime, read(opts), attribution}] (TRD-002). They are read and priced
+  // exactly like Claude Code records; a source that throws or returns an unrecognised shape is not-read.
+  const extra = Array.isArray(opts.sources) ? opts.sources.filter(s => s && typeof s === 'object') : [];
+  for (const entry of [...SOURCE_REGISTRY, ...extra]) {
+    const runtime = typeof entry.runtime === 'string' && entry.runtime ? entry.runtime : '(unnamed source)';
+    const shared = entry.attribution === 'shared';
+    const status = (st, reason) => ({ runtime, status: st, ...(reason ? { reason } : {}), ...(shared && st === 'read' ? { attribution: 'shared' } : {}) });
+    if (typeof entry.read !== 'function') {
+      sources.push(status('not-read', `no verified usage record for ${runtime}`));
+      continue;
+    }
+    let res;
+    try {
+      res = entry.read(opts);
+    } catch (e) {
+      sources.push(status('not-read', scrubReason(`usage reader failed: ${(e && e.message) || 'error'}`)));
+      continue;
+    }
+    if (res && res.ok === true && Array.isArray(res.records) && res.records.every(r => r && typeof r === 'object')) {
+      sources.push(status('read'));
+      // Records from a shared source cannot be told apart from other work in the same period: mark them.
+      records.push(...(shared ? res.records.map(r => ({ ...r, attribution: 'shared' })) : res.records));
+    } else if (res && res.ok === true) {
+      sources.push(status('not-read', `unrecognised usage record format from ${runtime}`));
+    } else {
+      sources.push(status('not-read', scrubReason((res && res.reason) || `no verified usage record for ${runtime}`)));
+    }
+  }
+  return { sources, records };
+}
+
 function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
@@ -373,7 +434,13 @@ function priceUsage(usage, priceList) {
     const models = [...missing].sort();
     return unknown(`missing price entry for ${models.join(', ')}`, models);
   }
-  return { label: 'measured', currency: 'USD', usd };
+  const measured = { label: 'measured', currency: 'USD', usd };
+  // Usage that came only from a source whose records cannot be told apart from other sessions carries that label.
+  if (records.every(r => RATE_KEYS.every(k => count(r[TOKEN_FIELD[k]]) === 0) || r.attribution === 'shared')) {
+    measured.attribution = 'shared';
+    measured.note = 'includes other sessions';
+  }
+  return measured;
 }
 
-module.exports = { readUsage, loadPriceList, priceUsage, DEFAULT_CONFIG_PATH, OVERRIDE_RELATIVE };
+module.exports = { readUsage, readUsageSources, USAGE_SOURCE_RUNTIMES, loadPriceList, priceUsage, DEFAULT_CONFIG_PATH, OVERRIDE_RELATIVE };
