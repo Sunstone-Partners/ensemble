@@ -439,13 +439,28 @@ function modeZeroBlocksReads() {
   }
 }
 
-/** The real repository this checkout belongs to (never a scenario repo). */
-const realRepo = () => execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: __dirname, encoding: 'utf8' }).trim();
+const CHECKOUT_ROOT = path.resolve(__dirname, '..', '..', '..');
 
-/** `git status --porcelain` of the real repository, as a sorted list of lines. */
+/**
+ * The real repository this checkout belongs to (never a scenario repo). A snapshot copy that is not a git
+ * checkout (the review's test baseline runs in one) falls back to the checkout directory itself.
+ */
+function realRepo() {
+  try {
+    return execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: __dirname, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return CHECKOUT_ROOT;
+  }
+}
+
+/** `git status --porcelain` of the real repository, as a sorted list of lines; null when it is not a git checkout. */
 function realRepoStatus() {
-  return execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: realRepo(), encoding: 'utf8' })
-    .split('\n').filter(Boolean).sort();
+  try {
+    return execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: realRepo(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+      .split('\n').filter(Boolean).sort();
+  } catch {
+    return null;
+  }
 }
 
 /** Report files present under the real repository's `docs/reports/`. */
