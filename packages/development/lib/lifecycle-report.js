@@ -716,7 +716,28 @@ function figuresOf(input) {
       skippedLines: usage.skippedLines || 0,
       skippedFiles: usage.skippedFiles || 0,
     },
+    ...(i.override !== undefined ? { override: overrideFigure(i.override) } : {}),
   };
+}
+
+/** The override figure; a malformed marker throws rather than silently dropping the statement. */
+function overrideFigure(o) {
+  const v = validateOverride(o);
+  if (!v.ok) throw new Error(`invalid close override: ${v.message}`);
+  return { verdict: 'INCOMPLETE', overridden: true, gapCount: o.gapCount };
+}
+
+/**
+ * Validate the close-override marker: undefined (none) or exactly { verdict: 'INCOMPLETE', gapCount }
+ * with gapCount a non-negative integer. Anything else is INVALID_INPUT.
+ */
+function validateOverride(o) {
+  if (o === undefined) return { ok: true };
+  if (o === null || typeof o !== 'object' || Array.isArray(o) || o.verdict !== 'INCOMPLETE'
+    || !Number.isInteger(o.gapCount) || o.gapCount < 0) {
+    return { ok: false, code: 'INVALID_INPUT', message: "override must be { verdict: 'INCOMPLETE', gapCount: <non-negative integer> }" };
+  }
+  return { ok: true };
 }
 
 function yamlScalar(v) {
@@ -772,7 +793,8 @@ function fmtPct(v) { return v === null || v === undefined ? 'unknown' : `${v} %`
 /**
  * Render the lifecycle report: YAML frontmatter holding every figure in machine-readable
  * form, then the body with the same figures and units. Headings are fixed and in a fixed
- * order: Plan, Implement, Test, Verification, Totals, Unattributed usage, Usage source, Notes.
+ * order: Close override (only when the close overrode an INCOMPLETE verdict; emitted first),
+ * Plan, Implement, Test, Verification, Totals, Unattributed usage, Usage source, Notes.
  * Only figures, ids, paths and short reasons are written; no transcript text can reach here.
  */
 function renderReport(input) {
@@ -785,6 +807,12 @@ function renderReport(input) {
   out.push(`- Generated: ${f.generatedAt}`);
   out.push(`- Runs counted: ${f.runs.length > 0 ? f.runs.join(', ') : 'none found'}`);
   out.push(`- Price list date: ${f.priceListDate}`, '');
+  if (f.override) {
+    out.push('## Close override', '');
+    out.push(`- Verdict: ${f.override.verdict}`);
+    out.push('- Close: overridden');
+    out.push(`- Gap count: ${f.override.gapCount}`, '');
+  }
   for (const p of f.phases) {
     out.push(`## ${p.phase}`, '');
     out.push(`- Definition: ${p.activities.length > 0 ? p.activities.join('; ') : 'none'}`);
@@ -873,6 +901,7 @@ module.exports = {
   figuresOf,
   toYaml,
   renderReport,
+  validateOverride,
   writeReport,
   NO_ACTIVITY,
   attributeUsage,

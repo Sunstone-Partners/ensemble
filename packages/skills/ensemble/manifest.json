@@ -394,6 +394,9 @@
     "closure.js": [
       "packages/development/lib/engine/closure.js"
     ],
+    "criteria-review.js": [
+      "packages/development/lib/engine/criteria-review.js"
+    ],
     "describe.js": [
       "packages/development/lib/engine/describe.js"
     ],
@@ -430,6 +433,9 @@
     "ledger.js": [
       "packages/development/lib/engine/ledger.js",
       "packages/development/lib/toolchain/ledger.js"
+    ],
+    "lifecycle-report-step.js": [
+      "packages/development/lib/engine/lifecycle-report-step.js"
     ],
     "messages.js": [
       "packages/development/lib/engine/messages.js"
@@ -515,6 +521,9 @@
     ],
     "implement-resume.js": [
       "packages/development/lib/engine/verbs/implement-resume.js"
+    ],
+    "implement-review-criteria.js": [
+      "packages/development/lib/engine/verbs/implement-review-criteria.js"
     ],
     "implement-scaffold.js": [
       "packages/development/lib/engine/verbs/implement-scaffold.js"
