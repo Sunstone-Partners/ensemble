@@ -349,7 +349,7 @@ describe('an unresolvable ENSEMBLE_CLI halts', () => {
     expect(row).toContain('`vendor/lib/ensemble-cli.js`');
 
     expect(text).toMatch(
-      /If none of the five tiers resolve[\s\S]*?prints its own error message and HALTs\/exits/
+      /If none of the six tiers resolve[\s\S]*?prints its own error message and HALTs\/exits/
     );
   });
 
