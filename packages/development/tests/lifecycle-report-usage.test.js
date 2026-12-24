@@ -73,7 +73,23 @@ describe('loadPriceList override', () => {
       expect(Object.keys(rates).sort()).toEqual(['cacheRead', 'cacheWrite', 'input', 'output']);
     }
   });
-  test('shipped price list holds exactly the verified models and rates', () => {
+  // A wrong rate in the shipped table must trip something other than a copy of the table, so check what must hold for any
+  // Anthropic price list: rates are positive and finite, a cache read costs less than fresh input, a cache write costs at
+  // least fresh input, and output costs at least input. This still cannot prove a rate matches the vendor's published
+  // price; that is checked by a maintainer when the table changes (the report states the list's date).
+  test('every shipped rate is finite and positive, and the rates keep their usual order', () => {
+    const pl = us.loadPriceList({ root });
+    expect(Object.keys(pl.models).length).toBeGreaterThan(0);
+    for (const [id, r] of Object.entries(pl.models)) {
+      for (const k of ['input', 'output', 'cacheWrite', 'cacheRead']) {
+        expect(Number.isFinite(r[k]) && r[k] > 0).toBe(true);
+      }
+      expect({ id, ok: r.cacheRead < r.input }).toEqual({ id, ok: true });
+      expect({ id, ok: r.cacheWrite >= r.input }).toEqual({ id, ok: true });
+      expect({ id, ok: r.output >= r.input }).toEqual({ id, ok: true });
+    }
+  });
+  test('shipped price list equals the table reviewed on its date (a change to a rate must change this test on purpose; it does not check the vendor price)', () => {
     const pl = us.loadPriceList({ root });
     expect(pl.date).toBe('2026-12-22');
     const rate = (input, output, cacheWrite, cacheRead) => ({ input, output, cacheWrite, cacheRead });
