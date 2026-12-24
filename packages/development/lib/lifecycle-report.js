@@ -5,8 +5,8 @@
  *
  * This module holds tag derivation, the PRD/TRD pair check and input validation
  * (TRD-001), the span ledger helpers (TRD-002), time arithmetic (TRD-003) and
- * attribution and totals (TRD-005). Rendering and writing the report is TRD-006. Idle gaps inside a span are
- * detected from activity timestamps (options.activity); buildPhaseReport passes them.
+ * attribution and totals (TRD-005). Rendering and writing the report is TRD-006. Silence inside a span is
+ * active time; only gaps between spans are removed (#640 decision 3).
  * Pure except readPhaseDefinitions, which reads the shipped config file.
  * Callers pass paths and text in, and get plain results back.
  */
@@ -261,13 +261,14 @@ function readPhaseDefinitions(configPath = DEFAULT_CONFIG_PATH, projectPhases) {
 }
 
 /**
- * The per-project override file <root>/.ensemble/lifecycle-report.json, for the two non-price settings:
- * `idleThresholdSec` (a finite number >= 0; default DEFAULT_IDLE_THRESHOLD_SEC) and `phases` (the activities
- * each phase covers, same shape as the shipped config). Prices are read by lifecycle-usage-sources.
- * Returns {ok:true, idleThresholdSec, phases?} or {ok:false, code:'CONFIG_ERROR', message}. A missing file is fine.
+ * The per-project override file <root>/.ensemble/lifecycle-report.json, for the one non-price setting:
+ * `phases` (the activities each phase covers, same shape as the shipped config). Prices are read by
+ * lifecycle-usage-sources. An `idleThresholdSec` left in an older file is ignored: silence inside a span
+ * is active time (owner decision 3 of #640).
+ * Returns {ok:true, phases?} or {ok:false, code:'CONFIG_ERROR', message}. A missing file is fine.
  */
 function readProjectSettings(root) {
-  const out = { ok: true, idleThresholdSec: DEFAULT_IDLE_THRESHOLD_SEC };
+  const out = { ok: true };
   if (!isString(root)) return out;
   const file = path.join(root, '.ensemble', 'lifecycle-report.json');
   if (!fs.existsSync(file)) return out;
@@ -278,17 +279,10 @@ function readProjectSettings(root) {
     return { ok: false, code: 'CONFIG_ERROR', message: `cannot read project lifecycle report config: ${e.message}` };
   }
   if (!cfg || typeof cfg !== 'object') return out;
-  if (cfg.idleThresholdSec !== undefined) {
-    if (typeof cfg.idleThresholdSec !== 'number' || !Number.isFinite(cfg.idleThresholdSec) || cfg.idleThresholdSec < 0) {
-      return { ok: false, code: 'CONFIG_ERROR', message: 'idleThresholdSec in the project config must be a number of seconds, 0 or more' };
-    }
-    out.idleThresholdSec = cfg.idleThresholdSec;
-  }
   if (cfg.phases !== undefined) out.phases = cfg.phases;
   return out;
 }
 
-const DEFAULT_IDLE_THRESHOLD_SEC = 1800;
 const UNKNOWN = 'unknown';
 const ISO_TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 
@@ -349,22 +343,18 @@ function segmentsFromEntries(entries, phase) {
  * Elapsed (wall-clock) and active time, in seconds, for closed segments.
  *  - elapsed: this phase's own span, first start (including an interrupted attempt) to last end, so it
  *    includes every gap. Spans of different phases can overlap, so they are not summed (see buildPhaseReport).
- *  - active: elapsed with idle gaps removed. A gap is (a) the time between one segment's end
- *    and the next segment's start (paused, parked for failure, resumed later), or (b) a span
- *    longer than idleThresholdSec between activity timestamps inside a segment (with no
- *    activity timestamps there is no evidence of idleness, so the span counts as active).
+ *  - active: the time inside the phase's start/end spans. Everything inside a span counts as active, however
+ *    long the model was silent (a long wait for a test run or a review is work in progress; owner decision 3 of
+ *    #640). Only a gap BETWEEN spans is removed: the time between one segment's end and the next segment's start
+ *    (paused, parked for failure, resumed later), and an interrupted attempt before a retry.
  *  Every removed gap is listed in `gaps` ({startMs,endMs,seconds,kind}) so none is silent.
  * A negative delta (end before start) is clamped to 0, as run-trace.js does.
- * `activity` is an optional list of timestamps that show work was happening.
  */
 function computeTime(segments, options = {}) {
-  const threshold = Number.isFinite(options.idleThresholdSec) && options.idleThresholdSec >= 0
-    ? options.idleThresholdSec : DEFAULT_IDLE_THRESHOLD_SEC;
   const segs = (Array.isArray(segments) ? segments : []).map(s => ({ startMs: toMs(s && s.startMs), endMs: toMs(s && s.endMs) }));
   if (segs.length === 0 || segs.some(s => !Number.isFinite(s.startMs) || !Number.isFinite(s.endMs))) {
     return unknownTime('missing start or end record');
   }
-  const acts = (Array.isArray(options.activity) ? options.activity : []).map(toMs).filter(Number.isFinite).sort((a, b) => a - b);
   // Clamp negative deltas, then merge overlapping segments so shared time is counted once.
   const ordered = [];
   segs.map(s => ({ startMs: s.startMs, endMs: Math.max(s.startMs, s.endMs) }))
@@ -387,15 +377,7 @@ function computeTime(segments, options = {}) {
   const gaps = [];
   let activeMs = 0;
   ordered.forEach((s, i) => {
-    const { endMs: end } = s; // clamped to >= start when merging
-    const inside = acts.filter(t => t > s.startMs && t < end);
-    // With no activity records there is no evidence of idleness: the span counts as active.
-    const points = inside.length > 0 ? [s.startMs, ...inside, end] : [s.startMs, end];
-    for (let k = 1; k < points.length; k += 1) {
-      const d = points[k] - points[k - 1];
-      if (inside.length > 0 && d > threshold * 1000) gaps.push({ startMs: points[k - 1], endMs: points[k], seconds: d / 1000, kind: 'idle' });
-      else activeMs += d;
-    }
+    activeMs += s.endMs - s.startMs; // clamped to >= start when merging; silence inside a span is active
     if (i > 0) {
       const prevEnd = ordered[i - 1].endMs;
       const d = s.startMs - prevEnd;
@@ -554,10 +536,10 @@ function sumKnown(phases, pick) {
  *   usage       readUsage result ({ok, records, skippedLines} or {ok:false, reason})
  *   priceList   loadPriceList result
  *   priceUsage  optional pricing function (default: lifecycle-usage-sources.priceUsage)
- *   options     {idleThresholdSec}
+ *   options     (none used now; kept for callers)
  * Every phase is present. A phase with no span is marked `no recorded activity` and its
- * time and cost are unknown (never zero). Each phase's usage timestamps are passed to
- * computeTime as `activity`, so idle gaps inside a span are detected.
+ * time and cost are unknown (never zero). Usage that falls outside every span is `unattributed`; it is
+ * part of the total cost and shown on its own line (owner decision 4 of #640).
  */
 function buildPhaseReport(input = {}) {
   const entries = Array.isArray(input.entries) ? input.entries : [];
@@ -602,7 +584,7 @@ function buildPhaseReport(input = {}) {
     const mine = att.byPhase[ph] || [];
     const hasEntries = entries.some(e => e && e.phase === ph);
     let time;
-    if (segs.length > 0) time = computeTime(segs, { ...options, activity: mine.map(r => r.ts), interrupted: interruptedOf[ph] });
+    if (segs.length > 0) time = computeTime(segs, { ...options, interrupted: interruptedOf[ph] });
     else time = unknownTime(reasonOf[ph] || `no ${ph} start or end record`);
     const cost = usage.ok ? priceFn(mine, input.priceList) : unavailableCost();
     const status = segs.length === 0 && !hasEntries && !(ph === 'Plan' && plan.runIds.length > 0) ? NO_ACTIVITY
@@ -1025,7 +1007,6 @@ module.exports = {
   attributeUsage,
   buildPhaseReport,
   makeRunIndexReader,
-  DEFAULT_IDLE_THRESHOLD_SEC,
   UNKNOWN,
   segmentsFromEntries,
   computeTime,

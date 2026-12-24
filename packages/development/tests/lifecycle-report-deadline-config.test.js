@@ -98,22 +98,13 @@ describe('flag parsing', () => {
 });
 
 describe('project settings in .ensemble/lifecycle-report.json', () => {
-  test('idleThresholdSec changes active time; the default stays 1800 s', () => {
-    const entries = [
-      { phase: 'Implement', event: 'start', ref: null, ts: '2026-12-22T09:00:00.000Z' },
-      { phase: 'Implement', event: 'end', ref: null, ts: '2026-12-22T10:00:00.000Z' },
-    ];
-    const usage = { ok: true, records: [{ ts: '2026-12-22T09:00:30.000Z' }, { ts: '2026-12-22T09:40:00.000Z' }], skippedLines: 0, skippedFiles: 0 };
-    const active = idle => lr.buildPhaseReport({ entries, usage, priceList: { ok: true, models: {} }, options: { idleThresholdSec: idle } }).phases.find(p => p.phase === 'Implement').activeSec;
-    expect(lr.readProjectSettings(project()).idleThresholdSec).toBe(1800);
-    expect(lr.readProjectSettings(project({ override: { idleThresholdSec: 7200 } })).idleThresholdSec).toBe(7200);
-    expect(active(7200)).toBeGreaterThan(active(1800));
-  });
-  test('an invalid threshold or phase override is a CONFIG_ERROR', () => {
-    for (const bad of [{ idleThresholdSec: 'soon' }, { idleThresholdSec: -1 }]) {
-      expect(gen(project({ override: bad }), { runReader: () => ({ ok: true, run: null }) })).toMatchObject({ ok: false, code: 'CONFIG_ERROR' });
-    }
+  test('an invalid phase override is a CONFIG_ERROR', () => {
     expect(gen(project({ override: { phases: [{ id: 'Plan', activities: ['x'] }] } }), { runReader: () => ({ ok: true, run: null }) })).toMatchObject({ ok: false, code: 'CONFIG_ERROR' });
+  });
+  test('an idleThresholdSec left in an older project file is ignored, not an error', () => {
+    expect(lr.readProjectSettings(project({ override: { idleThresholdSec: 7200 } }))).toEqual({ ok: true });
+    const out = gen(project({ override: { idleThresholdSec: 'soon' } }), { runReader: () => ({ ok: true, run: null }) });
+    expect(out.ok).toBe(true);
   });
   test('a phase override changes the definitions in the report', () => {
     const shipped = lr.readPhaseDefinitions().phases;
@@ -122,16 +113,5 @@ describe('project settings in .ensemble/lifecycle-report.json', () => {
     const out = gen(r, { runReader: () => ({ ok: true, run: null }) });
     expect(out.ok).toBe(true);
     expect(fs.readFileSync(out.reportPath, 'utf8')).toMatch(/Definition: Custom Implement work/);
-  });
-  test('the generate command applies the project idle threshold end to end', () => {
-    const rec = (id, ts) => `${JSON.stringify({ timestamp: ts, requestId: id, message: { model: 'm', usage: { input_tokens: 1 } } })}\n`;
-    const activeOf = over => {
-      const r = project(over ? { override: over } : {});
-      fs.writeFileSync(path.join(r, 'sessions', 's.jsonl'), rec('a', '2026-12-22T09:00:30.000Z') + rec('b', '2026-12-22T09:40:00.000Z'));
-      const out = gen(r, { runReader: () => ({ ok: true, run: null }) });
-      expect(out.ok).toBe(true);
-      return /## Implement[\s\S]*?- Active: ([0-9.]+) s/.exec(fs.readFileSync(out.reportPath, 'utf8'))[1];
-    };
-    expect(Number(activeOf({ idleThresholdSec: 7200 }))).toBeGreaterThan(Number(activeOf()));
   });
 });

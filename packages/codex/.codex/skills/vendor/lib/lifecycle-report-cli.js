@@ -88,7 +88,7 @@ function readCoverage({ a, root, win, remaining, budgetMs, deps, sessionIds }) {
   let unreached = 0;
   let checked = 0;
   const reached = todo.length > 0 && remaining() > 0;
-  const first = us.readUsageSources({ ...(reached ? optsFor(todo[0]) : { ...winOpts, ...clockOpt }), ...(deps.sources ? { sources: deps.sources } : {}) });
+  const first = us.readUsageSources({ readClaude: o => us.readUsage(o), ...(reached ? optsFor(todo[0]) : { ...winOpts, ...clockOpt }), ...(deps.sources ? { sources: deps.sources } : {}) });
   others = first.sources.filter(s => s.runtime !== CLAUDE);
   const firstClaude = first.results[CLAUDE];
   const claudeRecords = new Set(firstClaude && Array.isArray(firstClaude.records) ? firstClaude.records : []);
@@ -225,7 +225,7 @@ function generate(args, deps = {}) {
   let usage;
   if (left <= 0) {
     cover = readOnce(false);
-    usage = cover.usage;
+    usage = { ok: false, status: 'partial', reason: `usage source partial: the ${budgetMs} ms generate time budget was exhausted before the transcript read`, skippedLines: 0, skippedFiles: 0 };
   } else {
     // Keyed to the run's own sessions only when the marks name all of them and every one has a transcript; otherwise a
     // figure keyed to some of them would be too low and still look measured, so price every session and say so.
@@ -246,7 +246,6 @@ function generate(args, deps = {}) {
     runReader,
     usage,
     priceList: prices,
-    options: { idleThresholdSec: project.idleThresholdSec },
   });
   const content = lr.renderReport({ root, tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), override: a.override, priceListDate: prices.date, report, definitions, usageSources: cover.sources, locations: cover.locations });
   const w = lr.writeReport(root, tag.tag, content);

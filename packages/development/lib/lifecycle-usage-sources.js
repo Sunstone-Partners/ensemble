@@ -293,8 +293,8 @@ function readUsage(opts = {}) {
  * Only Claude Code has a reader; the others are registered as not-read until one is added and verified.
  */
 const SOURCE_REGISTRY = [
-  // Through module.exports so a caller that wraps readUsage (a test counting reads) sees the registry's reads too.
-  { runtime: 'Claude Code', read: opts => module.exports.readUsage({ ...opts, runtime: 'claude' }) },
+  // opts.readClaude lets the caller read through its own (possibly wrapped) readUsage, so every read goes the same way.
+  { runtime: 'Claude Code', read: opts => (typeof opts.readClaude === 'function' ? opts.readClaude : readUsage)({ ...opts, runtime: 'claude' }) },
   { runtime: 'Codex' },
   { runtime: 'OpenCode' },
   { runtime: 'Pi' },

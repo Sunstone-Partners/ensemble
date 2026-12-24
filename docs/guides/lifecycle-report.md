@@ -24,7 +24,7 @@ so a feature's real effort is on record without anyone filling in a form.
 
 - Four phases: **Plan** (PRD, TRD, task breakdown), **Implement** (building the work and its tests, including authoring a test task), **Test**
   (running suites, fixing what they find: marked around each test-runner delegation and the fix loop it triggers) and **Verification** (code review and completion verification).
-- Per phase: elapsed time (the phase's own span; spans of different phases can overlap, for example when Implement and Test alternate per task), active time (idle gaps removed), its share of total active time, cost in USD, and whether the cost is `measured`,
+- Per phase: elapsed time (the phase's own span; spans of different phases can overlap, for example when Implement and Test alternate per task), active time (the time inside its spans, with gaps between spans removed), its share of total active time, cost in USD, and whether the cost is `measured`,
   `partial` or `unknown`. A figure that cannot be measured is shown as `unknown`, never as zero.
 - Totals (the cost total includes any usage that no phase span covers; that usage is also listed on its own as unattributed, and is left out of the total only when it cannot be priced), the usage source, the date of the price
   list, and the definition of each phase. Each phase section carries a `Definition:` line (and an `activities` list in the
@@ -138,13 +138,30 @@ The configuration directory is `CLAUDE_CONFIG_DIR` when set, otherwise `~/.claud
 
 Finding for the generated OpenCode output: it does not contain the Step 5b report text (the completion-verification skill is not part of the bundle), but it does contain the lifecycle mark text in the `ensemble-beads-build-wave` and `ensemble-implement-bead` skills and the tech-lead-orchestrator agent. The OpenCode generator therefore ships the lifecycle report tooling (`lifecycle-report-cli.js`, `lifecycle-report.js`, `lifecycle-usage-sources.js`, `lifecycle-session-locations.js`, the run-index tool it spawns for Plan time, and `lifecycle-report.json`) under `.opencode/skill/vendor`, beside the toolchain. The `tool-path-resolution` skill is not shipped in the OpenCode bundle, so `$LIFECYCLE_CLI` is not resolved there: the marks instructions then take their stated path of no marks, and a completion or dispatch prints no lifecycle message. A lifecycle failure line appears only if a mark genuinely fails with the tooling present.
 
-## Idle threshold
+## Active time
 
-Active time removes idle gaps from a phase's elapsed time. Inside a span, a gap longer than the idle threshold between two recorded activity timestamps (transcript usage records) is removed; the time between one span's end and the next span's start (parked, resumed later) and an interrupted attempt before a retry are removed too, and the report lists each gap with its kind. The threshold defaults to 30 minutes (1800 seconds). To change it for one project, set `idleThresholdSec` (a number of seconds, 0 or more) in `.ensemble/lifecycle-report.json`, next to the price list; a value that is not such a number makes `generate` fail with `CONFIG_ERROR`. There is no command flag for it. With no activity records inside a span there is no evidence of idleness, so the whole span counts as active.
+Active time is the time inside a phase's start and end marks. A long silent wait inside a span, such as a test run or a review that takes hours with no model activity, is work in progress and counts as active; there is no idle threshold. Only a gap between spans is removed (parked for a failure and resumed later), and an interrupted attempt before a retry; the report lists each removed gap with its kind (`parked` or `interrupted`). An `idleThresholdSec` left in `.ensemble/lifecycle-report.json` by an earlier version is ignored.
 
 ## Time limit
 
 `generate` has one overall limit of 10 seconds. Each run lookup is capped at 3 seconds and remembered (a failed lookup is not repeated), and the transcript read gets what is left, up to 6 seconds. When the limit is reached the affected source is reported as unknown or `partial` with the reason (a Notes line for a failed Plan run lookup, the usage source status for the transcript read), never silently.
+
+## Measured time bound
+
+The 10-second limit above is measured, not assumed. `packages/development/scripts/lifecycle-report-bound.js` (run as `npm run test:lifecycle-bound` in `packages/development`) builds a directory of streamed synthetic transcripts under `~/.omp/lifecycle-bound/`, runs the real `lifecycle-report-cli.js generate` as a child process with process start included in the measured time, prints one JSON line per directory and removes the directory. It exits 1 when a run is over the budget or does not give the expected usage status.
+
+Options: `--size-mb <n>` builds one directory of about that size; `--expect any|complete|partial` states the usage status the run must show (default `any` with `--size-mb`); `--budget-ms <n>` changes the bound (default 10000); `--scratch <dir>` moves the scratch directory (a path under the OS temp directory is refused). With no `--size-mb`, the script builds the full-size pair. The test `tests/lifecycle-report-bound.test.js` uses a reduced size by default and runs the full-size pair only when `LIFECYCLE_BOUND_FULL=1` is set. The release gate sets it. `LIFECYCLE_BOUND_SKIP_FULL=1` opts out of the full-size pair even when `LIFECYCLE_BOUND_FULL=1` is set; the decision is printed either way.
+
+Observed on 2026-12-23 with `npm run test:lifecycle-bound` (no `--size-mb`, so the full pair) on an Apple M5 Max, 18 cores, macOS 27.3, Node 26.15.1:
+
+| Directory | Size | Files | Observed time | Usage source |
+|---|---|---|---|---|
+| complete | 200 MB | 7 | 4.4 s (4436 ms) | `available` |
+| partial | 300 MB | 10 | 3.3 s (3324 ms) | `partial` |
+
+Both are inside the 10-second bound. Times vary with the machine and disk, so treat them as one reference measurement. On a machine slow enough to reach the 6-second read cap before the 200 MB directory is read, the check still passes when the report is labelled partial for the time cap and generation stays inside the bound. The 300 MB directory is above the 256 MiB total read cap, so the transcript read stops at the cap and the run is faster than the complete one.
+
+When a source is partial, as in the 300 MB run, cost is `unknown` with the reason (here `usage source partial: ... pushes the total past the 268435456 byte limit`), the report notes the skipped files and lines, and the bound is never reported as met by dropping data silently.
 
 ## Failure never blocks completion
 

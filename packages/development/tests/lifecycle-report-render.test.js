@@ -82,7 +82,7 @@ describe('machine block', () => {
     expect(test.cost.usd).toBeNull();
     expect(body.split('## Test')[1].split('## Verification')[0]).toContain('Cost: unknown');
   });
-  test('skipped lines and unattributed cost exclusion are shown', () => {
+  test('skipped lines and the unattributed line are shown', () => {
     const { fm, body } = split(lr.renderReport(report({ skipped: 3 })));
     expect(fm.usage.skippedLines).toBe(3);
     expect(fm.totals.cost.excludesUnattributed).toBe(false);

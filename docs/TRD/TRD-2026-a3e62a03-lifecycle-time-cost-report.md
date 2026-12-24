@@ -3,7 +3,7 @@ document_id: TRD-2026-a3e62a03
 label: trd-lifecycle-report
 kind: trd
 prd_reference: docs/PRD/PRD-2026-a3e62a03-lifecycle-time-cost-report.md
-version: 1.0.3
+version: 1.0.4
 status: Locked
 date: 2026-12-22
 design_readiness_score: 4.5
@@ -26,7 +26,7 @@ Based on PRD: docs/PRD/PRD-2026-a3e62a03-lifecycle-time-cost-report.md
 - `lib/lifecycle-report.js` (pure functions): tag derivation and pair check, window and active-time arithmetic, usage attribution, totals, markdown rendering. No I/O except through injected readers, so it is testable without a real session.
 - `lib/lifecycle-report-cli.js`: `mark` (append a phase span event) and `generate` (read ledger, run index, usage and prices; write the report), both driven by command-line flags (see Interfaces), one JSON result per call, never throws past the CLI boundary.
 - `lib/lifecycle-usage-sources.js`: reads recorded usage and returns `[{ts, model, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens}]`. One source ships: Claude Code session transcripts for the project. Other runtimes return `unavailable`, which yields `unknown` cost, never zero.
-- `config/lifecycle-report.json` (shipped default, user-overridable by `.ensemble/lifecycle-report.json`): the activity descriptions listed for each phase (the four phases, their order and the stages grouped into them are fixed; only the wording of the activities is editable), the idle-gap threshold (`idleThresholdSec`, default 1800), and the price list (USD per million tokens, per model id).
+- `config/lifecycle-report.json` (shipped default, user-overridable by `.ensemble/lifecycle-report.json`): the activity descriptions listed for each phase (the four phases, their order and the stages grouped into them are fixed; only the wording of the activities is editable), and the price list (USD per million tokens, per model id).
 - `skills/completion-verification/SKILL.md` gains a Step 5b that runs `generate` only when the verdict is COMPLETE, reports a failure plainly, and never changes the verdict.
 
 **Why code for the arithmetic, files for the policy (Constitution Rule 8):** summing tokens and clock intervals must be exact and testable, so it is code. Which model costs what, and which activity belongs to which phase, are things a maintainer plausibly changes, so they live in a JSON file edited without a rebuild.
@@ -38,8 +38,8 @@ Based on PRD: docs/PRD/PRD-2026-a3e62a03-lifecycle-time-cost-report.md
 
 ## Domain Analysis
 
-- **Phase windows.** Plan: from the run's creation to the `beads_plan` artifact in the run index (existing data, no marks needed). `mark --phase Plan` is accepted, and Plan time falls back to such marks when no run is found, but no shipped skill writes Plan marks: the fallback serves marks written by hand, and without a run or marks Plan is `unknown`. Implement, Test and Verification: spans written by `mark` around task dispatch (a builder dispatch is Implement, including authoring a `TRD-NNN-TEST` task, as PRD REQ-002 counts writing a test as Implement; a test-runner delegation and the fix loop it triggers is Test) and around code review and completion verification (Verification). Spans may overlap when tasks run concurrently, so usage and time are attributed by a sweep line to the earliest-started covering span; instants covered by no span are reported as `unattributed`.
-- **Active time.** A window's active time is its elapsed time minus every gap longer than the idle threshold (default 30 minutes) in which no span event, ledger mark or recorded usage fell. The gap is named in the report.
+- **Phase windows.** Plan: from the run's creation to the `beads_plan` artifact in the run index (existing data, no marks needed). `mark --phase Plan` is accepted, and Plan time falls back to such marks when no run is found, but no shipped skill writes Plan marks: the fallback serves marks written by hand, and without a run or marks Plan is `unknown`. Implement, Test and Verification: spans written by `mark` around task dispatch (a builder dispatch is Implement, including authoring a `TRD-NNN-TEST` task, as PRD REQ-002 counts writing a test as Implement; a test-runner delegation and the fix loop it triggers is Test) and around code review and completion verification (Verification). Spans may overlap when tasks run concurrently, so usage and time are attributed by a sweep line to the earliest-started covering span; instants covered by no span are reported as `unattributed`; that usage is added to the total cost and shown on its own line, so the total is the real spend.
+- **Active time.** A phase's active time is the time inside its start/end spans: a silent wait inside a span (no model activity for any length of time) is active, and there is no idle threshold. Only a gap between spans (parked, resumed later) and an interrupted attempt before a retry are removed from active time, and each is named in the report as `parked` or `interrupted`.
 - **Usage record format (verified in refinement against a live session directory).** Each assistant line of a Claude Code session file carries `timestamp`, `message.model`, `requestId` and `message.usage` with `input_tokens`, `output_tokens`, `cache_creation_input_tokens` and `cache_read_input_tokens`; sub-agent sessions are separate files under `<session>/subagents/`. This is an undocumented runtime detail, so the reader is isolated and tolerant (see Risk Register).
 - **Cost label.** `measured` = recorded usage priced from the price list; `unknown` = no usage source, or a model with no price entry. There is no `estimated` label (PRD 1.0.2, owner decision in #640): a cost is measured or unknown. A report total over phases of which some are `unknown` is labelled `partial`.
 - **Tag.** The PRD and TRD file names share `<year>-<micro_uuid>-<slug>`; that is the tag. A pair whose stems differ gets no report (AC-007-3).
@@ -64,7 +64,7 @@ None. This TRD creates no standalone design documents.
 | `lib/lifecycle-report.js` | Tag, windows, active time, attribution, totals, render |
 | `lib/lifecycle-usage-sources.js` | Recorded usage per runtime; `unavailable` when none |
 | `lib/lifecycle-report-cli.js` | `mark` and `generate`, JSON in/out, exit codes |
-| `config/lifecycle-report.json` | Default phases, idle threshold, USD price list |
+| `config/lifecycle-report.json` | Default phases, USD price list |
 | `.ensemble/lifecycle-report.json` | Optional per-project override, merged over the default |
 | `.ensemble/state/lifecycle/<tag>.jsonl` | Append-only phase span ledger |
 | `skills/completion-verification/SKILL.md` | Step 5b entry point |
@@ -132,10 +132,11 @@ The report engine reads local session records and writes one markdown file. No n
     - [ ] Scenario: identical definitions -- Given two reports for different features, When their phase definitions are compared, Then they are equal
 
 - [ ] **TRD-003** Window, elapsed time and active time (`lifecycle-report.js`) [satisfies REQ-004] [Depends: TRD-002] (4h)
-  - Validates PRD ACs: AC-004-1, AC-004-2, AC-004-3
+  - Validates PRD ACs: AC-004-1, AC-004-2, AC-004-3, AC-004-4
   - Implementation AC:
     - [ ] Given an uninterrupted phase, when time is computed, then elapsed equals active and both equal end minus start
-    - [ ] Given a gap longer than the idle threshold with no activity, when time is computed, then elapsed includes it, active excludes it, and the gap is listed
+    - [ ] Given a gap between two spans, when time is computed, then elapsed includes it, active excludes it, and the gap is listed as `parked`
+    - [ ] Given a long silence inside one span (no usage records for hours), when time is computed, then active equals elapsed and no gap is listed (AC-004-4)
     - [ ] Given a span start without an end, when time is computed, then both figures are `unknown`
     - [ ] Given the Plan phase and a run index record, when time is computed, then the window runs from run creation to the `beads_plan` artifact
     - [ ] Given a negative wall delta, when time is computed, then it is clamped to 0 as `run-trace.js` does
@@ -176,11 +177,12 @@ The report engine reads local session records and writes one markdown file. No n
     - [ ] Scenario: synthetic fixtures -- Given the test suite, When it runs, Then it reads only fixture transcripts under the tests directory, never the developer's own session directory
 
 - [ ] **TRD-005** Attribution to phases and totals (`lifecycle-report.js`) [satisfies REQ-001] [satisfies REQ-005] [Depends: TRD-003, TRD-004] (4h)
-  - Validates PRD ACs: AC-001-1, AC-001-2, AC-005-1, AC-005-2
+  - Validates PRD ACs: AC-001-1, AC-001-2, AC-005-1, AC-005-2, AC-005-3
   - Implementation AC:
     - [ ] Given overlapping spans, when usage is attributed, then each usage record counts once, in the earliest-started covering span, and uncovered usage is reported as `unattributed`
     - [ ] Given a phase with no span and no usage, when the report is built, then it is present and marked `no recorded activity`
-    - [ ] Given four known phases, when totals are built, then cost and active time equal the sums of the phase figures, and total elapsed is the wall-clock window
+    - [ ] Given four known phases and usage outside every span, when totals are built, then total cost equals the phase costs plus the unattributed cost (shown on its own line), active time equals the sum of the phase figures, and total elapsed is the wall-clock window
+    - [ ] Given unattributed usage that cannot be priced, when totals are built, then the total cost is labelled partial and names the unattributed usage (AC-005-3)
     - [ ] Given an unknown phase, when totals are built, then they are labelled partial and name the phase left out
 
 - [ ] **TRD-005-TEST** Attribution and totals [Verifies TRD-005] [Satisfies REQ-001] [Satisfies REQ-005] [Depends: TRD-005] (3h)
@@ -281,7 +283,7 @@ The report engine reads local session records and writes one markdown file. No n
   - Implementation AC:
     - [ ] Given the changed source skills, when `npm run generate` and its runtime variants run, then the generated Pi, Codex and OpenCode output matches the sources
     - [ ] Given the changed package, when versions are read, then `package.json`, `.claude-plugin/plugin.json` and the `marketplace.json` entry agree
-    - [ ] Given the user guide, when read, then it explains the report, the price file and the idle threshold
+    - [ ] Given the user guide, when read, then it explains the report, the price file and how active time and unattributed usage are counted
 
 - [ ] **TRD-011-TEST** Repository gates pass [Verifies TRD-011] [Satisfies REQ-011] [Depends: TRD-011] (1h)
   - Validates PRD ACs: AC-011-1, AC-011-3
@@ -333,14 +335,14 @@ Traceability check: 15 requirements covered, 0 uncovered, 0 orphaned annotations
 - Security: tag and `ref` validated against fixed patterns; the write target is built only from a validated tag under `docs/reports`; the usage reader keeps only timestamp, model and token counts.
 - Performance: `generate` within 10 seconds for an ordinary pair; transcripts are streamed line by line, not loaded whole.
 - Testing: unit tests per task as listed; coverage targets of the constitution apply (unit 60%, integration 50%); mutation checks in TRD-010.
-- Documentation: user guide section for the report, the price file and the idle threshold (TRD-011).
+- Documentation: user guide section for the report, the price file, active time and unattributed usage (TRD-011).
 
 ## Adversarial Review and Design Gate
 
 Issues found and resolved in the draft:
 
 1. *Concurrent tasks would double count usage.* Resolved: earliest-started attribution and an `unattributed` bucket (TRD-005).
-2. *Idle detection could drop real long-running work.* Resolved: the threshold is configurable and gaps are named, never silently removed (TRD-003, REQ-011).
+2. *Idle detection could drop real long-running work.* Resolved by removing idle detection inside a span (owner decision 3 of #640): only gaps between spans are removed, and each is named (TRD-003).
 3. *Cost could be shown as zero when no source exists.* Resolved: `unknown`, covered by a test (TRD-004).
 4. *Report failure could block completion.* Resolved: failure prints a line and leaves the verdict alone (TRD-009).
 5. *Skills edited but generated output stale.* Resolved: TRD-011 regenerates and validates.
@@ -375,4 +377,5 @@ Constitution compliance: passed
 - 2026-12-22, 1.0.0: created from PRD-2026-a3e62a03 v1.0.1 under `--foreman`; architecture Option C auto-selected.
 - 2026-12-22, 1.0.1 (refine-trd --foreman, 5 findings auto-applied): (1) TRD-003 now finds the pair's runs through `resolve-by-artifact` and returns run ids for AC-006-2; (2) TRD-008 now names the real dispatch points (`ensemble-beads-build`, `-wave`, `ensemble-implement-bead`, `completion-verification`) instead of `implement-trd-tasks`; (3) TRD-004 reads sub-agent session files, counts a repeated request once, keeps the four token fields and counts unparseable lines, and tests use synthetic fixtures only; (4) price entries carry separate input, output, cache write and cache read rates; (5) the report states the date of the price list. Usage record format verified against a live session directory. No tasks added or removed (22); estimates unchanged; readiness 4.3 to 4.5.
 - 2026-12-22, 1.0.2 (during implementation): added `Target Files` to TRD-001-TEST through TRD-010-TEST so the phase quality gate runs the lifecycle test files; without them the gate ran `jest .` over all 734 repository test files and its JSON output overflowed the runner. No task, estimate or acceptance criterion changed.
+- 2026-12-24, 1.0.4 (#640 decisions 3 and 4; no task added or removed, 22): (1) active time counts silent waits inside a span, the idle threshold and `idleThresholdSec` are removed (TRD-003, new AC-004-4); (2) unattributed usage is added to the total cost and shown on its own line, partial when it cannot be priced (TRD-005, new AC-005-3); (3) the Domain Analysis, Technical Decisions and risk text follow.
 - 2026-12-24, 1.0.3 (#638, owner decisions in #640; no task added or removed, 22): (1) the `estimated` cost label is dropped: cost is measured or unknown, AC-003-2 removed (PRD 1.0.2); (2) REQ-011: only activity wording, prices and the idle threshold are editable, the phase grouping is fixed, new AC-011-3 covered by TRD-004/TRD-004-TEST; (3) the `mark` and `generate` interfaces now describe the shipped CLI: flags, capitalised phase ids, no stdin JSON; (4) traceability: TRD-011 satisfies REQ-011 (the guide documents the price file, activities and threshold), not REQ-009; TRD-008 also validates the new AC-002-3 (phase attribution); AC-013-1 now has a measurable check (`engine-lifecycle-report-step.test.js`, "same verdict either way"); TRD-010 now delivers the harness in `tests/helpers/lifecycle-report-mutations.js` and TRD-010-TEST runs it in `lifecycle-report-mutation.test.js`, so they no longer share a target file; the Plan-marks fallback is stated as serving hand-written marks, since no skill writes them; (5) the header status is Locked to match the PRD. Decisions 3 and 4 of #640 (active time, unattributed usage) are separate changes and not made here.
