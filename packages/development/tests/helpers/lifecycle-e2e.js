@@ -326,6 +326,7 @@ function compareFigures(figures, expected, { tolerance = USD_TOLERANCE } = {}) {
 
 const STEP_MODULE = '../../lib/engine/lifecycle-report-step';
 const CLI_MODULE = '../../lib/lifecycle-report-cli';
+const USAGE_MODULE = '../../lib/lifecycle-usage-sources';
 const VERDICT_FIELDS = ['VERDICT', 'OVERRIDDEN', 'REVIEW', 'MODE', 'EPIC_ID', 'TRD_SLUG', 'REPORT_PATH'];
 const LIFECYCLE_FIELDS = ['LIFECYCLE_REPORT_PATH', 'COMMIT', 'HEAD_SHA'];
 
@@ -356,23 +357,35 @@ function splitCloseData(data, root) {
  *   throws  the real step runs and the report generator under it throws (the step's contract is to turn a
  *           generator failure into a failure line; a step that itself throws is not a case the close verb handles,
  *           it surfaces as INTERNAL_ERROR, so it is not what "generation that throws" means here)
+ * `usageOptions` (any mode) is merged into every `readUsage` call, which is how a partial source is provoked at the
+ * report path (`maxFileBytes`, `maxTotalBytes`, `maxMs`, `clock`).
  * Mocks are installed with `jest.doMock` inside `jest.isolateModules` BEFORE the engine is required (the
  * close verb requires the step when it loads), and unmocked and reset afterwards.
  * @returns {{result: object, reportPath: string, exists: boolean, text: string|null, verdict: object, lifecycle: object, verdictMessage: string, mode: string}}
  */
 /* `envNonInteractive`: pre-confirm through ENSEMBLE_NON_INTERACTIVE=1 instead of the --non-interactive flag, which --override-incomplete needs. */
-function closeWithGeneration(fx, mode, { args = [], now = DEFAULT_NOW, tag = TAG, envNonInteractive = false } = {}) {
+function closeWithGeneration(fx, mode, { args = [], now = DEFAULT_NOW, tag = TAG, envNonInteractive = false, usageOptions = null } = {}) {
   if (!['real', 'off', 'throws'].includes(mode)) throw new Error(`closeWithGeneration: unknown mode ${mode}`);
   let engine;
-  if (mode === 'real') engine = require('./engine-run');
+  if (mode === 'real' && !usageOptions) engine = require('./engine-run');
   else {
+    // The step requires the report generator lazily, when the close runs, so the module registry must not hold
+    // an unmocked copy of it (or of the usage reader): start from an empty one.
+    jest.resetModules();
     jest.isolateModules(() => {
+      if (usageOptions) {
+        // Lower the read caps (or inject a clock) through readUsage's own options: the report path takes none.
+        jest.doMock(USAGE_MODULE, () => {
+          const actual = jest.requireActual(USAGE_MODULE);
+          return { ...actual, readUsage: o => actual.readUsage({ ...o, ...usageOptions }) };
+        });
+      }
       if (mode === 'off') {
         jest.doMock(STEP_MODULE, () => ({
           DEFAULT_BUDGET_MS: 10000,
           generateForClose: () => ({ ok: false, message: 'generation disabled' }),
         }));
-      } else {
+      } else if (mode === 'throws') {
         jest.doMock(CLI_MODULE, () => ({
           ...jest.requireActual(CLI_MODULE),
           generate: () => { throw new Error('generation exploded'); },
@@ -391,11 +404,28 @@ function closeWithGeneration(fx, mode, { args = [], now = DEFAULT_NOW, tag = TAG
     const split = result.envelope && result.envelope.data ? splitCloseData(result.envelope.data, fx.root) : { verdict: null, lifecycle: null, verdictMessage: null };
     return { result, reportPath, exists, text: exists ? fs.readFileSync(reportPath, 'utf8') : null, mode, ...split };
   } finally {
-    if (mode !== 'real') {
+    if (mode !== 'real' || usageOptions) {
+      jest.dontMock(USAGE_MODULE);
       jest.dontMock(STEP_MODULE);
       jest.dontMock(CLI_MODULE);
       jest.resetModules();
     }
+  }
+}
+
+/**
+ * True when mode 000 actually blocks reading for this user (false for root). Probed in the scratch base, never
+ * under the OS temp directory.
+ */
+function modeZeroBlocksReads() {
+  fs.mkdirSync(SCRATCH_BASE, { recursive: true });
+  const probe = path.join(fs.mkdtempSync(path.join(SCRATCH_BASE, 'probe-')), 'f');
+  try {
+    fs.writeFileSync(probe, 'x');
+    fs.chmodSync(probe, 0o000);
+    try { fs.closeSync(fs.openSync(probe, 'r')); return false; } catch { return true; }
+  } finally {
+    fs.rmSync(path.dirname(probe), { recursive: true, force: true });
   }
 }
 
@@ -421,6 +451,7 @@ function scratchEntries(base = SCRATCH_BASE) {
 
 module.exports = {
   DEFAULT_NOW,
+  modeZeroBlocksReads,
   closeWithGeneration,
   splitCloseData,
   realRepo,

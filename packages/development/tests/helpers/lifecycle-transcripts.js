@@ -62,8 +62,12 @@ function intArg(name, v, min) {
 }
 
 /**
- * @param {{dir:string, files?:number, bytesPerFile:number, startMs?:number, stepMs?:number, seed?:number, models?:string[]}} opts
- * @returns {{files:number, bytes:number, records:number, totals:{input:number,output:number,cacheRead:number,cacheWrite:number}, firstTs:string|null, lastTs:string|null, byRequest:Map<string,object>}}
+ * `oversize` (bytes) makes the LAST file that size instead of `bytesPerFile`, so one file can exceed a lowered
+ * per-file cap while the others stay under it. `unreadable` (a count) makes that many of the first files mode 000
+ * after they are written (their modification time is set to their last record first, so they still overlap the
+ * run); `unreadableFiles` lists their paths. Mode 000 blocks nothing for a user that can read any file (root).
+ * @param {{dir:string, files?:number, bytesPerFile:number, startMs?:number, stepMs?:number, seed?:number, models?:string[], oversize?:number, unreadable?:number}} opts
+ * @returns {{files:number, unreadableFiles:string[], bytes:number, records:number, totals:{input:number,output:number,cacheRead:number,cacheWrite:number}, firstTs:string|null, lastTs:string|null, byRequest:Map<string,object>}}
  */
 function buildTranscriptDir(opts = {}) {
   const dir = assertSafeDir(opts.dir);
@@ -73,6 +77,10 @@ function buildTranscriptDir(opts = {}) {
   const stepMs = opts.stepMs === undefined ? 1000 : opts.stepMs;
   const seed = opts.seed === undefined ? 1 : opts.seed;
   const models = Array.isArray(opts.models) && opts.models.length > 0 ? opts.models : DEFAULT_MODELS;
+  const oversize = opts.oversize === undefined ? null : intArg('oversize', opts.oversize, 0);
+  const unreadable = intArg('unreadable', opts.unreadable === undefined ? 0 : opts.unreadable, 0);
+  if (unreadable > files) throw new Error('buildTranscriptDir: unreadable cannot exceed files');
+  const unreadableFiles = [];
   if (!Number.isFinite(startMs) || !Number.isFinite(stepMs) || stepMs < 0) throw new Error('buildTranscriptDir: startMs/stepMs must be finite, stepMs >= 0');
 
   fs.mkdirSync(dir, { recursive: true });
@@ -107,6 +115,7 @@ function buildTranscriptDir(opts = {}) {
   let n = 0;
   for (let f = 0; f < files; f += 1) {
     const file = path.join(dir, `session-${tag}-${String(f).padStart(4, '0')}.jsonl`);
+    const fileBytes = oversize !== null && f === files - 1 ? oversize : bytesPerFile;
     const fd = fs.openSync(file, 'w');
     let pending = [];
     let pendingBytes = 0;
@@ -126,7 +135,7 @@ function buildTranscriptDir(opts = {}) {
     };
     try {
       for (;;) {
-        const remaining = bytesPerFile - written;
+        const remaining = fileBytes - written;
         if (remaining < lineTarget + 11) break; // leave room for one exact padding line
         const u = usageLine(n, PAD_CHARS);
         emit(u.line);
@@ -140,15 +149,21 @@ function buildTranscriptDir(opts = {}) {
         records += 1;
         n += 1;
       }
-      const tail = bytesPerFile - written;
+      const tail = fileBytes - written;
       if (tail >= 11) emit(padOnly(tail));
       flush();
     } finally {
       fs.closeSync(fd);
     }
     bytes += written;
+    if (f < unreadable) {
+      const at = new Date(lastTs === null ? startMs : Date.parse(lastTs));
+      fs.utimesSync(file, at, at);
+      fs.chmodSync(file, 0o000);
+      unreadableFiles.push(file);
+    }
   }
-  return { files, bytes, records, totals, firstTs, lastTs, byRequest };
+  return { files, unreadableFiles, bytes, records, totals, firstTs, lastTs, byRequest };
 }
 
 module.exports = { buildTranscriptDir, CHUNK_BYTES };

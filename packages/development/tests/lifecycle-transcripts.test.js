@@ -119,3 +119,27 @@ describe('buildTranscriptDir', () => {
     expect(() => buildTranscriptDir({ dir: scratch('bad2'), bytesPerFile: -1 })).toThrow(/bytesPerFile/);
   });
 });
+
+describe('partial-source options (TRD-008)', () => {
+  test('oversize makes only the last file that size', () => {
+    const dir = scratch('oversize');
+    const b = buildTranscriptDir({ dir, files: 3, bytesPerFile: 4000, oversize: 9000, seed: 5 });
+    const sizes = fs.readdirSync(dir).sort().map(f => fs.statSync(path.join(dir, f)).size);
+    expect(sizes).toEqual([4000, 4000, 9000]);
+    expect(b.bytes).toBe(17000);
+    expect(b.unreadableFiles).toEqual([]);
+    expect(readUsage({ sessionDir: dir, maxFileBytes: 5000 })).toMatchObject({ ok: false, status: 'partial' });
+  });
+
+  test('unreadable makes that many of the first files mode 000, dated at their last record', () => {
+    const dir = scratch('unreadable');
+    const b = buildTranscriptDir({ dir, files: 3, bytesPerFile: 4000, unreadable: 2, seed: 6 });
+    expect(b.unreadableFiles).toHaveLength(2);
+    for (const f of b.unreadableFiles) {
+      expect(fs.statSync(f).mode & 0o777).toBe(0);
+      expect(fs.statSync(f).mtimeMs).toBeLessThanOrEqual(Date.parse(b.lastTs));
+    }
+    expect(fs.statSync(path.join(dir, fs.readdirSync(dir).sort()[2])).mode & 0o777).not.toBe(0);
+    expect(() => buildTranscriptDir({ dir: scratch('toomany'), files: 1, bytesPerFile: 1000, unreadable: 2 })).toThrow(/unreadable/);
+  });
+});
