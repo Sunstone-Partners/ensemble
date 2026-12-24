@@ -9,7 +9,8 @@
  *          [--budget-ms <n>] [--scratch <dir>]
  *   With --size-mb: one directory of about that size. Without it: the full-size pair, a "complete"
  *   directory (COMPLETE_MB, below the 256 MB total read cap) and a "partial" directory (PARTIAL_MB,
- *   above it), so both outcomes are exercised. --expect defaults to `any` with --size-mb.
+ *   above it), so both outcomes are exercised. --expect defaults to `any` with --size-mb, and
+ *   `complete` or `partial` is accepted only with --size-mb (the pair expects one of each).
  *
  * Each directory is built from streamed synthetic transcripts (tests/helpers/lifecycle-transcripts.js),
  * the real CLI (lib/lifecycle-report-cli.js generate) runs as a child process with process start
@@ -55,6 +56,7 @@ function parseArgs(argv) {
   };
   const expect = out.expect === undefined ? undefined : out.expect;
   if (expect !== undefined && !['any', 'complete', 'partial'].includes(expect)) throw new Error('--expect must be any, complete or partial');
+  if ((expect === 'complete' || expect === 'partial') && out['size-mb'] === undefined) throw new Error('--expect complete|partial needs --size-mb: the full-size pair expects one of each');
   return { sizeMb: num('size-mb', undefined, 1), expect, budgetMs: num('budget-ms', DEFAULT_BUDGET_MS, 1), scratch: out.scratch };
 }
 

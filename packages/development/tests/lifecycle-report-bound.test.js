@@ -77,6 +77,14 @@ describe('lifecycle report bound script', () => {
     expect(r.lines[0].reason).toMatch(/expected partial/);
   });
 
+  test('--expect complete or partial without --size-mb is refused, since the pair expects one of each', () => {
+    for (const v of ['complete', 'partial']) {
+      const r = spawnSync(process.execPath, [SCRIPT, '--expect', v], { encoding: 'utf8' });
+      expect(r.status).toBe(2);
+      expect(r.stderr).toMatch(/needs --size-mb/);
+    }
+  });
+
   test('refuses a scratch path under the OS temp directory and leaves no directory behind', () => {
     const bad = path.join(os.tmpdir(), 'lifecycle-bound-refused');
     const r = spawnSync(process.execPath, [SCRIPT, '--scratch', bad, '--size-mb', '1'], { encoding: 'utf8' });
