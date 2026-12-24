@@ -21,10 +21,10 @@
  */
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const lr = require('./lifecycle-report');
 const us = require('./lifecycle-usage-sources');
+const loc = require('./lifecycle-session-locations');
 
 // The whole command is bounded (10 s for an ordinary pair): each run lookup is capped well below that.
 const RUN_LOOKUP_TIMEOUT_MS = 3000;
@@ -45,9 +45,99 @@ function readLedger(ledgerPath) {
   return entries;
 }
 
-/** Claude Code's project session directory for a root: ~/.claude/projects/<root with non-alphanumerics as '-'>. */
-function defaultSessionDir(root) {
-  return path.join(os.homedir(), '.claude', 'projects', path.resolve(root).replace(/[^A-Za-z0-9]/g, '-'));
+const CLAUDE = 'Claude Code';
+
+/**
+ * Read every usage location through the source registry inside the shared budget (REQ-001, REQ-009).
+ * Returns { usage, sources, locations:{checked, notes} }. `usage` is the readUsage-shaped result the report
+ * engine prices: a location with transcripts that cannot be read in full, or that the budget never reached, makes the
+ * whole figure unknown, never partial. A location that simply holds no transcripts (a worktree never used with Claude
+ * Code) is not a failure and adds nothing.
+ * It never throws: a failing source or location is reported as not-read with a reason.
+ */
+function readCoverage({ a, root, win, remaining, budgetMs, deps, sessionIds }) {
+  const winOpts = { windowStartMs: win ? win.startMs : undefined, windowEndMs: win ? win.endMs : undefined };
+  const clockOpt = deps.clock ? { clock: deps.clock } : {};
+  const budgetReason = `the ${budgetMs} ms generate time budget was exhausted before this location`;
+  const notes = [];
+  let dirs;
+  let early = null;
+  if (a.runtime && String(a.runtime).toLowerCase() !== 'claude') {
+    // Only Claude Code usage is read; any other runtime named here has no usage source (the pre-registry behaviour).
+    const u = us.readUsage({ runtime: a.runtime });
+    return { usage: u, sources: [{ runtime: CLAUDE, status: 'not-read', reason: u.reason || 'no usage source for this runtime' }], locations: { checked: 0, notes } };
+  }
+  if (a['session-dir']) {
+    dirs = [a['session-dir']];
+  } else {
+    const resolved = loc.resolveSessionLocations({ root, env: deps.env || process.env, home: deps.home, exec: deps.gitExec });
+    if (!resolved.ok) early = resolved.message;
+    else if (resolved.unusable) early = `${resolved.unusable} (${resolved.setting})`;
+    dirs = early ? [] : resolved.locations.map(l => l.dir);
+    if (resolved.notes) notes.push(...resolved.notes);
+  }
+  // The project's own location is always tried (so a missing one is named); other candidates only when they exist.
+  const todo = dirs.filter((d, i) => i === 0 || fs.existsSync(d));
+  const optsFor = dir => ({ sessionDir: dir, ...(sessionIds ? { sessionIds } : {}), ...winOpts, maxMs: Math.min(Math.max(remaining(), 0), 6000), ...clockOpt });
+  const guard = fn => { try { return fn(); } catch (e) { return { ok: false, status: 'unavailable', reason: 'usage reader failed' }; } };
+
+  // The first location goes through the whole registry (every source named); the rest are Claude Code locations.
+  let others = [];
+  let extra = [];
+  const results = [];
+  let unreached = 0;
+  let checked = 0;
+  const reached = todo.length > 0 && remaining() > 0;
+  const first = us.readUsageSources({ readClaude: o => us.readUsage(o), ...(reached ? optsFor(todo[0]) : { ...winOpts, ...clockOpt }), ...(deps.sources ? { sources: deps.sources } : {}) });
+  others = first.sources.filter(s => s.runtime !== CLAUDE);
+  const firstClaude = first.results[CLAUDE];
+  const claudeRecords = new Set(firstClaude && Array.isArray(firstClaude.records) ? firstClaude.records : []);
+  extra = first.records.filter(r => !claudeRecords.has(r));
+  if (early) results.push({ ok: false, status: 'unavailable', reason: early });
+  else if (todo.length === 0) results.push({ ok: false, status: 'unavailable', reason: 'session directory not found' });
+  else if (!reached) unreached += todo.length;
+  else { checked += 1; results.push(firstClaude || { ok: false, status: 'unavailable', reason: 'no verified usage record for Claude Code' }); }
+  for (const dir of todo.slice(1)) {
+    if (remaining() <= 0) { unreached += 1; continue; }
+    checked += 1;
+    results.push(guard(() => us.readUsage({ ...optsFor(dir), runtime: 'claude' })));
+  }
+  if (unreached > 0) notes.push(`${unreached} location(s) not reached: ${budgetReason}`);
+
+  const sum = k => results.reduce((n, c) => n + (c[k] || 0), 0);
+  const counters = { skippedLines: sum('skippedLines'), skippedFiles: sum('skippedFiles'), filteredFiles: sum('filteredFiles') };
+  const partial = unreached > 0 ? `usage source partial: ${budgetReason}` : (results.find(c => c.status === 'partial') || {}).reason;
+  // Which of the run's own sessions had a transcript in any checked location (a session is missing only if none holds it).
+  const scopeOf = () => {
+    const found = [...new Set(results.flatMap(c => (Array.isArray(c.sessions) ? c.sessions : [])))];
+    return sessionIds
+      ? { scope: 'run-sessions', sessions: found, missingSessions: sessionIds.filter(id => !found.includes(id)) }
+      : { scope: 'all-sessions', sessions: found };
+  };
+  let usage;
+  let claude;
+  if (partial) {
+    usage = { ok: false, status: 'partial', reason: partial, ...counters };
+    claude = { runtime: CLAUDE, status: 'not-read', reason: partial };
+  } else if (results.some(c => c.ok)) {
+    // A request that two locations both hold (a transcript copied or resumed across checkouts) is priced once.
+    const seen = new Set();
+    const merged = results.filter(c => c.ok).flatMap(c => c.records).filter(r => {
+      if (!r.requestKey) return true;
+      if (seen.has(r.requestKey)) return false;
+      seen.add(r.requestKey);
+      return true;
+    });
+    usage = { ok: true, records: [...merged, ...extra], ...counters, ...scopeOf() };
+    claude = { runtime: CLAUDE, status: 'read' };
+  } else {
+    const f = results[0] || { status: 'unavailable', reason: 'session directory not found' };
+    // N is the number of candidate locations resolved (the project's own plus each worktree), as the TRD words it.
+    const reason = dirs.length > 1 ? loc.noRecordsReason(dirs.length) : f.reason;
+    usage = extra.length > 0 ? { ok: true, records: extra, ...counters, ...scopeOf() } : { ok: false, status: f.status || 'unavailable', reason, ...counters, ...(sessionIds ? scopeOf() : {}) };
+    claude = { runtime: CLAUDE, status: 'not-read', reason };
+  }
+  return { usage, sources: [claude, ...others], locations: { checked, notes } };
 }
 
 /** `Phase=ref,ref;Phase=ref` -> `{ Phase: [ref, ...] }`; anything malformed is ignored. */
@@ -142,27 +232,23 @@ function generate(args, deps = {}) {
   const left = remaining();
   const planLookup = lr.lookupRuns({ prdPath: a.prd, trdPath: a.trd }, runReader);
   const keying = lr.sessionKeying(entries, planLookup.runs, planLookup.errors.length > 0);
-  const readUsageOnce = keyed => us.readUsage({
-    runtime: a.runtime || 'claude',
-    sessionDir: a['session-dir'] || defaultSessionDir(root),
-    ...(keyed ? { sessionIds: keying.ids } : {}),
-    windowStartMs: win ? win.startMs : undefined,
-    windowEndMs: win ? win.endMs : undefined,
-    maxMs: Math.min(remaining(), 6000),
-    ...(deps.clock ? { clock: deps.clock } : {}),
-  });
+  const readOnce = keyed => readCoverage({ a, root, win, remaining, budgetMs, deps, ...(keyed ? { sessionIds: keying.ids } : {}) });
+  let cover;
   let usage;
   if (left <= 0) {
+    cover = readOnce(false);
     usage = { ok: false, status: 'partial', reason: `usage source partial: the ${budgetMs} ms generate time budget was exhausted before the transcript read`, skippedLines: 0, skippedFiles: 0 };
   } else {
     // Keyed to the run's own sessions only when the marks name all of them and every one has a transcript; otherwise a
     // figure keyed to some of them would be too low and still look measured, so price every session and say so.
-    usage = keying.complete ? readUsageOnce(true) : readUsageOnce(false);
+    cover = readOnce(keying.complete);
+    usage = cover.usage;
     let reason = keying.complete ? null : keying.reason;
     // ok:false too: when none of the recorded sessions has a transcript the keyed read fails, and every session is still priceable.
     if (usage.scope === 'run-sessions' && usage.missingSessions && usage.missingSessions.length > 0 && remaining() > 0) {
       reason = `${usage.missingSessions.length} recorded session(s) have no transcript`;
-      usage = readUsageOnce(false);
+      cover = readOnce(false);
+      usage = cover.usage;
     }
     if (usage.ok && usage.scope === 'all-sessions' && reason) usage = { ...usage, scopeReason: reason };
   }
@@ -181,7 +267,7 @@ function generate(args, deps = {}) {
   // `--expect 'Implement=bd-1,bd-2;Verification=bd-1'` (or `expectedRefs`): the dispatches that should have a completed span.
   const expected = a.expectedRefs || parseExpect(a.expect);
   const missingRefMarks = lr.missingRefMarks(entries, expected);
-  const content = lr.renderReport({ root, tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), override: a.override, priceListDate: prices.date, report, definitions, missingMarks, missingRefMarks });
+  const content = lr.renderReport({ root, tag: tag.tag, pair: { prdPath: a.prd, trdPath: a.trd }, generatedAt: now(), override: a.override, priceListDate: prices.date, report, definitions, usageSources: cover.sources, locations: cover.locations, missingMarks, missingRefMarks });
   const w = lr.writeReport(root, tag.tag, content);
   if (!w.ok) return w;
   return { ok: true, reportPath: w.reportPath, unknownPhases: report.phases.filter(p => p.elapsedSec === lr.UNKNOWN).map(p => p.phase), missingMarks, missingRefMarks };

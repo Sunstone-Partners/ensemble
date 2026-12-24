@@ -14,7 +14,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const PKG = path.join(__dirname, '..', '..');
-const GENERATOR_FILES = ['lib/lifecycle-report.js', 'lib/lifecycle-usage-sources.js', 'lib/lifecycle-report-cli.js', 'config/lifecycle-report.json'];
+const GENERATOR_FILES = ['lib/lifecycle-report.js', 'lib/lifecycle-usage-sources.js', 'lib/lifecycle-session-locations.js', 'lib/lifecycle-report-cli.js', 'config/lifecycle-report.json'];
 // The acceptance suite the mutations must trip. The mutation test and the skill-text tests are excluded: they do not exercise the generator.
 const SUITE = [
   'lifecycle-report-attribution', 'lifecycle-report-cli', 'lifecycle-report-ledger', 'lifecycle-report-render',

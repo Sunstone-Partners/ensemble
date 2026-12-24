@@ -564,6 +564,9 @@
     "lifecycle-report.js": [
       "packages/development/lib/lifecycle-report.js"
     ],
+    "lifecycle-session-locations.js": [
+      "packages/development/lib/lifecycle-session-locations.js"
+    ],
     "lifecycle-usage-sources.js": [
       "packages/development/lib/lifecycle-usage-sources.js"
     ],

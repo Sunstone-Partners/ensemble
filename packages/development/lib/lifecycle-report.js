@@ -642,6 +642,8 @@ function buildPhaseReport(input = {}) {
       label: !costKnown ? 'unknown' : tCost.missing.length > 0 || unattributedLeftOut ? 'partial' : 'measured',
       currency: 'USD',
       usd: costKnown ? costTotal : null,
+      // A total built from any phase that includes other sessions' usage includes it too.
+      ...(phases.some(p => p.cost && p.cost.label === 'measured' && p.cost.note === 'includes other sessions') ? { note: 'includes other sessions' } : {}),
       partial: tCost.missing.length > 0 || unattributedLeftOut,
       excludesUnattributed: unattributedLeftOut,
       includesUnattributedUsd: unattributedUsd !== null ? unattributedUsd : 0,
@@ -699,7 +701,7 @@ function oneLine(v, max = 300) {
 function costFigure(c) {
   const cost = c || {};
   return (cost.label === 'measured' || cost.label === 'partial') && typeof cost.usd === 'number' && Number.isFinite(cost.usd)
-    ? { label: cost.label, currency: 'USD', usd: usdFigure(cost.usd) }
+    ? { label: cost.label, currency: 'USD', usd: usdFigure(cost.usd), ...(cost.note === 'includes other sessions' ? { note: cost.note } : {}) }
     : { label: 'unknown', currency: 'USD', usd: null, reason: oneLine(cost.reason || (cost.label === 'measured' ? 'priced figure is not a finite number' : 'unavailable')), models: (cost.models || []).map(m => oneLine(m, 120)) };
 }
 /** A report path as written in the report: relative to the project root, never an absolute path or home directory. */
@@ -771,7 +773,7 @@ function figuresOf(input) {
       activeClamped: Boolean(rep.totals && rep.totals.activeClamped),
       time: { ...(rep.totals && rep.totals.time), missingPhases: ((rep.totals && rep.totals.time && rep.totals.time.missingPhases) || []).slice() },
       cost: {
-        ...costFigure({ label: rep.totals && rep.totals.cost && rep.totals.cost.label, usd: rep.totals && rep.totals.cost && rep.totals.cost.usd, reason: 'no phase cost is known' }),
+        ...costFigure({ label: rep.totals && rep.totals.cost && rep.totals.cost.label, usd: rep.totals && rep.totals.cost && rep.totals.cost.usd, note: rep.totals && rep.totals.cost && rep.totals.cost.note, reason: 'no phase cost is known' }),
         partial: Boolean(rep.totals && rep.totals.cost && rep.totals.cost.partial),
         excludesUnattributed: Boolean(rep.totals && rep.totals.cost && rep.totals.cost.excludesUnattributed),
         includesUnattributedUsd: usdFigure(rep.totals && rep.totals.cost && rep.totals.cost.includesUnattributedUsd) || 0,
@@ -790,8 +792,21 @@ function figuresOf(input) {
       scopeReason: usage.scopeReason ? oneLine(usage.scopeReason, 200) : null,
       sessions: usage.sessions || 0,
     },
+    usage_sources: usageSourcesFigure(i.usageSources),
+    locationsChecked: Number.isInteger(i.locations && i.locations.checked) ? i.locations.checked : 0,
+    locationNotes: ((i.locations && i.locations.notes) || []).map(n => oneLine(n, 200)),
     ...(i.override !== undefined ? { override: overrideFigure(i.override) } : {}),
   };
+}
+
+/** Each usage source as read or not read, with its reason; the body and the frontmatter are both made from this. */
+function usageSourcesFigure(list) {
+  return (Array.isArray(list) ? list : []).filter(x => x && typeof x === 'object').map(x => ({
+    runtime: oneLine(x.runtime || '(unnamed source)', 80),
+    status: x.status === 'read' ? 'read' : 'not-read',
+    reason: x.reason ? oneLine(x.reason, 200) : null,
+    ...(x.attribution === 'shared' ? { attribution: 'shared' } : {}),
+  }));
 }
 
 /** The override figure; a malformed marker throws rather than silently dropping the statement. */
@@ -860,7 +875,7 @@ function fmtCost(c) {
     const models = c.models && c.models.length > 0 ? `; models: ${c.models.join(', ')}` : '';
     return `unknown${c.reason ? ` (${c.reason}${models})` : ''}`;
   }
-  return `${c.usd} USD (${c.label})`;
+  return `${c.usd} USD (${c.label}${c.note ? `; ${c.note}` : ''})`;
 }
 function fmtPct(v) { return v === null || v === undefined ? 'unknown' : `${v} %`; }
 
@@ -919,6 +934,10 @@ function renderReport(input) {
   out.push(`- Records read: ${f.usage.records}`);
   out.push(`- Transcript lines skipped: ${f.usage.skippedLines}`);
   out.push(`- Transcript files skipped: ${f.usage.skippedFiles}`, '');
+  out.push('## Usage sources', '');
+  if (f.usage_sources.length === 0) out.push('- none reported');
+  for (const x of f.usage_sources) out.push(`- ${x.runtime}: ${x.status === 'read' ? 'read' : 'not read'}${x.reason ? ` (${x.reason})` : ''}${x.attribution === 'shared' ? ' (includes other sessions)' : ''}`);
+  out.push(`- Locations checked: ${f.locationsChecked}`, '');
   out.push('## Notes', '');
   out.push('- Cost is computed from recorded token counts and the price list dated above; it is a measured figure, not a bill.');
   out.push('- Cache-creation tokens are all priced at the 5-minute cache-write rate; 1-hour cache writes are not distinguished in the transcripts, so a measured cost can understate real spend.');
@@ -928,6 +947,8 @@ function renderReport(input) {
   out.push('- unknown means the figure could not be measured; it is never shown as zero.');
   if (f.usage.skippedLines > 0) out.push(`- ${f.usage.skippedLines} transcript line(s) could not be read and were skipped.`);
   if (f.usage.skippedFiles > 0) out.push(`- ${f.usage.skippedFiles} transcript file(s) that can overlap the work could not be read and were skipped; cost is unknown for that reason.`);
+  for (const n of f.locationNotes) out.push(`- ${n}.`);
+  if (f.usage_sources.some(x => x.status !== 'read')) out.push('- A runtime listed as not read has unknown cost, never zero.');
   for (const e of f.lookupErrors) out.push(`- Plan run lookup failed (${e}); Plan time may come from marks or be unknown.`);
   if (t.cost.excludesUnattributed) out.push('- The cost total excludes usage that fell outside every phase span because it could not be priced (see Unattributed usage).');
   if (t.cost.includesOtherSessions) out.push(`- The run's sessions could not all be identified (${f.usage.scopeReason || 'no recorded session ids'}), so every session in the project window was priced: the cost includes other sessions and can be too high.`);
