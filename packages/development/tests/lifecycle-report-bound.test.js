@@ -1,0 +1,118 @@
+'use strict';
+
+/**
+ * TRD-007-TEST: the 10 s generation bound on a large transcript directory (PRD AC-004-1..3).
+ * Reduced size by default (always runs); LIFECYCLE_BOUND_FULL=1 runs the 200 MB "complete" and
+ * 300 MB "partial" directories. Every time assertion is against the full 10000 ms product bound.
+ */
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const { boundOf, underTmp } = require('../scripts/lifecycle-report-bound');
+
+const SCRIPT = path.join(__dirname, '..', 'scripts', 'lifecycle-report-bound.js');
+const BOUND_MS = 10000;
+const FULL = process.env.LIFECYCLE_BOUND_FULL === '1';
+const SCRATCH = path.join(os.homedir(), '.omp', 'lifecycle-bound-test');
+
+function run(args, opts = {}) {
+  const r = spawnSync(process.execPath, [SCRIPT, '--scratch', SCRATCH, ...args], { encoding: 'utf8', maxBuffer: 1 << 24, ...opts });
+  const lines = r.stdout.split('\n').filter(Boolean).map(l => JSON.parse(l));
+  return { status: r.status, stderr: r.stderr, lines };
+}
+
+afterAll(() => {
+  fs.rmSync(SCRATCH, { recursive: true, force: true });
+});
+
+describe('lifecycle report bound script', () => {
+  test('within the bound: reduced directory exits 0 and is under 10000 ms', () => {
+    const r = run(['--size-mb', '20', '--expect', 'complete']);
+    expect(r.status).toBe(0);
+    expect(r.lines).toHaveLength(1);
+    expect(r.lines[0].elapsedMs).toBeLessThanOrEqual(BOUND_MS);
+    expect(r.lines[0].budgetMs).toBe(BOUND_MS);
+    expect(r.lines[0].usageStatus).toBe('available');
+  });
+
+  test('time and size printed: one JSON line with the directory size and the measured time', () => {
+    const r = run(['--size-mb', '8', '--expect', 'any']);
+    expect(r.status).toBe(0);
+    const l = r.lines[0];
+    for (const k of ['sizeBytes', 'files', 'elapsedMs', 'budgetMs', 'usageStatus', 'reason']) expect(l).toHaveProperty(k);
+    expect(Math.abs(l.sizeBytes - 8 * 1024 * 1024)).toBeLessThan(1024);
+    expect(l.files).toBe(1);
+    expect(Number.isFinite(l.elapsedMs)).toBe(true);
+    expect(l.elapsedMs).toBeGreaterThan(0);
+  });
+
+  test('a measured time above the budget exits 1 and states the time and the budget', () => {
+    const r = run(['--size-mb', '8', '--budget-ms', '1']);
+    expect(r.status).toBe(1);
+    expect(r.lines[0].budgetMs).toBe(1);
+    expect(r.lines[0].elapsedMs).toBeGreaterThan(1);
+    expect(r.lines[0].reason).toMatch(/elapsed \d+ ms is over the 1 ms budget/);
+  });
+
+  test('--expect partial on a directory under the read caps exits 1', () => {
+    const r = run(['--size-mb', '8', '--expect', 'partial']);
+    expect(r.status).toBe(1);
+    expect(r.lines[0].usageStatus).toBe('available');
+    expect(r.lines[0].reason).toMatch(/expected partial/);
+  });
+
+  test('refuses a scratch path under the OS temp directory and leaves no directory behind', () => {
+    const bad = path.join(os.tmpdir(), 'lifecycle-bound-refused');
+    const r = spawnSync(process.execPath, [SCRIPT, '--scratch', bad, '--size-mb', '1'], { encoding: 'utf8' });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toMatch(/refusing a scratch path under the OS temp directory/);
+    expect(fs.existsSync(bad)).toBe(false);
+    expect(underTmp(bad)).toBe(true);
+    expect(underTmp(SCRATCH)).toBe(false);
+  });
+
+  test('removes the generated directory when it finishes', () => {
+    run(['--size-mb', '2']);
+    expect(fs.readdirSync(SCRATCH)).toEqual([]);
+  });
+
+  test('boundOf names the byte cap or the time cap, and nothing else', () => {
+    expect(boundOf('usage source partial: a.jsonl pushes the total past the 268435456 byte limit')).toBe('byte cap');
+    expect(boundOf('usage source partial: a.jsonl read exceeded the 6000 ms time limit')).toBe('time cap');
+    expect(boundOf('usage source partial: 2 transcript file(s) could not be read')).toBeNull();
+    expect(boundOf(null)).toBeNull();
+  });
+});
+
+(FULL ? describe : describe.skip)('full size (LIFECYCLE_BOUND_FULL=1)', () => {
+  jest.setTimeout(120000);
+
+  test('complete directory (200 MB): within half the budget, read completely', () => {
+    const r = run(['--size-mb', '200', '--expect', 'complete']);
+    expect(r.status).toBe(0);
+    const l = r.lines[0];
+    expect(l.sizeBytes).toBeGreaterThan(190 * 1024 * 1024);
+    expect(l.usageStatus).toBe('available');
+    expect(l.elapsedMs).toBeLessThanOrEqual(BOUND_MS);
+    // Margin on the reference machine: a load spike alone must not fail the product bound.
+    expect(l.elapsedMs).toBeLessThanOrEqual(BOUND_MS / 2);
+  });
+
+  test('partial directory (300 MB): partial, a named bound, still within 10000 ms', () => {
+    const r = run(['--size-mb', '300', '--expect', 'partial']);
+    expect(r.status).toBe(0);
+    const l = r.lines[0];
+    expect(l.usageStatus).toBe('partial');
+    expect(['byte cap', 'time cap']).toContain(l.bound);
+    expect(l.elapsedMs).toBeLessThanOrEqual(BOUND_MS);
+  });
+
+  test('default run builds the complete and the partial directory', () => {
+    const r = run([]);
+    expect(r.status).toBe(0);
+    expect(r.lines.map(l => l.label)).toEqual(['complete', 'partial']);
+  });
+});
