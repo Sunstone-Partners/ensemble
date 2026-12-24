@@ -11,7 +11,7 @@ const cli = require('../lib/lifecycle-report-cli');
 const TAG = '2026-a3e62a03-x';
 let BASE;
 const FIXED = new Date('2026-12-22T10:00:00.000Z');
-const deps = { now: () => FIXED };
+const deps = { env: {}, now: () => FIXED };
 
 let root;
 beforeAll(() => {

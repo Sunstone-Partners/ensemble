@@ -61,6 +61,7 @@ phases:
       reason: "no session transcripts found"
       models: []
     usageRecords: 0
+    ambiguousRecords: 0
     interruptedAttempts: 0
     activeSharePct: null
     costSharePct: null
@@ -80,6 +81,7 @@ phases:
       reason: "no session transcripts found"
       models: []
     usageRecords: 0
+    ambiguousRecords: 0
     interruptedAttempts: 0
     activeSharePct: 100
     costSharePct: null
@@ -98,6 +100,7 @@ phases:
       reason: "no session transcripts found"
       models: []
     usageRecords: 0
+    ambiguousRecords: 0
     interruptedAttempts: 0
     activeSharePct: null
     costSharePct: null
@@ -117,6 +120,7 @@ phases:
       reason: "no session transcripts found"
       models: []
     usageRecords: 0
+    ambiguousRecords: 0
     interruptedAttempts: 0
     activeSharePct: null
     costSharePct: null
@@ -141,6 +145,8 @@ totals:
     models: []
     partial: true
     excludesUnattributed: false
+    includesUnattributedUsd: 0
+    includesOtherSessions: false
     missingPhases:
       - "Plan"
       - "Implement"
@@ -160,6 +166,9 @@ usage:
   records: 0
   skippedLines: 0
   skippedFiles: 0
+  scope: "unknown"
+  scopeReason: null
+  sessions: 0
 ---
 
 # Lifecycle time and cost report: 2026-a3e62a03-demo-feature
@@ -240,6 +249,7 @@ usage:
 ## Usage source
 
 - Status: unavailable (no session transcripts found)
+- Sessions: unknown
 - Records read: 0
 - Transcript lines skipped: 0
 - Transcript files skipped: 0

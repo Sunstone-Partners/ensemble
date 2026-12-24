@@ -159,6 +159,62 @@ function validateMark(mark) {
   return { ok: true, phase: m.phase, event: m.event, ref: r.ref };
 }
 
+/** A session id as readUsage accepts it: file-name safe, never a path. */
+function validateSessionId(id) {
+  return typeof id === 'string' && id.length <= 128 && /^[A-Za-z0-9._-]+$/.test(id) && !/^\.+$/.test(id);
+}
+
+/** The session id this process runs under, from the environment (the same names the toolchain confirm gate reads), or null. */
+function resolveSessionId(env) {
+  const e = env || {};
+  for (const k of ['ENSEMBLE_SESSION_ID', 'CLAUDE_SESSION_ID', 'CLAUDE_CODE_SESSION_ID']) if (validateSessionId(e[k])) return e[k];
+  return null;
+}
+
+const MAX_RUN_SESSIONS = 50;
+
+/**
+ * The run's own sessions, from its marks. `complete` is true only when the figure keyed to them is the run's whole spend:
+ * every mark names a valid session, the Plan runs of the run index (which write no marks) name theirs, the lookup of those
+ * runs did not fail, and there are at most MAX_RUN_SESSIONS of them. Otherwise `ids` is still the valid ones,
+ * `complete` is false and `reason` says why, and the caller prices every session and labels the cost instead of showing a
+ * figure that may be too low as measured.
+ */
+function sessionKeying(entries, planRuns, planLookupFailed) {
+  const ids = [];
+  let unmarked = 0;
+  let invalid = 0;
+  const list = Array.isArray(entries) ? entries.filter(e => e && typeof e === 'object') : [];
+  for (const e of list) {
+    if (e.sessionId === undefined || e.sessionId === null) { unmarked += 1; continue; }
+    if (!validateSessionId(e.sessionId)) { invalid += 1; continue; }
+    if (!ids.includes(e.sessionId)) ids.push(e.sessionId);
+  }
+  // The Plan run found in the run index writes no marks. Its sessions count as the run's own only when the record names
+  // them (sessionIds, sessionId or session_id); a run that does not leaves Plan spend outside the keyed set.
+  let planUnkeyed = 0;
+  for (const run of Array.isArray(planRuns) ? planRuns : []) {
+    const named = [].concat(run && run.sessionIds, run && run.sessionId, run && run.session_id).filter(v => v !== undefined && v !== null);
+    const good = named.filter(validateSessionId);
+    if (good.length === 0 || good.length !== named.length) planUnkeyed += 1;
+    for (const id of good) if (!ids.includes(id)) ids.push(id);
+  }
+  const capped = ids.length > MAX_RUN_SESSIONS;
+  let reason = null;
+  if (list.length === 0 || ids.length === 0) reason = 'no mark records a session id';
+  else if (unmarked > 0) reason = `${unmarked} mark(s) record no session id`;
+  else if (invalid > 0) reason = `${invalid} mark(s) record an unusable session id`;
+  else if (planLookupFailed) reason = 'the Plan run lookup failed, so its sessions are unknown';
+  else if (planUnkeyed > 0) reason = `${planUnkeyed} Plan run(s) from the run index record no session id`;
+  else if (capped) reason = `the marks name more than ${MAX_RUN_SESSIONS} sessions`;
+  return { ids: capped ? ids.slice(0, MAX_RUN_SESSIONS) : ids, complete: reason === null, reason };
+}
+
+/** The distinct valid session ids the ledger marks recorded, in first-seen order, capped. */
+function sessionIdsOf(entries) {
+  return sessionKeying(entries).ids;
+}
+
 /** Ledger path for a validated tag: <root>/.ensemble/state/lifecycle/<tag>.jsonl. */
 function ledgerPathFor(root, tag) {
   const v = validateTag(tag);
@@ -457,7 +513,8 @@ const HAND_RUN_PLAN_REASON = 'no new-feature run records this pair and no Plan m
  * Attribute usage records to phase spans. `spans` is [{phase, startMs, endMs}]. A record
  * counts once, in the earliest-started span that covers its timestamp (ties go to the
  * earlier phase in PHASES order). A record no span covers, or whose timestamp cannot be
- * read, is `unattributed`. Returns {byPhase: {phase: records[]}, unattributed: records[]}.
+ * read, is `unattributed`. A record covered by spans of more than one phase is still assigned to the earliest-started
+ * one and is counted in `ambiguous[phase]`. Returns {byPhase: {phase: records[]}, unattributed: records[], ambiguous: {phase: n}}.
  */
 function attributeUsage(records, spans) {
   const order = p => { const i = PHASES.indexOf(p); return i < 0 ? PHASES.length : i; };
@@ -465,15 +522,23 @@ function attributeUsage(records, spans) {
     .filter(sp => sp && Number.isFinite(sp.startMs) && Number.isFinite(sp.endMs))
     .sort((a, b) => a.startMs - b.startMs || order(a.phase) - order(b.phase));
   const byPhase = {};
-  for (const ph of PHASES) byPhase[ph] = [];
+  const ambiguous = {};
+  for (const ph of PHASES) { byPhase[ph] = []; ambiguous[ph] = 0; }
   const unattributed = [];
   for (const r of Array.isArray(records) ? records : []) {
     const t = toMs(r && r.ts);
-    const span = Number.isFinite(t) ? sorted.find(sp => t >= sp.startMs && t <= sp.endMs) : null;
-    if (span) (byPhase[span.phase] = byPhase[span.phase] || []).push(r);
-    else unattributed.push(r);
+    const covering = Number.isFinite(t) ? sorted.filter(sp => t >= sp.startMs && t <= sp.endMs) : [];
+    const span = covering[0];
+    if (span) {
+      (byPhase[span.phase] = byPhase[span.phase] || []).push(r);
+      // Spans of different phases overlap (parallel tracks): nothing in a usage record says which track made it, so the
+      // record is assigned by the rule above and counted here, so the report can say the split is not exact.
+      // Spans that only touch at one instant (one track: Implement ends as Test starts) are not parallel tracks.
+      const overlapsMore = o => o.phase !== span.phase && Math.min(o.endMs, span.endMs) - Math.max(o.startMs, span.startMs) > 0;
+      if (covering.some(overlapsMore)) ambiguous[span.phase] = (ambiguous[span.phase] || 0) + 1;
+    } else unattributed.push(r);
   }
-  return { byPhase, unattributed };
+  return { byPhase, unattributed, ambiguous };
 }
 
 function sumKnown(phases, pick) {
@@ -498,7 +563,13 @@ function buildPhaseReport(input = {}) {
   const entries = Array.isArray(input.entries) ? input.entries : [];
   const options = input.options || {};
   const priceFn = input.priceUsage || require('./lifecycle-usage-sources').priceUsage;
-  const usage = input.usage || { ok: false, status: 'unavailable', reason: 'no usage source' };
+  let usage = input.usage || { ok: false, status: 'unavailable', reason: 'no usage source' };
+  // A read keyed to recorded sessions, where some recorded session has no transcript, is missing that session's spend: the
+  // figure would be too low and look measured. Whoever read it could not widen it (CLI: the time budget was spent), so
+  // the cost is unknown with that reason, never a partial figure.
+  if (usage.ok && Array.isArray(usage.missingSessions) && usage.missingSessions.length > 0) {
+    usage = { ok: false, status: 'partial', reason: `usage source partial: ${usage.missingSessions.length} recorded session(s) have no transcript, so the cost of this run's own sessions is incomplete`, skippedLines: usage.skippedLines || 0, skippedFiles: usage.skippedFiles || 0 };
+  }
   const records = usage.ok ? usage.records || [] : [];
 
   const plan = planTime(input.pair || {}, input.runReader, entries, options);
@@ -544,6 +615,7 @@ function buildPhaseReport(input = {}) {
       gaps: time.gaps,
       cost,
       usageRecords: mine.length,
+      ambiguousRecords: att.ambiguous[ph] || 0,
       interruptedAttempts: (interruptedOf[ph] || []).length,
       ...(time.reason ? { reason: time.reason } : {}),
     };
@@ -562,10 +634,19 @@ function buildPhaseReport(input = {}) {
   const wallSec = marks.length > 0 ? (Math.max(...marks) - Math.min(...marks)) / 1000 : null;
   const tActive = sumKnown(phases, p => num(p.activeSec));
   const tCost = sumKnown(phases, p => (p.cost.label === 'measured' ? num(p.cost.usd) : null));
+  // #640 decision 4: usage outside every phase span is part of the real spend, so the total includes it (and the report
+  // still shows it on its own line). It is left out of the total only when it cannot be priced, and the total says so.
+  const unattributedCost = !usage.ok ? unavailableCost()
+    : att.unattributed.length === 0 ? { label: 'measured', currency: 'USD', usd: 0 }
+      : priceFn(att.unattributed, input.priceList);
+  const unattributedUsd = unattributedCost.label === 'measured' ? num(unattributedCost.usd) : null;
+  const unattributedLeftOut = att.unattributed.length > 0 && unattributedUsd === null;
+  const costTotal = tCost.total + (unattributedUsd !== null ? unattributedUsd : 0);
+  const costKnown = tCost.known.length > 0 || (unattributedUsd !== null && att.unattributed.length > 0);
   for (const p of phases) {
     p.share = {
       active: num(p.activeSec) !== null && tActive.total > 0 ? p.activeSec / tActive.total : null,
-      cost: num(p.cost.label === 'measured' ? p.cost.usd : null) !== null && tCost.total > 0 ? p.cost.usd / tCost.total : null,
+      cost: num(p.cost.label === 'measured' ? p.cost.usd : null) !== null && costTotal > 0 ? p.cost.usd / costTotal : null,
     };
   }
   // Active time of different phases sums correctly unless parallel tracks overlap; never report more than wall-clock.
@@ -576,11 +657,13 @@ function buildPhaseReport(input = {}) {
     activeClamped,
     time: { partial: tElapsed.missing.length > 0, phasesKnown: tElapsed.known.length, phasesUnknown: tElapsed.missing.length, missingPhases: tElapsed.missing },
     cost: {
-      label: tCost.known.length === 0 ? 'unknown' : tCost.missing.length > 0 ? 'partial' : 'measured',
+      label: !costKnown ? 'unknown' : tCost.missing.length > 0 || unattributedLeftOut ? 'partial' : 'measured',
       currency: 'USD',
-      usd: tCost.known.length > 0 ? tCost.total : null,
-      partial: tCost.missing.length > 0,
-      excludesUnattributed: att.unattributed.length > 0,
+      usd: costKnown ? costTotal : null,
+      partial: tCost.missing.length > 0 || unattributedLeftOut,
+      excludesUnattributed: unattributedLeftOut,
+      includesUnattributedUsd: unattributedUsd !== null ? unattributedUsd : 0,
+      includesOtherSessions: usage.ok && usage.scope === 'all-sessions',
       phasesKnown: tCost.known.length,
       phasesUnknown: tCost.missing.length,
       missingPhases: tCost.missing,
@@ -588,15 +671,13 @@ function buildPhaseReport(input = {}) {
   };
   const unattributed = {
     records: att.unattributed.length,
-    cost: !usage.ok ? unavailableCost()
-      : att.unattributed.length === 0 ? { label: 'measured', currency: 'USD', usd: 0 }
-        : priceFn(att.unattributed, input.priceList),
+    cost: unattributedCost,
   };
   return {
     phases,
     totals,
     unattributed,
-    usage: { ok: Boolean(usage.ok), status: usage.ok ? 'available' : usage.status || 'unavailable', reason: usage.reason || null, records: records.length, skippedLines: usage.skippedLines || 0, skippedFiles: usage.skippedFiles || 0, filteredFiles: usage.filteredFiles || 0 },
+    usage: { ok: Boolean(usage.ok), status: usage.ok ? 'available' : usage.status || 'unavailable', reason: usage.reason || null, records: records.length, skippedLines: usage.skippedLines || 0, skippedFiles: usage.skippedFiles || 0, filteredFiles: usage.filteredFiles || 0, scope: usage.ok ? (usage.scope || 'all-sessions') : null, scopeReason: usage.ok && usage.scopeReason ? usage.scopeReason : null, sessions: usage.ok && Array.isArray(usage.sessions) ? usage.sessions.length : 0 },
     plan: { source: plan.source, runIds: plan.runIds, skippedRunIds: plan.skippedRunIds, lookupErrors: plan.lookupErrors },
   };
 }
@@ -696,6 +777,7 @@ function figuresOf(input) {
       idleGaps: (p.gaps || []).map(g => ({ kind: g.kind, seconds: r3(g.seconds) })),
       cost: costFigure(p.cost),
       usageRecords: p.usageRecords || 0,
+      ambiguousRecords: p.ambiguousRecords || 0,
       interruptedAttempts: p.interruptedAttempts || 0,
       activeSharePct: pct(p.share && p.share.active),
       costSharePct: pct(p.share && p.share.cost),
@@ -710,6 +792,8 @@ function figuresOf(input) {
         ...costFigure({ label: rep.totals && rep.totals.cost && rep.totals.cost.label, usd: rep.totals && rep.totals.cost && rep.totals.cost.usd, reason: 'no phase cost is known' }),
         partial: Boolean(rep.totals && rep.totals.cost && rep.totals.cost.partial),
         excludesUnattributed: Boolean(rep.totals && rep.totals.cost && rep.totals.cost.excludesUnattributed),
+        includesUnattributedUsd: usdFigure(rep.totals && rep.totals.cost && rep.totals.cost.includesUnattributedUsd) || 0,
+        includesOtherSessions: Boolean(rep.totals && rep.totals.cost && rep.totals.cost.includesOtherSessions),
         missingPhases: ((rep.totals && rep.totals.cost && rep.totals.cost.missingPhases) || []).slice(),
       },
     },
@@ -720,6 +804,9 @@ function figuresOf(input) {
       records: usage.records || 0,
       skippedLines: usage.skippedLines || 0,
       skippedFiles: usage.skippedFiles || 0,
+      scope: usage.scope === 'run-sessions' || usage.scope === 'all-sessions' ? usage.scope : 'unknown',
+      scopeReason: usage.scopeReason ? oneLine(usage.scopeReason, 200) : null,
+      sessions: usage.sessions || 0,
     },
     ...(i.override !== undefined ? { override: overrideFigure(i.override) } : {}),
   };
@@ -818,14 +905,15 @@ function renderReport(input) {
     out.push('- Close: overridden');
     out.push(`- Gap count: ${f.override.gapCount}`, '');
   }
+  const t0 = f.totals;
   for (const p of f.phases) {
     out.push(`## ${p.phase}`, '');
     out.push(`- Definition: ${p.activities.length > 0 ? p.activities.join('; ') : 'none'}`);
     out.push(`- Status: ${p.status}`);
     out.push(`- Elapsed: ${fmtSeconds(p.elapsedSec)}${typeof p.elapsedSec === 'number' ? ' (own span; spans of different phases can overlap)' : ''}`);
     out.push(`- Active: ${fmtSeconds(p.activeSec)}`);
-    out.push(`- Cost: ${fmtCost(p.cost)}`);
-    out.push(`- Usage records: ${p.usageRecords}`);
+    out.push(`- Cost: ${fmtCost(p.cost)}${t0.cost.includesOtherSessions && p.cost.usd !== null ? ' (includes other sessions)' : ''}`);
+    out.push(`- Usage records: ${p.usageRecords}${p.ambiguousRecords > 0 ? ` (${p.ambiguousRecords} fell in overlapping spans of other phases; the phase split is not exact)` : ''}`);
     out.push(`- Share of active time: ${fmtPct(p.activeSharePct)}`);
     out.push(`- Interrupted attempts: ${p.interruptedAttempts}`);
     out.push(`- Share of cost: ${fmtPct(p.costSharePct)}`);
@@ -837,13 +925,15 @@ function renderReport(input) {
   out.push('## Totals', '');
   out.push(`- Elapsed: ${fmtSeconds(t.elapsedSec)} (wall-clock, earliest start to latest end)${t.time.partial ? ` (partial: ${t.time.missingPhases.join(', ')} left out)` : ''}`);
   out.push(`- Active: ${fmtSeconds(t.activeSec)}${t.time.partial ? ` (partial: ${t.time.missingPhases.join(', ')} left out)` : ''}`);
-  out.push(`- Cost: ${fmtCost(t.cost)}${t.cost.partial ? ` (partial: ${t.cost.missingPhases.join(', ')} left out)` : ''}`);
+  out.push(`- Cost: ${fmtCost(t.cost)}${t.cost.usd !== null && t.cost.includesOtherSessions ? ' (includes other sessions)' : ''}${t.cost.partial && t.cost.missingPhases.length > 0 ? ` (partial: ${t.cost.missingPhases.join(', ')} left out)` : ''}`);
+  if (f.unattributed.records > 0 && !t.cost.excludesUnattributed) out.push(`- Cost includes unattributed usage: yes (${t.cost.includesUnattributedUsd} USD, shown on its own line below)`);
   out.push(`- Cost excludes unattributed usage: ${t.cost.excludesUnattributed ? 'yes' : 'no'}`, '');
   out.push('## Unattributed usage', '');
   out.push(`- Records: ${f.unattributed.records}`);
   out.push(`- Cost: ${fmtCost(f.unattributed.cost)}`, '');
   out.push('## Usage source', '');
   out.push(`- Status: ${f.usage.status}${f.usage.reason ? ` (${f.usage.reason})` : ''}`);
+  out.push(`- Sessions: ${f.usage.scope === 'run-sessions' ? `only this run's own ${f.usage.sessions} session(s), as recorded on its marks` : f.usage.scope === 'all-sessions' ? `every session in the project window (${f.usage.scopeReason || 'the run has no recorded session ids'}), so the cost includes other sessions` : 'unknown'}`);
   out.push(`- Records read: ${f.usage.records}`);
   out.push(`- Transcript lines skipped: ${f.usage.skippedLines}`);
   out.push(`- Transcript files skipped: ${f.usage.skippedFiles}`, '');
@@ -857,7 +947,9 @@ function renderReport(input) {
   if (f.usage.skippedLines > 0) out.push(`- ${f.usage.skippedLines} transcript line(s) could not be read and were skipped.`);
   if (f.usage.skippedFiles > 0) out.push(`- ${f.usage.skippedFiles} transcript file(s) that can overlap the work could not be read and were skipped; cost is unknown for that reason.`);
   for (const e of f.lookupErrors) out.push(`- Plan run lookup failed (${e}); Plan time may come from marks or be unknown.`);
-  if (t.cost.excludesUnattributed) out.push('- The cost total excludes usage that fell outside every phase span (see Unattributed usage).');
+  if (t.cost.excludesUnattributed) out.push('- The cost total excludes usage that fell outside every phase span because it could not be priced (see Unattributed usage).');
+  if (t.cost.includesOtherSessions) out.push(`- The run's sessions could not all be identified (${f.usage.scopeReason || 'no recorded session ids'}), so every session in the project window was priced: the cost includes other sessions and can be too high.`);
+  for (const p of f.phases) if (p.ambiguousRecords > 0) out.push(`- ${p.phase}: ${p.ambiguousRecords} usage record(s) fell in spans of more than one phase (parallel tracks) and were assigned to the earliest-started span; the split between phases is not exact, the total is.`);
   out.push('');
   return out.join('\n');
 }
@@ -925,6 +1017,10 @@ module.exports = {
   EVENTS,
   DEFAULT_CONFIG_PATH,
   validateMark,
+  validateSessionId,
+  resolveSessionId,
+  sessionIdsOf,
+  sessionKeying,
   ledgerPathFor,
   readPhaseDefinitions,
   readProjectSettings,
