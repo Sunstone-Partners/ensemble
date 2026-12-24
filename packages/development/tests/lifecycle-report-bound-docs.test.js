@@ -61,3 +61,24 @@ describe('changelog references the issue', () => {
     expect(lines.slice(h, e).join('\n')).toMatch(/#634/);
   });
 });
+
+describe('development package versions agree (TRD-013-TEST)', () => {
+  const readJson = (...p) => JSON.parse(fs.readFileSync(path.join(REPO, ...p), 'utf8'));
+  const marketplaceEntry = (file) => {
+    const entries = readJson(file).plugins.filter((p) => p.name === 'ensemble-development');
+    expect(entries).toHaveLength(1);
+    return entries[0].version;
+  };
+
+  test('package.json, plugin.json, both marketplace entries and the vendored package.json are equal', () => {
+    const versions = {
+      'packages/development/package.json': readJson('packages', 'development', 'package.json').version,
+      'packages/development/.claude-plugin/plugin.json': readJson('packages', 'development', '.claude-plugin', 'plugin.json').version,
+      '.claude-plugin/marketplace.json': marketplaceEntry('.claude-plugin/marketplace.json'),
+      'marketplace.json': marketplaceEntry('marketplace.json'),
+      'packages/skills/ensemble/packages/development/package.json': readJson('packages', 'skills', 'ensemble', 'packages', 'development', 'package.json').version,
+    };
+    for (const v of Object.values(versions)) expect(v).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(new Set(Object.values(versions)).size).toBe(1);
+  });
+});
