@@ -126,11 +126,15 @@ function resolveTier(env, root, diff) {
   }
 }
 
+/**
+ * The files a pull request changes. `--no-renames` lists both the deleted source and the new name of a rename: with rename
+ * detection only the new name appears, so `foo.js` renamed to `foo.svg` would look like an image-only change.
+ */
 function changedFilesFromGit(env, root) {
   const base = env.GITHUB_BASE_REF;
   if (!base) return null;
   try {
-    const out = execFileSync('git', ['diff', '--name-only', `origin/${base}...HEAD`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
+    const out = execFileSync('git', ['diff', '--name-only', '--no-renames', `origin/${base}...HEAD`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
     return out.split('\n').filter(Boolean);
   } catch {
     return null;

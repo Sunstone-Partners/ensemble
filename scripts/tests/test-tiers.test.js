@@ -8,6 +8,8 @@
 
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const { execFileSync } = require('child_process');
 const yaml = require('js-yaml');
 
 const tiers = require('../lib/test-tiers');
@@ -87,6 +89,8 @@ describe('which tier a CI run uses (fails safe)', () => {
     expect(pr([file]).tier).toBe('full');
   });
 
+  // This only catches a literal path or basename in the test source; a glob or a directory listing that reads an inert
+  // file is not seen, so check by hand before adding a path to INERT_PATHS.
   test('no inert pattern matches a file an integration test names', () => {
     const tracked = tiers.listAllFiles(ROOT);
     const inert = tracked.filter((f) => tiers.INERT_PATHS.some((re) => re.test(f)));
@@ -252,5 +256,62 @@ describe('release safety', () => {
       if (s.name === 'Upload coverage') continue;
       expect(s.if).toBeUndefined();
     }
+  });
+});
+
+describe('changedFilesFromGit against a real git repository', () => {
+  let dir;
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const write = (rel, text) => {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), text);
+  };
+  const env = { GITHUB_BASE_REF: 'dev', GITHUB_EVENT_NAME: 'pull_request', ENSEMBLE_CI_TIERING: '1' };
+  const lines = Array.from({ length: 20 }, (_, i) => `line ${i}\n`).join('');
+
+  beforeEach(() => {
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'test-tiers-git-')));
+    git('init', '--quiet', '-b', 'dev');
+    git('config', 'user.email', 'test@example.com');
+    git('config', 'user.name', 'test');
+    git('config', 'commit.gpgsign', 'false');
+    write('README.md', 'readme\n');
+    write('packages/core/lib/foo.js', lines);
+    git('add', '-A');
+    git('commit', '--quiet', '-m', 'base');
+    git('update-ref', 'refs/remotes/origin/dev', 'HEAD'); // what actions/checkout leaves for the base branch
+    git('switch', '--quiet', '-c', 'pr');
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { force: true, recursive: true });
+  });
+
+  test('lists an added file, a modified file, and both sides of a rename', () => {
+    write('packages/core/lib/added.js', 'added\n');
+    write('README.md', 'readme changed\n');
+    fs.mkdirSync(path.join(dir, 'packages/core/assets'), { recursive: true });
+    git('mv', 'packages/core/lib/foo.js', 'packages/core/assets/foo.svg');
+    git('add', '-A');
+    git('commit', '--quiet', '-m', 'pr');
+    expect(tiers.changedFilesFromGit(env, dir).sort()).toEqual(
+      ['README.md', 'packages/core/assets/foo.svg', 'packages/core/lib/added.js', 'packages/core/lib/foo.js']
+    );
+  });
+
+  test('renaming a code file to an inert name is not a fast-tier change', () => {
+    fs.mkdirSync(path.join(dir, 'packages/core/assets'), { recursive: true });
+    git('mv', 'packages/core/lib/foo.js', 'packages/core/assets/foo.svg');
+    git('commit', '--quiet', '-m', 'rename only');
+    // Git sees a pure rename here (the content is identical), the case rename detection hides.
+    expect(git('diff', '--name-only', 'origin/dev...HEAD').trim().split('\n')).toEqual(['packages/core/assets/foo.svg']);
+    const result = tiers.resolveTier(env, ROOT, () => tiers.changedFilesFromGit(env, dir));
+    expect(result.tier).toBe('full');
+    expect(result.reason).toContain('packages/core/lib/foo.js');
+  });
+
+  test('no base ref and an unknown base are undecidable, so null', () => {
+    expect(tiers.changedFilesFromGit({}, dir)).toBeNull();
+    expect(tiers.changedFilesFromGit({ GITHUB_BASE_REF: 'nope' }, dir)).toBeNull();
   });
 });
