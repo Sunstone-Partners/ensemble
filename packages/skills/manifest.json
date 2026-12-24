@@ -167,7 +167,7 @@
     "ensemble/packages/development/lib/index.js": "123b731b13e5feaa17062c74304cbfe0b21456736f06061dd3ee643871c7065d",
     "ensemble/packages/development/lib/issue-run-index-cli.js": "460da4e4957bef7e873b9cc872b7daa5b27240cf93ff7d2d0a795bc5085ef7ab",
     "ensemble/packages/development/lib/lifecycle-report-cli.js": "ef859828cbe9a354d0c359d59c0e87d8182a16d441cfe84bfbcddd8221da0c5e",
-    "ensemble/packages/development/lib/lifecycle-report.js": "325fceb0ec749bcb73b46dcff98270a1a53c8861b212e1affc8ae6ce9d55dc2c",
+    "ensemble/packages/development/lib/lifecycle-report.js": "75cee77d4e623ae355c643d89e92abb8ed7f7425a865f706a8fbc6d9d807cee4",
     "ensemble/packages/development/lib/lifecycle-usage-sources.js": "8508e833df9839528f426732129aded8212274ad04682251eb0c2ff5387eec89",
     "ensemble/packages/development/lib/local-ci-baseline.js": "b768a1b2522a9ee9d9a9af916fcc170e125c7b2e0bd936d4476daf61c618c314",
     "ensemble/packages/development/lib/local-ci-cli.js": "40bd38d22df8148d15e12ec333c8dc26b5dc9d69fa6354fb70adca9d2240a144",
