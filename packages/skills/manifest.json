@@ -604,7 +604,7 @@
     "ensemble/packages/guards/lib/shell.js": "0f49b20e61907b230a52bf95c4590b823a7e1c0731d8c6835f1169227917638b",
     "ensemble/packages/guards/lib/trust-cli.js": "d3124f60f971de10a20db73f600844e8f0971a3f1c8763683dfea5d45a16aa97",
     "ensemble/packages/guards/lib/trust-runtime/trust-store-io.js": "5ac529abb62ef834e248292420fbf68c242a260ee041719a6b90152c3848344d",
-    "ensemble/packages/guards/package.json": "6914da4997fab8753a2a58d8f8d5bddd42e60acd3d4e7f9273d9c266075d750a",
+    "ensemble/packages/guards/package.json": "f2ccc306fcb340396fe05059cdeca90f978ea56a27db2c61b311f63da76acbf8",
     "ensemble/packages/infrastructure/lib/index.js": "3f91893240f88223f63da2ff0706105260ae44293bf4526d5484e96fc04dcfec",
     "ensemble/packages/infrastructure/skills/adapter-container-deploy-docker-kubectl/SKILL.md": "d95801d74489562dac3d009d9d09f448273c1e9544255dd1921bca320b230375",
     "ensemble/packages/infrastructure/skills/adapter-container-deploy-docker-kubectl/adapter.yaml": "a0380d05cd03fc110f82a3f28ff5ee596bb7e4dac5bd77a38a242b4e7a739e59",

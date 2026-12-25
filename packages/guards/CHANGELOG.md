@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Bundled into `ensemble-full` (hook scripts, libs and `trust-runtime/` mirrored).
+
 ### Changed
 - The `Stop`/`SubagentStop` Definition-of-Done command in `.ensemble/guards.json` no longer runs until you accept it on this machine. An unaccepted command, or one whose text or defining files (`package.json` scripts, Makefiles) changed since acceptance, is not run: the hook prints a visible `systemMessage` warning naming the accept command, appends an entry to `.ensemble/state/unverified-checks.jsonl`, and the stop proceeds (exit 0, never blocked). Existing users with a `dod` command will see this warning until they accept it.
 
