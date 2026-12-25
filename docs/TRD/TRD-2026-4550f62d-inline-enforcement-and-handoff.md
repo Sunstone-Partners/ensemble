@@ -3,7 +3,7 @@ document_id: TRD-2026-4550f62d
 label: trd-inline-enforcement-and-handoff
 prd_reference: docs/PRD/PRD-2026-4550f62d-inline-enforcement-and-handoff.md
 prd_version: 2.1.1
-version: 1.0.1
+version: 1.0.2
 status: Draft
 date: 2026-12-25
 design_readiness_score: 4.0
@@ -76,7 +76,7 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
 |---|---|---|---|---|---|
 | Repository to hook | Elevation | A cloned or pulled config runs a command | M/H | No run without acceptance; digest covers command and definitions | TRD-002, TRD-005, TRD-013 |
 | Agent to store | Elevation | The agent accepts a command for itself | M/H | Block accept command and store writes on every writing tool, not disableable by the repository | TRD-003, TRD-004 |
-| Old install | Elevation | A 5.2.1 copy runs an unaccepted command | M/H | Block prompts while that command is unaccepted | TRD-025 |
+| Old install | Elevation | A 5.2.1 copy runs an unaccepted command | M/H | Block prompts while an old copy is enabled and a gate is configured | TRD-025 |
 | Hook to itself | Tampering | A planted lock suppresses a guard | L/H | Locks outside the repository with expiry; never turn a block into a pass | TRD-007 |
 | Repository to hook | Tampering | A store shipped inside the repository grants trust | L/H | Refuse a store inside the project | TRD-002, TRD-003 |
 | Record to context | Tampering | Notes, branch or file names carry instructions | M/M | Framed as data, size-capped | TRD-020 |
@@ -89,14 +89,15 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
 - The self-acceptance block is a pattern match. An agent with a shell can evade it, for example through an indirect script. It does not replace permission prompts.
 - Old-copy detection reads Claude Code's record of installed plugins, whose format is not a documented contract (TRD-025 confirms it). If it cannot be read, the user is only warned.
 - A user with only the old `ensemble-guards` installed gets no protection until they update.
-- `trust-self-accept` ignores a repository `disable` entry. REQ-003 off switches apply to the other rules.
+- A gate command first created during a turn, with an old copy still enabled, is run once by the old Stop hook before any new prompt is blocked.
+- `trust-self-accept` ignores both a repository `disable` entry and `ENSEMBLE_GUARDS=0`. It is part of the acceptance mechanism (REQ-008); the REQ-003 off switches (AC-003-1) apply to the guard rules.
 
 ## Master Task List
 
 ### PR 1: Stop-gate command acceptance
 **Shippable State:** A repository's definition-of-done command no longer runs until the user has accepted it on this machine.
 
-- [ ] **TRD-024** In `agent-core`, move trust-store I/O into a module that imports only Node builtins and add keyed record, check, list and revoke functions; regenerate `bead-hooks-runtime` (7h) [satisfies REQ-008]
+- [ ] **TRD-024** In `agent-core`, move trust-store I/O into a module that imports only Node builtins and add keyed record, check, list and revoke functions; regenerate `bead-hooks-runtime`, rebuild `lifecycle-claude/bundle` and bump `ensemble-lifecycle` (8h) [satisfies REQ-008]
   - Validates PRD ACs: AC-008-4
   - Implementation AC:
     - [ ] Given a key of `<realpath>::ensemble-command::<id>`, when it is recorded and checked, then the repository-containment check uses the real project path, not the key
@@ -105,7 +106,7 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
   - Validates PRD ACs: AC-008-4
   - Test AC:
     - [ ] Scenario: AC-008-4 -- Given accepted commands, When the user lists them, Then they can revoke any of them
-- [ ] **TRD-001** Generate a dependency-free CJS copy of the store into both `packages/guards/lib/trust-runtime/` and `packages/development/lib/trust-runtime/`, with a drift check (4h) [satisfies ARCH] [depends: TRD-024]
+- [ ] **TRD-001** Generate from one source into both `guards` and `development`, with drift checks: the dependency-free store copy (`lib/trust-runtime/`), and `acceptance.js`, `trust-cli.js`, `dedupe.js` and the self-accept rule (authored in `guards/lib`, copied into `development/lib`); `full/lib` mirrors the `guards` files (6h) [satisfies ARCH] [depends: TRD-024]
   - Validates PRD ACs: none (enabling work)
   - Implementation AC:
     - [ ] Given a copy of `packages/guards` or `packages/development` outside the repository, when each hook and CLI is loaded, then no module outside Node builtins and the package is needed
@@ -135,10 +136,11 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
     - [ ] Scenario: AC-008-3 -- Given a folder already trusted in Claude Code but with no Ensemble acceptance, When a configured command would run, Then it does not run and the user is told how to accept it
     - [ ] Scenario: AC-008-7 -- Given a command being accepted, When the user is asked, Then they are told that files the command goes on to call or read are not covered
     - [ ] Scenario: AC-008-8 -- Given an operator setting up a machine, When they accept an exact command without an interactive terminal, Then the acceptance is recorded outside the repository, and nothing inside the repository can grant it
-- [ ] **TRD-004** Guard rule `trust-self-accept` for `Bash`, `Write`, `Edit` and `MultiEdit`: block agent calls that accept a command or write the trust store; not disableable from the repository (5h) [satisfies REQ-008] [depends: TRD-003]
+- [ ] **TRD-004** Guard rule `trust-self-accept` for `Bash`, `Write`, `Edit` and `MultiEdit`: block agent calls that accept a command or write the trust store; not disableable: add a `Write|Edit|MultiEdit` matcher to `hooks.json`, read `tool_input.file_path` in `pre-bash.js`, and run this rule before the `disabled()` test (6h) [satisfies REQ-008] [depends: TRD-003]
   - Validates PRD ACs: AC-008-8
   - Implementation AC:
     - [ ] Given an agent Bash, Write or Edit call targeting the store, `trust-cli.js accept` or `ensemble-cli.js trust accept`, when PreToolUse runs, then it is blocked with rule `trust-self-accept`
+    - [ ] Given `ENSEMBLE_GUARDS=0`, when an agent tries to accept a command, then it is still blocked
     - [ ] Given a repository `guards.json` that lists the rule in `disable`, when PreToolUse runs, then the rule still applies and no block message suggests disabling it
 - [ ] **TRD-004-TEST** Self-acceptance is blocked through `pre-bash.js` (3h) [verifies TRD-004] [satisfies REQ-008] [depends: TRD-004]
   - Validates PRD ACs: AC-008-8
@@ -148,7 +150,7 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
   - Validates PRD ACs: AC-008-1, AC-008-5
   - Implementation AC:
     - [ ] Given acceptance code that fails to load, when a protected-branch push is attempted, then it is still blocked and the gate command does not run
-    - [ ] Given an unaccepted command, when the Stop hook runs, then it exits 0 with a warning naming the accept command and writes an entry to `.ensemble/state/unverified-checks.jsonl`
+    - [ ] Given an unaccepted command, when the Stop hook runs, then it exits 0, prints JSON with a `systemMessage` warning on stdout naming the accept command and writes an entry to `.ensemble/state/unverified-checks.jsonl`
 - [ ] **TRD-005-TEST** Stop-gate acceptance tests with real Stop payloads (4h) [verifies TRD-005] [satisfies REQ-008] [depends: TRD-005]
   - Validates PRD ACs: AC-008-1, AC-008-5
   - Test AC:
@@ -162,15 +164,23 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
   - Validates PRD ACs: AC-008-9
   - Test AC:
     - [ ] Scenario: AC-008-9 -- Given an unattended run with an unaccepted configured command, When it finishes, Then its result reports that check as not verified
-- [ ] **TRD-026** Version and changelog work for PR 1: every changed plugin (`plugin.json`, `package.json`, both marketplace files) (2h) [satisfies ARCH] [depends: TRD-006]
+- [ ] **TRD-030** Live check of PR 1: the stop-gate warning interactively and with headless `claude -p`; if headless output omits it, return AC-008-9 to the approver (2h) [satisfies REQ-004] [depends: TRD-005]
+  - Validates PRD ACs: AC-004-1
+  - Implementation AC:
+    - [ ] Given an unaccepted command, when a real session stops, interactive and headless, then what each shows is recorded in `docs/reports/`
+- [ ] **TRD-030-TEST** Live evidence exists for both modes (1h) [verifies TRD-030] [satisfies REQ-004] [depends: TRD-030]
+  - Validates PRD ACs: AC-004-1
+  - Test AC:
+    - [ ] Scenario: AC-004-1 -- Given a real Claude Code session with the built bundle, When the protected-branch, `br close` reason and stop-gate cases are tried, Then each result is recorded as release evidence
+- [ ] **TRD-026** Version and changelog work for PR 1: every changed plugin (`plugin.json`, `package.json`, both marketplace files, and `full` whenever any package changes) (2h) [satisfies ARCH] [depends: TRD-006]
   - Validates PRD ACs: none (enabling work)
   - Implementation AC:
-    - [ ] Given the PR 1 changes, when `npm run validate` runs, then versions agree and each changed plugin is higher than on the base branch
+    - [ ] Given the PR 1 changes, when `npm run validate` and `scripts/validate-release-bump.js` run, then versions agree and each changed plugin, and `full`, is higher than on the base branch
 
 ### PR 2: Guards in `ensemble-full`
 **Shippable State:** A new ensemble-full install blocks protected-branch commits and hook bypasses with no further setup.
 
-- [ ] **TRD-007** Once-per-event dedupe in `~/.ensemble/locks`: key `tool_use_id` for tool events, session id plus transcript size for `Stop`, 10-minute expiry; a lock never turns a block into a pass (6h) [satisfies REQ-002] [depends: TRD-005]
+- [ ] **TRD-007** Once-per-event dedupe in `~/.ensemble/locks`: key `tool_use_id` for tool events, session id, `agent_id` when present, and transcript size for `Stop` and `SubagentStop`, 10-minute expiry; a lock never turns a block into a pass (6h) [satisfies REQ-002] [depends: TRD-005]
   - Validates PRD ACs: AC-002-1
   - Implementation AC:
     - [ ] Given two PreToolUse processes for one call, when both run, then both evaluate and block alike, and only one prints the message
@@ -191,7 +201,7 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
     - [ ] Scenario: AC-003-1 -- Given `ENSEMBLE_GUARDS=0` or a disabled rule in `.ensemble/guards.json`, When the bundled guards run, Then the setting is honoured
     - [ ] Scenario: AC-003-2 -- Given the release, When a user reads the changelog, Then it lists what is now blocked and how to turn it off
     - [ ] Scenario: AC-003-3 -- Given a guard block, When the message is shown, Then it names the setting that turns that rule off for the project
-- [ ] **TRD-009** Bundle guards into `packages/full`: hook and lib mirrors, `hooks.json` registration, `validate-all` coverage including every `${CLAUDE_PLUGIN_ROOT}` path in `hooks.json` and `guards` in the mirror-owner map, version bump of guards and full (8h) [satisfies REQ-001] [depends: TRD-004, TRD-007, TRD-008]
+- [ ] **TRD-009** Bundle guards into `packages/full`: hook and lib mirrors, `hooks.json` registration, `validate-all` coverage including every `${CLAUDE_PLUGIN_ROOT}` path in `hooks.json`, the `trust-runtime/` directory and `guards` in the mirror-owner map, version bump of guards and full (8h) [satisfies REQ-001] [depends: TRD-004, TRD-007, TRD-008]
   - Validates PRD ACs: AC-001-1, AC-001-2, AC-001-3, AC-002-2
   - Implementation AC:
     - [ ] Given the built bundle, when `npm run validate` runs, then every file the hooks load resolves inside it
@@ -204,13 +214,14 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
     - [ ] Scenario: AC-001-2 -- Given the same install, When a permission request occurs, Then the permitter still handles it
     - [ ] Scenario: AC-001-3 -- Given the bundle, When bundle validation runs, Then every file the hooks load resolves inside it, and removing one makes validation fail
     - [ ] Scenario: AC-002-2 -- Given only `ensemble-guards` installed, When the release is applied, Then the rules it enforces are unchanged; only the acceptance step (REQ-008) is new
-- [ ] **TRD-025** Old-copy detection in `full`: find an installed `ensemble-guards` older than the acceptance release; block new prompts while the project has an unaccepted gate command, otherwise warn (8h) [satisfies REQ-008] [satisfies REQ-002] [depends: TRD-009]
+- [ ] **TRD-025** Old-copy detection in `full`: an `ensemble-guards` older than the acceptance release that applies to this project and is enabled (user, project and local `enabledPlugins`, honouring `CLAUDE_CONFIG_DIR`) blocks new prompts while the project configures a gate command, accepted or not; otherwise warn (8h) [satisfies REQ-008] [satisfies REQ-002] [depends: TRD-009]
   - Validates PRD ACs: AC-008-5, AC-002-1
   - Implementation AC:
-    - [ ] Given an old copy installed and an unaccepted command, when a prompt is submitted, interactively or headless, then it is blocked, naming the update and accept commands, so no Stop runs the command
-    - [ ] Given an old copy installed and no unaccepted command, when a session starts, then one warning asks the user to update
+    - [ ] Given an old copy enabled and a configured gate command, when a prompt is submitted, interactively or headless, then it is blocked, telling the user to update or remove the old plugin, so no Stop follows
+    - [ ] Given an old copy enabled and no gate command, when a session starts, then one warning asks the user to update
+    - [ ] Given a disabled old copy, or one installed for another project, when a prompt is submitted, then it proceeds without a warning
     - [ ] Given an unreadable installed-plugins record, when a prompt is submitted, then it proceeds with a warning
-- [ ] **TRD-025-TEST** Detection and blocking tests against recorded plugin-registry fixtures (5h) [verifies TRD-025] [satisfies REQ-008] [satisfies REQ-002] [depends: TRD-025]
+- [ ] **TRD-025-TEST** Detection and blocking tests against recorded registry and settings fixtures (5h) [verifies TRD-025] [satisfies REQ-008] [satisfies REQ-002] [depends: TRD-025]
   - Validates PRD ACs: AC-008-5, AC-002-1
   - Test AC:
     - [ ] Scenario: AC-008-5 -- Given an existing `ensemble-guards` user with an unaccepted definition-of-done command, When a session stops, with either plugin installed, Then the command does not run, a visible warning says so, stopping is not blocked, and the changelog describes the change
@@ -270,9 +281,10 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
   - Test AC:
     - [ ] Scenario: AC-007-1 -- Given a missing tool or a crash, When the hook runs, Then the edit stands and one short warning is shown
     - [ ] Scenario: AC-007-2 -- Given a check exceeding its time limit (30 seconds by default, configurable), When the limit is reached, Then it is stopped and reported
-- [ ] **TRD-015** Register the edit hook in `ensemble-full` and `ensemble-development` with the dedupe from TRD-007, with docs and live verification (5h) [satisfies REQ-004] [depends: TRD-007, TRD-009, TRD-014]
+- [ ] **TRD-015** Register the edit hook in `ensemble-full` and `ensemble-development` with the dedupe from TRD-007, plus the `trust-self-accept` PreToolUse rule in `ensemble-development`, with docs and live verification (7h) [satisfies REQ-004] [depends: TRD-007, TRD-009, TRD-014]
   - Validates PRD ACs: AC-004-3
   - Implementation AC:
+    - [ ] Given a development-only install, when an agent tries to accept a command or write the store, then it is blocked
     - [ ] Given an interactive Claude Code session with a configured check, when a file is edited, then the live result is recorded in `docs/reports/`
 - [ ] **TRD-015-TEST** Live evidence covers an interactive session (2h) [verifies TRD-015] [satisfies REQ-004] [depends: TRD-015]
   - Validates PRD ACs: AC-004-3
@@ -281,7 +293,7 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
 - [ ] **TRD-027** Version and changelog work for PR 3 (2h) [satisfies ARCH] [depends: TRD-015]
   - Validates PRD ACs: none (enabling work)
   - Implementation AC:
-    - [ ] Given the PR 3 changes, when `npm run validate` runs, then each changed plugin has a higher version and a changelog entry
+    - [ ] Given the PR 3 changes, when `npm run validate` and `scripts/validate-release-bump.js` run, then each changed plugin, and `full`, has a higher version and a changelog entry
 
 ### PR 4: Handoff record
 **Shippable State:** Every session now leaves a local, private record of where its work stood.
@@ -331,7 +343,7 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
 - [ ] **TRD-028** Version and changelog work for PR 4 (2h) [satisfies ARCH] [depends: TRD-018]
   - Validates PRD ACs: none (enabling work)
   - Implementation AC:
-    - [ ] Given the PR 4 changes, when `npm run validate` runs, then each changed plugin has a higher version and a changelog entry
+    - [ ] Given the PR 4 changes, when `npm run validate` and `scripts/validate-release-bump.js` run, then each changed plugin, and `full`, has a higher version and a changelog entry
 
 ### PR 5: Handoff restore
 **Shippable State:** A new or compacted session starts already knowing the branch, active bead and changed files.
@@ -381,7 +393,7 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
 - [ ] **TRD-029** Version and changelog work for PR 5 (2h) [satisfies ARCH] [depends: TRD-023]
   - Validates PRD ACs: none (enabling work)
   - Implementation AC:
-    - [ ] Given the PR 5 changes, when `npm run validate` runs, then each changed plugin has a higher version and a changelog entry
+    - [ ] Given the PR 5 changes, when `npm run validate` and `scripts/validate-release-bump.js` run, then each changed plugin, and `full`, has a higher version and a changelog entry
 
 ## Acceptance Criteria Traceability
 
@@ -390,7 +402,7 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
 | REQ-001 | `ensemble-full` registers the guard hooks | TRD-009 | TRD-009-TEST |
 | REQ-002 | Installing both plugins does not double-run guards | TRD-007, TRD-025 | TRD-007-TEST, TRD-025-TEST |
 | REQ-003 | Existing users can see and reverse the change | TRD-008 | TRD-008-TEST |
-| REQ-004 | Each hook feature is verified in a live session before release | TRD-010, TRD-015, TRD-021 | TRD-010-TEST, TRD-015-TEST, TRD-021-TEST |
+| REQ-004 | Each hook feature is verified in a live session before release | TRD-030, TRD-010, TRD-015, TRD-021 | TRD-030-TEST, TRD-010-TEST, TRD-015-TEST, TRD-021-TEST |
 | REQ-005 | A project can enable checks that run after a file edit | TRD-011, TRD-012 | TRD-011-TEST, TRD-012-TEST |
 | REQ-006 | Problems are reported to the agent in the same turn | TRD-013 | TRD-013-TEST |
 | REQ-007 | A broken or slow check never blocks work | TRD-014 | TRD-014-TEST |
@@ -422,4 +434,5 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
 
 ## Version History
 
+- 1.0.2 (2026-12-25): second independent review. Old copies block prompts whenever enabled with a gate configured (approver choice); self-accept block also in development and not disableable; shared code generated from one source; stop-gate warning as a system message with a live check in PR 1; lifecycle bundle, release-bump check and subagent dedupe key.
 - 1.0.1 (2026-12-25): refine pass with independent review. Store API moved into agent-core and made dependency-free; accept command available in every plugin; self-accept block covers writing tools; dedupe specified for all hooks; close report checks acceptance itself; versioning per PR; old-copy detection added (approver chose to close the gap).
