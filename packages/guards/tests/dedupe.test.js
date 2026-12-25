@@ -49,6 +49,20 @@ test('Stop key uses transcript size', () => {
   fs.appendFileSync(t, 'more');
   expect(dedupe.claim(s, { home })).toBe(true);
 });
+test('SessionStart dedupes when the transcript does not exist yet', () => {
+  const s = { hook_event_name: 'SessionStart', session_id: 's1', source: 'startup', transcript_path: path.join(home, 'missing.jsonl') };
+  expect(dedupe.claim(s, { home })).toBe(true);
+  expect(dedupe.claim(s, { home })).toBe(false);
+});
+test('SessionStart still restores on a second compaction with the same session', () => {
+  const t = path.join(home, 't.jsonl');
+  fs.writeFileSync(t, 'one');
+  const s = { hook_event_name: 'SessionStart', session_id: 's1', source: 'compact', transcript_path: t };
+  expect(dedupe.claim(s, { home })).toBe(true);
+  expect(dedupe.claim(s, { home })).toBe(false);
+  fs.appendFileSync(t, 'more');
+  expect(dedupe.claim(s, { home })).toBe(true);
+});
 
 describe('hooks spawned twice', () => {
   let proj;

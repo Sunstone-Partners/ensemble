@@ -27,9 +27,10 @@ function keyFor(input, scope) {
     if (!input.session_id) return null;
     parts.push(input.source || '');
     // A repeat start of one session (second compaction, repeated resume) must still restore, so the
-    // transcript size tells starts apart; without one we cannot tell, so never dedupe.
-    let size;
-    try { size = String(fs.statSync(input.transcript_path).size); } catch { return null; }
+    // transcript size tells starts apart. At a brand-new session the transcript file may not exist
+    // yet; use a constant then so the two registrations still share one lock for this start.
+    let size = 'no-transcript';
+    try { size = String(fs.statSync(input.transcript_path).size); } catch { /* startup can precede the transcript file */ }
     parts.push(size);
   } else {
     if (!input.tool_use_id) return null;

@@ -129,6 +129,11 @@ describe('handoff restore hook', () => {
     const p = { session_id: 'dup', cwd: f.proj, hook_event_name: 'SessionStart', source: 'startup', transcript_path: tp };
     expect(hook(f, p).stdout).not.toBe(''); expect(hook(f, p).stdout).toBe('');
   });
+  test('second registration also prints nothing when the transcript file does not exist yet', () => {
+    const f = fixture(); put(f, 's1');
+    const p = { session_id: 'dup-new', cwd: f.proj, hook_event_name: 'SessionStart', source: 'startup', transcript_path: path.join(f.proj, 'missing.jsonl') };
+    expect(hook(f, p).stdout).not.toBe(''); expect(hook(f, p).stdout).toBe('');
+  });
   test('a second compaction of the same session still restores', () => {
     const f = fixture(); put(f, 's1');
     const tp = path.join(f.proj, 'tr.jsonl'); fs.writeFileSync(tp, 'one');
