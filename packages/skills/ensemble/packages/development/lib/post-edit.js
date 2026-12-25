@@ -108,13 +108,26 @@ function runCommand(command, args, cwd, timeoutSec) {
     const take = (b) => { if (out.length < MAX_CAPTURE) out += b.toString('utf8'); };
     child.stdout.on('data', take);
     child.stderr.on('data', take);
-    child.on('error', () => finish({ ok: false, reason: 'spawn-failed' }));
-    child.on('close', (code, signal) => finish({ ok: true, code: code === null ? (signal ? 1 : 0) : code, output: out }));
+    child.on('error', (e) => finish({ ok: false, reason: e && (e.code === 'ENOENT' || e.code === 'EACCES') ? 'missing-tool' : 'spawn-failed' }));
+    child.on('close', (code, signal) => {
+      if (code === null && signal) return finish({ ok: false, reason: 'crash' });
+      finish({ ok: true, code: code === null ? 0 : code, output: out });
+    });
     timer = setTimeout(() => {
       try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* gone */ } }
       finish({ ok: false, reason: 'timeout' });
     }, Math.max(1, timeoutSec) * 1000);
   });
+}
+
+/** One short warning for checks that could not run or finish (REQ-007). The edit always stands. */
+function describeSkips(skips) {
+  const parts = skips.map((s) => {
+    if (s.reason === 'timeout') return `[${s.name}] timed out after ${s.timeoutSec}s and was stopped`;
+    if (s.reason === 'missing-tool') return `[${s.name}] tool not found`;
+    return `[${s.name}] crashed`;
+  });
+  return `ensemble edit-check: skipped ${parts.join('; ')}. Your edit was kept.`;
 }
 
 function tailLines(text, n) {
@@ -129,6 +142,12 @@ function tailLines(text, n) {
  */
 async function evaluate(input, opts = {}) {
   const none = { code: 0, message: '' };
+  const skips = [];
+  const done = (code, lines) => {
+    if (skips.length > 0) lines = lines.concat(describeSkips(skips));
+    if (lines.length === 0) return none;
+    return code === 2 ? { code: 2, message: lines.join('\n') } : { code: 0, message: '', warning: lines.join('\n') };
+  };
   if (!input || !EDIT_TOOLS.has(input.tool_name)) return none;
   const filePath = input.tool_input && input.tool_input.file_path;
   if (typeof filePath !== 'string' || !filePath) return none;
@@ -158,7 +177,7 @@ async function evaluate(input, opts = {}) {
     const before = digestOf(absEdited);
     const { command, args } = spawnArgsFor(c, absEdited);
     const r = await runCommand(command, args, root, c.timeoutSec);
-    if (!r.ok) continue;
+    if (!r.ok) { skips.push({ name: c.name, reason: r.reason, timeoutSec: c.timeoutSec }); continue; }
     const after = digestOf(absEdited);
     if (before !== null && after !== null && before !== after) {
       lines.push(`ensemble edit-check [${c.name}]: formatter changed ${rel}; re-read it before editing further (line numbers may have moved).`);
@@ -169,7 +188,7 @@ async function evaluate(input, opts = {}) {
   for (const c of checkers) {
     const { command, args } = spawnArgsFor(c, absEdited);
     const r = await runCommand(command, args, root, c.timeoutSec);
-    if (!r.ok) continue; // missing tool or time limit: fail open
+    if (!r.ok) { skips.push({ name: c.name, reason: r.reason, timeoutSec: c.timeoutSec }); continue; } // fail open, warn once
     const diags = parseDiagnostics(r.output);
     if (diags.length === 0) {
       if (r.code !== 0) {
@@ -188,8 +207,7 @@ async function evaluate(input, opts = {}) {
     if (others > 0) lines.push(`ensemble edit-check [${c.name}]: ${others} more problem${others === 1 ? '' : 's'} in ${rel} not on the lines you changed.`);
   }
 
-  if (lines.length === 0) return none;
-  return { code: 2, message: lines.join('\n') };
+  return done(lines.length > 0 ? 2 : 0, lines);
 }
 
 function readStdin() {
@@ -200,6 +218,9 @@ async function main() {
   let res = { code: 0, message: '' };
   try { res = await evaluate(readStdin()); } catch { /* an internal error never blocks an edit */ }
   if (res.message) process.stderr.write(`${res.message}\n`);
+  else if (res.warning) {
+    process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: res.warning } })}\n`);
+  }
   process.exit(res.code);
 }
 
