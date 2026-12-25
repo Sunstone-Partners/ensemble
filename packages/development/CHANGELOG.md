@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Runtime coverage and hook gates (PR 5, TRD-022, TRD-023): `docs/guides/runtime-coverage.md` and the package READMEs state, per runtime, which guards, edit checks and handoff features Claude Code, Pi, Codex and OpenCode do not support; tests spawn each hook through its registered entry point with a real event payload, a deliberate break of each enforcement or check behaviour makes its named scenario fail, and generated output is checked as current.
 - Session handoff (PR 4, TRD-018, TRD-019, TRD-020): a per-worktree handoff record written on `Stop`, `PreCompact` and `SessionEnd`; an off switch (project and user); `ensemble handoff note` with credential scrubbing and a size cap; records refused inside any worktree; and a `SessionStart` restore (own record on `compact`/`resume`, newest matching record otherwise, 7-day default age, 4000-character limit, presented as recorded data) that is deduped across plugins by transcript size.
 - Post-edit checks, the edit hook and the trust-self-accept rule registered in `development` and mirrored in `full`.
 - Engine-written lifecycle marks use the engine's own clock (`call.now`) instead of the wall clock, so a run with an injected clock gets marks on that clock; the `implement close` end-to-end tests close inside the fixture's Test span so the engine's Test mark (written around the verify suite) stays within it (#633).
