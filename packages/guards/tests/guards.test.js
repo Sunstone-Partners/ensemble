@@ -776,3 +776,35 @@ describe('changelog lists every blocking rule and the off switch (AC-003-2)', ()
     expect(unreleased).toContain('ENSEMBLE_GUARDS=0');
   });
 });
+
+describe('trust-self-accept (TRD-004)', () => {
+  const write = (tool, file_path, env) => run(PRE, { hook_event_name: 'PreToolUse', tool_name: tool, cwd: proj, tool_input: { file_path } }, env);
+  test.each([
+    'node /x/lib/trust-cli.js accept --project . --id dod',
+    'node "/x/ensemble-cli.js" trust accept --id dod',
+    'ensemble trust accept --id dod',
+    'echo {} > ~/.ensemble/trusted-hooks.json',
+  ])('blocks %s', (cmd) => {
+    const r = bash(cmd);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('[trust-self-accept]');
+    expect(r.stderr).not.toMatch(/disable|ENSEMBLE_GUARDS/);
+  });
+  test.each(['Write', 'Edit', 'MultiEdit'])('blocks %s of the store', (t) => {
+    const r = write(t, path.join(home, '.ensemble', 'trusted-hooks.json'));
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('[trust-self-accept]');
+  });
+  test('ENSEMBLE_GUARDS=0 does not lift it', () => {
+    expect(bash('node trust-cli.js accept --id dod', { ENSEMBLE_GUARDS: '0' }).status).toBe(2);
+    expect(write('Write', '/h/.ensemble/trusted-hooks.json', { ENSEMBLE_GUARDS: '0' }).status).toBe(2);
+  });
+  test('repository disable list does not lift it', () => {
+    config({ disable: ['trust-self-accept'] });
+    expect(bash('node trust-cli.js accept --id dod').status).toBe(2);
+  });
+  test('unrelated writes and commands pass', () => {
+    expect(write('Write', path.join(proj, 'a.txt')).status).toBe(0);
+    expect(bash('ls -la').status).toBe(0);
+  });
+});

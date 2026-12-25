@@ -6,8 +6,11 @@ let g;
 let command;
 try {
   g = require('../lib/guards');
-  if (!g.disabled()) {
-    const input = g.readInput();
+  const input = g.readInput();
+  // trust-self-accept runs first and ignores ENSEMBLE_GUARDS=0 and the repository `disable` list.
+  const self = g.checkSelfAccept(input && input.tool_name, input && input.tool_input);
+  if (self) { process.stderr.write(self.message + '\n'); process.exit(2); }
+  if (!g.disabled() && input && input.tool_name !== 'Write' && input.tool_name !== 'Edit' && input.tool_name !== 'MultiEdit') {
     command = input && input.tool_input && input.tool_input.command;
     if (typeof command === 'string' && command) {
       const cwd = input.cwd || process.cwd();
