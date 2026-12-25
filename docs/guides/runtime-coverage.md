@@ -7,7 +7,7 @@ Inline enforcement (guards), post-edit checks and the session handoff record are
 | Claude Code | Supported (`ensemble-guards`, bundled in `ensemble-full`) | Supported (`ensemble-development`, bundled in `ensemble-full`) | Supported (`ensemble-development`, bundled in `ensemble-full`) |
 | Pi | Not supported. The Pi extension registers no guard hook; the prose rules still apply | Not supported. Not required for the first release | Not supported. Not required for the first release |
 | Codex | Not supported. No hook behaviour is generated for Codex | Not supported | Not supported |
-| OpenCode | Not supported. The OpenCode hook bridge carries lifecycle hooks only, not these guards | Not supported | Not supported |
+| OpenCode | Not supported. The OpenCode bridge maps only PreToolUse and PostToolUse, passing TOOL_* environment variables rather than the stdin JSON the guards and edit checks read, and it skips SessionStart and PreCompact. Guards and edit checks are untested and unsupported there, and the handoff has no hook | Not supported | Not supported |
 
 ## What this means
 

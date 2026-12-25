@@ -484,7 +484,7 @@ Skill directories use the bare technology name. The tree has 58 source skill dir
 
 Pi generation prunes stale output only when a file carries the generator's own marker, so hand-authored files survive.
 
-**Runtime coverage.** Guards, post-edit checks and the handoff record run on Claude Code only; they are not supported on Pi, Codex or OpenCode (OpenCode has no equivalent of these hooks in its bridge). Not supported on other runtimes: see [`docs/guides/runtime-coverage.md`](docs/guides/runtime-coverage.md).
+**Runtime coverage.** Guards, post-edit checks and the handoff record run on Claude Code only; they are not supported on Pi, Codex or OpenCode (the OpenCode bridge maps only PreToolUse and PostToolUse with environment variables instead of stdin JSON, so these are untested there). Not supported on other runtimes: see [`docs/guides/runtime-coverage.md`](docs/guides/runtime-coverage.md).
 
 ### OpenCode support
 
