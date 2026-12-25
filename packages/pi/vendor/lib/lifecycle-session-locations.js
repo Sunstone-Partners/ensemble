@@ -123,7 +123,9 @@ function readLocations(locations, readUsage) {
   const failures = [];
   for (const l of existingLocations(locations)) {
     const r = readUsage(l.dir);
-    if (r && r.ok && Array.isArray(r.records)) records.push(...r.records);
+    // A loop, not push(...r.records): a large session directory yields enough records to overflow the call stack
+    // when spread into one call's arguments ("Maximum call stack size exceeded").
+    if (r && r.ok && Array.isArray(r.records)) { for (const rec of r.records) records.push(rec); }
     else if (r && r.reason) failures.push(r.reason);
   }
   if (records.length === 0) {
