@@ -125,8 +125,17 @@ describe('handoff restore hook', () => {
   });
   test('second registration for the same session start prints nothing', () => {
     const f = fixture(); put(f, 's1');
-    const p = { session_id: 'dup', cwd: f.proj, hook_event_name: 'SessionStart', source: 'startup' };
+    const tp = path.join(f.proj, 'tr.jsonl'); fs.writeFileSync(tp, 'one');
+    const p = { session_id: 'dup', cwd: f.proj, hook_event_name: 'SessionStart', source: 'startup', transcript_path: tp };
     expect(hook(f, p).stdout).not.toBe(''); expect(hook(f, p).stdout).toBe('');
+  });
+  test('a second compaction of the same session still restores', () => {
+    const f = fixture(); put(f, 's1');
+    const tp = path.join(f.proj, 'tr.jsonl'); fs.writeFileSync(tp, 'one');
+    const p = { session_id: 's1', cwd: f.proj, hook_event_name: 'SessionStart', source: 'compact', transcript_path: tp };
+    expect(hook(f, p).stdout).not.toBe('');
+    fs.writeFileSync(tp, 'one two three');
+    expect(hook(f, p).stdout).not.toBe('');
   });
   test('garbage stdin exits 0', () => {
     const f = fixture();
