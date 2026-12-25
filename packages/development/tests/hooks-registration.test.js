@@ -43,7 +43,7 @@ describe('hooks.json', () => {
     expect(post.hooks[0].command).toContain('hooks/post-edit.js');
     const text = fs.readFileSync(HOOKS_JSON, 'utf8');
     const rels = [...text.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/([A-Za-z0-9._/-]+)/g)].map((m) => m[1]);
-    expect(rels.length).toBe(2);
+    expect(rels).toEqual(expect.arrayContaining(['hooks/pre-bash.js', 'hooks/post-edit.js']));
     for (const rel of rels) expect(fs.statSync(path.join(DEV, rel)).isFile()).toBe(true);
   });
 });
