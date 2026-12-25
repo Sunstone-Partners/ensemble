@@ -146,9 +146,53 @@ describe('post-edit hook', () => {
     expect(r.stderr).toContain('a.js:4:1');
   });
 
-  test('missing tool fails open', () => {
+  const warningOf = (r) => JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
+
+  test('AC-007-1: missing tool fails open with one short warning', () => {
     configure({ name: 'gone', match: '**/*.js', run: ['definitely-not-a-binary-xyz'] });
     const r = run('a.js');
     expect(r.status).toBe(0);
+    const w = warningOf(r);
+    expect(w).toContain('[gone] tool not found');
+    expect(w.split('\n')).toHaveLength(1);
+  });
+
+  test('AC-007-1: a crashed check fails open with a warning', () => {
+    fs.writeFileSync(path.join(proj, 'crash.js'), "process.kill(process.pid, 'SIGKILL');");
+    configure({ name: 'boom', match: '**/*.js', run: ['node', 'crash.js'] });
+    const r = run('a.js');
+    expect(r.status).toBe(0);
+    expect(warningOf(r)).toContain('[boom] crashed');
+  });
+
+  test('AC-007-2: a check over its limit is stopped with its whole process group and reported', () => {
+    const pidFile = path.join(proj, 'child.pid');
+    fs.writeFileSync(path.join(proj, 'child.js'), `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(()=>{},1000);`);
+    fs.writeFileSync(path.join(proj, 'slow.js'),
+      "require('child_process').spawn('node',['child.js'],{stdio:'ignore'});setInterval(()=>{},1000);");
+    configure({ name: 'slow', match: '**/*.js', run: ['node', 'slow.js'], timeoutSec: 1 });
+    const t0 = Date.now();
+    const r = run('a.js');
+    expect(Date.now() - t0).toBeLessThan(15000);
+    expect(r.status).toBe(0);
+    expect(warningOf(r)).toContain('[slow] timed out after 1s and was stopped');
+    const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+    let alive = true;
+    for (let i = 0; i < 20 && alive; i++) {
+      try { process.kill(pid, 0); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); } catch { alive = false; }
+    }
+    expect(alive).toBe(false);
+  });
+
+  test('a warning accompanies diagnostics from other checks (exit 2, one stream)', () => {
+    fs.mkdirSync(path.join(proj, '.ensemble'), { recursive: true });
+    const lint = linter('a.js:2:1: bad\n');
+    const gone = { name: 'gone', match: '**/*.js', run: ['definitely-not-a-binary-xyz'] };
+    fs.writeFileSync(path.join(proj, '.ensemble', 'checks.json'), JSON.stringify({ checks: [lint, gone] }));
+    for (const e of [lint, gone]) acceptance.accept(proj, `check:${e.name}`, e.run.join(' '), { storePath: storePath() });
+    const r = run('a.js');
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('a.js:2:1');
+    expect(r.stderr).toContain('[gone] tool not found');
   });
 });
