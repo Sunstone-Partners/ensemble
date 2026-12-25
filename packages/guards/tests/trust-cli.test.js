@@ -163,3 +163,20 @@ describe('the skipped-command warning', () => {
     expect(line).toContain(`node "${path.dirname(__dirname)}/lib/trust-cli.js" accept`);
   });
 });
+
+describe('shipped copies run as real processes', () => {
+  const copies = {
+    guards: CLI,
+    development: path.join(__dirname, '..', '..', 'development', 'lib', 'trust-cli.js'),
+    full: path.join(__dirname, '..', '..', 'full', 'lib', 'trust-cli.js'),
+  };
+  for (const [name, file] of Object.entries(copies)) {
+    test(`${name} copy executes and refuses a no-TTY accept without a digest`, () => {
+      const list = spawnSync(process.execPath, [file, 'list', '--store', store], { encoding: 'utf8' });
+      expect(list.status).toBe(0);
+      const accept = spawnSync(process.execPath, [file, 'accept', ...base()], { encoding: 'utf8', input: 'yes\n' });
+      expect(accept.status).not.toBe(0);
+      expect(fs.existsSync(store)).toBe(false);
+    });
+  }
+});

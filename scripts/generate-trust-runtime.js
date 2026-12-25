@@ -48,7 +48,10 @@ function expected({ root = ROOT } = {}) {
   for (const file of SHARED_GUARDS_LIB) {
     const src = path.join(root, 'packages', 'guards', 'lib', file);
     if (!fs.existsSync(src)) continue;
-    out.set(`packages/development/lib/${file}`, copyHeader(file) + fs.readFileSync(src, 'utf8'));
+    const body = fs.readFileSync(src, 'utf8');
+    // A hashbang is only valid on line 1, so the header goes after it.
+    const nl = body.indexOf('\n') + 1;
+    out.set(`packages/development/lib/${file}`, body.startsWith('#!') ? body.slice(0, nl) + copyHeader(file) + body.slice(nl) : copyHeader(file) + body);
   }
   return out;
 }

@@ -1,5 +1,5 @@
-// DO NOT EDIT - copied from packages/guards/lib/trust-cli.js by scripts/generate-trust-runtime.js (npm run generate)
 #!/usr/bin/env node
+// DO NOT EDIT - copied from packages/guards/lib/trust-cli.js by scripts/generate-trust-runtime.js (npm run generate)
 'use strict';
 // Accept flow (TRD-003, REQ-008): the user, at their own terminal, accepts one exact repository-supplied
 // command. The acceptance goes to the user's trust store (`~/.ensemble/trusted-hooks.json`) through
