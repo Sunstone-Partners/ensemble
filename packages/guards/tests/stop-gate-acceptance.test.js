@@ -34,6 +34,8 @@ const payload = (over = {}) => ({
 });
 
 function runStop(p, script = STOP) {
+  // A real transcript grows between stops; TRD-007 dedupe keys on its size.
+  fs.appendFileSync(path.join(home, 'transcript.jsonl'), '{}\n');
   const f = path.join(home, 'stdin.json');
   fs.writeFileSync(f, JSON.stringify(p));
   const fd = fs.openSync(f, 'r');
