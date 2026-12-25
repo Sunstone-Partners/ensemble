@@ -182,14 +182,18 @@ const SECRET_PATTERNS = [
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
   /\b[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s:/@]+:[^\s@/]+@/g,
 ];
-const KEY_VALUE = /\b([A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credential|authorization)[A-Za-z0-9_.-]*)(\s*[:=]\s*|\s+is\s+)(?:Bearer\s+|Basic\s+)?("[^"]*"|'[^']*'|[^\s,;]+)/gi;
-const BEARER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/g;
+const KEY_VALUE = /\b([A-Za-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|credential|authorization)[A-Za-z0-9_.-]*)(["']?\s*[:=]\s*|\s+is\s+)(?:Bearer\s+|Basic\s+|Token\s+)?("[^"]*"|'[^']*'|[^\s,;]+)/gi;
+const FLAG_VALUE = /((?:--?|\b[A-Za-z0-9_]*_)(?:password|passwd|secret|token|api[_-]?key|apikey|access[_-]?key)[A-Za-z0-9_-]*\s+)(?!--)("[^"]*"|'[^']*'|[^\s,;]+)/gi;
+const NPM_TOKEN = /\bnpm_[A-Za-z0-9]{30,}\b/g;
+const BEARER = /\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+/=-]{8,}/g;
 
 /** Replaces credential-looking values with [REDACTED]. */
 function scrub(text) {
   let out = String(text == null ? '' : text);
   for (const re of SECRET_PATTERNS) out = out.replace(re, (m) => (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(m) ? m.replace(/\/\/[^\s:/@]+:[^\s@/]+@/, `//${REDACTED}@`) : REDACTED));
+  out = out.replace(NPM_TOKEN, REDACTED);
   out = out.replace(BEARER, `$1 ${REDACTED}`);
+  out = out.replace(FLAG_VALUE, (m, k) => `${k}${REDACTED}`);
   out = out.replace(KEY_VALUE, (m, k, sep) => `${k}${sep}${REDACTED}`);
   return out;
 }

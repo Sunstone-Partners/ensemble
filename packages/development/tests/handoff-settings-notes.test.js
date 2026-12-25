@@ -107,3 +107,17 @@ describe('ensemble handoff note (CLI)', () => {
     expect(text).toBe('did X password=[REDACTED]');
   });
 });
+
+describe('scrub extra credential forms', () => {
+  const { scrub } = require('../lib/handoff');
+  test.each([
+    ['{"password":"hunter2x"}', 'hunter2x'],
+    ['--token abc123xyz', 'abc123xyz'],
+    ['export DB_PASSWORD hunter2', 'hunter2'],
+    ['Authorization: Token abcd1234efgh', 'abcd1234efgh'],
+    ['npm_' + 'a'.repeat(36), 'aaaaaaaaaaaa'],
+  ])('redacts %s', (input, secret) => {
+    expect(scrub(input)).not.toContain(secret);
+    expect(scrub(input)).toContain('[REDACTED]');
+  });
+});
