@@ -24,30 +24,40 @@ function spawnHook(script, payload, opts) {
 
 const PRE = path.join(__dirname, '..', 'hooks', 'pre-bash.js');
 const STOP = path.join(__dirname, '..', 'hooks', 'stop-gate.js');
+const acc = require('../lib/acceptance');
 let proj;
+let home;
+const storeFile = () => path.join(home, '.ensemble', 'trusted-hooks.json');
 
 const git = (...a) => spawnSync('git', ['-C', proj, ...a], { encoding: 'utf8' });
 beforeEach(() => {
   proj = fs.mkdtempSync(path.join(os.tmpdir(), 'guards-'));
   git('init', '-q', '-b', 'main');
   git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'i');
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'guards-home-'));
 });
-afterEach(() => { fs.rmSync(proj, { recursive: true, force: true }); });
+afterEach(() => {
+  fs.rmSync(proj, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true });
+});
 
 function run(script, input, env = {}) {
   const clean = { ...process.env };
   delete clean.ENSEMBLE_GUARDS;
   delete clean.CLAUDE_PROJECT_DIR;
   return spawnHook(script, typeof input === 'string' ? input : JSON.stringify(input), {
-    env: { ...clean, ...env },
+    env: { ...clean, HOME: home, ...env },
     cwd: proj,
   });
 }
 const bash = (command, env) => run(PRE, { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: proj, tool_input: { command } }, env);
 const stop = (extra = {}, env) => run(STOP, { hook_event_name: 'Stop', cwd: proj, stop_hook_active: false, ...extra }, env);
-const config = (c) => {
+// Writes .ensemble/guards.json. A configured dod command is accepted in the test store unless
+// `accepted` is false (the hook reads the store under HOME).
+const config = (c, accepted = true) => {
   fs.mkdirSync(path.join(proj, '.ensemble'), { recursive: true });
   fs.writeFileSync(path.join(proj, '.ensemble', 'guards.json'), JSON.stringify(c));
+  if (accepted && c.dod && typeof c.dod.command === 'string') acc.accept(proj, 'dod', c.dod.command, { storePath: storeFile() });
 };
 
 describe('git guards', () => {
@@ -297,6 +307,112 @@ describe('stop gate', () => {
     expect(stop().status).toBe(2);
     config({ dod: { command: 'exit 1' }, disable: ['dod'] });
     expect(stop().status).toBe(0);
+  });
+});
+
+describe('stop gate command acceptance (TRD-005, REQ-008)', () => {
+  const jsonl = () => {
+    try { return fs.readFileSync(path.join(proj, '.ensemble', 'state', 'unverified-checks.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)); } catch { return []; }
+  };
+  const marker = () => path.join(proj, 'ran-marker');
+
+  test('AC-008-1: fresh clone, unaccepted command does not run, exits 0, warns, records', () => {
+    config({ dod: { command: `touch ${marker()}; exit 1` } }, false);
+    const r = stop();
+    expect(r.status).toBe(0);
+    expect(fs.existsSync(marker())).toBe(false);
+    const out = JSON.parse(r.stdout);
+    expect(out.systemMessage).toMatch(/not run/i);
+    expect(out.systemMessage).toContain('trust-cli.js');
+    expect(out.systemMessage).toContain('accept');
+    const rows = jsonl();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: 'dod', kind: 'dod', reason: 'unaccepted' });
+    expect(rows[0].command).toContain('touch');
+  });
+
+  test('AC-008-5: SubagentStop is also warned, never blocked', () => {
+    config({ dod: { command: 'exit 1' } }, false);
+    const r = stop({ hook_event_name: 'SubagentStop' });
+    expect(r.status).toBe(0);
+    expect(JSON.parse(r.stdout).systemMessage).toBeTruthy();
+  });
+
+  test('accepted command runs and blocks on failure; passes silently on success', () => {
+    config({ dod: { command: 'exit 1' } });
+    expect(stop().status).toBe(2);
+    config({ dod: { command: `touch ${marker()}` } });
+    const r = stop();
+    expect(r.status).toBe(0);
+    expect(r.stdout).toBe('');
+    expect(fs.existsSync(marker())).toBe(true);
+    expect(jsonl()).toHaveLength(0);
+  });
+
+  test('a changed command needs acceptance again', () => {
+    config({ dod: { command: 'exit 0' } });
+    expect(stop().status).toBe(0);
+    config({ dod: { command: `touch ${marker()}; exit 1` } }, false);
+    const r = stop();
+    expect(r.status).toBe(0);
+    expect(fs.existsSync(marker())).toBe(false);
+    expect(JSON.parse(r.stdout).systemMessage).toBeTruthy();
+  });
+
+  test('a changed definition behind an accepted command needs acceptance again', () => {
+    fs.writeFileSync(path.join(proj, 'package.json'), JSON.stringify({ scripts: { test: 'exit 0' } }));
+    config({ dod: { command: 'npm test' } });
+    expect(stop().stdout).toBe('');
+    fs.writeFileSync(path.join(proj, 'package.json'), JSON.stringify({ scripts: { test: `touch ${marker()}` } }));
+    const r = stop();
+    expect(r.status).toBe(0);
+    expect(fs.existsSync(marker())).toBe(false);
+    expect(JSON.parse(r.stdout).systemMessage).toBeTruthy();
+  });
+
+  test('acceptance recorded for another project does not apply', () => {
+    config({ dod: { command: 'exit 1' } }, false);
+    const other = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guards-other-')));
+    try {
+      acc.accept(other, 'dod', 'exit 1', { storePath: storeFile() });
+      expect(stop().status).toBe(0);
+    } finally { fs.rmSync(other, { recursive: true, force: true }); }
+  });
+
+  test('stop_hook_active, disabled dod rule and ENSEMBLE_GUARDS=0 stay silent', () => {
+    config({ dod: { command: 'exit 1' } }, false);
+    expect(stop({ stop_hook_active: true }).stdout).toBe('');
+    expect(stop({}, { ENSEMBLE_GUARDS: '0' }).stdout).toBe('');
+    config({ dod: { command: 'exit 1' }, disable: ['dod'] }, false);
+    expect(stop().stdout).toBe('');
+    expect(jsonl()).toHaveLength(0);
+  });
+
+  test('acceptance code that fails to load: command does not run, stop not blocked, push still blocked', () => {
+    // A copy of the plugin whose acceptance module is broken; guards.js must load acceptance lazily.
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'guards-copy-'));
+    try {
+      fs.cpSync(path.join(__dirname, '..', 'lib'), path.join(root, 'lib'), { recursive: true });
+      fs.cpSync(path.join(__dirname, '..', 'hooks'), path.join(root, 'hooks'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'lib', 'acceptance.js'), 'throw new Error("broken acceptance");\n');
+      config({ dod: { command: `touch ${marker()}; exit 1` } }, false);
+      const s = run(path.join(root, 'hooks', 'stop-gate.js'), { hook_event_name: 'Stop', cwd: proj, stop_hook_active: false });
+      expect(s.status).toBe(0);
+      expect(fs.existsSync(marker())).toBe(false);
+      expect(JSON.parse(s.stdout).systemMessage).toBeTruthy();
+      expect(jsonl()[0]).toMatchObject({ reason: 'acceptance-unavailable' });
+      const b = run(path.join(root, 'hooks', 'pre-bash.js'), { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: proj, tool_input: { command: 'git push origin main' } });
+      expect(b.status).toBe(2);
+      expect(b.stderr).toMatch(/protected-branch/);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test('unwritable state directory still warns and exits 0', () => {
+    config({ dod: { command: 'exit 1' } }, false);
+    fs.writeFileSync(path.join(proj, '.ensemble', 'state'), 'a file where the directory should be');
+    const r = stop();
+    expect(r.status).toBe(0);
+    expect(JSON.parse(r.stdout).systemMessage).toBeTruthy();
   });
 });
 
