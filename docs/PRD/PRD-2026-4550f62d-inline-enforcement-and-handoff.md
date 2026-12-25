@@ -1,12 +1,12 @@
 ---
 document_id: PRD-2026-4550f62d
 label: prd-inline-enforcement-and-handoff
-version: 2.1.0
+version: 2.1.1
 status: Draft
 date: 2026-12-25
 scale_depth: STANDARD
 total_requirements: 14
-readiness_score: 4.0
+readiness_score: 4.4
 design_readiness_score: null
 ---
 
@@ -15,7 +15,7 @@ design_readiness_score: null
 ## PRD Health Summary
 
 - **Risk flags:** REQ-003, REQ-006, REQ-008, REQ-010
-- **Dependencies:** 10 cross-requirement dependencies (see Dependency Map)
+- **Dependencies:** 12 cross-requirement dependencies (see Dependency Map)
 - **Unresolved clarification markers:** 0
 - **Constitution compliance:** passed (`docs/standards/constitution.md`, Non-Negotiable Rules 1-9)
 
@@ -74,7 +74,8 @@ design_readiness_score: null
 
 ### REQ-002: Installing both plugins does not double-run guards (Must)
 
-- AC-002-1: Given `ensemble-full` and `ensemble-guards` both installed, when a guarded action is attempted, then the guard evaluates once, or the duplicate is harmless and shows one message; a configured definition-of-done command runs once per stop.
+- AC-002-1: Given `ensemble-full` and `ensemble-guards` both installed, when a guarded action is attempted, then the user sees one message, and a configured definition-of-done command runs once per stop.
+- AC-002-2: Given only `ensemble-guards` installed, when the release is applied, then the rules it enforces are unchanged; only the acceptance step (REQ-008) is new.
 
 ### REQ-003: Existing users can see and reverse the change (Must) [RISK: newly enforced rules can block a workflow that used to pass]
 
@@ -82,9 +83,11 @@ design_readiness_score: null
 - AC-003-2: Given the release, when a user reads the changelog, then it lists what is now blocked and how to turn it off.
 - AC-003-3: Given a guard block, when the message is shown, then it names the setting that turns that rule off for the project.
 
-### REQ-004: Verified in a live session before release (Must)
+### REQ-004: Each hook feature is verified in a live session before release (Must)
 
 - AC-004-1: Given a real Claude Code session with the built bundle, when the protected-branch, `br close` reason and stop-gate cases are tried, then each result is recorded as release evidence.
+- AC-004-2: Given a live case that fails, when the release is prepared, then that feature is not released.
+- AC-004-3: Given edit checks or the handoff, when they are released, then live evidence covers an interactive session, and for the handoff an automatic compaction as well as a manual one.
 
 ### Feature area: Checks after an edit
 
@@ -107,7 +110,7 @@ Format, lint and type-check commands are set in an editable project configuratio
 ### REQ-007: A broken or slow check never blocks work (Must)
 
 - AC-007-1: Given a missing tool or a crash, when the hook runs, then the edit stands and one short warning is shown.
-- AC-007-2: Given a command exceeding its time limit, when the limit is reached, then it is stopped and reported.
+- AC-007-2: Given a check exceeding its time limit (30 seconds by default, configurable), when the limit is reached, then it is stopped and reported.
 
 ### REQ-008: Repository-supplied commands need the user's trust (Must) [RISK: security-sensitive; requires explicit approval under constitution section 4]
 
@@ -127,16 +130,17 @@ A command defined in a repository file runs only after the user on this machine 
 
 ### REQ-009: Session state is recorded automatically (Must)
 
-A handoff record is written before compaction and when a session ends, using only deterministic sources through the Ensemble CLI: branch, worktree, commit, changed files, active bead and workflow run state.
+A handoff record is written after each agent turn, before compaction and when a session ends, using only deterministic sources through the Ensemble CLI: branch, worktree, commit, changed files, active bead and workflow run state.
 
 - AC-009-1: Given changed files and an in-progress bead, when compaction starts, then the record names both.
 - AC-009-2: Given a repository without Beads or a directory without git, when the record is written, then the missing fields are marked unavailable and nothing fails.
 - AC-009-3: Given two worktrees or concurrent sessions, when each writes, then neither overwrites the other's record.
+- AC-009-4: Given a session that is killed after completing a turn, when a new session starts, then a record from that turn is restored.
 
 ### REQ-010: State is restored at session start and after compaction (Must) [RISK: depends on what each runtime lets a hook add to the agent's context]
 
 - AC-010-1: Given a record for the current worktree and branch, when a session starts or finishes compacting, then the record's content, not only its path, is in the agent's context.
-- AC-010-2: Given a record from another branch or one older than the configured age, when a session starts, then it is not presented as current state.
+- AC-010-2: Given a record from another branch, or one older than the configured age (7 days by default), when a session starts, then it is not presented as current state.
 - AC-010-3: Given record content that reads like an instruction, when restored, then it is presented as recorded data.
 - AC-010-4: Given a large change set, when restored, then the injected text stays within a configured size limit and says what was left out.
 - AC-010-5: Given two sessions on one worktree and branch, when one finishes compacting, then it gets its own record.
@@ -150,12 +154,14 @@ The agent or user can add short notes on what did not work and what comes next; 
 
 ### REQ-012: The handoff is local, private and optional (Must)
 
-The handoff is on by default and can be turned off.
+The handoff is on by default. It can be turned off for a project or for a user.
 
 - AC-012-1: Given a record, when git status is read, then it does not appear as a file to commit.
 - AC-012-2: Given the handoff is turned off, when any session event occurs, then nothing is written or injected.
-- AC-012-3: Given a record, when it is inspected, then it holds no prompt text, tool output or credential values.
+- AC-012-3: Given a record, when its automatically written fields are inspected, then they hold no prompt text, tool output or credential values.
 - AC-012-4: Given a new install with no handoff configuration, when a session ends, then a record is written.
+- AC-012-5: Given a note containing a credential, when it is saved, then the value is removed; a note over the configured size limit is shortened and says so.
+- AC-012-6: Given the handoff turned off in either the project or the user setting, when the other setting leaves it on, then it is off.
 
 ### Feature area: Cross-cutting
 
@@ -188,15 +194,15 @@ Probe results (Claude Code 2.1.352, headless `claude -p`, 2026-12-25):
 - `PreCompact` fired with `trigger: manual`; its plain stdout showed up in the compaction summary and command output, so it is not the way to restore state. `PostCompact` fired with the summary.
 - `SessionEnd` fired.
 - Project hooks ran in a never-before-used folder without a trust prompt.
-- Not probed: automatic compaction, interactive sessions, `/clear`, and Pi.
+- Not probed: automatic compaction, interactive sessions, `/clear`, the after-turn (`Stop`) event for writing the record, and Pi.
 
-**Exit:** All Must requirements hold on the dev branch; `npm test`, `npm run validate` and generation validation pass; live-session evidence exists for REQ-004; unsupported runtime behaviour is documented.
+**Exit:** All Must requirements hold on the dev branch; `npm test`, `npm run validate` and generation validation pass; live-session evidence exists under REQ-004 for every feature released; unsupported runtime behaviour is documented.
 
 ## Dependency Map
 
 - REQ-002 depends on REQ-001
 - REQ-003 depends on REQ-001
-- REQ-004 depends on REQ-001
+- REQ-004 depends on REQ-001, REQ-005, REQ-009
 - REQ-006 depends on REQ-005
 - REQ-007 constrains REQ-005
 - REQ-008 constrains REQ-001, REQ-005
@@ -210,14 +216,15 @@ Delivery order: guards (REQ-001 to 004, with REQ-008), edit checks (REQ-005 to 0
 
 | Dimension | Score | Note |
 |---|---|---|
-| Completeness | 4 | Decisions from the interview are included |
-| Testability | 4 | Every Must has observable ACs; success metrics have no baselines |
+| Completeness | 4.5 | Crash, defaults and live evidence covered |
+| Testability | 4.5 | Every Must has at least two criteria; success metrics have no baselines |
 | Clarity | 4.5 | No open questions |
-| Feasibility | 3.5 | Hook context injection and Pi parity are unverified |
-| **Overall** | **4.0** | PASS |
+| Feasibility | 4 | Core Claude Code hook behaviour probed; automatic compaction and Pi are not |
+| **Overall** | **4.4** | PASS |
 
 ## Version History
 
+- 2.1.1 (2026-12-25): refine pass. Notes scrubbed and capped; record also written after each turn; live verification for all hook features; defaults for record age and check time limit; off switch scope; single outcome with both plugins.
 - 2.1.0 (2026-12-25): stress test: acceptance covers script definitions; guard messages name the off switch; operator pre-acceptance and "not verified" for unattended runs.
 - 2.0.0 (2026-12-25): split; learning requirements moved to PRD-2026-7b1e9c42 and the rest renumbered. Added decisions on restore choice, edit-check reporting and stop-gate acceptance.
 - 1.1.0 (2026-12-25): approver decisions on command trust, handoff default, rule scope and Pi.
