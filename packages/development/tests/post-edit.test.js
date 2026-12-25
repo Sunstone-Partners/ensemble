@@ -1,0 +1,154 @@
+'use strict';
+// TRD-013: post-edit hook with PostToolUse-shaped payloads (REQ-006, AC-006-1..5).
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const acceptance = require('../lib/acceptance');
+const { changedLines, parseDiagnostics } = require('../lib/post-edit');
+
+const HOOK = path.join(__dirname, '..', 'lib', 'post-edit.js');
+let proj;
+let home;
+const storePath = () => path.join(home, '.ensemble', 'trusted-hooks.json');
+
+beforeEach(() => {
+  proj = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pe-proj-')));
+  home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pe-home-')));
+  fs.writeFileSync(path.join(proj, 'a.js'), 'one\ntwo\nthree\nfour\n');
+  fs.writeFileSync(path.join(proj, 'b.js'), 'x\n');
+});
+afterEach(() => {
+  fs.rmSync(proj, { recursive: true, force: true });
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+function configure(entry, { accept = true } = {}) {
+  fs.mkdirSync(path.join(proj, '.ensemble'), { recursive: true });
+  fs.writeFileSync(path.join(proj, '.ensemble', 'checks.json'), JSON.stringify({ checks: [entry] }));
+  if (accept) acceptance.accept(proj, `check:${entry.name}`, entry.run.join(' '), { storePath: storePath() });
+}
+// A fake linter: prints the lines of LINT_OUT-file (the "report" file in the project).
+function linter(output, exit = 1) {
+  fs.writeFileSync(path.join(proj, 'report.txt'), output);
+  fs.writeFileSync(path.join(proj, 'lint.js'), `process.stdout.write(require('fs').readFileSync(__dirname + '/report.txt','utf8'));process.exit(${exit});`);
+  return { name: 'lint', match: '**/*.js', run: ['node', 'lint.js'] };
+}
+// Edit-shaped response: line 2 replaced.
+const patchLine2 = [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines: [' one', '-old', '+two', ' three'] }];
+
+function run(file, structuredPatch = patchLine2, tool = 'Edit') {
+  const f = path.join(home, 'stdin.json');
+  fs.writeFileSync(f, JSON.stringify({
+    session_id: 's', transcript_path: path.join(home, 't.jsonl'), cwd: proj, permission_mode: 'default',
+    hook_event_name: 'PostToolUse', tool_name: tool, tool_input: { file_path: path.join(proj, file) },
+    tool_response: { filePath: path.join(proj, file), structuredPatch }, tool_use_id: 'toolu_1',
+  }));
+  const fd = fs.openSync(f, 'r');
+  try {
+    const env = { ...process.env, HOME: home, USERPROFILE: home };
+    delete env.CLAUDE_PROJECT_DIR;
+    return spawnSync('node', [HOOK], { cwd: proj, env, encoding: 'utf8', stdio: [fd, 'pipe', 'pipe'], timeout: 30000 });
+  } finally { fs.closeSync(fd); }
+}
+
+describe('parsing', () => {
+  test('both diagnostic forms', () => {
+    const d = parseDiagnostics('a.js:2:5: bad thing\nb.ts(7,3): error TS1: oops\nnoise\n');
+    expect(d).toEqual([
+      { file: 'a.js', line: 2, col: 5, message: 'bad thing' },
+      { file: 'b.ts', line: 7, col: 3, message: 'error TS1: oops' },
+    ]);
+  });
+  test('changedLines from a structuredPatch; null when absent', () => {
+    expect([...changedLines({ structuredPatch: patchLine2 })]).toEqual([2]);
+    expect(changedLines({ structuredPatch: [] })).toBeNull();
+    expect(changedLines({})).toBeNull();
+  });
+});
+
+describe('post-edit hook', () => {
+  test('AC-006-1: error on a changed line gives file, line and message on stderr, exit 2', () => {
+    configure(linter('a.js:2:3: Unexpected token\n'));
+    const r = run('a.js');
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('a.js:2:3');
+    expect(r.stderr).toContain('Unexpected token');
+  });
+
+  test('AC-006-2: errors only in other files are not attributed to the edit', () => {
+    configure(linter('b.js:1:1: other file broke\n'));
+    const r = run('a.js');
+    expect(r.status).toBe(0);
+    expect(r.stderr).toBe('');
+  });
+
+  test('AC-006-3: a formatter that rewrites the file is reported', () => {
+    fs.writeFileSync(path.join(proj, 'fmt.js'), "const fs=require('fs');fs.writeFileSync(process.argv[2],'formatted\\n');");
+    configure({ name: 'fmt', match: '**/*.js', run: ['node', 'fmt.js'], mode: 'format' });
+    const r = run('a.js');
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('formatter changed a.js');
+  });
+
+  test('AC-006-3: a formatter that changes nothing says nothing', () => {
+    fs.writeFileSync(path.join(proj, 'fmt.js'), '');
+    configure({ name: 'fmt', match: '**/*.js', run: ['node', 'fmt.js'], mode: 'format' });
+    const r = run('a.js');
+    expect(r.status).toBe(0);
+    expect(r.stderr).toBe('');
+  });
+
+  test('AC-006-4: clean edit adds nothing', () => {
+    configure(linter('', 0));
+    const r = run('a.js');
+    expect(r.status).toBe(0);
+    expect(r.stdout + r.stderr).toBe('');
+  });
+
+  test('AC-006-5: changed-line errors in full, pre-existing ones only counted', () => {
+    configure(linter('a.js:2:1: new problem\na.js:4:1: old one\na.js:3:9: old two\n'));
+    const r = run('a.js');
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('a.js:2:1');
+    expect(r.stderr).not.toContain('old one');
+    expect(r.stderr).toMatch(/2 more problems in a\.js not on the lines you changed/);
+  });
+
+  test('unparseable output with non-zero exit is passed through marked unparsed', () => {
+    configure(linter('something exploded\nsecond line\n'));
+    const r = run('a.js');
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('unparsed');
+    expect(r.stderr).toContain('something exploded');
+  });
+
+  test('an unaccepted check never runs', () => {
+    fs.writeFileSync(path.join(proj, 'ran'), '');
+    const e = linter('a.js:2:3: boom\n');
+    fs.writeFileSync(path.join(proj, 'lint.js'), "require('fs').unlinkSync(__dirname+'/ran');process.stdout.write('a.js:2:3: boom');process.exit(1);");
+    configure(e, { accept: false });
+    const r = run('a.js');
+    expect(r.status).toBe(0);
+    expect(fs.existsSync(path.join(proj, 'ran'))).toBe(true);
+  });
+
+  test('no configuration and non-matching files run nothing', () => {
+    expect(run('a.js').status).toBe(0);
+    configure({ name: 'ts', match: '**/*.ts', run: ['node', 'lint.js'] });
+    expect(run('a.js').status).toBe(0);
+  });
+
+  test('Write of a new file (empty structuredPatch) reports every error', () => {
+    configure(linter('a.js:4:1: late line\n'));
+    const r = run('a.js', [], 'Write');
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('a.js:4:1');
+  });
+
+  test('missing tool fails open', () => {
+    configure({ name: 'gone', match: '**/*.js', run: ['definitely-not-a-binary-xyz'] });
+    const r = run('a.js');
+    expect(r.status).toBe(0);
+  });
+});
