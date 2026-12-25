@@ -642,6 +642,8 @@ function buildPhaseReport(input = {}) {
       label: !costKnown ? 'unknown' : tCost.missing.length > 0 || unattributedLeftOut ? 'partial' : 'measured',
       currency: 'USD',
       usd: costKnown ? costTotal : null,
+      // A total built from any phase that includes other sessions' usage includes it too.
+      ...(phases.some(p => p.cost && p.cost.label === 'measured' && p.cost.note === 'includes other sessions') ? { note: 'includes other sessions' } : {}),
       partial: tCost.missing.length > 0 || unattributedLeftOut,
       excludesUnattributed: unattributedLeftOut,
       includesUnattributedUsd: unattributedUsd !== null ? unattributedUsd : 0,
@@ -699,7 +701,7 @@ function oneLine(v, max = 300) {
 function costFigure(c) {
   const cost = c || {};
   return (cost.label === 'measured' || cost.label === 'partial') && typeof cost.usd === 'number' && Number.isFinite(cost.usd)
-    ? { label: cost.label, currency: 'USD', usd: usdFigure(cost.usd) }
+    ? { label: cost.label, currency: 'USD', usd: usdFigure(cost.usd), ...(cost.note === 'includes other sessions' ? { note: cost.note } : {}) }
     : { label: 'unknown', currency: 'USD', usd: null, reason: oneLine(cost.reason || (cost.label === 'measured' ? 'priced figure is not a finite number' : 'unavailable')), models: (cost.models || []).map(m => oneLine(m, 120)) };
 }
 /** A report path as written in the report: relative to the project root, never an absolute path or home directory. */
@@ -771,7 +773,7 @@ function figuresOf(input) {
       activeClamped: Boolean(rep.totals && rep.totals.activeClamped),
       time: { ...(rep.totals && rep.totals.time), missingPhases: ((rep.totals && rep.totals.time && rep.totals.time.missingPhases) || []).slice() },
       cost: {
-        ...costFigure({ label: rep.totals && rep.totals.cost && rep.totals.cost.label, usd: rep.totals && rep.totals.cost && rep.totals.cost.usd, reason: 'no phase cost is known' }),
+        ...costFigure({ label: rep.totals && rep.totals.cost && rep.totals.cost.label, usd: rep.totals && rep.totals.cost && rep.totals.cost.usd, note: rep.totals && rep.totals.cost && rep.totals.cost.note, reason: 'no phase cost is known' }),
         partial: Boolean(rep.totals && rep.totals.cost && rep.totals.cost.partial),
         excludesUnattributed: Boolean(rep.totals && rep.totals.cost && rep.totals.cost.excludesUnattributed),
         includesUnattributedUsd: usdFigure(rep.totals && rep.totals.cost && rep.totals.cost.includesUnattributedUsd) || 0,
@@ -790,8 +792,21 @@ function figuresOf(input) {
       scopeReason: usage.scopeReason ? oneLine(usage.scopeReason, 200) : null,
       sessions: usage.sessions || 0,
     },
+    usage_sources: usageSourcesFigure(i.usageSources),
+    locationsChecked: Number.isInteger(i.locations && i.locations.checked) ? i.locations.checked : 0,
+    locationNotes: ((i.locations && i.locations.notes) || []).map(n => oneLine(n, 200)),
     ...(i.override !== undefined ? { override: overrideFigure(i.override) } : {}),
   };
+}
+
+/** Each usage source as read or not read, with its reason; the body and the frontmatter are both made from this. */
+function usageSourcesFigure(list) {
+  return (Array.isArray(list) ? list : []).filter(x => x && typeof x === 'object').map(x => ({
+    runtime: oneLine(x.runtime || '(unnamed source)', 80),
+    status: x.status === 'read' ? 'read' : 'not-read',
+    reason: x.reason ? oneLine(x.reason, 200) : null,
+    ...(x.attribution === 'shared' ? { attribution: 'shared' } : {}),
+  }));
 }
 
 /** The override figure; a malformed marker throws rather than silently dropping the statement. */
@@ -860,7 +875,7 @@ function fmtCost(c) {
     const models = c.models && c.models.length > 0 ? `; models: ${c.models.join(', ')}` : '';
     return `unknown${c.reason ? ` (${c.reason}${models})` : ''}`;
   }
-  return `${c.usd} USD (${c.label})`;
+  return `${c.usd} USD (${c.label}${c.note ? `; ${c.note}` : ''})`;
 }
 function fmtPct(v) { return v === null || v === undefined ? 'unknown' : `${v} %`; }
 
@@ -919,6 +934,10 @@ function renderReport(input) {
   out.push(`- Records read: ${f.usage.records}`);
   out.push(`- Transcript lines skipped: ${f.usage.skippedLines}`);
   out.push(`- Transcript files skipped: ${f.usage.skippedFiles}`, '');
+  out.push('## Usage sources', '');
+  if (f.usage_sources.length === 0) out.push('- none reported');
+  for (const x of f.usage_sources) out.push(`- ${x.runtime}: ${x.status === 'read' ? 'read' : 'not read'}${x.reason ? ` (${x.reason})` : ''}${x.attribution === 'shared' ? ' (includes other sessions)' : ''}`);
+  out.push(`- Locations checked: ${f.locationsChecked}`, '');
   out.push('## Notes', '');
   out.push('- Cost is computed from recorded token counts and the price list dated above; it is a measured figure, not a bill.');
   out.push('- Cache-creation tokens are all priced at the 5-minute cache-write rate; 1-hour cache writes are not distinguished in the transcripts, so a measured cost can understate real spend.');
@@ -928,12 +947,40 @@ function renderReport(input) {
   out.push('- unknown means the figure could not be measured; it is never shown as zero.');
   if (f.usage.skippedLines > 0) out.push(`- ${f.usage.skippedLines} transcript line(s) could not be read and were skipped.`);
   if (f.usage.skippedFiles > 0) out.push(`- ${f.usage.skippedFiles} transcript file(s) that can overlap the work could not be read and were skipped; cost is unknown for that reason.`);
+  for (const n of f.locationNotes) out.push(`- ${n}.`);
+  if (f.usage_sources.some(x => x.status !== 'read')) out.push('- A runtime listed as not read has unknown cost, never zero.');
   for (const e of f.lookupErrors) out.push(`- Plan run lookup failed (${e}); Plan time may come from marks or be unknown.`);
   if (t.cost.excludesUnattributed) out.push('- The cost total excludes usage that fell outside every phase span because it could not be priced (see Unattributed usage).');
   if (t.cost.includesOtherSessions) out.push(`- The run's sessions could not all be identified (${f.usage.scopeReason || 'no recorded session ids'}), so every session in the project window was priced: the cost includes other sessions and can be too high.`);
   for (const p of f.phases) if (p.ambiguousRecords > 0) out.push(`- ${p.phase}: ${p.ambiguousRecords} usage record(s) fell in spans of more than one phase (parallel tracks) and were assigned to the earliest-started span; the split between phases is not exact, the total is.`);
+  const missing = Array.isArray(input && input.missingMarks) ? input.missingMarks.filter(ph => WORK_PHASES.includes(ph)) : [];
+  if (missing.length > 0) out.push(`- Mark check: ${missing.join(', ')} ${missing.length === 1 ? 'has' : 'have'} no recorded marks although the pair completed. The engine writes these marks around its own dispatches (implement delegate, verify, review-criteria) and the build skills write the rest, so this run skipped them; the figures for ${missing.length === 1 ? 'that phase are' : 'those phases are'} unknown, not zero.`);
+  const refs = Array.isArray(input && input.missingRefMarks) ? input.missingRefMarks : [];
+  if (refs.length > 0) out.push(`- Mark check: ${refs.length} expected dispatch(es) have no completed span (a start and an end for the same ref): ${refs.map(r => `${r.phase} ${r.ref}`).join(', ')}. Their time is not in the figures above.`);
   out.push('');
   return out.join('\n');
+}
+
+/**
+ * The expected refs (`{ phase: [ref, ...] }`) that have no completed span in the ledger: a `start` and a later `end`
+ * with the same ref in that phase. Unlike a per-phase check, one bead with marks does not hide another without.
+ * @returns {{phase: string, ref: string}[]}
+ */
+function missingRefMarks(entries, expected) {
+  const out = [];
+  for (const phase of WORK_PHASES) {
+    for (const ref of (expected && Array.isArray(expected[phase]) ? expected[phase] : [])) {
+      let started = false;
+      let done = false;
+      for (const e of entries) {
+        if (!e || e.phase !== phase || e.ref !== ref) continue;
+        if (e.event === 'start') started = true;
+        else if (e.event === 'end' && started) done = true;
+      }
+      if (!done) out.push({ phase, ref });
+    }
+  }
+  return out;
 }
 
 /**
@@ -976,7 +1023,12 @@ function writeReport(root, tag, content) {
   return { ok: true, reportPath: p.reportPath };
 }
 
+/** The phases whose marks are expected for a completed pair (Plan time can also come from the run index). */
+const WORK_PHASES = Object.freeze(['Implement', 'Test', 'Verification']);
+
 module.exports = {
+  WORK_PHASES,
+  missingRefMarks,
   figuresOf,
   toYaml,
   renderReport,

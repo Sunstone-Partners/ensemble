@@ -30,7 +30,8 @@ const base = r => ({ prd: `docs/PRD/PRD-${TAG}.md`, trd: `docs/TRD/TRD-${TAG}.md
 const deps = { runReader: () => ({ ok: true, run: null }), now: () => new Date('2026-12-23T00:00:00.000Z') };
 const normDate = s => s.replace(/priceListDate: ".*"/, 'priceListDate: "<DATE>"').replace(/Price list date: .*/, 'Price list date: <DATE>');
 
-// Report text produced by the code as it was before the override change (commit cb633411^) for the fixture above.
+// Report text produced by the code as it was before the override change (commit cb633411^) for the fixture above, plus the
+// one `Mark check` note issue #633 added (this fixture has Implement marks only, so Test and Verification are named).
 const BASELINE = `---
 lifecycleReport: 1
 tag: "2026-a3e62a03-demo-feature"
@@ -169,6 +170,27 @@ usage:
   scope: "unknown"
   scopeReason: null
   sessions: 0
+usage_sources:
+  - runtime: "Claude Code"
+    status: "not-read"
+    reason: "no session transcripts found"
+  - runtime: "Codex"
+    status: "not-read"
+    reason: "no verified usage record for Codex"
+  - runtime: "OpenCode"
+    status: "not-read"
+    reason: "no verified usage record for OpenCode"
+  - runtime: "Pi"
+    status: "not-read"
+    reason: "no verified usage record for Pi"
+  - runtime: "OMP"
+    status: "not-read"
+    reason: "no verified usage record for OMP"
+  - runtime: "Foreman"
+    status: "not-read"
+    reason: "no verified usage record for Foreman"
+locationsChecked: 1
+locationNotes: []
 ---
 
 # Lifecycle time and cost report: 2026-a3e62a03-demo-feature
@@ -254,12 +276,24 @@ usage:
 - Transcript lines skipped: 0
 - Transcript files skipped: 0
 
+## Usage sources
+
+- Claude Code: not read (no session transcripts found)
+- Codex: not read (no verified usage record for Codex)
+- OpenCode: not read (no verified usage record for OpenCode)
+- Pi: not read (no verified usage record for Pi)
+- OMP: not read (no verified usage record for OMP)
+- Foreman: not read (no verified usage record for Foreman)
+- Locations checked: 1
+
 ## Notes
 
 - Cost is computed from recorded token counts and the price list dated above; it is a measured figure, not a bill.
 - Cache-creation tokens are all priced at the 5-minute cache-write rate; 1-hour cache writes are not distinguished in the transcripts, so a measured cost can understate real spend.
 - Total elapsed is the wall-clock window, not the sum of phase spans: Implement and Test can alternate, so their spans overlap. Shares use active time.
 - unknown means the figure could not be measured; it is never shown as zero.
+- A runtime listed as not read has unknown cost, never zero.
+- Mark check: Test, Verification have no recorded marks although the pair completed. The engine writes these marks around its own dispatches (implement delegate, verify, review-criteria) and the build skills write the rest, so this run skipped them; the figures for those phases are unknown, not zero.
 `;
 
 const reportFile = r => path.join(r, 'docs', 'reports', `${TAG}-lifecycle-report.md`);

@@ -23,6 +23,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { vendorToolchainLibrary } = require('../lib/toolchain-vendor');
+const { vendorLifecycleTooling } = require('../lib/lifecycle-vendor');
 const { MIRROR_PACKAGES, owningPackage } = require('../lib/mirror-packages');
 const { isSkillBacked, resolveSkillFile } = require('../lib/skill-backed-command');
 const { listSkillReferenceFiles } = require('../../packages/opencode/lib/skill-copier.js');
@@ -362,7 +363,10 @@ async function runPipeline(opts) {
         dryRun,
         verbose,
       });
-      const info = timer.end(`${toolchainVendorResult.files.length} file(s) vendored`);
+      // #637 (TRD-007): the OpenCode skills carry the lifecycle mark text (beads-build-wave),
+      // so the CLI it names ships beside the toolchain, with the config it reads.
+      const lifecycleVendorResult = vendorLifecycleTooling({ sourceRoot: ROOT, vendorRoot, dryRun });
+      const info = timer.end(`${toolchainVendorResult.files.length + lifecycleVendorResult.files.length} file(s) vendored`);
       stepResults.push(info);
     } catch (err) {
       errors.push({ step: 'ToolchainVendor', message: err.message });

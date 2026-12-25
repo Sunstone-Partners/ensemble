@@ -42,7 +42,7 @@ The tag is the shared stem of the pair: `PRD-2026-a3e62a03-demo.md` and `TRD-202
 ## Where the time comes from
 
 The build skills (`ensemble-beads-build`, `ensemble-beads-build-wave`, `ensemble-implement-bead`) and
-`completion-verification` tell the agent to record phase marks with `lifecycle-report-cli.js mark`. Marks are appended to
+`completion-verification` tell the agent to record phase marks with `lifecycle-report-cli.js mark`, and the engine writes the marks around the dispatches it makes itself (issue #633): the builder wave is **Implement** (`implement delegate` to `implement accept`), the criteria review is **Verification**, and the suite run of `implement verify` is **Test**. The engine's start is written at hand-off and its end when the result is accepted, so a dispatch that never comes back leaves an open start and the phase reads `unknown`. The Test and Verification dispatches inside a builder wave are made by the skill, not the engine, so those marks still depend on it, and so does a code review dispatched by `ensemble review run`: that verb is keyed by a PR, not a TRD, so it has no report tag to mark under. `generate` reports a phase with no mark at all (this is the whole check: it is given no list of the beads or dispatches that were expected, so a bead or dispatch with no mark of its own is not reported while another one in the same phase has a mark) as a `Mark check` note in the report and as `missingMarks` in its output. Marks are appended to
 `.ensemble/state/lifecycle/<tag>.jsonl`. A failing mark prints `LIFECYCLE MARK FAILED: <message>` once and the
 work continues. Plan time comes from the beads plan run records of a `/new-feature` run; only when no run is found does it use `Plan` marks in the ledger, and it is `unknown` with neither. No skill or command writes `Plan` marks; they exist only when a person ran `mark` (see Pairs authored by hand). A phase with no marks and no recorded usage shows `no recorded activity`; a phase that started
 but never ended shows `unknown`. A start pairs with the next end that has the same `--ref` (the task id), so parallel build tracks that
@@ -107,6 +107,36 @@ entry prices as `unknown`, and the report names it.
 **Which sessions are priced.** Each mark records the session id it was written from (`ENSEMBLE_SESSION_ID`, `CLAUDE_SESSION_ID` or `CLAUDE_CODE_SESSION_ID`, when set and file-name safe). `generate` prices only those sessions and their subagents, so other sessions running at the same time are not counted. The cost is keyed only when every mark names a session, there are at most 50 of them, the Plan run found in the run index names its sessions (that run writes no marks, and the index does not record its sessions today, so a pair with a Plan run is priced from every session and labelled), and each recorded session has a transcript. If a recorded session has no transcript and the time budget is spent before every session can be read, the cost is `unknown`. When any mark has no session id, the Plan run names no session, a recorded session has no transcript, or there are more than 50, keying would give a figure that is too low and still looks measured, so every session in the window is priced instead and the report says the cost "includes other sessions", with the reason (in the phase and total cost lines, the Usage source section and the Notes); it can then be too high. When no transcript is found at all the cost is `unknown`.
 
 **Parallel tracks.** Spans of different phases can overlap, and a usage record does not say which track made it. A record covered by several spans is assigned to the earliest-started one and counted: the phase then notes how many of its records fell in overlapping spans and that the split between phases is not exact. The total is exact either way.
+
+## Runtime coverage
+
+The report engine is the same for every runtime. What differs is whether the runtime's bundle can run the lifecycle tooling, and whether its usage (tokens, so cost) is read. Today only Claude Code usage is read. Every other runtime is registered as `not read` with the reason "no verified usage record" until a reader is added and verified.
+
+| Runtime | Report produced | Cost read | Notes |
+|---|---|---|---|
+| Claude Code | Yes | Yes | Reads Claude Code session transcripts for the project (see Record locations). |
+| Codex | Yes | No (`not read`) | The Codex bundle vendors the lifecycle tooling under `.codex/skills/vendor`, and `tool-path-resolution` resolves `$LIFECYCLE_CLI` there. Phase times come from marks and the Plan run records (the run-index tool the lookup runs is vendored beside them); cost is `unknown`. |
+| OpenCode | No (no report text, no marks) | No (`not read`) | The bundle ships the tooling under `.opencode/skill/vendor` but not `tool-path-resolution`, so `$LIFECYCLE_CLI` is not resolved and the mark instructions take their no-marks path. A bundle check fails if the bundle names a command it does not contain. |
+| Pi | Yes | No (`not read`) | Tooling is in the Pi vendor bundle. |
+| OMP | Yes | No (`not read`) | Uses the Pi vendor bundle. |
+| Foreman | Not verified | No (`not read`) | Registered as a source only; no usage record is verified. |
+
+A cost of `unknown` is never zero. The report's "Usage sources" block lists every registered runtime as `read` or `not read` with its reason, so a reader can see what was and was not counted.
+
+### Record locations
+
+For Claude Code, `generate` looks for session records in the project's own directory under `<config dir>/projects` and in the directory of every git worktree of the same repository, so work done in a worktree session is counted. At most 20 worktrees are checked; any not checked are named in the Notes. If `git worktree list` fails, only the project's own directory is read and the Notes say so. The report states how many locations were checked.
+
+The configuration directory is `CLAUDE_CONFIG_DIR` when set, otherwise `~/.claude`. The setting must be an absolute path. A relative one is reported as `not read` ("CLAUDE_CONFIG_DIR is invalid: it must be an absolute directory path"), and a set directory that does not exist or cannot be read as `not read` ("configuration directory not usable"); in both cases the report is still written and the cost is `unknown`; the setting is not silently replaced by `~/.claude`, so a mistyped setting stays visible. Only directories that exactly match the project or one of its worktrees are read, so another project's records are not counted.
+
+### Wording in the report
+
+- `not read`: the runtime's usage was not read, with the reason. Its cost is `unknown`, not zero.
+- `includes other sessions`: the usage came from a source whose records cannot be told apart from other sessions, so the figure may include work outside this run.
+
+## OpenCode bundle
+
+Finding for the generated OpenCode output: it does not contain the Step 5b report text (the completion-verification skill is not part of the bundle), but it does contain the lifecycle mark text in the `ensemble-beads-build-wave` and `ensemble-implement-bead` skills and the tech-lead-orchestrator agent. The OpenCode generator therefore ships the lifecycle report tooling (`lifecycle-report-cli.js`, `lifecycle-report.js`, `lifecycle-usage-sources.js`, `lifecycle-session-locations.js`, the run-index tool it spawns for Plan time, and `lifecycle-report.json`) under `.opencode/skill/vendor`, beside the toolchain. The `tool-path-resolution` skill is not shipped in the OpenCode bundle, so `$LIFECYCLE_CLI` is not resolved there: the marks instructions then take their stated path of no marks, and a completion or dispatch prints no lifecycle message. A lifecycle failure line appears only if a mark genuinely fails with the tooling present.
 
 ## Active time
 

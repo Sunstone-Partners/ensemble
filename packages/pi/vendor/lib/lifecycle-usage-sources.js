@@ -198,7 +198,7 @@ function readUsage(opts = {}) {
     const before = files.length;
     const main = path.join(sessionDir, `${id}.jsonl`);
     if (fs.existsSync(main)) files.push(main);
-    files.push(...listJsonl(path.join(sessionDir, id, 'subagents')));
+    for (const f of listJsonl(path.join(sessionDir, id, 'subagents'))) files.push(f);
     if (files.length > before) found.push(id);
   }
   if (files.length === 0) {
@@ -240,8 +240,11 @@ function readUsage(opts = {}) {
       return;
     }
     const key = (typeof obj.requestId === 'string' && obj.requestId) || (obj.message && typeof obj.message.id === 'string' && obj.message.id) || '';
-    if (key) byRequest.set(key, rec);
-    else loose.push(rec);
+    if (key) {
+      // The key travels with the record (not enumerable, so it never reaches a figure) so a request read from more than one location counts once.
+      Object.defineProperty(rec, 'requestKey', { value: key, enumerable: false });
+      byRequest.set(key, rec);
+    } else loose.push(rec);
   };
   for (const file of files) {
     const verdict = inWindow(file, win);
@@ -283,6 +286,72 @@ function readUsage(opts = {}) {
     })
     .map(x => x.rec);
   return { ok: true, records, skippedLines, skippedFiles, filteredFiles, scope, sessions: found, missingSessions: ids.filter(id => !found.includes(id)) };
+}
+
+/**
+ * Source registry (REQ-001). Each entry names a runtime and, when a verified usage reader exists, reads it.
+ * Only Claude Code has a reader; the others are registered as not-read until one is added and verified.
+ */
+const SOURCE_REGISTRY = [
+  // opts.readClaude lets the caller read through its own (possibly wrapped) readUsage, so every read goes the same way.
+  { runtime: 'Claude Code', read: opts => (typeof opts.readClaude === 'function' ? opts.readClaude : readUsage)({ ...opts, runtime: 'claude' }) },
+  { runtime: 'Codex' },
+  { runtime: 'OpenCode' },
+  { runtime: 'Pi' },
+  { runtime: 'OMP' },
+  { runtime: 'Foreman' }
+];
+const USAGE_SOURCE_RUNTIMES = SOURCE_REGISTRY.map(s => s.runtime);
+
+/** Keep a reason free of absolute paths and the home directory. */
+function scrubReason(text) {
+  let out = String(text);
+  const home = require('os').homedir();
+  if (home) out = out.split(home).join('~');
+  return out.replace(/(^|[\s(])(?:\/|[A-Za-z]:\\)[^\s,)]*/g, '$1<path>').replace(/~[^\s,)]*/g, '<path>');
+}
+
+/**
+ * Read every registered usage source. Returns { sources:[{runtime, status:'read'|'not-read', reason?}], records }.
+ * A runtime with no reader, or whose reader fails, is `not-read` with a reason and contributes no records
+ * (its cost is unknown, never zero). A reader that opened its records is `read` even if none fell in the window.
+ */
+function readUsageSources(opts = {}) {
+  const sources = [];
+  const records = [];
+  const results = {};
+  // Further sources arrive as opts.sources: [{runtime, read(opts), attribution}] (TRD-002). They are read and priced
+  // exactly like Claude Code records; a source that throws or returns an unrecognised shape is not-read.
+  const extra = Array.isArray(opts.sources) ? opts.sources.filter(s => s && typeof s === 'object') : [];
+  for (const entry of [...SOURCE_REGISTRY, ...extra]) {
+    const runtime = typeof entry.runtime === 'string' && entry.runtime ? entry.runtime : '(unnamed source)';
+    const shared = entry.attribution === 'shared';
+    const status = (st, reason) => ({ runtime, status: st, ...(reason ? { reason } : {}), ...(shared && st === 'read' ? { attribution: 'shared' } : {}) });
+    if (typeof entry.read !== 'function') {
+      sources.push(status('not-read', `no verified usage record for ${runtime}`));
+      continue;
+    }
+    let res;
+    try {
+      res = entry.read(opts);
+    } catch (e) {
+      sources.push(status('not-read', scrubReason(`usage reader failed: ${(e && e.message) || 'error'}`)));
+      continue;
+    }
+    results[runtime] = res;
+    if (res && res.ok === true && Array.isArray(res.records) && res.records.every(r => r && typeof r === 'object')) {
+      sources.push(status('read'));
+      // Records from a shared source cannot be told apart from other work in the same period: mark them.
+      // A loop, not push(...list): a large session directory yields enough records to overflow the call stack
+      // when spread into one call's arguments.
+      for (const rec of res.records) records.push(shared ? { ...rec, attribution: 'shared' } : rec);
+    } else if (res && res.ok === true) {
+      sources.push(status('not-read', `unrecognised usage record format from ${runtime}`));
+    } else {
+      sources.push(status('not-read', scrubReason((res && res.reason) || `no verified usage record for ${runtime}`)));
+    }
+  }
+  return { sources, records, results };
 }
 
 function readJson(file) {
@@ -387,7 +456,14 @@ function priceUsage(usage, priceList) {
     const models = [...missing].sort();
     return unknown(`missing price entry for ${models.join(', ')}`, models);
   }
-  return { label: 'measured', currency: 'USD', usd };
+  const measured = { label: 'measured', currency: 'USD', usd };
+  // Usage from any source whose records cannot be told apart from other sessions carries that label, also when
+  // the same phase holds records from a source that can (Claude Code).
+  if (records.some(r => r.attribution === 'shared' && RATE_KEYS.some(k => count(r[TOKEN_FIELD[k]]) > 0))) {
+    measured.attribution = 'shared';
+    measured.note = 'includes other sessions';
+  }
+  return measured;
 }
 
-module.exports = { readUsage, loadPriceList, priceUsage, DEFAULT_CONFIG_PATH, OVERRIDE_RELATIVE };
+module.exports = { readUsage, readUsageSources, USAGE_SOURCE_RUNTIMES, loadPriceList, priceUsage, DEFAULT_CONFIG_PATH, OVERRIDE_RELATIVE };

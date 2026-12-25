@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [10.6.0] - 2026-12-24
+
+### Added
+
+- The lifecycle report reads session usage from every runtime and location through a source registry, and says for each one whether it was read or not read (a runtime that was not read has unknown cost, never zero). It is worktree-aware, honours and validates `CLAUDE_CONFIG_DIR`, and has an extension point for further usage sources (#637). The OpenCode and Codex bundles ship the lifecycle tooling their mark text names, and a bundle consistency check for every runtime names the bundle and the missing item.
+- The engine writes lifecycle phase marks from its own dispatches instead of relying on agent prompts, and the report names a work phase or an expected dispatch that has no completed span. The accept step checks the builder wave's in-wave Test and Verification marks (#633).
+- `release-spend.json` and the gate summary break the eval cost down per eval (#689).
+
+### Fixed
+
+- A malformed per-eval breakdown can no longer stop the release spend gate (#693).
+- The lifecycle report no longer fails with `Maximum call stack size exceeded` on a very large session directory: usage records are merged with a loop instead of one spread call, which overflowed the stack at a few hundred thousand records (the full-size bound test in `release-gate` caught it at 200 MB).
+- The engine's lifecycle marks stay inside the state directory and keep their warnings, an unreadable span record is surfaced, the mark check claims only what it checks, and closing a span is retry-safe (#678, #679, #684).
+- The lifecycle report counts a request once across locations and names the resolved location count (#637).
+
+### Changed
+
+- `ensemble-codex` 6.0.31 and `ensemble-pi` 1.8.5 carry the regenerated output.
+
 ## [10.5.0] - 2026-12-23
 
 ### Added
