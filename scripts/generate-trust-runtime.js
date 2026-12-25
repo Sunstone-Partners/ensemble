@@ -10,7 +10,7 @@
  *  1. `lib/trust-runtime/trust-store-io.js` in BOTH packages, compiled to CommonJS from
  *     `packages/agent-core/src/lifecycle-hooks/trust-store-io.ts` (Node builtins only, so the
  *     compiled file needs nothing outside the package).
- *  2. The guards-authored modules in `SHARED_GUARDS_LIB` (acceptance, trust CLI, dedupe,
+ *  2. The guards-authored modules in `SHARED_GUARDS_LIB` (shell splitter, acceptance, trust CLI, dedupe,
  *     self-accept rule), copied byte-for-byte under a DO NOT EDIT header from
  *     `packages/guards/lib` into `packages/development/lib`. `packages/full/lib` mirrors the
  *     guards files by symlink (see FULL_LIB_MIRROR_OWNERS in scripts/validate-all.js).
@@ -30,7 +30,7 @@ const PACKAGES = path.join(ROOT, 'packages');
 const STORE_SRC_DIR = path.join(PACKAGES, 'agent-core', 'src', 'lifecycle-hooks');
 const STORE_ENTRY = 'trust-store-io.ts';
 const RUNTIME_TARGETS = ['guards', 'development'];
-const SHARED_GUARDS_LIB = ['acceptance.js', 'trust-cli.js', 'dedupe.js', 'self-accept.js'];
+const SHARED_GUARDS_LIB = ['shell.js', 'acceptance.js', 'trust-cli.js', 'dedupe.js', 'self-accept.js'];
 const GENERATOR = 'scripts/generate-trust-runtime.js';
 
 const storeHeader = rel =>
