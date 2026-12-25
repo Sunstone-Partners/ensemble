@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- 1.8.6: regenerated the vendor mirror and skills for the session handoff note verb and the `SessionStart` restore with its dedupe (inline enforcement and handoff, PR 4).
+
 ### Added
 
 - Slash-command parity with Claude Code: a parity check between the Ensemble command sources and the Pi prompts (including the self-contained `assessment` package), and an autocomplete filter that keeps `/skill:<name>` entries out of the command list while the skills stay loaded and reachable by name. See "Slash commands in Pi" in the README.

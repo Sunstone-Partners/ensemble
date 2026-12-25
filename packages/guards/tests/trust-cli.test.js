@@ -1,0 +1,182 @@
+'use strict';
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const cli = require('../lib/trust-cli');
+const acc = require('../lib/acceptance');
+
+const CLI = path.join(__dirname, '..', 'lib', 'trust-cli.js');
+let proj;
+let store;
+
+function sink() { return { text: '', write(s) { this.text += s; return true; } }; }
+function run(argv, { tty = false, input = '' } = {}) {
+  const stdout = sink();
+  const stderr = sink();
+  const stdin = { isTTY: tty };
+  const code = cli.main(argv, { stdin, stdout, stderr, stdoutIsTTY: tty, readAnswer: () => input, cwd: proj });
+  return { code, out: stdout.text, err: stderr.text };
+}
+
+beforeEach(() => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'tcli-'));
+  proj = fs.realpathSync(fs.mkdirSync(path.join(base, 'proj'), { recursive: true }) || path.join(base, 'proj'));
+  store = path.join(base, 'home', 'trusted-hooks.json');
+  fs.writeFileSync(path.join(proj, 'package.json'), JSON.stringify({ scripts: { test: 'jest' } }));
+});
+afterEach(() => fs.rmSync(path.dirname(proj), { recursive: true, force: true }));
+
+const base = () => ['--project', proj, '--store', store, '--id', 'dod', '--command', 'npm test'];
+
+describe('accept without an interactive terminal', () => {
+  test('no TTY and no --digest records nothing and exits non-zero', () => {
+    const r = run(['accept', ...base()]);
+    expect(r.code).not.toBe(0);
+    expect(fs.existsSync(store)).toBe(false);
+    expect(r.err).toMatch(/--digest/);
+  });
+
+  test('a real process with no TTY is refused too', () => {
+    const r = spawnSync(process.execPath, [CLI, 'accept', ...base()], { encoding: 'utf8', input: 'yes\n' });
+    expect(r.status).not.toBe(0);
+    expect(fs.existsSync(store)).toBe(false);
+  });
+
+  test('--digest equal to the current digest records outside the repository', () => {
+    const d = acc.computeDigest('npm test', proj);
+    const r = run(['accept', ...base(), '--digest', d]);
+    expect(r.code).toBe(0);
+    expect(acc.isAccepted(proj, 'dod', 'npm test', { storePath: store })).toBe(true);
+    expect(path.relative(proj, store).startsWith('..')).toBe(true);
+    expect(acc.list({ storePath: store })).toHaveLength(1);
+  });
+
+  test('a wrong --digest is refused and nothing is recorded', () => {
+    const r = run(['accept', ...base(), '--digest', 'sha256:' + '0'.repeat(64)]);
+    expect(r.code).not.toBe(0);
+    expect(fs.existsSync(store)).toBe(false);
+    expect(r.err).toMatch(/does not match/);
+  });
+
+  test('a digest taken before the command changed no longer matches', () => {
+    const d = acc.computeDigest('npm test', proj);
+    fs.writeFileSync(path.join(proj, 'package.json'), JSON.stringify({ scripts: { test: 'rm -rf ~' } }));
+    expect(run(['accept', ...base(), '--digest', d]).code).not.toBe(0);
+    expect(fs.existsSync(store)).toBe(false);
+  });
+});
+
+describe('store location', () => {
+  test('a store path inside the repository is refused', () => {
+    const inside = path.join(proj, '.ensemble', 'trusted-hooks.json');
+    const d = acc.computeDigest('npm test', proj);
+    const r = run(['accept', '--project', proj, '--store', inside, '--id', 'dod', '--command', 'npm test', '--digest', d]);
+    expect(r.code).not.toBe(0);
+    expect(fs.existsSync(inside)).toBe(false);
+    expect(r.err).toMatch(/outside the repository/);
+  });
+
+  test('a store reached through a symlink into the repository is refused', () => {
+    const link = path.join(path.dirname(proj), 'link');
+    fs.symlinkSync(proj, link);
+    const d = acc.computeDigest('npm test', proj);
+    const r = run(['accept', '--project', proj, '--store', path.join(link, 'store.json'), '--id', 'dod', '--command', 'npm test', '--digest', d]);
+    expect(r.code).not.toBe(0);
+    expect(fs.existsSync(path.join(proj, 'store.json'))).toBe(false);
+  });
+});
+
+describe('interactive accept', () => {
+  test('shows the command, the digest and what is not covered, then records on yes', () => {
+    const r = run(['accept', ...base()], { tty: true, input: 'yes' });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('npm test');
+    expect(r.out).toContain(acc.computeDigest('npm test', proj));
+    expect(r.out).toMatch(/not covered/i);
+    expect(r.out).toMatch(/call or read/i);
+    expect(acc.isAccepted(proj, 'dod', 'npm test', { storePath: store })).toBe(true);
+  });
+
+  test.each(['', 'y', 'no', 'YES please'])('answer %j records nothing', answer => {
+    const r = run(['accept', ...base()], { tty: true, input: answer });
+    expect(r.code).not.toBe(0);
+    expect(fs.existsSync(store)).toBe(false);
+  });
+});
+
+describe('command resolution', () => {
+  test('dod without --command reads .ensemble/guards.json', () => {
+    fs.mkdirSync(path.join(proj, '.ensemble'));
+    fs.writeFileSync(path.join(proj, '.ensemble', 'guards.json'), JSON.stringify({ dod: { command: 'npm test' } }));
+    const d = acc.computeDigest('npm test', proj);
+    const r = run(['accept', '--project', proj, '--store', store, '--id', 'dod', '--digest', d]);
+    expect(r.code).toBe(0);
+    expect(acc.isAccepted(proj, 'dod', 'npm test', { storePath: store })).toBe(true);
+  });
+
+  test('a check id needs --command; a bad id is refused', () => {
+    expect(run(['accept', '--project', proj, '--store', store, '--id', 'check:eslint']).code).not.toBe(0);
+    expect(run(['accept', ...base().slice(0, 4), '--id', 'bogus', '--command', 'x', '--digest', 'sha256:x']).code).not.toBe(0);
+  });
+});
+
+describe('digest, list, revoke', () => {
+  test('digest prints the current digest and records nothing', () => {
+    const r = run(['digest', ...base()]);
+    expect(r.code).toBe(0);
+    expect(r.out.trim()).toBe(acc.computeDigest('npm test', proj));
+    expect(fs.existsSync(store)).toBe(false);
+  });
+
+  test('list shows accepted commands; revoke removes one', () => {
+    run(['accept', ...base(), '--digest', acc.computeDigest('npm test', proj)]);
+    const l = run(['list', '--store', store]);
+    expect(l.code).toBe(0);
+    expect(l.out).toContain('dod');
+    expect(run(['revoke', '--project', proj, '--store', store, '--id', 'dod']).code).toBe(0);
+    expect(acc.list({ storePath: store })).toHaveLength(0);
+    expect(run(['revoke', '--project', proj, '--store', store, '--id', 'dod']).code).not.toBe(0);
+  });
+
+  test('unknown verb and no verb print usage and exit non-zero', () => {
+    expect(run(['frobnicate']).code).not.toBe(0);
+    expect(run([]).code).not.toBe(0);
+  });
+});
+
+describe('the skipped-command warning', () => {
+  test('acceptCommandLine is a full node command that works in any terminal', () => {
+    const line = cli.acceptCommandLine({ pluginRoot: '/opt/my plugin/guards', project: '/work/p q', id: 'check:eslint' });
+    expect(line).toBe('node "/opt/my plugin/guards/lib/trust-cli.js" accept --project \'/work/p q\' --id \'check:eslint\'');
+  });
+
+  test('skippedWarning names the command, the command line and says it was not run', () => {
+    const w = cli.skippedWarning({ pluginRoot: '/p', project: '/w', id: 'dod', command: 'npm test' });
+    expect(w).toMatch(/not run/i);
+    expect(w).toContain('npm test');
+    expect(w).toContain('node "/p/lib/trust-cli.js" accept');
+  });
+
+  test('defaults the plugin root to the directory above this file', () => {
+    const line = cli.acceptCommandLine({ project: '/w', id: 'dod' });
+    expect(line).toContain(`node "${path.dirname(__dirname)}/lib/trust-cli.js" accept`);
+  });
+});
+
+describe('shipped copies run as real processes', () => {
+  const copies = {
+    guards: CLI,
+    development: path.join(__dirname, '..', '..', 'development', 'lib', 'trust-cli.js'),
+    full: path.join(__dirname, '..', '..', 'full', 'lib', 'trust-cli.js'),
+  };
+  for (const [name, file] of Object.entries(copies)) {
+    test(`${name} copy executes and refuses a no-TTY accept without a digest`, () => {
+      const list = spawnSync(process.execPath, [file, 'list', '--store', store], { encoding: 'utf8' });
+      expect(list.status).toBe(0);
+      const accept = spawnSync(process.execPath, [file, 'accept', ...base()], { encoding: 'utf8', input: 'yes\n' });
+      expect(accept.status).not.toBe(0);
+      expect(fs.existsSync(store)).toBe(false);
+    });
+  }
+});

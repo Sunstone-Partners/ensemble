@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.0.32
+
+- Regenerated output for the session handoff note verb and `SessionStart` restore (inline enforcement and handoff, PR 4).
+
 ## 5.3.0
 
 - Initial Codex CLI compatibility package

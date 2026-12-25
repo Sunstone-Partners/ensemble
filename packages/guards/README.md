@@ -24,4 +24,6 @@ Push-adjacent text fails closed (`protected-branch`): reserved words and functio
 
 The shell/`xargs`/`eval`/`source` gate is scoped: the `git ... push` text must be in the same pipeline / command-list segment as the consumer (an `eval "$x"` whose value may come from an earlier assignment checks the whole command). `xargs` targeting `wc`, `grep`, `echo`, `cat`, `head`, `sort`, `ls`, ... is data-only and allowed; `xargs sh -c`, `xargs bash -c`, `xargs git` and any shell reading a pipe still block. `git send-pack` / `git http-push` get the same protected-ref analysis as `git push`; wrappers (`timeout`, `nice`, `ionice`, `stdbuf`, `setsid`, `watch`, `caffeinate`, `script`...) are skipped and any `sh|bash|zsh|dash|ksh -c` payload is analyzed wherever it appears.
 
+**Runtime coverage.** Guards run on Claude Code only; they are not supported on Pi, Codex or OpenCode, where the rules remain prompt-only. Not supported on other runtimes: see [`docs/guides/runtime-coverage.md`](../../docs/guides/runtime-coverage.md).
+
 `ENSEMBLE_GUARDS=0` disables all guards. Not implemented: test-first guard.

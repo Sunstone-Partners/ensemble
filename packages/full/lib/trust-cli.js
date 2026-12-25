@@ -1,0 +1,1 @@
+../../guards/lib/trust-cli.js

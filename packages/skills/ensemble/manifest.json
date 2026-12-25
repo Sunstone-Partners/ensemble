@@ -301,6 +301,10 @@
     "style.css": [
       "packages/core/lib/refinement-review/ui/style.css"
     ],
+    "acceptance.js": [
+      "packages/development/lib/acceptance.js",
+      "packages/guards/lib/acceptance.js"
+    ],
     "bdd-mode.js": [
       "packages/development/lib/bdd-mode.js"
     ],
@@ -331,6 +335,11 @@
     ],
     "shell-runner.js": [
       "packages/development/lib/bead-hooks-runtime/agent-core/src/lifecycle-hooks/shell-runner.js"
+    ],
+    "trust-store-io.js": [
+      "packages/development/lib/bead-hooks-runtime/agent-core/src/lifecycle-hooks/trust-store-io.js",
+      "packages/development/lib/trust-runtime/trust-store-io.js",
+      "packages/guards/lib/trust-runtime/trust-store-io.js"
     ],
     "trust-store.js": [
       "packages/development/lib/bead-hooks-runtime/agent-core/src/lifecycle-hooks/trust-store.js"
@@ -370,11 +379,23 @@
     "beads-stage.js": [
       "packages/development/lib/beads-stage.js"
     ],
+    "checks-propose.js": [
+      "packages/development/lib/checks-propose.js",
+      "packages/development/lib/engine/verbs/checks-propose.js"
+    ],
+    "checks.js": [
+      "packages/development/lib/checks.js",
+      "packages/development/lib/engine/groups/checks.js"
+    ],
     "complexity-analyzer.js": [
       "packages/development/lib/complexity-analyzer.js"
     ],
     "cross-trd-deps.js": [
       "packages/development/lib/cross-trd-deps.js"
+    ],
+    "dedupe.js": [
+      "packages/development/lib/dedupe.js",
+      "packages/guards/lib/dedupe.js"
     ],
     "doc-maintenance.js": [
       "packages/development/lib/doc-maintenance.js"
@@ -409,6 +430,11 @@
     "engine.js": [
       "packages/development/lib/engine/groups/engine.js"
     ],
+    "handoff.js": [
+      "packages/development/lib/engine/groups/handoff.js",
+      "packages/development/lib/engine/handoff.js",
+      "packages/development/lib/handoff.js"
+    ],
     "implement.js": [
       "packages/development/lib/engine/groups/implement.js"
     ],
@@ -420,9 +446,6 @@
     ],
     "trd.js": [
       "packages/development/lib/engine/groups/trd.js"
-    ],
-    "handoff.js": [
-      "packages/development/lib/engine/handoff.js"
     ],
     "input.js": [
       "packages/development/lib/engine/input.js"
@@ -485,9 +508,15 @@
     "trd-source.js": [
       "packages/development/lib/engine/trd-source.js"
     ],
+    "unverified-checks.js": [
+      "packages/development/lib/engine/unverified-checks.js"
+    ],
     "validate.js": [
       "packages/development/lib/engine/validate.js",
       "packages/development/lib/toolchain/validate.js"
+    ],
+    "handoff-note.js": [
+      "packages/development/lib/engine/verbs/handoff-note.js"
     ],
     "implement-accept.js": [
       "packages/development/lib/engine/verbs/implement-accept.js"
@@ -555,6 +584,9 @@
     "estimate-actual.js": [
       "packages/development/lib/estimate-actual.js"
     ],
+    "handoff-restore.js": [
+      "packages/development/lib/handoff-restore.js"
+    ],
     "issue-run-index-cli.js": [
       "packages/development/lib/issue-run-index-cli.js"
     ],
@@ -609,6 +641,9 @@
     "local-ci-timing.js": [
       "packages/development/lib/local-ci-timing.js"
     ],
+    "old-guards.js": [
+      "packages/development/lib/old-guards.js"
+    ],
     "parse-sub-state.js": [
       "packages/development/lib/parse-sub-state.js"
     ],
@@ -617,6 +652,9 @@
     ],
     "plan-coverage.js": [
       "packages/development/lib/plan-coverage.js"
+    ],
+    "post-edit.js": [
+      "packages/development/lib/post-edit.js"
     ],
     "pr-review-approvals.js": [
       "packages/development/lib/pr-review-approvals.js"
@@ -811,6 +849,14 @@
     "scaffold-planner.js": [
       "packages/development/lib/scaffold-planner.js"
     ],
+    "self-accept.js": [
+      "packages/development/lib/self-accept.js",
+      "packages/guards/lib/self-accept.js"
+    ],
+    "shell.js": [
+      "packages/development/lib/shell.js",
+      "packages/guards/lib/shell.js"
+    ],
     "team-defaults.js": [
       "packages/development/lib/team-defaults.js"
     ],
@@ -891,6 +937,10 @@
     ],
     "trd-parser.js": [
       "packages/development/lib/trd-parser.js"
+    ],
+    "trust-cli.js": [
+      "packages/development/lib/trust-cli.js",
+      "packages/guards/lib/trust-cli.js"
     ],
     "verify-requirements-evidence.js": [
       "packages/development/lib/verify-requirements-evidence.js"
@@ -984,9 +1034,6 @@
     ],
     "guards.js": [
       "packages/guards/lib/guards.js"
-    ],
-    "shell.js": [
-      "packages/guards/lib/shell.js"
     ],
     "generate-test.js": [
       "packages/jest/lib/generate-test.js"

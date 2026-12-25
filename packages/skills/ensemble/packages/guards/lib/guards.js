@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { commandsOf, mentionsGitPush, INERT, MAX_BYTES } = require('./shell');
+const { checkSelfAccept } = require('./self-accept');
 
 const DEFAULT_PROTECTED = ['main', 'master', 'production'];
 // git global options that take a separate value argument. `--exec-path`, `--html-path`, ... take
@@ -228,10 +229,41 @@ function tail(s, lines = 60, chars = 4000) {
   return t.length > chars ? t.slice(-chars) : t;
 }
 
+// Append one "not verified" row to <project>/.ensemble/state/unverified-checks.jsonl. Best effort.
+function recordUnverified(dir, row) {
+  try {
+    const d = path.join(dir, '.ensemble', 'state');
+    fs.mkdirSync(d, { recursive: true });
+    fs.appendFileSync(path.join(d, 'unverified-checks.jsonl'), JSON.stringify({ ts: new Date().toISOString(), ...row }) + '\n');
+  } catch { /* the warning is still shown */ }
+}
+
+// Stop warning for a command that was not run. `warn: true` tells the hook to print it as a
+// systemMessage and exit 0; it never blocks the stop.
+function skipWarning(dir, dod, reason, input) {
+  recordUnverified(dir, { kind: 'dod', id: 'dod', command: dod.command, reason, event: input && input.hook_event_name });
+  const cli = path.join(__dirname, 'trust-cli.js');
+  const why = reason === 'unaccepted'
+    ? 'it has not been accepted on this machine, or it or the files it runs changed since it was accepted'
+    : 'the acceptance check could not be loaded';
+  return {
+    rule: 'dod',
+    warn: true,
+    message: `ensemble-guards: the Definition-of-Done command \`${dod.command}\` was not run because ${why}. ` +
+      `Review it, then accept it in your own terminal: node "${cli}" accept --project "${dir}" --id dod`,
+  };
+}
+
 function checkStop(input, cfg, dir) {
   const dod = cfg.dod;
   if (!dod || typeof dod.command !== 'string' || !dod.command.trim() || !ruleOn(cfg, 'dod')) return null;
   if (input.stop_hook_active === true) return null;
+  // Acceptance is loaded here and nowhere else, so a failure to load it cannot affect the push
+  // rules. Anything but a clear "accepted" means the command does not run.
+  let accepted = false;
+  let loaded = true;
+  try { accepted = require('./acceptance').isAccepted(dir, 'dod', dod.command) === true; } catch { loaded = false; }
+  if (!accepted) return skipWarning(dir, dod, loaded ? 'unaccepted' : 'acceptance-unavailable', input);
   const sec = Number(dod.timeoutSec) > 0 ? Number(dod.timeoutSec) : 300;
   const r = spawnSync(dod.command, { shell: true, cwd: dir, encoding: 'utf8', timeout: sec * 1000, maxBuffer: 16 * 1024 * 1024 });
   if (r.error && r.error.code !== 'ETIMEDOUT') return null; // could not run at all: fail open
@@ -240,4 +272,4 @@ function checkStop(input, cfg, dir) {
   return block('dod', `Definition-of-Done command \`${dod.command}\` ${why}. Fix the failures before finishing.\n--- output tail ---\n${tail((r.stdout || '') + (r.stderr || ''))}`);
 }
 
-module.exports = { mentionsGitPush, checkBash, checkStop, loadConfig, readInput, projectDir, disabled };
+module.exports = { mentionsGitPush, checkBash, checkStop, checkSelfAccept, loadConfig, readInput, projectDir, disabled };

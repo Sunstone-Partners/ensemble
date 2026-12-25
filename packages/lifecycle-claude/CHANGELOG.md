@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [7.1.4]
+
+### Changed
+- Rebuilt the bundle after the trust-store file I/O moved into its own module and gained keyed record, check, list and revoke functions (TRD-024). Lifecycle-hook trust behaviour and records are unchanged.
+
 ## [7.1.3]
 
 ### Fixed

@@ -68,6 +68,8 @@ This makes the published package directly usable without cloning the Ensemble mo
 - `.codex/skills/<name>/SKILL.md` — copied framework and test skills
 - `.codex/skills/commands/ensemble-*/SKILL.md` — translated Ensemble commands as Codex skills
 
+**Runtime coverage.** Guards, post-edit checks and the session handoff record are not supported on Codex: no hook behaviour is generated for it. Not supported on other runtimes: see [`docs/guides/runtime-coverage.md`](../../docs/guides/runtime-coverage.md).
+
 ## Usage
 
 - Use translated Ensemble agents from `.codex/agents/`

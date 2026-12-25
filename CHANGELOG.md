@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Inline enforcement and session handoff (TRD-2026-4550f62d): `ensemble-guards` hooks bundled into `ensemble-full`, post-edit checks with trusted commands, and a per-worktree session handoff record restored at `SessionStart`. See the `ensemble-guards` and `ensemble-development` changelogs and `docs/guides/runtime-coverage.md` for per-runtime coverage.
+
 ## [10.6.0] - 2026-12-24
 
 ### Added

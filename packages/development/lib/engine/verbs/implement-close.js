@@ -35,6 +35,7 @@ const MESSAGES = require('../messages');
 const { completionAction, savedPlan } = require('../pr-plan');
 const { STRATEGIES, loadPolicy } = require('../policy');
 const { generateForClose } = require('../lifecycle-report-step');
+const { describeUnverified, listUnverified } = require('../unverified-checks');
 const { isResult, refused } = require('../result');
 const { strategyFor } = require('../strategy');
 const { isClosed, isTaskLevel, readIssues, scopeBeads } = require('../tracker');
@@ -282,6 +283,14 @@ function closeHandler(call) {
     warnings.push(failed);
   }
 
+  // TRD-006 (AC-008-9): a configured command the user has not accepted was not run; say so in the result.
+  const unverified = listUnverified(call.projectRoot);
+  if (unverified.length) {
+    const line = describeUnverified(unverified);
+    message = `${message}\n${line}`;
+    warnings.push(line);
+  }
+
   return {
     COMMIT: commit,
     EPIC_ID: epic.id,
@@ -295,6 +304,7 @@ function closeHandler(call) {
     REVIEW: review ? review.STATE : 'skipped',
     TRD_FILE_PATH: trdPath,
     TRD_SLUG: slug,
+    UNVERIFIED_CHECKS: unverified,
     VERDICT: report.verdict,
     WARNINGS: warnings,
     fallback: closed.fallback === true,
@@ -441,6 +451,9 @@ function reportHandler(call) {
   if (epic && isClosed(epic)) status = 'CLOSED';
   else if (tasks.length > 0 && closedTasks === tasks.length) status = 'READY-TO-CLOSE';
 
+  const unverified = listUnverified(call.projectRoot);
+  if (unverified.length) warnings.push(describeUnverified(unverified));
+
   return {
     BRANCH: branch,
     EPIC_ID: epic ? epic.id : null,
@@ -456,6 +469,7 @@ function reportHandler(call) {
     },
     TRD_FILE_PATH: trdPath,
     TRD_SLUG: slug,
+    UNVERIFIED_CHECKS: unverified,
     WARNINGS: warnings,
   };
 }
@@ -492,6 +506,17 @@ const COMMIT_SCHEMA = {
   type: 'object',
 };
 
+const UNVERIFIED_ITEM = {
+  additionalProperties: false,
+  properties: {
+    command: { type: 'string' },
+    id: { type: 'string' },
+    kind: { enum: ['dod', 'check'], type: 'string' },
+    reason: { enum: ['unaccepted', 'acceptance-unavailable'], type: 'string' },
+  },
+  required: ['id', 'command', 'reason'],
+  type: 'object',
+};
 const closeSpec = {
   exitCodes: [0, 1, 2, 4, 5],
   group: 'implement',
@@ -517,6 +542,7 @@ const closeSpec = {
       REVIEW: { enum: ['complete', 'skipped'], type: 'string' },
       TRD_FILE_PATH: { type: 'string' },
       TRD_SLUG: { type: 'string' },
+      UNVERIFIED_CHECKS: { items: UNVERIFIED_ITEM, type: 'array' },
       VERDICT: { enum: ['COMPLETE', 'INCOMPLETE'], type: 'string' },
       WARNINGS: { items: { type: 'string' }, type: 'array' },
       fallback: { type: 'boolean' },
@@ -592,6 +618,7 @@ const reportSpec = {
       TOTALS: { type: 'object' },
       TRD_FILE_PATH: { type: 'string' },
       TRD_SLUG: { type: 'string' },
+      UNVERIFIED_CHECKS: { items: UNVERIFIED_ITEM, type: 'array' },
       WARNINGS: { items: { type: 'string' }, type: 'array' },
     },
     required: [],

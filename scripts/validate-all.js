@@ -77,6 +77,13 @@ const FULL_LIB_MIRROR_OWNERS = new Map([
   ['reqnroll-cli.js', 'product'],
   ['reqnroll-gen.js', 'product'],
   ['reqnroll-run.js', 'product'],
+  // Authored in guards, copied into development by scripts/generate-trust-runtime.js.
+  ['shell.js', 'guards'],
+  ['acceptance.js', 'guards'],
+  ['trust-cli.js', 'guards'],
+  ['dedupe.js', 'guards'],
+  ['guards.js', 'guards'],
+  ['self-accept.js', 'guards'],
   ['delegation-contract.js', 'e2e-testing'],
   ['test-runner-mode.js', 'e2e-testing'],
   ['grounded-marker-checker.js', 'e2e-testing'],
@@ -168,6 +175,90 @@ function validateFullLibMirror(packagesDir = PACKAGES_DIR) {
   });
 
   console.log(`  ✓ ${checked}/${files.length} packages/*/lib/*.js file(s) mirrored in packages/full/lib/`);
+  return failures;
+}
+
+/**
+ * ensemble-full carries the guard hooks (TRD-009). The installed bundle dereferences its
+ * symlinks and carries no sibling packages, so this checks, inside packages/full:
+ *  - every `${CLAUDE_PLUGIN_ROOT}/...` path in hooks/hooks.json resolves to a file;
+ *  - every hook script guards ships is mirrored as a link to exactly that file, and registered;
+ *  - lib/trust-runtime/ holds every file the guards copy holds;
+ *  - PermissionRequest still runs the permitter.
+ * Guards' lib files are covered by validateFullLibMirror through the `guards` owner entries.
+ *
+ * @param {string} packagesDir Packages root
+ * @returns {string[]} One message per problem
+ */
+function validateBundleGuards(packagesDir = PACKAGES_DIR) {
+  const failures = [];
+  const fullDir = path.join(packagesDir, 'full');
+  const guardsDir = path.join(packagesDir, 'guards');
+  const hooksJson = path.join(fullDir, 'hooks', 'hooks.json');
+  if (!fs.existsSync(fullDir) || !fs.existsSync(guardsDir)) return failures;
+
+  let config = null;
+  try {
+    config = JSON.parse(fs.readFileSync(hooksJson, 'utf8'));
+  } catch (e) {
+    failures.push(`packages/full/hooks/hooks.json cannot be read: ${e.message}`);
+  }
+
+  let checked = 0;
+  const registered = new Set();
+  if (config) {
+    const text = JSON.stringify(config);
+    for (const m of text.matchAll(/\$\{CLAUDE_PLUGIN_ROOT\}\/([A-Za-z0-9._/-]+)/g)) {
+      const rel = m[1];
+      registered.add(rel);
+      let ok = false;
+      try { ok = fs.statSync(path.join(fullDir, rel)).isFile(); } catch { /* missing or broken */ }
+      if (ok) checked++;
+      else failures.push(`packages/full/hooks/hooks.json loads \${CLAUDE_PLUGIN_ROOT}/${rel}, which does not resolve to a file inside packages/full`);
+    }
+    const permitter = ((config.hooks || {}).PermissionRequest || [])
+      .some(g => (g.hooks || []).some(h => /hooks\/permitter\.js/.test(h.command || '')));
+    if (!permitter) failures.push('packages/full/hooks/hooks.json PermissionRequest no longer runs hooks/permitter.js');
+  }
+
+  const guardHooksDir = path.join(guardsDir, 'hooks');
+  const guardHooks = fs.existsSync(guardHooksDir) ? fs.readdirSync(guardHooksDir).filter(f => f.endsWith('.js')) : [];
+  for (const file of guardHooks) {
+    const mirror = path.join(fullDir, 'hooks', file);
+    if (!safeLstatExists(mirror)) {
+      failures.push(`packages/full/hooks/${file} is missing - ln -sf ../../guards/hooks/${file} packages/full/hooks/${file}`);
+    } else if (!fs.lstatSync(mirror).isSymbolicLink()) {
+      failures.push(`packages/full/hooks/${file} is not a mirror (regular file) - ln -sf ../../guards/hooks/${file} packages/full/hooks/${file}`);
+    } else if (path.resolve(path.dirname(mirror), fs.readlinkSync(mirror)) !== path.join(guardHooksDir, file)) {
+      failures.push(`packages/full/hooks/${file} does not mirror packages/guards/hooks/${file}`);
+    } else if (!fs.existsSync(mirror)) {
+      failures.push(`packages/full/hooks/${file} is a broken mirror`);
+    }
+    if (config && !registered.has(`hooks/${file}`)) {
+      failures.push(`packages/guards/hooks/${file} is not registered in packages/full/hooks/hooks.json`);
+    }
+  }
+
+  const guardLibDir = path.join(guardsDir, 'lib');
+  const guardLibs = fs.existsSync(guardLibDir) ? fs.readdirSync(guardLibDir).filter(f => f.endsWith('.js')) : [];
+  for (const file of guardLibs) {
+    const mirror = path.join(fullDir, 'lib', file);
+    if (!safeLstatExists(mirror) || !fs.existsSync(mirror)) {
+      failures.push(`packages/full/lib/${file} is missing (a guard hook loads it) - ln -sf ../../guards/lib/${file} packages/full/lib/${file}`);
+    }
+  }
+
+  const trustSrc = path.join(guardsDir, 'lib', 'trust-runtime');
+  const trustDst = path.join(fullDir, 'lib', 'trust-runtime');
+  if (fs.existsSync(trustSrc)) {
+    for (const file of fs.readdirSync(trustSrc)) {
+      if (!fs.existsSync(path.join(trustDst, file))) {
+        failures.push(`packages/full/lib/trust-runtime/${file} is missing - mirror the trust-runtime directory: ln -sf ../../development/lib/trust-runtime packages/full/lib/trust-runtime`);
+      }
+    }
+  }
+
+  console.log(`  ${failures.length === 0 ? '✓' : '✗'} ${checked} hooks.json path(s), ${guardHooks.length} guard hook(s) and trust-runtime resolve inside packages/full`);
   return failures;
 }
 
@@ -1478,6 +1569,12 @@ function main() {
     errors++;
   });
 
+  console.log('\nValidating packages/full/ carries the guard hooks...');
+  validateBundleGuards().forEach(message => {
+    console.error(`✗ ${message}`);
+    errors++;
+  });
+
   // ...and every lib file the shipped prose names must be inside the bundle
   console.log('\nValidating lib references in shipped skills, agents and commands are bundled...');
   const fullLibReferenceFailures = validateFullLibReferences();
@@ -1641,6 +1738,8 @@ module.exports = {
   validateFullSkillsMirror,
   validateFullCommandSkillsDirect,
   validateFullLibMirror,
+  validateBundleGuards,
+  FULL_LIB_MIRROR_OWNERS,
   validateFullLibReferences,
   collectBundleLibReferences,
   validateBundleBinaries,

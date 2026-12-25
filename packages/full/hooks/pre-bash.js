@@ -1,0 +1,1 @@
+../../guards/hooks/pre-bash.js

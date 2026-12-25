@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The bundle registers the ensemble-guards hooks (`PreToolUse` protected-branch, bypass-flag, br-close and trust-self-accept rules; `Stop`/`SubagentStop` DoD gate) and mirrors their scripts, libs and `trust-runtime/`. The `PermissionRequest` permitter is unchanged. `npm run validate` fails if any file `hooks.json` loads is missing from the bundle. Installing both `ensemble-full` and `ensemble-guards` is safe: the hooks dedupe.
+
+### Added
+
 - Ensemble engine lifecycle and thin TRD implementation skill, including handoffs, gates, local review, PR creation and plan/next driving. See the engine guide for protocol and legacy CLI compatibility.
 
 ### Changed
