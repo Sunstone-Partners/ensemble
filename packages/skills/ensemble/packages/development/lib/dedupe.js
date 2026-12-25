@@ -23,6 +23,15 @@ function keyFor(input, scope) {
     let size;
     try { size = String(fs.statSync(input.transcript_path).size); } catch { return null; } // no size: cannot tell stops apart, so never dedupe
     parts.push(size);
+  } else if (event === 'SessionStart') {
+    // One session start per (session, source): the restore hook registered by two plugins runs once.
+    if (!input.session_id) return null;
+    parts.push(input.source || '');
+    // A repeat start of one session (second compaction, repeated resume) must still restore, so the
+    // transcript size tells starts apart; without one we cannot tell, so never dedupe.
+    let size;
+    try { size = String(fs.statSync(input.transcript_path).size); } catch { return null; }
+    parts.push(size);
   } else {
     if (!input.tool_use_id) return null;
     parts.push(input.tool_use_id);

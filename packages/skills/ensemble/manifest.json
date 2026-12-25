@@ -584,6 +584,9 @@
     "estimate-actual.js": [
       "packages/development/lib/estimate-actual.js"
     ],
+    "handoff-restore.js": [
+      "packages/development/lib/handoff-restore.js"
+    ],
     "issue-run-index-cli.js": [
       "packages/development/lib/issue-run-index-cli.js"
     ],

@@ -206,6 +206,23 @@ function prepareNote(text, max = NOTE_MAX_CHARS_DEFAULT) {
   return { text: `${clean.slice(0, max)} [truncated: ${omitted} characters omitted]`, truncated: true };
 }
 
+/**
+ * Privacy assertion (TRD-019, AC-012-1). Returns an error string when `file` would sit inside
+ * the given worktree or any linked worktree of its repository (so `git status` could list it),
+ * else null. Only checks locations; a missing git or failed listing falls back to `worktree`.
+ */
+function privacyViolation(file, worktree, run) {
+  const roots = new Set([worktree].filter(Boolean));
+  const r = exec(run, 'git', ['worktree', 'list', '--porcelain'], worktree);
+  if (r.ok) for (const line of r.stdout.split('\n')) if (line.startsWith('worktree ')) roots.add(safeRealpath(line.slice(9).trim()));
+  const target = path.resolve(safeRealpath(path.dirname(file)), path.basename(file));
+  for (const root of roots) {
+    const rel = path.relative(root, target);
+    if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) return `handoff record path ${target} is inside worktree ${root}; refusing to write`;
+  }
+  return null;
+}
+
 function writeAtomic(file, record) {
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -245,6 +262,8 @@ function addNote(opts = {}) {
       sid = newest ? newest.n : 'notes';
     }
     const file = recordPath({ home: opts.home, worktree, sessionId: sid });
+    const bad = privacyViolation(file, worktree, opts.run);
+    if (bad) return { ok: false, error: bad };
     let record = readExisting(file);
     if (!record) record = collect({ ...opts, sessionId: sid });
     const { text, truncated } = prepareNote(opts.text, cfg.noteMaxChars);
@@ -289,6 +308,8 @@ function write(opts = {}) {
     const record = collect(opts);
     const file = recordPath({ home: opts.home, worktree: record.worktree, sessionId: opts.sessionId });
     if (!file) return { ok: false, error: 'missing session_id' };
+    const bad = privacyViolation(file, record.worktree, opts.run);
+    if (bad) return { ok: false, error: bad };
     const dir = path.dirname(file);
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     try { fs.chmodSync(path.join(dir, '..'), 0o700); fs.chmodSync(dir, 0o700); } catch { /* best effort */ }
@@ -307,4 +328,4 @@ function write(opts = {}) {
   }
 }
 
-module.exports = { collect, write, addNote, scrub, prepareNote, settings, isEnabled, NOTE_MAX_CHARS_DEFAULT, recordPath, worktreeHash, sanitizeSessionId, COMMAND_TIMEOUT_MS };
+module.exports = { collect, write, addNote, scrub, prepareNote, settings, isEnabled, NOTE_MAX_CHARS_DEFAULT, recordPath, privacyViolation, worktreeHash, sanitizeSessionId, COMMAND_TIMEOUT_MS };
