@@ -70,7 +70,9 @@ describe('hooks spawned twice', () => {
     expect(b.stderr).toBe('');
   });
   test('Stop: second exits 0 silently', () => {
-    const input = { hook_event_name: 'Stop', session_id: 's', cwd: proj, transcript_path: path.join(home, 'none') };
+    const tp = path.join(home, 'transcript.jsonl');
+    fs.writeFileSync(tp, 'line\n');
+    const input = { hook_event_name: 'Stop', session_id: 's', cwd: proj, transcript_path: tp };
     fs.mkdirSync(path.join(proj, '.ensemble'));
     fs.writeFileSync(path.join(proj, '.ensemble', 'guards.json'), JSON.stringify({ stopGate: { command: 'false' } }));
     const a = run('stop-gate.js', input);
@@ -78,5 +80,11 @@ describe('hooks spawned twice', () => {
     expect(b.status).toBe(0);
     expect(b.stderr).toBe('');
     expect(a.status === 2 || a.stdout.length > 0 || a.status === 0).toBe(true);
+  });
+  test('Stop without a readable transcript is never deduped', () => {
+    const { claim } = require('../lib/dedupe');
+    const input = { hook_event_name: 'Stop', session_id: 's2', transcript_path: path.join(home, 'missing') };
+    expect(claim(input, { home })).toBe(true);
+    expect(claim(input, { home })).toBe(true);
   });
 });
