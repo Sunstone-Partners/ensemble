@@ -254,7 +254,7 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
   - Test AC:
     - [x] Scenario: AC-005-1 -- Given no configuration, When a file is edited, Then no command runs
     - [x] Scenario: AC-005-3 -- Given a configured command, When a matching file is edited, Then it runs for that file; when a non-matching file is edited, it does not
-- [ ] **TRD-012** Propose checks from the detected stack and save only on approval (skill plus `ensemble checks propose`) (5h) [satisfies REQ-005] [depends: TRD-011]
+- [x] **TRD-012** Propose checks from the detected stack and save only on approval (skill plus `ensemble checks propose`) (5h) [satisfies REQ-005] [depends: TRD-011]
   - Validates PRD ACs: AC-005-2
   - Implementation AC:
     - [ ] Given a detected stack, when propose runs, then it prints proposed entries and writes nothing
