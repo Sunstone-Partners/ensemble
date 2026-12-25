@@ -214,9 +214,16 @@ function readStdin() {
   try { return JSON.parse(fs.readFileSync(0, 'utf8')); } catch { return null; }
 }
 
-async function main() {
+// opts.dedupe: when another plugin registers this same hook, only the first process for a tool use
+// runs the checks and reports; the others exit 0. Any lock failure means "run normally".
+async function main(opts = {}) {
   let res = { code: 0, message: '' };
-  try { res = await evaluate(readStdin()); } catch { /* an internal error never blocks an edit */ }
+  try {
+    const input = readStdin();
+    let first = true;
+    if (opts.dedupe) { try { first = require('./dedupe').claim(input); } catch { /* run normally */ } }
+    if (first) res = await evaluate(input);
+  } catch { /* an internal error never blocks an edit */ }
   if (res.message) process.stderr.write(`${res.message}\n`);
   else if (res.warning) {
     process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: res.warning } })}\n`);
@@ -226,4 +233,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { evaluate, changedLines, parseDiagnostics, projectRoot };
+module.exports = { main, evaluate, changedLines, parseDiagnostics, projectRoot };

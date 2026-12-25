@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { commandsOf, mentionsGitPush, INERT, MAX_BYTES } = require('./shell');
+const { checkSelfAccept } = require('./self-accept');
 
 const DEFAULT_PROTECTED = ['main', 'master', 'production'];
 // git global options that take a separate value argument. `--exec-path`, `--html-path`, ... take
@@ -216,27 +217,6 @@ function checkBash(command, cfg, cwd) {
       }
     }
   }
-  return null;
-}
-
-// Rule `trust-self-accept` (REQ-008): an agent must not accept a command for itself or write the
-// trust store. Not disableable: neither a repository `disable` entry nor ENSEMBLE_GUARDS=0 applies,
-// and the message never suggests turning it off. Pattern match, not a sandbox.
-const SELF_ACCEPT_MSG = 'ensemble-guards [trust-self-accept]: an agent may not accept a command or modify the trust store (~/.ensemble/trusted-hooks.json). ' +
-  'Review the command and accept it yourself, in your own terminal, with the accept command shown in the Stop warning.';
-const TRUST_STORE_RE = /trusted-hooks(\.json)?/i;
-function checkSelfAccept(toolName, toolInput) {
-  const ti = toolInput && typeof toolInput === 'object' ? toolInput : {};
-  const hit = () => ({ rule: 'trust-self-accept', message: SELF_ACCEPT_MSG });
-  if (toolName === 'Write' || toolName === 'Edit' || toolName === 'MultiEdit' || toolName === 'NotebookEdit') {
-    const f = ti.file_path || ti.path || ti.notebook_path;
-    return typeof f === 'string' && TRUST_STORE_RE.test(f) ? hit() : null;
-  }
-  const c = ti.command;
-  if (typeof c !== 'string' || !c) return null;
-  if (TRUST_STORE_RE.test(c)) return hit();
-  if (/trust-cli(\.js)?['"]?\s+(\S+\s+)*?accept\b/.test(c) || /\btrust-cli\b[^\n]*\baccept\b/.test(c)) return hit();
-  if (/\bensemble(-cli)?(\.js)?['"]?\s+(\S+\s+)*?trust\s+(\S+\s+)*?accept\b/.test(c)) return hit();
   return null;
 }
 

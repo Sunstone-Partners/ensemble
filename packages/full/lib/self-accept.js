@@ -1,0 +1,1 @@
+../../guards/lib/self-accept.js
