@@ -21,10 +21,28 @@ const run = (root, rel, input) => spawnSync(process.execPath, [path.join(root, r
   cwd: proj, env: env(), input: JSON.stringify(input), encoding: 'utf8',
 });
 
+// Node 24's cpSync keeps symlinks even with dereference: true, so copy the
+// targets explicitly to mirror what the installer puts on disk.
+function copyDereferenced(src, dest) {
+  const stat = fs.lstatSync(src);
+  if (stat.isSymbolicLink()) {
+    copyDereferenced(fs.realpathSync(src), dest);
+    return;
+  }
+  if (stat.isDirectory()) {
+    fs.mkdirSync(dest, { recursive: true });
+    for (const entry of fs.readdirSync(src)) {
+      copyDereferenced(path.join(src, entry), path.join(dest, entry));
+    }
+    return;
+  }
+  fs.copyFileSync(src, dest);
+}
+
 beforeAll(() => {
   scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'full-bundle-')));
   bundle = path.join(scratch, 'full');
-  fs.cpSync(path.join(PACKAGES, 'full'), bundle, { recursive: true, dereference: true });
+  copyDereferenced(path.join(PACKAGES, 'full'), bundle);
   proj = path.join(scratch, 'proj');
   home = path.join(scratch, 'home');
   fs.mkdirSync(path.join(home, '.claude'), { recursive: true });

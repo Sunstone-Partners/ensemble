@@ -510,7 +510,7 @@ describe('OC-S2-TEST-007: Comprehensive hook parsing and environment bridging', 
       expect(result.length).toBe(0);
     });
 
-    it('should bridge only the guard PreToolUse hook from full package hooks', () => {
+    it('should bridge the guard PreToolUse and edit PostToolUse hooks from full package hooks', () => {
       const hooksJson = JSON.parse(
         fs.readFileSync(
           path.join(ROOT, 'packages/full/hooks/hooks.json'),
@@ -521,9 +521,10 @@ describe('OC-S2-TEST-007: Comprehensive hook parsing and environment bridging', 
         hooksJson,
         path.join(ROOT, 'packages/full')
       );
-      // full registers the guards PreToolUse hook (TRD-009); Stop/SubagentStop,
-      // UserPromptSubmit and PermissionRequest are not bridgeable
-      expect(result.length).toBe(1);
+      // full registers the guards PreToolUse hook (TRD-009) and the edit
+      // PostToolUse hook (TRD-015); Stop/SubagentStop, UserPromptSubmit and
+      // PermissionRequest are not bridgeable
+      expect(result.map((hook) => hook.point)).toEqual(['PreToolUse', 'PostToolUse']);
     });
 
     it('should not extract hooks from permitter package (PermissionRequest only)', () => {
