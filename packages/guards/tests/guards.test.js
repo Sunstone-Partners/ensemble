@@ -596,3 +596,20 @@ describe('round 4: wrappers, plumbing, scoping, linearity', () => {
     expect(mentionsGitPush('git '.repeat(100000))).toBe(false);
   });
 });
+
+describe('off switch named in every block message (REQ-003)', () => {
+  const cases = [
+    ['protected-branch', () => bash('git commit -m x')],
+    ['force-push', () => bash('git push --force origin main')],
+    ['bypass-flags', () => bash('git commit --no-verify -m x')],
+    ['br-close-reason', () => bash('br close br-1')],
+    ['dod', () => { config({ dod: { command: 'exit 1' } }); return stop(); }],
+  ];
+  test.each(cases)('%s block names guards.json disable with its rule id', (rule, trigger) => {
+    const r = trigger();
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain(`[${rule}]`);
+    expect(r.stderr).toContain('.ensemble/guards.json');
+    expect(r.stderr).toContain(`{"disable": ["${rule}"]}`);
+  });
+});

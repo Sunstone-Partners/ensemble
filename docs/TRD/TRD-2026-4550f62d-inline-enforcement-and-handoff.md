@@ -195,7 +195,7 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
   - Validates PRD ACs: AC-002-1
   - Test AC:
     - [ ] Scenario: AC-002-1 -- Given `ensemble-full` and `ensemble-guards` both installed, When a guarded action is attempted, Then the user sees one message, and a configured definition-of-done command runs once per stop
-- [ ] **TRD-008** Cover the off switch already named in block messages with tests, and document the rules in the changelog (1h) [satisfies REQ-003]
+- [x] **TRD-008** Cover the off switch already named in block messages with tests, and document the rules in the changelog (1h) [satisfies REQ-003]
   - Validates PRD ACs: AC-003-1, AC-003-2, AC-003-3
   - Implementation AC:
     - [ ] Given each configurable rule in `guards.js`, when it blocks, then the message names `.ensemble/guards.json` `disable` with that rule id
