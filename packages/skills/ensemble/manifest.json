@@ -439,7 +439,8 @@
       "packages/development/lib/engine/groups/trd.js"
     ],
     "handoff.js": [
-      "packages/development/lib/engine/handoff.js"
+      "packages/development/lib/engine/handoff.js",
+      "packages/development/lib/handoff.js"
     ],
     "input.js": [
       "packages/development/lib/engine/input.js"
@@ -501,6 +502,9 @@
     ],
     "trd-source.js": [
       "packages/development/lib/engine/trd-source.js"
+    ],
+    "unverified-checks.js": [
+      "packages/development/lib/engine/unverified-checks.js"
     ],
     "validate.js": [
       "packages/development/lib/engine/validate.js",
@@ -634,6 +638,9 @@
     ],
     "plan-coverage.js": [
       "packages/development/lib/plan-coverage.js"
+    ],
+    "post-edit.js": [
+      "packages/development/lib/post-edit.js"
     ],
     "pr-review-approvals.js": [
       "packages/development/lib/pr-review-approvals.js"
@@ -1006,6 +1013,9 @@
     ],
     "run-test.exs": [
       "packages/exunit/lib/run-test.exs"
+    ],
+    "dedupe.js": [
+      "packages/guards/lib/dedupe.js"
     ],
     "guards.js": [
       "packages/guards/lib/guards.js"
