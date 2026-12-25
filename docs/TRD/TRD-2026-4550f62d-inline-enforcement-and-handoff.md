@@ -9,6 +9,10 @@ date: 2026-12-25
 design_readiness_score: 4.0
 kind: trd
 constitution_compliance: passed
+ensemble_implement_trd_beads:
+  branch_name: feature/trd-2026-4550f62d-inline-enforcement-and-handoff
+  use_proposed: true
+  stacked_prs: false
 ---
 
 # TRD-2026-4550f62d: Inline Enforcement and Session Handoff
