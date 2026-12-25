@@ -68,6 +68,22 @@ describe('handoff writer hook (TRD-017)', () => {
     expect(fs.readdirSync(dir)).toEqual(['sess-1.json']);
   });
 
+  test('AC-009-4: after the kill, a new session starts and the earlier turn record is still complete and untouched', () => {
+    const f = fixture();
+    expect(run(HOOK, f, payload(f, 'Stop')).status).toBe(0);
+    const before = fs.readFileSync(handoff.recordPath({ home: f.home, worktree: f.proj, sessionId: 'sess-1' }), 'utf8');
+    // the new session writes its own record; the killed session's record is not clobbered
+    const next = { ...payload(f, 'Stop'), session_id: 'sess-2' };
+    expect(run(HOOK, f, next).status).toBe(0);
+    expect(fs.readFileSync(handoff.recordPath({ home: f.home, worktree: f.proj, sessionId: 'sess-1' }), 'utf8')).toBe(before);
+    const rec = JSON.parse(before);
+    expect(rec.session_id).toBe('sess-1');
+    expect(rec.changed_files).toEqual(expect.arrayContaining(['a.txt', 'new.txt']));
+    expect(rec.in_progress_beads.map((b) => b.id)).toEqual(['br-9']);
+    const dir = path.dirname(handoff.recordPath({ home: f.home, worktree: f.proj, sessionId: 'sess-1' }));
+    expect(fs.readdirSync(dir).sort()).toEqual(['sess-1.json', 'sess-2.json']);
+  });
+
   test('a second registration of the same stop does not rewrite the record', () => {
     const f = fixture();
     run(HOOK, f, payload(f, 'Stop'));
