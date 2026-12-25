@@ -249,11 +249,11 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
   - Implementation AC:
     - [x] Given a malformed file, when a file is edited, then no command runs and one warning names the error
     - [x] Given a command, when it runs, then it is spawned without a shell, with the edited path as one argument
-- [ ] **TRD-011-TEST** Config and matching tests (3h) [verifies TRD-011] [satisfies REQ-005] [depends: TRD-011]
+- [x] **TRD-011-TEST** Config and matching tests (3h) [verifies TRD-011] [satisfies REQ-005] [depends: TRD-011]
   - Validates PRD ACs: AC-005-1, AC-005-3
   - Test AC:
-    - [ ] Scenario: AC-005-1 -- Given no configuration, When a file is edited, Then no command runs
-    - [ ] Scenario: AC-005-3 -- Given a configured command, When a matching file is edited, Then it runs for that file; when a non-matching file is edited, it does not
+    - [x] Scenario: AC-005-1 -- Given no configuration, When a file is edited, Then no command runs
+    - [x] Scenario: AC-005-3 -- Given a configured command, When a matching file is edited, Then it runs for that file; when a non-matching file is edited, it does not
 - [ ] **TRD-012** Propose checks from the detected stack and save only on approval (skill plus `ensemble checks propose`) (5h) [satisfies REQ-005] [depends: TRD-011]
   - Validates PRD ACs: AC-005-2
   - Implementation AC:
