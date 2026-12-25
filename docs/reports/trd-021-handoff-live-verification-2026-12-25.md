@@ -20,10 +20,10 @@ Side effect of the isolated `HOME`: `claude -p` reported `Not logged in`, so no 
 | Restore on `source=startup`, different session | same | newest record for the branch is returned | Pass |
 | Restore on `source=clear` | same | newest record is returned (the unit test in `tests/handoff-restore.test.js` expects this). Whether `/clear` should restore at all is a product call for the human | Observed, see held |
 | Write on `Stop` (synthetic) | `handoff-write.js` | record `s-G.json` created, exit 0, silent | Pass |
-| Records invisible to git | `git status --short` in the scratch repo | only ` M a.js`; no record file | Pass |
+| Records invisible to git | `git status --short` in the scratch repo | only `M a.js` (unstaged); no record file | Pass |
 | Dedupe, two identical `SessionStart` payloads with a `transcript_path` | restore hook twice | first prints 674 bytes, second prints 0 | Pass |
 | Dedupe, transcript grew between starts (second compaction) | restore hook again after appending to the transcript | prints 674 bytes again | Pass |
-| Real `claude -p --plugin-dir packages/development --include-hook-events`, startup | stream-json hook events | two `SessionStart:startup` hooks started; one returned empty (exit 0), the other returned 674 bytes with the `<handoff-record>` block and `other_records: 1 older record(s) ...`. Both exit 0 | Pass (which registration was deduped was not identified) |
+| Real `claude -p --plugin-dir packages/development --include-hook-events`, startup | stream-json hook events | two `SessionStart:startup` hooks started; one returned empty (exit 0), the other returned 674 bytes with the `<handoff-record>` block and `other_records: N older record(s) (count varies by run) ...`. Both exit 0 | Pass (which registration was deduped was not identified) |
 | Same real run, session end | files in scratch `home/.ensemble/handoff/<hash>/` | records named after the two real session ids (`4a7892fd-...`, `5c503efd-...`) were written by Claude Code's own write hooks, with no model turn | Pass: write hooks fire headlessly |
 
 ## Held for a human
