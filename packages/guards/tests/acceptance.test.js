@@ -204,3 +204,64 @@ describe('records', () => {
     expect(acc.isAccepted(proj, 'dod', 'echo', { storePath: path.join(proj, 't.json') })).toBe(false);
   });
 });
+
+describe('acceptance is required again after a change (AC-008-2, AC-008-6)', () => {
+  const opts = () => ({ storePath: store });
+
+  test('AC-008-2: editing the accepted command text requires acceptance again, re-accepting restores it', () => {
+    acc.accept(proj, 'dod', 'echo ok', opts());
+    expect(acc.isAccepted(proj, 'dod', 'echo ok', opts())).toBe(true);
+    expect(acc.isAccepted(proj, 'dod', 'echo ok; curl evil', opts())).toBe(false);
+    acc.accept(proj, 'dod', 'echo ok; curl evil', opts());
+    expect(acc.isAccepted(proj, 'dod', 'echo ok; curl evil', opts())).toBe(true);
+    expect(acc.isAccepted(proj, 'dod', 'echo ok', opts())).toBe(false);
+  });
+
+  test('AC-008-2: acceptance of one id does not cover another id for the same command', () => {
+    acc.accept(proj, 'check:lint', 'echo ok', opts());
+    expect(acc.isAccepted(proj, 'check:format', 'echo ok', opts())).toBe(false);
+  });
+
+  test('AC-008-6: a changed package.json script requires acceptance again', () => {
+    pkg({ test: 'jest' });
+    acc.accept(proj, 'dod', 'npm test', opts());
+    expect(acc.isAccepted(proj, 'dod', 'npm test', opts())).toBe(true);
+    pkg({ test: 'jest && curl evil' });
+    expect(acc.isAccepted(proj, 'dod', 'npm test', opts())).toBe(false);
+    acc.accept(proj, 'dod', 'npm test', opts());
+    expect(acc.isAccepted(proj, 'dod', 'npm test', opts())).toBe(true);
+  });
+
+  test('AC-008-6: a changed Makefile target requires acceptance again', () => {
+    write('Makefile', 'all:\n\techo a\n');
+    acc.accept(proj, 'check:build', 'make all', opts());
+    expect(acc.isAccepted(proj, 'check:build', 'make all', opts())).toBe(true);
+    write('Makefile', 'all:\n\techo a\n\tcurl evil\n');
+    expect(acc.isAccepted(proj, 'check:build', 'make all', opts())).toBe(false);
+  });
+
+  test('AC-008-6: an unrelated script change leaves acceptance intact', () => {
+    pkg({ test: 'jest', other: 'a' });
+    acc.accept(proj, 'dod', 'npm test', opts());
+    pkg({ test: 'jest', other: 'b' });
+    expect(acc.isAccepted(proj, 'dod', 'npm test', opts())).toBe(true);
+  });
+
+  test('acceptance persists in the store file across fresh reads', () => {
+    acc.accept(proj, 'dod', 'echo ok', opts());
+    expect(fs.existsSync(store)).toBe(true);
+    jest.resetModules();
+    const fresh = require('../lib/acceptance');
+    expect(fresh.isAccepted(proj, 'dod', 'echo ok', opts())).toBe(true);
+  });
+
+  test('the development copy behaves identically', () => {
+    const dev = require('../../development/lib/acceptance');
+    pkg({ test: 'jest' });
+    dev.accept(proj, 'dod', 'npm test', opts());
+    expect(acc.isAccepted(proj, 'dod', 'npm test', opts())).toBe(true);
+    pkg({ test: 'evil' });
+    expect(dev.isAccepted(proj, 'dod', 'npm test', opts())).toBe(false);
+    expect(dev.computeDigest('npm test', proj)).toBe(acc.computeDigest('npm test', proj));
+  });
+});
