@@ -2,7 +2,7 @@
 document_id: PRD-2026-4550f62d
 label: prd-inline-enforcement-and-handoff
 version: 2.1.1
-status: Draft
+status: Locked
 date: 2026-12-25
 scale_depth: STANDARD
 total_requirements: 14
@@ -224,7 +224,7 @@ Delivery order: guards (REQ-001 to 004, with REQ-008), edit checks (REQ-005 to 0
 
 ## Version History
 
-- 2.1.1 (2026-12-25): refine pass. Notes scrubbed and capped; record also written after each turn; live verification for all hook features; defaults for record age and check time limit; off switch scope; single outcome with both plugins.
+- 2.1.1 (2026-12-25): locked by the approver, including the security-sensitive hooks and REQ-008. Refine pass. Notes scrubbed and capped; record also written after each turn; live verification for all hook features; defaults for record age and check time limit; off switch scope; single outcome with both plugins.
 - 2.1.0 (2026-12-25): stress test: acceptance covers script definitions; guard messages name the off switch; operator pre-acceptance and "not verified" for unattended runs.
 - 2.0.0 (2026-12-25): split; learning requirements moved to PRD-2026-7b1e9c42 and the rest renumbered. Added decisions on restore choice, edit-check reporting and stop-gate acceptance.
 - 1.1.0 (2026-12-25): approver decisions on command trust, handoff default, rule scope and Pi.
