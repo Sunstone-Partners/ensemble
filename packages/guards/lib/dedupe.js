@@ -22,6 +22,10 @@ function keyFor(input, scope) {
     let size;
     try { size = String(fs.statSync(input.transcript_path).size); } catch { return null; } // no size: cannot tell stops apart, so never dedupe
     parts.push(size);
+  } else if (event === 'SessionStart') {
+    // One session start per (session, source): the restore hook registered by two plugins runs once.
+    if (!input.session_id) return null;
+    parts.push(input.source || '');
   } else {
     if (!input.tool_use_id) return null;
     parts.push(input.tool_use_id);

@@ -56,6 +56,17 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/handoff-restore.js\"",
+            "timeout": 15
+          }
+        ]
+      }
     ]
   }
 }
