@@ -4265,6 +4265,201 @@ var require_dispatch = __commonJS(function(exports2) {
   }
 });
 
+// ../agent-core/dist/lifecycle-hooks/trust-store-io.js
+var require_trust_store_io = __commonJS(function(exports2) {
+  var __createBinding = exports2 && exports2.__createBinding || (Object.create ? function(o, m, k, k2) {
+    if (k2 === undefined)
+      k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() {
+        return m[k];
+      } };
+    }
+    Object.defineProperty(o, k2, desc);
+  } : function(o, m, k, k2) {
+    if (k2 === undefined)
+      k2 = k;
+    o[k2] = m[k];
+  });
+  var __setModuleDefault = exports2 && exports2.__setModuleDefault || (Object.create ? function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+  } : function(o, v) {
+    o["default"] = v;
+  });
+  var __importStar = exports2 && exports2.__importStar || function() {
+    var ownKeys = function(o) {
+      ownKeys = Object.getOwnPropertyNames || function(o) {
+        var ar = [];
+        for (var k in o)
+          if (Object.prototype.hasOwnProperty.call(o, k))
+            ar[ar.length] = k;
+        return ar;
+      };
+      return ownKeys(o);
+    };
+    return function(mod) {
+      if (mod && mod.__esModule)
+        return mod;
+      var result = {};
+      if (mod != null) {
+        for (var k = ownKeys(mod), i = 0;i < k.length; i++)
+          if (k[i] !== "default")
+            __createBinding(result, mod, k[i]);
+      }
+      __setModuleDefault(result, mod);
+      return result;
+    };
+  }();
+  Object.defineProperty(exports2, "__esModule", { value: true });
+  exports2.COMMAND_KEY_MARKER = undefined;
+  exports2.defaultTrustStorePath = defaultTrustStorePath;
+  exports2.relativeWithin = relativeWithin;
+  exports2.locateStore = locateStore;
+  exports2.readTrustRecords = readTrustRecords;
+  exports2.writeTrustRecords = writeTrustRecords;
+  exports2.commandTrustKey = commandTrustKey;
+  exports2.recordKeyedTrust = recordKeyedTrust;
+  exports2.isKeyedTrusted = isKeyedTrusted;
+  exports2.listKeyedTrust = listKeyedTrust;
+  exports2.revokeKeyedTrust = revokeKeyedTrust;
+  var node_crypto_1 = require("node:crypto");
+  var fs = __importStar(require("node:fs"));
+  var os = __importStar(require("node:os"));
+  var path = __importStar(require("node:path"));
+  var STORE_VERSION = 1;
+  exports2.COMMAND_KEY_MARKER = "::ensemble-command::";
+  function isRecordObject(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+  function defaultTrustStorePath(homeDir = os.homedir()) {
+    return path.join(homeDir, ".ensemble", "trusted-hooks.json");
+  }
+  function relativeWithin(base, target) {
+    const relative = path.relative(base, target);
+    if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
+      return;
+    return relative.split(path.sep).join("/");
+  }
+  function realPathAllowingMissing(target) {
+    const missing = [];
+    let current = target;
+    for (;; ) {
+      try {
+        return path.join(fs.realpathSync(current), ...missing);
+      } catch (error) {
+        const code = error.code;
+        const parent = path.dirname(current);
+        if (code !== "ENOENT" && code !== "ENOTDIR" || parent === current)
+          throw error;
+        missing.unshift(path.basename(current));
+        current = parent;
+      }
+    }
+  }
+  function locateStore(projectRoot, options) {
+    const storePath = path.resolve(options.storePath ?? defaultTrustStorePath());
+    const project = fs.realpathSync(projectRoot);
+    if (relativeWithin(project, realPathAllowingMissing(storePath)) !== undefined) {
+      throw new Error(`The trust store must be outside the repository: ${storePath} lies inside ${project}, ` + "and a repository could ship a file at that path to grant itself trust.");
+    }
+    return { project, storePath };
+  }
+  function readTrustRecords(storePath) {
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(storePath, "utf8"));
+    } catch {
+      return;
+    }
+    if (!isRecordObject(parsed) || parsed.version !== STORE_VERSION || !isRecordObject(parsed.projects))
+      return;
+    const records = new Map;
+    for (const [key, entry] of Object.entries(parsed.projects)) {
+      if (isRecordObject(entry) && typeof entry.digest === "string" && typeof entry.trusted_at === "string") {
+        records.set(key, { digest: entry.digest, trusted_at: entry.trusted_at });
+      }
+    }
+    return records;
+  }
+  function writeTrustRecords(storePath, records) {
+    const dir = path.dirname(storePath);
+    fs.mkdirSync(dir, { recursive: true, mode: 448 });
+    const temp = path.join(dir, `.${path.basename(storePath)}.${process.pid}.${(0, node_crypto_1.randomBytes)(6).toString("hex")}.tmp`);
+    const body = `${JSON.stringify({ version: STORE_VERSION, projects: Object.fromEntries(records) }, null, 2)}
+`;
+    const fd = fs.openSync(temp, "wx", 384);
+    try {
+      try {
+        fs.writeFileSync(fd, body);
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      fs.renameSync(temp, storePath);
+    } catch (error) {
+      fs.rmSync(temp, { force: true });
+      throw error;
+    }
+  }
+  function commandTrustKey(projectRealPath, id) {
+    return `${projectRealPath}${exports2.COMMAND_KEY_MARKER}${id}`;
+  }
+  function splitCommandKey(key) {
+    const at = key.lastIndexOf(exports2.COMMAND_KEY_MARKER);
+    if (at <= 0)
+      return;
+    const id = key.slice(at + exports2.COMMAND_KEY_MARKER.length);
+    return id === "" ? undefined : { project: key.slice(0, at), id };
+  }
+  function locateKeyed(key, options) {
+    const parts = splitCommandKey(key);
+    if (parts === undefined)
+      throw new Error(`Not a command trust key: ${key}`);
+    return { storePath: locateStore(parts.project, options).storePath };
+  }
+  function recordKeyedTrust(key, digest, options = {}) {
+    const { storePath } = locateKeyed(key, options);
+    const records = readTrustRecords(storePath) ?? new Map;
+    records.set(key, { digest, trusted_at: (options.now?.() ?? new Date).toISOString() });
+    writeTrustRecords(storePath, records);
+  }
+  function isKeyedTrusted(key, digest, options = {}) {
+    try {
+      const { storePath } = locateKeyed(key, options);
+      const record = readTrustRecords(storePath)?.get(key);
+      return record !== undefined && record.digest === digest;
+    } catch {
+      return false;
+    }
+  }
+  function listKeyedTrust(options = {}) {
+    const storePath = path.resolve(options.storePath ?? defaultTrustStorePath());
+    const records = readTrustRecords(storePath);
+    if (records === undefined)
+      return [];
+    const listed = [];
+    for (const [key, entry] of records) {
+      const parts = splitCommandKey(key);
+      if (parts !== undefined)
+        listed.push({ key, ...parts, digest: entry.digest, trusted_at: entry.trusted_at });
+    }
+    return listed.sort((x, y) => x.key < y.key ? -1 : x.key > y.key ? 1 : 0);
+  }
+  function revokeKeyedTrust(key, options = {}) {
+    const parts = splitCommandKey(key);
+    if (parts === undefined)
+      return false;
+    const storePath = path.resolve(options.storePath ?? defaultTrustStorePath());
+    const records = readTrustRecords(storePath);
+    if (records === undefined || !records.has(key))
+      return false;
+    records.delete(key);
+    writeTrustRecords(storePath, records);
+    return true;
+  }
+});
+
 // ../agent-core/dist/lifecycle-hooks/trust-store.js
 var require_trust_store = __commonJS(function(exports2) {
   var __createBinding = exports2 && exports2.__createBinding || (Object.create ? function(o, m, k, k2) {
@@ -4312,32 +4507,24 @@ var require_trust_store = __commonJS(function(exports2) {
     };
   }();
   Object.defineProperty(exports2, "__esModule", { value: true });
-  exports2.defaultTrustStorePath = defaultTrustStorePath;
+  exports2.defaultTrustStorePath = undefined;
   exports2.computeHooksDigest = computeHooksDigest;
   exports2.recordTrust = recordTrust;
   exports2.isTrusted = isTrusted;
   exports2.describeHooksForTrust = describeHooksForTrust;
   var node_crypto_1 = require("node:crypto");
   var fs = __importStar(require("node:fs"));
-  var os = __importStar(require("node:os"));
   var path = __importStar(require("node:path"));
-  var type_guards_1 = require_type_guards();
   var config_1 = require_config();
-  var STORE_VERSION = 1;
+  var trust_store_io_1 = require_trust_store_io();
+  Object.defineProperty(exports2, "defaultTrustStorePath", { enumerable: true, get: function() {
+    return trust_store_io_1.defaultTrustStorePath;
+  } });
   var DIGEST_DOMAIN = "ensemble-lifecycle-hooks-trust/v1";
   var UNREADABLE = "unreadable";
   var READ_CHUNK_BYTES = 64 * 1024;
   var PLAIN_TOKEN = /^[^\s"\\,[\]\p{C}]+$/u;
   var INVISIBLE = /[\p{C}\p{Z}]/gu;
-  function defaultTrustStorePath(homeDir = os.homedir()) {
-    return path.join(homeDir, ".ensemble", "trusted-hooks.json");
-  }
-  function relativeWithin(base, target) {
-    const relative = path.relative(base, target);
-    if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
-      return;
-    return relative.split(path.sep).join("/");
-  }
   function hashFile(file) {
     let fd;
     try {
@@ -4385,84 +4572,23 @@ var require_trust_store = __commonJS(function(exports2) {
     }
     const hashes = new Map;
     for (const file of named) {
-      const identity = relativeWithin(root, file) ?? file;
+      const identity = (0, trust_store_io_1.relativeWithin)(root, file) ?? file;
       if (!hashes.has(identity))
         hashes.set(identity, hashFile(file));
     }
     const entries = [...hashes].sort((x, y) => x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0);
     return `sha256:${(0, node_crypto_1.createHash)("sha256").update(JSON.stringify([DIGEST_DOMAIN, entries])).digest("hex")}`;
   }
-  function realPathAllowingMissing(target) {
-    const missing = [];
-    let current = target;
-    for (;; ) {
-      try {
-        return path.join(fs.realpathSync(current), ...missing);
-      } catch (error) {
-        const code = error.code;
-        const parent = path.dirname(current);
-        if (code !== "ENOENT" && code !== "ENOTDIR" || parent === current)
-          throw error;
-        missing.unshift(path.basename(current));
-        current = parent;
-      }
-    }
-  }
-  function locateStore(projectRoot, options) {
-    const storePath = path.resolve(options.storePath ?? defaultTrustStorePath());
-    const project = fs.realpathSync(projectRoot);
-    if (relativeWithin(project, realPathAllowingMissing(storePath)) !== undefined) {
-      throw new Error(`The trust store must be outside the repository: ${storePath} lies inside ${project}, ` + "and a repository could ship a file at that path to grant itself trust.");
-    }
-    return { project, storePath };
-  }
-  function readTrustRecords(storePath) {
-    let parsed;
-    try {
-      parsed = JSON.parse(fs.readFileSync(storePath, "utf8"));
-    } catch {
-      return;
-    }
-    if (!(0, type_guards_1.isRecord)(parsed) || parsed.version !== STORE_VERSION || !(0, type_guards_1.isRecord)(parsed.projects))
-      return;
-    const records = new Map;
-    for (const [project, entry] of Object.entries(parsed.projects)) {
-      if ((0, type_guards_1.isRecord)(entry) && typeof entry.digest === "string" && typeof entry.trusted_at === "string") {
-        records.set(project, { digest: entry.digest, trusted_at: entry.trusted_at });
-      }
-    }
-    return records;
-  }
-  function writeTrustRecords(storePath, records) {
-    const dir = path.dirname(storePath);
-    fs.mkdirSync(dir, { recursive: true, mode: 448 });
-    const temp = path.join(dir, `.${path.basename(storePath)}.${process.pid}.${(0, node_crypto_1.randomBytes)(6).toString("hex")}.tmp`);
-    const body = `${JSON.stringify({ version: STORE_VERSION, projects: Object.fromEntries(records) }, null, 2)}
-`;
-    const fd = fs.openSync(temp, "wx", 384);
-    try {
-      try {
-        fs.writeFileSync(fd, body);
-        fs.fsyncSync(fd);
-      } finally {
-        fs.closeSync(fd);
-      }
-      fs.renameSync(temp, storePath);
-    } catch (error) {
-      fs.rmSync(temp, { force: true });
-      throw error;
-    }
-  }
   function recordTrust(projectRoot, digest, options = {}) {
-    const { project, storePath } = locateStore(projectRoot, options);
-    const records = readTrustRecords(storePath) ?? new Map;
+    const { project, storePath } = (0, trust_store_io_1.locateStore)(projectRoot, options);
+    const records = (0, trust_store_io_1.readTrustRecords)(storePath) ?? new Map;
     records.set(project, { digest, trusted_at: (options.now?.() ?? new Date).toISOString() });
-    writeTrustRecords(storePath, records);
+    (0, trust_store_io_1.writeTrustRecords)(storePath, records);
   }
   function isTrusted(projectRoot, digest, options = {}) {
     try {
-      const { project, storePath } = locateStore(projectRoot, options);
-      const record = readTrustRecords(storePath)?.get(project);
+      const { project, storePath } = (0, trust_store_io_1.locateStore)(projectRoot, options);
+      const record = (0, trust_store_io_1.readTrustRecords)(storePath)?.get(project);
       return record !== undefined && record.digest === digest;
     } catch {
       return false;
@@ -4597,6 +4723,7 @@ var require_lifecycle_hooks = __commonJS(function(exports2) {
         __createBinding(exports3, m, p);
   };
   Object.defineProperty(exports2, "__esModule", { value: true });
+  exports2.revokeKeyedTrust = exports2.recordKeyedTrust = exports2.listKeyedTrust = exports2.isKeyedTrusted = exports2.commandTrustKey = exports2.COMMAND_KEY_MARKER = undefined;
   __exportStar(require_types2(), exports2);
   __exportStar(require_config(), exports2);
   __exportStar(require_payload(), exports2);
@@ -4606,6 +4733,25 @@ var require_lifecycle_hooks = __commonJS(function(exports2) {
   __exportStar(require_dispatch(), exports2);
   __exportStar(require_trust_store(), exports2);
   __exportStar(require_capabilities(), exports2);
+  var trust_store_io_1 = require_trust_store_io();
+  Object.defineProperty(exports2, "COMMAND_KEY_MARKER", { enumerable: true, get: function() {
+    return trust_store_io_1.COMMAND_KEY_MARKER;
+  } });
+  Object.defineProperty(exports2, "commandTrustKey", { enumerable: true, get: function() {
+    return trust_store_io_1.commandTrustKey;
+  } });
+  Object.defineProperty(exports2, "isKeyedTrusted", { enumerable: true, get: function() {
+    return trust_store_io_1.isKeyedTrusted;
+  } });
+  Object.defineProperty(exports2, "listKeyedTrust", { enumerable: true, get: function() {
+    return trust_store_io_1.listKeyedTrust;
+  } });
+  Object.defineProperty(exports2, "recordKeyedTrust", { enumerable: true, get: function() {
+    return trust_store_io_1.recordKeyedTrust;
+  } });
+  Object.defineProperty(exports2, "revokeKeyedTrust", { enumerable: true, get: function() {
+    return trust_store_io_1.revokeKeyedTrust;
+  } });
 });
 
 // ../agent-core/dist/index.js

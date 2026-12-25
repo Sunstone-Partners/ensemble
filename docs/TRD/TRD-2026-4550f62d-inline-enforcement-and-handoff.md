@@ -101,11 +101,11 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
 ### PR 1: Stop-gate command acceptance
 **Shippable State:** A repository's definition-of-done command no longer runs until the user has accepted it on this machine.
 
-- [ ] **TRD-024** In `agent-core`, move trust-store I/O into a module that imports only Node builtins and add keyed record, check, list and revoke functions; regenerate `bead-hooks-runtime`, rebuild `lifecycle-claude/bundle` and bump `ensemble-lifecycle` (8h) [satisfies REQ-008]
+- [x] **TRD-024** In `agent-core`, move trust-store I/O into a module that imports only Node builtins and add keyed record, check, list and revoke functions; regenerate `bead-hooks-runtime`, rebuild `lifecycle-claude/bundle` and bump `ensemble-lifecycle` (8h) [satisfies REQ-008]
   - Validates PRD ACs: AC-008-4
   - Implementation AC:
-    - [ ] Given a key of `<realpath>::ensemble-command::<id>`, when it is recorded and checked, then the repository-containment check uses the real project path, not the key
-    - [ ] Given existing lifecycle-hook records, when the new functions write, then those records are unchanged
+    - [x] Given a key of `<realpath>::ensemble-command::<id>`, when it is recorded and checked, then the repository-containment check uses the real project path, not the key
+    - [x] Given existing lifecycle-hook records, when the new functions write, then those records are unchanged
 - [ ] **TRD-024-TEST** Keyed store API tests in agent-core (4h) [verifies TRD-024] [satisfies REQ-008] [depends: TRD-024]
   - Validates PRD ACs: AC-008-4
   - Test AC:

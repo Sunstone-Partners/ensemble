@@ -60,16 +60,24 @@
  * never be trusted.
  */
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { isRecord } from "../type-guards";
 import { HOOKS_FILE_RELATIVE } from "./config";
 import type { HooksConfig } from "./types";
+import {
+  defaultTrustStorePath,
+  locateStore,
+  readTrustRecords,
+  relativeWithin,
+  writeTrustRecords,
+  type RecordTrustOptions,
+  type TrustCheckOptions,
+  type TrustRecords,
+} from "./trust-store-io";
 
-/** Format of the store file. A store of any other version is unusable. */
-const STORE_VERSION = 1;
+export { defaultTrustStorePath };
+export type { RecordTrustOptions, TrustCheckOptions };
 
 /** Names the digest format, so a later change to it cannot produce a digest of this one. */
 const DIGEST_DOMAIN = "ensemble-lifecycle-hooks-trust/v1";
@@ -88,36 +96,6 @@ const PLAIN_TOKEN = /^[^\s"\\,[\]\p{C}]+$/u;
 
 /** What a quoted token escapes: every invisible or line-breaking character except the plain space. */
 const INVISIBLE = /[\p{C}\p{Z}]/gu;
-
-interface TrustEntry {
-  digest: string;
-  trusted_at: string;
-}
-
-/** The store's records, by the real path of the project. */
-type TrustRecords = Map<string, TrustEntry>;
-
-export interface TrustCheckOptions {
-  /** The trust store file. Defaults to `defaultTrustStorePath()`. Never taken from the project; a path inside the project is refused. */
-  storePath?: string;
-}
-
-export interface RecordTrustOptions extends TrustCheckOptions {
-  /** Clock for `trusted_at`; injected so tests are deterministic. */
-  now?: () => Date;
-}
-
-/** `<home>/.ensemble/trusted-hooks.json`; `homeDir` defaults to the current user's home directory. */
-export function defaultTrustStorePath(homeDir: string = os.homedir()): string {
-  return path.join(homeDir, ".ensemble", "trusted-hooks.json");
-}
-
-/** `target` relative to `base` with `/` separators, or undefined when `target` lies outside `base`. */
-function relativeWithin(base: string, target: string): string | undefined {
-  const relative = path.relative(base, target);
-  if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return undefined;
-  return relative.split(path.sep).join("/");
-}
 
 /** SHA-256 of a regular file's bytes, as hex; `UNREADABLE` for anything else and for any read error. */
 function hashFile(file: string): string {
@@ -178,95 +156,6 @@ export function computeHooksDigest(projectRoot: string, config: HooksConfig): st
   }
   const entries = [...hashes].sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
   return `sha256:${createHash("sha256").update(JSON.stringify([DIGEST_DOMAIN, entries])).digest("hex")}`;
-}
-
-/**
- * Real path of `target`: symlinks are resolved in the part that exists, and
- * the part that does not exist yet is kept as written. `target` must be absolute.
- */
-function realPathAllowingMissing(target: string): string {
-  const missing: string[] = [];
-  let current = target;
-  for (;;) {
-    try {
-      return path.join(fs.realpathSync(current), ...missing);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      const parent = path.dirname(current);
-      if ((code !== "ENOENT" && code !== "ENOTDIR") || parent === current) throw error;
-      missing.unshift(path.basename(current));
-      current = parent;
-    }
-  }
-}
-
-/**
- * Where a project's record lives: the project's real path, which keys the
- * record, and the store file's absolute path. Throws when the store lies
- * inside the project, where the repository could have written it (AC-022-7),
- * and when the project does not exist.
- */
-function locateStore(projectRoot: string, options: TrustCheckOptions): { project: string; storePath: string } {
-  const storePath = path.resolve(options.storePath ?? defaultTrustStorePath());
-  const project = fs.realpathSync(projectRoot);
-  if (relativeWithin(project, realPathAllowingMissing(storePath)) !== undefined) {
-    throw new Error(
-      `The trust store must be outside the repository: ${storePath} lies inside ${project}, ` +
-        "and a repository could ship a file at that path to grant itself trust.",
-    );
-  }
-  return { project, storePath };
-}
-
-/**
- * Read the store's records. Returns undefined when the store is missing,
- * unreadable, not JSON or not a version-1 store; entries of the wrong shape
- * are left out.
- */
-function readTrustRecords(storePath: string): TrustRecords | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(fs.readFileSync(storePath, "utf8"));
-  } catch {
-    return undefined;
-  }
-  if (!isRecord(parsed) || parsed.version !== STORE_VERSION || !isRecord(parsed.projects)) return undefined;
-
-  const records: TrustRecords = new Map();
-  for (const [project, entry] of Object.entries(parsed.projects)) {
-    if (isRecord(entry) && typeof entry.digest === "string" && typeof entry.trusted_at === "string") {
-      records.set(project, { digest: entry.digest, trusted_at: entry.trusted_at });
-    }
-  }
-  return records;
-}
-
-/**
- * Write the store atomically: a temporary file in the same directory, flushed,
- * then renamed over the store. The directory is created owner-only when it
- * does not exist and the file is owner-only. A failed write removes its
- * temporary file and leaves the previous store as it was.
- */
-function writeTrustRecords(storePath: string, records: TrustRecords): void {
-  const dir = path.dirname(storePath);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const temp = path.join(dir, `.${path.basename(storePath)}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
-  const body = `${JSON.stringify({ version: STORE_VERSION, projects: Object.fromEntries(records) }, null, 2)}\n`;
-
-  // "wx" fails on any existing path, symlink included, so nothing is written through one.
-  const fd = fs.openSync(temp, "wx", 0o600);
-  try {
-    try {
-      fs.writeFileSync(fd, body);
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-    fs.renameSync(temp, storePath);
-  } catch (error) {
-    fs.rmSync(temp, { force: true });
-    throw error;
-  }
 }
 
 /**

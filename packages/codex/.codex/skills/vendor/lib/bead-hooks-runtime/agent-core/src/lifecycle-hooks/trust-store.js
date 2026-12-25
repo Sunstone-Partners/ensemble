@@ -95,19 +95,17 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.defaultTrustStorePath = defaultTrustStorePath;
+exports.defaultTrustStorePath = void 0;
 exports.computeHooksDigest = computeHooksDigest;
 exports.recordTrust = recordTrust;
 exports.isTrusted = isTrusted;
 exports.describeHooksForTrust = describeHooksForTrust;
 const node_crypto_1 = require("node:crypto");
 const fs = __importStar(require("node:fs"));
-const os = __importStar(require("node:os"));
 const path = __importStar(require("node:path"));
-const type_guards_1 = require("../type-guards");
 const config_1 = require("./config");
-/** Format of the store file. A store of any other version is unusable. */
-const STORE_VERSION = 1;
+const trust_store_io_1 = require("./trust-store-io");
+Object.defineProperty(exports, "defaultTrustStorePath", { enumerable: true, get: function () { return trust_store_io_1.defaultTrustStorePath; } });
 /** Names the digest format, so a later change to it cannot produce a digest of this one. */
 const DIGEST_DOMAIN = "ensemble-lifecycle-hooks-trust/v1";
 /** Stands in for the content hash of a file that cannot be read as a regular file. */
@@ -121,17 +119,6 @@ const READ_CHUNK_BYTES = 64 * 1024;
 const PLAIN_TOKEN = /^[^\s"\\,[\]\p{C}]+$/u;
 /** What a quoted token escapes: every invisible or line-breaking character except the plain space. */
 const INVISIBLE = /[\p{C}\p{Z}]/gu;
-/** `<home>/.ensemble/trusted-hooks.json`; `homeDir` defaults to the current user's home directory. */
-function defaultTrustStorePath(homeDir = os.homedir()) {
-    return path.join(homeDir, ".ensemble", "trusted-hooks.json");
-}
-/** `target` relative to `base` with `/` separators, or undefined when `target` lies outside `base`. */
-function relativeWithin(base, target) {
-    const relative = path.relative(base, target);
-    if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative))
-        return undefined;
-    return relative.split(path.sep).join("/");
-}
 /** SHA-256 of a regular file's bytes, as hex; `UNREADABLE` for anything else and for any read error. */
 function hashFile(file) {
     let fd;
@@ -192,99 +179,12 @@ function computeHooksDigest(projectRoot, config) {
     }
     const hashes = new Map();
     for (const file of named) {
-        const identity = relativeWithin(root, file) ?? file;
+        const identity = (0, trust_store_io_1.relativeWithin)(root, file) ?? file;
         if (!hashes.has(identity))
             hashes.set(identity, hashFile(file));
     }
     const entries = [...hashes].sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
     return `sha256:${(0, node_crypto_1.createHash)("sha256").update(JSON.stringify([DIGEST_DOMAIN, entries])).digest("hex")}`;
-}
-/**
- * Real path of `target`: symlinks are resolved in the part that exists, and
- * the part that does not exist yet is kept as written. `target` must be absolute.
- */
-function realPathAllowingMissing(target) {
-    const missing = [];
-    let current = target;
-    for (;;) {
-        try {
-            return path.join(fs.realpathSync(current), ...missing);
-        }
-        catch (error) {
-            const code = error.code;
-            const parent = path.dirname(current);
-            if ((code !== "ENOENT" && code !== "ENOTDIR") || parent === current)
-                throw error;
-            missing.unshift(path.basename(current));
-            current = parent;
-        }
-    }
-}
-/**
- * Where a project's record lives: the project's real path, which keys the
- * record, and the store file's absolute path. Throws when the store lies
- * inside the project, where the repository could have written it (AC-022-7),
- * and when the project does not exist.
- */
-function locateStore(projectRoot, options) {
-    const storePath = path.resolve(options.storePath ?? defaultTrustStorePath());
-    const project = fs.realpathSync(projectRoot);
-    if (relativeWithin(project, realPathAllowingMissing(storePath)) !== undefined) {
-        throw new Error(`The trust store must be outside the repository: ${storePath} lies inside ${project}, ` +
-            "and a repository could ship a file at that path to grant itself trust.");
-    }
-    return { project, storePath };
-}
-/**
- * Read the store's records. Returns undefined when the store is missing,
- * unreadable, not JSON or not a version-1 store; entries of the wrong shape
- * are left out.
- */
-function readTrustRecords(storePath) {
-    let parsed;
-    try {
-        parsed = JSON.parse(fs.readFileSync(storePath, "utf8"));
-    }
-    catch {
-        return undefined;
-    }
-    if (!(0, type_guards_1.isRecord)(parsed) || parsed.version !== STORE_VERSION || !(0, type_guards_1.isRecord)(parsed.projects))
-        return undefined;
-    const records = new Map();
-    for (const [project, entry] of Object.entries(parsed.projects)) {
-        if ((0, type_guards_1.isRecord)(entry) && typeof entry.digest === "string" && typeof entry.trusted_at === "string") {
-            records.set(project, { digest: entry.digest, trusted_at: entry.trusted_at });
-        }
-    }
-    return records;
-}
-/**
- * Write the store atomically: a temporary file in the same directory, flushed,
- * then renamed over the store. The directory is created owner-only when it
- * does not exist and the file is owner-only. A failed write removes its
- * temporary file and leaves the previous store as it was.
- */
-function writeTrustRecords(storePath, records) {
-    const dir = path.dirname(storePath);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const temp = path.join(dir, `.${path.basename(storePath)}.${process.pid}.${(0, node_crypto_1.randomBytes)(6).toString("hex")}.tmp`);
-    const body = `${JSON.stringify({ version: STORE_VERSION, projects: Object.fromEntries(records) }, null, 2)}\n`;
-    // "wx" fails on any existing path, symlink included, so nothing is written through one.
-    const fd = fs.openSync(temp, "wx", 0o600);
-    try {
-        try {
-            fs.writeFileSync(fd, body);
-            fs.fsyncSync(fd);
-        }
-        finally {
-            fs.closeSync(fd);
-        }
-        fs.renameSync(temp, storePath);
-    }
-    catch (error) {
-        fs.rmSync(temp, { force: true });
-        throw error;
-    }
 }
 /**
  * Record that the user trusts `digest` for the project at `projectRoot`,
@@ -296,10 +196,10 @@ function writeTrustRecords(storePath, records) {
  * does not exist, and when the store cannot be written.
  */
 function recordTrust(projectRoot, digest, options = {}) {
-    const { project, storePath } = locateStore(projectRoot, options);
-    const records = readTrustRecords(storePath) ?? new Map();
+    const { project, storePath } = (0, trust_store_io_1.locateStore)(projectRoot, options);
+    const records = (0, trust_store_io_1.readTrustRecords)(storePath) ?? new Map();
     records.set(project, { digest, trusted_at: (options.now?.() ?? new Date()).toISOString() });
-    writeTrustRecords(storePath, records);
+    (0, trust_store_io_1.writeTrustRecords)(storePath, records);
 }
 /**
  * True only when the store holds a record for the project's real path whose
@@ -310,8 +210,8 @@ function recordTrust(projectRoot, digest, options = {}) {
  */
 function isTrusted(projectRoot, digest, options = {}) {
     try {
-        const { project, storePath } = locateStore(projectRoot, options);
-        const record = readTrustRecords(storePath)?.get(project);
+        const { project, storePath } = (0, trust_store_io_1.locateStore)(projectRoot, options);
+        const record = (0, trust_store_io_1.readTrustRecords)(storePath)?.get(project);
         // Not `record?.digest === digest`: with no record and no digest that is `undefined === undefined`.
         return record !== undefined && record.digest === digest;
     }
