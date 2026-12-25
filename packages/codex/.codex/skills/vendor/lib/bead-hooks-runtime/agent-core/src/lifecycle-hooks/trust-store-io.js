@@ -11,7 +11,7 @@
  *
  * The store is a JSON file:
  *
- *   { "version": 1, "projects": { "<key>": { "digest": "sha256:...", "trusted_at": "<ISO 8601>" } } }
+ *   { "version": 1, "projects": { "<key>": { "digest": "sha256:...", "trusted_at": "<ISO 8601>", "via": "terminal" | "digest" } } }
  *
  * A lifecycle-hook record is keyed by the project's real path. A keyed record
  * is keyed `<real path>::ensemble-command::<id>`. Both live in `projects`, and
@@ -146,7 +146,10 @@ function readTrustRecords(storePath) {
         if (isRecordObject(entry) &&
             typeof entry.digest === "string" &&
             typeof entry.trusted_at === "string") {
-            records.set(key, { digest: entry.digest, trusted_at: entry.trusted_at });
+            const via = entry.via === "terminal" || entry.via === "digest" ? entry.via : undefined;
+            records.set(key, via === undefined
+                ? { digest: entry.digest, trusted_at: entry.trusted_at }
+                : { digest: entry.digest, trusted_at: entry.trusted_at, via });
         }
     }
     return records;
@@ -212,10 +215,13 @@ function locateKeyed(key, options) {
 function recordKeyedTrust(key, digest, options = {}) {
     const { storePath } = locateKeyed(key, options);
     const records = readTrustRecords(storePath) ?? new Map();
-    records.set(key, {
-        digest,
-        trusted_at: (options.now?.() ?? new Date()).toISOString(),
-    });
+    records.set(key, options.via === undefined
+        ? { digest, trusted_at: (options.now?.() ?? new Date()).toISOString() }
+        : {
+            digest,
+            trusted_at: (options.now?.() ?? new Date()).toISOString(),
+            via: options.via,
+        });
     writeTrustRecords(storePath, records);
 }
 /** True only when the store holds a record for `key` with exactly `digest`. Never throws. */
@@ -247,6 +253,7 @@ function listKeyedTrust(options = {}) {
                 ...parts,
                 digest: entry.digest,
                 trusted_at: entry.trusted_at,
+                ...(entry.via === undefined ? {} : { via: entry.via }),
             });
     }
     return listed.sort((x, y) => (x.key < y.key ? -1 : x.key > y.key ? 1 : 0));
