@@ -332,6 +332,9 @@
     "shell-runner.js": [
       "packages/development/lib/bead-hooks-runtime/agent-core/src/lifecycle-hooks/shell-runner.js"
     ],
+    "trust-store-io.js": [
+      "packages/development/lib/bead-hooks-runtime/agent-core/src/lifecycle-hooks/trust-store-io.js"
+    ],
     "trust-store.js": [
       "packages/development/lib/bead-hooks-runtime/agent-core/src/lifecycle-hooks/trust-store.js"
     ],
@@ -369,6 +372,9 @@
     ],
     "beads-stage.js": [
       "packages/development/lib/beads-stage.js"
+    ],
+    "checks.js": [
+      "packages/development/lib/checks.js"
     ],
     "complexity-analyzer.js": [
       "packages/development/lib/complexity-analyzer.js"
