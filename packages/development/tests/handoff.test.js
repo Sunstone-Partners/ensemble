@@ -119,4 +119,48 @@ describe('handoff record (TRD-016)', () => {
     const d = repo(); const home = mkdir('home');
     expect(handoff.write({ cwd: d, home, sessionId: 's8' }).ok).toBe(true);
   });
+
+  test('AC-009-2: repository with no commit yet marks commit unavailable only', () => {
+    const d = mkdir('empty'); const home = mkdir('home');
+    git(d, 'init', '-q', '-b', 'main');
+    const r = handoff.write({ cwd: d, home, sessionId: 'e1', run: brOk([]) });
+    const rec = JSON.parse(fs.readFileSync(r.path, 'utf8'));
+    expect(rec.commit.unavailable).toBe(true);
+    expect(rec.branch).toBe('main');
+    expect(rec.changed_files).toEqual([]);
+  });
+
+  test('detached HEAD is recorded as detached; rename lists the new path once', () => {
+    const d = repo(); const home = mkdir('home');
+    git(d, 'mv', 'a.txt', 'b.txt');
+    git(d, 'checkout', '-q', '--detach');
+    const rec = JSON.parse(fs.readFileSync(handoff.write({ cwd: d, home, sessionId: 'd1', run: brOk([]) }).path, 'utf8'));
+    expect(rec.branch).toBe('detached');
+    expect(rec.changed_files).toEqual(['b.txt']);
+  });
+
+  test('changed file list is capped', () => {
+    const d = repo(); const home = mkdir('home');
+    for (let i = 0; i < 520; i++) fs.writeFileSync(path.join(d, `f${i}.txt`), 'x');
+    const rec = JSON.parse(fs.readFileSync(handoff.write({ cwd: d, home, sessionId: 'c1', run: brOk([]) }).path, 'utf8'));
+    expect(rec.changed_files).toHaveLength(501);
+    expect(rec.changed_files[500]).toMatch(/^\.\.\. \d+ more$/);
+  });
+
+  test('AC-009-3: parallel writer processes in two worktrees keep separate, valid records', async () => {
+    const a = repo(); const b = repo(); const home = mkdir('home');
+    const script = `const h=require(${JSON.stringify(path.resolve(__dirname, '../lib/handoff'))});
+      const r=h.write({cwd:process.argv[1],home:process.argv[2],sessionId:'shared',run:(c)=>c==='br'?{status:1,stdout:''}:undefined});
+      process.stdout.write(r.path);`;
+    const spawnOne = (cwd) => new Promise((resolve) => {
+      const c = require('child_process').spawn(process.execPath, ['-e', script, cwd, home]);
+      let out = ''; c.stdout.on('data', (x) => { out += x; }); c.on('close', () => resolve(out));
+    });
+    const paths = await Promise.all([a, b, a, b].map(spawnOne));
+    expect(new Set(paths).size).toBe(2);
+    for (const [p, wt] of [[paths[0], a], [paths[1], b]]) {
+      expect(JSON.parse(fs.readFileSync(p, 'utf8')).worktree).toBe(wt);
+      expect(fs.readdirSync(path.dirname(p))).toEqual(['shared.json']);
+    }
+  });
 });
