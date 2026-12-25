@@ -613,3 +613,50 @@ describe('off switch named in every block message (REQ-003)', () => {
     expect(r.stderr).toContain(`{"disable": ["${rule}"]}`);
   });
 });
+
+describe('off switch honoured for every rule (AC-003-1)', () => {
+  const cases = [
+    ['protected-branch', null, (env) => bash('git commit -m x', env)],
+    ['force-push', null, (env) => bash('git push --force origin main', env)],
+    ['bypass-flags', null, (env) => bash('git commit --no-verify -m x', env)],
+    ['br-close-reason', null, (env) => bash('br close br-1', env)],
+    ['dod', null, (env) => stop({}, env)],
+  ];
+  const setup = (rule, disable) => {
+    const c = rule === 'dod' ? { dod: { command: 'exit 1' } } : {};
+    if (disable) c.disable = [rule];
+    config(c);
+  };
+  test.each(cases)('%s blocks by default, allowed once disabled in guards.json', (rule, _x, trigger) => {
+    setup(rule, false);
+    const blocked = trigger();
+    expect(blocked.status).toBe(2);
+    expect(blocked.stderr).toContain(`[${rule}]`);
+    setup(rule, true);
+    // other rules may still apply to the same command (e.g. main is protected); this rule must not
+    expect(trigger().stderr).not.toContain(`[${rule}]`);
+  });
+  test.each(cases)('%s allowed with ENSEMBLE_GUARDS=0', (rule, _x, trigger) => {
+    setup(rule, false);
+    expect(trigger({ ENSEMBLE_GUARDS: '0' }).status).toBe(0);
+  });
+  test('disabling one rule leaves the others active', () => {
+    config({ disable: ['bypass-flags'] });
+    expect(bash('git commit --no-verify -m x').status).toBe(2); // still blocked on main by protected-branch
+    git('switch', '-q', '-c', 'feat');
+    expect(bash('git commit --no-verify -m x').status).toBe(0);
+    expect(bash('br close br-1').status).toBe(2);
+  });
+});
+
+describe('changelog lists every blocking rule and the off switch (AC-003-2)', () => {
+  const log = fs.readFileSync(path.join(__dirname, '..', 'CHANGELOG.md'), 'utf8');
+  const unreleased = log.split(/^## \[/m).find((s) => s.startsWith('Unreleased')) || '';
+  test.each(['protected-branch', 'force-push', 'bypass-flags', 'br-close-reason', 'dod'])('mentions %s', (rule) => {
+    expect(unreleased).toContain(rule);
+  });
+  test('names both off switches', () => {
+    expect(unreleased).toContain('.ensemble/guards.json');
+    expect(unreleased).toContain('ENSEMBLE_GUARDS=0');
+  });
+});
