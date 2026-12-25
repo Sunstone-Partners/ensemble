@@ -77,6 +77,11 @@ const FULL_LIB_MIRROR_OWNERS = new Map([
   ['reqnroll-cli.js', 'product'],
   ['reqnroll-gen.js', 'product'],
   ['reqnroll-run.js', 'product'],
+  // Authored in guards, copied into development by scripts/generate-trust-runtime.js.
+  ['acceptance.js', 'guards'],
+  ['trust-cli.js', 'guards'],
+  ['dedupe.js', 'guards'],
+  ['self-accept.js', 'guards'],
   ['delegation-contract.js', 'e2e-testing'],
   ['test-runner-mode.js', 'e2e-testing'],
   ['grounded-marker-checker.js', 'e2e-testing'],
