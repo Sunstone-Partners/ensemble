@@ -244,11 +244,11 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
 ### PR 3: Checks after an edit
 **Shippable State:** A project that configures checks sees lint and type errors on changed lines in the same turn as the edit.
 
-- [ ] **TRD-011** `.ensemble/checks.json` schema, validation and matching (`name`, `match`, `run` argv, `mode`, `timeoutSec` default 30) (4h) [satisfies REQ-005]
+- [x] **TRD-011** `.ensemble/checks.json` schema, validation and matching (`name`, `match`, `run` argv, `mode`, `timeoutSec` default 30) (4h) [satisfies REQ-005]
   - Validates PRD ACs: AC-005-1, AC-005-3
   - Implementation AC:
-    - [ ] Given a malformed file, when a file is edited, then no command runs and one warning names the error
-    - [ ] Given a command, when it runs, then it is spawned without a shell, with the edited path as one argument
+    - [x] Given a malformed file, when a file is edited, then no command runs and one warning names the error
+    - [x] Given a command, when it runs, then it is spawned without a shell, with the edited path as one argument
 - [ ] **TRD-011-TEST** Config and matching tests (3h) [verifies TRD-011] [satisfies REQ-005] [depends: TRD-011]
   - Validates PRD ACs: AC-005-1, AC-005-3
   - Test AC:
