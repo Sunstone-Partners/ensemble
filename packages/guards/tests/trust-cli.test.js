@@ -2,7 +2,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawnSync, spawn } = require('child_process');
 const cli = require('../lib/trust-cli');
 const acc = require('../lib/acceptance');
 
@@ -105,6 +105,36 @@ describe('interactive accept', () => {
   });
 });
 
+describe('the recorded acceptance names how it was granted', () => {
+  // REQ-008: an agent must not grant trust to itself. The store records the
+  // channel so a digest grant (the one an agent host can reach) is auditable.
+  const onlyEntry = () => Object.values(JSON.parse(fs.readFileSync(store, 'utf8')).projects)[0];
+
+  test('a terminal confirmation is recorded as terminal', () => {
+    const r = run(['accept', ...base()], { tty: true, input: 'yes' });
+    expect(r.code).toBe(0);
+    expect(onlyEntry().via).toBe('terminal');
+    expect(r.out).toMatch(/granted via your terminal/);
+  });
+
+  test('an explicit digest is recorded as digest, and says so', () => {
+    const d = acc.computeDigest('npm test', proj);
+    const r = run(['accept', ...base(), '--digest', d]);
+    expect(r.code).toBe(0);
+    expect(onlyEntry().via).toBe('digest');
+    expect(r.out).toMatch(/granted via an explicit --digest/);
+  });
+
+  test('list shows the channel, and an older record shows unknown', () => {
+    fs.mkdirSync(path.dirname(store), { recursive: true });
+    const key = `${path.resolve(proj)}::ensemble-command::dod`;
+    fs.writeFileSync(store, JSON.stringify({ version: 1, projects: { [key]: { digest: 'sha256:a', trusted_at: 't' } } }));
+    const r = run(['list']);
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/\tunknown$/m);
+  });
+});
+
 describe('command resolution', () => {
   test('dod without --command reads .ensemble/guards.json', () => {
     fs.mkdirSync(path.join(proj, '.ensemble'));
@@ -179,4 +209,52 @@ describe('shipped copies run as real processes', () => {
       expect(fs.existsSync(store)).toBe(false);
     });
   }
+});
+
+describe('reading the typed answer from a non-blocking stdin', () => {
+  // The CLI reads the answer from fd 0 itself. A host that hands the CLI a
+  // non-blocking stdin reports EAGAIN while the user is still typing; treating
+  // that as "no answer" refuses a correct acceptance. These tests drive the
+  // real fd 0 path (no injected readAnswer) with stdin reporting EAGAIN first.
+  function readAnswerOver(bytes) {
+    const original = fs.readSync;
+    // First fd 0 read reports EAGAIN (nothing typed yet); then the bytes arrive.
+    const seq = [null, ...bytes.split(''), '\n'];
+    let step = 0;
+    const spy = jest.spyOn(fs, 'readSync').mockImplementation((fd, buffer, offset, length, position) => {
+      if (fd !== 0) return original(fd, buffer, offset, length, position);
+      const ch = seq[step++];
+      if (ch === null) { const e = new Error('resource temporarily unavailable'); e.code = 'EAGAIN'; throw e; }
+      if (ch === undefined) return 0;
+      buffer[offset] = ch.charCodeAt(0);
+      return 1;
+    });
+    return spy;
+  }
+
+  function acceptInteractive(bytes) {
+    const stdout = Object.assign(sink(), { isTTY: true });
+    const stderr = sink();
+    const spy = readAnswerOver(bytes);
+    try {
+      const code = cli.main(['accept', ...base()], { stdin: { isTTY: true }, stdout, stderr, stdoutIsTTY: true, cwd: proj });
+      return { code, out: stdout.text, err: stderr.text };
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  test('waits for the answer instead of refusing when stdin reports EAGAIN', () => {
+    const r = acceptInteractive('yes');
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('Accepted dod');
+    expect(acc.isAccepted(proj, 'dod', 'npm test', { storePath: store })).toBe(true);
+  });
+
+  test('still refuses an answer that is not yes on a non-blocking stdin', () => {
+    const r = acceptInteractive('no');
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain('not accepted');
+    expect(acc.isAccepted(proj, 'dod', 'npm test', { storePath: store })).toBe(false);
+  });
 });

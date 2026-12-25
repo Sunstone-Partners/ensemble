@@ -159,4 +159,48 @@ describe("keyed trust records", () => {
       [],
     );
   });
+
+  it("records how an acceptance was granted, and survives a re-read", () => {
+    const project = tempDir("project");
+    const storePath = path.join(tempDir("home"), "s.json");
+    const key = commandTrustKey(project, "dod");
+
+    recordKeyedTrust(key, "sha256:a", { storePath, via: "terminal" });
+    recordKeyedTrust(key, "sha256:b", { storePath, via: "digest" });
+    const raw = JSON.parse(fs.readFileSync(storePath, "utf8")).projects[key];
+    expect(raw.via).toBe("digest");
+    expect(listKeyedTrust({ storePath })[0].via).toBe("digest");
+    // The digest check is unaffected by the audit field.
+    expect(isKeyedTrusted(key, "sha256:b", { storePath })).toBe(true);
+    expect(isKeyedTrusted(key, "sha256:a", { storePath })).toBe(false);
+  });
+
+  it("leaves via absent when not given, and reads older records without it", () => {
+    const project = tempDir("project");
+    const storePath = path.join(tempDir("home"), "s.json");
+    const key = commandTrustKey(project, "dod");
+
+    recordKeyedTrust(key, "sha256:a", { storePath });
+    const raw = JSON.parse(fs.readFileSync(storePath, "utf8")).projects[key];
+    expect("via" in raw).toBe(false);
+    expect(listKeyedTrust({ storePath })[0].via).toBeUndefined();
+  });
+
+  it("keeps a record it does not recognise via for, and still trusts it", () => {
+    const project = tempDir("project");
+    const storePath = path.join(tempDir("home"), "s.json");
+    const key = commandTrustKey(project, "dod");
+    fs.mkdirSync(path.dirname(storePath), { recursive: true });
+    fs.writeFileSync(
+      storePath,
+      JSON.stringify({
+        version: 1,
+        projects: { [key]: { digest: "sha256:a", trusted_at: "t", via: "agent" } },
+      }),
+    );
+    expect(isKeyedTrusted(key, "sha256:a", { storePath })).toBe(true);
+    // A rewrite drops the unrecognised value rather than carrying it forward.
+    recordKeyedTrust(key, "sha256:a", { storePath, via: "terminal" });
+    expect(listKeyedTrust({ storePath })[0].via).toBe("terminal");
+  });
 });
