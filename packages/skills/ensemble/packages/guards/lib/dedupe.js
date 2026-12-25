@@ -10,11 +10,14 @@ const crypto = require('crypto');
 
 const EXPIRY_MS = 10 * 60 * 1000;
 
-function keyFor(input) {
+// `scope` separates independent features that hook the same event (the DoD gate and the handoff
+// writer both run on Stop), so one feature's lock never suppresses the other.
+function keyFor(input, scope) {
   if (!input || typeof input !== 'object') return null;
   const event = input.hook_event_name || '';
   const parts = [event, input.session_id || '', input.agent_id || ''];
-  if (event === 'Stop' || event === 'SubagentStop') {
+  if (scope) parts.unshift(String(scope));
+  if (event === 'Stop' || event === 'SubagentStop' || event === 'PreCompact' || event === 'SessionEnd') {
     if (!input.session_id) return null;
     let size;
     try { size = String(fs.statSync(input.transcript_path).size); } catch { return null; } // no size: cannot tell stops apart, so never dedupe
@@ -29,7 +32,7 @@ function keyFor(input) {
 // true: this process owns the event (or dedupe is unavailable); false: another process already does.
 function claim(input, opts = {}) {
   try {
-    const key = keyFor(input);
+    const key = keyFor(input, opts.scope);
     if (!key) return true;
     const dir = path.join(opts.home || os.homedir(), '.ensemble', 'locks');
     fs.mkdirSync(dir, { recursive: true });

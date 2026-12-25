@@ -842,6 +842,10 @@
     "scaffold-planner.js": [
       "packages/development/lib/scaffold-planner.js"
     ],
+    "self-accept.js": [
+      "packages/development/lib/self-accept.js",
+      "packages/guards/lib/self-accept.js"
+    ],
     "shell.js": [
       "packages/development/lib/shell.js",
       "packages/guards/lib/shell.js"
