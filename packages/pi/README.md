@@ -82,6 +82,8 @@ installed from a checkout, reports both: a once-per-session warning for case
 fires for a configured role or for an agent pinned with
 `task.agentModelOverrides`. Without the extension, OMP stays quiet.
 
+**Runtime coverage.** Guards, post-edit checks and the session handoff record are not supported on Pi: the extension registers no hook for them, and Pi support for edit checks and handoff is not required for the first release. Not supported on other runtimes: see [`docs/guides/runtime-coverage.md`](../../docs/guides/runtime-coverage.md).
+
 ## Generated Artifacts
 
 | Directory / File | Count | Description |
