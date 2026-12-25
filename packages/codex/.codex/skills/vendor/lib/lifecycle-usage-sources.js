@@ -198,7 +198,7 @@ function readUsage(opts = {}) {
     const before = files.length;
     const main = path.join(sessionDir, `${id}.jsonl`);
     if (fs.existsSync(main)) files.push(main);
-    files.push(...listJsonl(path.join(sessionDir, id, 'subagents')));
+    for (const f of listJsonl(path.join(sessionDir, id, 'subagents'))) files.push(f);
     if (files.length > before) found.push(id);
   }
   if (files.length === 0) {
@@ -342,7 +342,9 @@ function readUsageSources(opts = {}) {
     if (res && res.ok === true && Array.isArray(res.records) && res.records.every(r => r && typeof r === 'object')) {
       sources.push(status('read'));
       // Records from a shared source cannot be told apart from other work in the same period: mark them.
-      records.push(...(shared ? res.records.map(r => ({ ...r, attribution: 'shared' })) : res.records));
+      // A loop, not push(...list): a large session directory yields enough records to overflow the call stack
+      // when spread into one call's arguments.
+      for (const rec of res.records) records.push(shared ? { ...rec, attribution: 'shared' } : rec);
     } else if (res && res.ok === true) {
       sources.push(status('not-read', `unrecognised usage record format from ${runtime}`));
     } else {

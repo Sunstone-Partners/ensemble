@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A malformed per-eval breakdown can no longer stop the release spend gate (#693).
+- The lifecycle report no longer fails with `Maximum call stack size exceeded` on a very large session directory: usage records are merged with a loop instead of one spread call, which overflowed the stack at a few hundred thousand records (the full-size bound test in `release-gate` caught it at 200 MB).
 - The engine's lifecycle marks stay inside the state directory and keep their warnings, an unreadable span record is surfaced, the mark check claims only what it checks, and closing a span is retry-safe (#678, #679, #684).
 - The lifecycle report counts a request once across locations and names the resolved location count (#637).
 
