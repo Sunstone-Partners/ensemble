@@ -301,6 +301,10 @@
     "style.css": [
       "packages/core/lib/refinement-review/ui/style.css"
     ],
+    "acceptance.js": [
+      "packages/development/lib/acceptance.js",
+      "packages/guards/lib/acceptance.js"
+    ],
     "bdd-mode.js": [
       "packages/development/lib/bdd-mode.js"
     ],
@@ -333,7 +337,9 @@
       "packages/development/lib/bead-hooks-runtime/agent-core/src/lifecycle-hooks/shell-runner.js"
     ],
     "trust-store-io.js": [
-      "packages/development/lib/bead-hooks-runtime/agent-core/src/lifecycle-hooks/trust-store-io.js"
+      "packages/development/lib/bead-hooks-runtime/agent-core/src/lifecycle-hooks/trust-store-io.js",
+      "packages/development/lib/trust-runtime/trust-store-io.js",
+      "packages/guards/lib/trust-runtime/trust-store-io.js"
     ],
     "trust-store.js": [
       "packages/development/lib/bead-hooks-runtime/agent-core/src/lifecycle-hooks/trust-store.js"
@@ -373,8 +379,13 @@
     "beads-stage.js": [
       "packages/development/lib/beads-stage.js"
     ],
+    "checks-propose.js": [
+      "packages/development/lib/checks-propose.js",
+      "packages/development/lib/engine/verbs/checks-propose.js"
+    ],
     "checks.js": [
-      "packages/development/lib/checks.js"
+      "packages/development/lib/checks.js",
+      "packages/development/lib/engine/groups/checks.js"
     ],
     "complexity-analyzer.js": [
       "packages/development/lib/complexity-analyzer.js"
@@ -817,6 +828,10 @@
     "scaffold-planner.js": [
       "packages/development/lib/scaffold-planner.js"
     ],
+    "shell.js": [
+      "packages/development/lib/shell.js",
+      "packages/guards/lib/shell.js"
+    ],
     "team-defaults.js": [
       "packages/development/lib/team-defaults.js"
     ],
@@ -897,6 +912,10 @@
     ],
     "trd-parser.js": [
       "packages/development/lib/trd-parser.js"
+    ],
+    "trust-cli.js": [
+      "packages/development/lib/trust-cli.js",
+      "packages/guards/lib/trust-cli.js"
     ],
     "verify-requirements-evidence.js": [
       "packages/development/lib/verify-requirements-evidence.js"
@@ -990,9 +1009,6 @@
     ],
     "guards.js": [
       "packages/guards/lib/guards.js"
-    ],
-    "shell.js": [
-      "packages/guards/lib/shell.js"
     ],
     "generate-test.js": [
       "packages/jest/lib/generate-test.js"
