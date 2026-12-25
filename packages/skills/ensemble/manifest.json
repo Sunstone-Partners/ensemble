@@ -430,6 +430,11 @@
     "engine.js": [
       "packages/development/lib/engine/groups/engine.js"
     ],
+    "handoff.js": [
+      "packages/development/lib/engine/groups/handoff.js",
+      "packages/development/lib/engine/handoff.js",
+      "packages/development/lib/handoff.js"
+    ],
     "implement.js": [
       "packages/development/lib/engine/groups/implement.js"
     ],
@@ -441,10 +446,6 @@
     ],
     "trd.js": [
       "packages/development/lib/engine/groups/trd.js"
-    ],
-    "handoff.js": [
-      "packages/development/lib/engine/handoff.js",
-      "packages/development/lib/handoff.js"
     ],
     "input.js": [
       "packages/development/lib/engine/input.js"
@@ -513,6 +514,9 @@
     "validate.js": [
       "packages/development/lib/engine/validate.js",
       "packages/development/lib/toolchain/validate.js"
+    ],
+    "handoff-note.js": [
+      "packages/development/lib/engine/verbs/handoff-note.js"
     ],
     "implement-accept.js": [
       "packages/development/lib/engine/verbs/implement-accept.js"
