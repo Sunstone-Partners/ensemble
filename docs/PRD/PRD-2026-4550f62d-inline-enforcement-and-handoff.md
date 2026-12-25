@@ -181,6 +181,15 @@ The repository maintainers approve this PRD, judged on: default installs gain no
 
 **Entry:** The TRD confirms, against current runtime documentation or a live probe, which events can add context before and after compaction, at session start and after an edit.
 
+Probe results (Claude Code 2.1.352, headless `claude -p`, 2026-12-25):
+
+- `SessionStart` output in `additionalContext` reached the agent on `startup`, `resume` and, after a manual `/compact`, `compact`. The session id stayed the same throughout.
+- `PostToolUse` reached the agent through `additionalContext` and through stderr with exit 2. Stderr with exit 0 did not.
+- `PreCompact` fired with `trigger: manual`; its plain stdout showed up in the compaction summary and command output, so it is not the way to restore state. `PostCompact` fired with the summary.
+- `SessionEnd` fired.
+- Project hooks ran in a never-before-used folder without a trust prompt.
+- Not probed: automatic compaction, interactive sessions, `/clear`, and Pi.
+
 **Exit:** All Must requirements hold on the dev branch; `npm test`, `npm run validate` and generation validation pass; live-session evidence exists for REQ-004; unsupported runtime behaviour is documented.
 
 ## Dependency Map
