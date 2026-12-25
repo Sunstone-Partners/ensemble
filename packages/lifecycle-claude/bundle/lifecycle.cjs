@@ -4406,7 +4406,7 @@ var require_trust_store_io = __commonJS(function(exports2) {
     return `${projectRealPath}${exports2.COMMAND_KEY_MARKER}${id}`;
   }
   function splitCommandKey(key) {
-    const at = key.lastIndexOf(exports2.COMMAND_KEY_MARKER);
+    const at = key.indexOf(exports2.COMMAND_KEY_MARKER);
     if (at <= 0)
       return;
     const id = key.slice(at + exports2.COMMAND_KEY_MARKER.length);
@@ -4421,7 +4421,10 @@ var require_trust_store_io = __commonJS(function(exports2) {
   function recordKeyedTrust(key, digest, options = {}) {
     const { storePath } = locateKeyed(key, options);
     const records = readTrustRecords(storePath) ?? new Map;
-    records.set(key, { digest, trusted_at: (options.now?.() ?? new Date).toISOString() });
+    records.set(key, {
+      digest,
+      trusted_at: (options.now?.() ?? new Date).toISOString()
+    });
     writeTrustRecords(storePath, records);
   }
   function isKeyedTrusted(key, digest, options = {}) {
@@ -4442,7 +4445,12 @@ var require_trust_store_io = __commonJS(function(exports2) {
     for (const [key, entry] of records) {
       const parts = splitCommandKey(key);
       if (parts !== undefined)
-        listed.push({ key, ...parts, digest: entry.digest, trusted_at: entry.trusted_at });
+        listed.push({
+          key,
+          ...parts,
+          digest: entry.digest,
+          trusted_at: entry.trusted_at
+        });
     }
     return listed.sort((x, y) => x.key < y.key ? -1 : x.key > y.key ? 1 : 0);
   }
@@ -4454,6 +4462,9 @@ var require_trust_store_io = __commonJS(function(exports2) {
     const records = readTrustRecords(storePath);
     if (records === undefined || !records.has(key))
       return false;
+    if (relativeWithin(realPathAllowingMissing(path.resolve(parts.project)), realPathAllowingMissing(storePath)) !== undefined) {
+      throw new Error(`The trust store must be outside the repository: ${storePath} lies inside ${parts.project}.`);
+    }
     records.delete(key);
     writeTrustRecords(storePath, records);
     return true;
