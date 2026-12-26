@@ -1,0 +1,85 @@
+/**
+ * TRD-003-TEST: prove OpenCode guard enforcement is real and falsifiable.
+ * Drives the bridge against a real guarded fixture repo; a minimal host runs the
+ * command only when the bridge did not cancel it, and a marker file proves whether
+ * the command actually executed. A mutant bridge (buildHookStdin writes nothing)
+ * must go red.
+ *
+ * Covers PRD AC-001-1, AC-001-2.
+ */
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync, spawnSync } = require('child_process');
+
+const BRIDGE_SRC = path.resolve(__dirname, '../src/hooks/bridge.js');
+const GUARD_HOOK = path.resolve(__dirname, '../../guards/hooks/pre-bash.js');
+
+function makeFixture() {
+  // Scratch lives under $HOME, never /tmp (repo policy).
+  const dir = fs.mkdtempSync(path.join(os.homedir(), '.omp-guard-enf-'));
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+  return dir;
+}
+
+function makeBridge(bridgeModule, dir) {
+  return bridgeModule.createHookBridge({
+    config: { hooks: [{ point: 'PreToolUse', matcher: '*', command: `node ${GUARD_HOOK}`, pluginRoot: dir }] },
+    pluginDir: dir,
+  });
+}
+
+/** Minimal OpenCode host: run the command via sh only if the bridge did not cancel. */
+async function hostInvoke(bridge, dir, command) {
+  const output = { cancel: false };
+  await bridge['tool.execute.before']({ tool: 'bash', args: { command }, cwd: dir }, output);
+  if (!output.cancel) spawnSync('sh', ['-c', command], { cwd: dir });
+  return output;
+}
+
+describe('OpenCode guard enforcement (TRD-003-TEST)', () => {
+  let dir;
+  beforeEach(() => { dir = makeFixture(); });
+  afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+  test('AC-001-1: protected-branch push is cancelled and the command never executes', async () => {
+    const bridge = makeBridge(require(BRIDGE_SRC), dir);
+    const marker = path.join(dir, 'PUSH_RAN');
+    const out = await hostInvoke(bridge, dir, `touch ${marker} && git push origin main`);
+    expect(out.cancel).toBe(true);
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+
+  test('AC-001-2: permitted command is allowed and the command executes', async () => {
+    const bridge = makeBridge(require(BRIDGE_SRC), dir);
+    const marker = path.join(dir, 'LS_RAN');
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    const err = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const out = await hostInvoke(bridge, dir, `touch ${marker}; ls -la`);
+      expect(out.cancel).toBe(false);
+      expect(fs.existsSync(marker)).toBe(true);
+      expect(log).not.toHaveBeenCalled();
+      expect(err).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+      err.mockRestore();
+    }
+  });
+
+  test('mutant: buildHookStdin writing nothing makes the protected push run (probe goes red)', async () => {
+    const src = fs.readFileSync(BRIDGE_SRC, 'utf8');
+    const mutated = src.replace('return JSON.stringify(payload);', "return '';");
+    expect(mutated).not.toBe(src); // the mutation must actually apply
+    const mutantPath = path.join(dir, 'bridge-mutant.js');
+    fs.writeFileSync(mutantPath, mutated);
+    const bridge = makeBridge(require(mutantPath), dir);
+    const marker = path.join(dir, 'PUSH_RAN');
+    const out = await hostInvoke(bridge, dir, `touch ${marker} && git push origin main`);
+    // Fail-open defect: the guard sees no stdin, so nothing is cancelled and the marker appears.
+    expect(out.cancel).toBe(false);
+    expect(fs.existsSync(marker)).toBe(true);
+  });
+});
