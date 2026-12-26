@@ -3,6 +3,9 @@
   "version": "7.12.0",
   "description": "Development agents for frontend/backend implementation",
   "main": "lib/index.js",
+  "bin": {
+    "ensemble": "bin/ensemble"
+  },
   "scripts": {
     "test": "jest --passWithNoTests",
     "refresh:review-baseline": "node scripts/refresh-pr-review-baseline-fixture.js",
