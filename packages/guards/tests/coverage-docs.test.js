@@ -3,12 +3,17 @@
 const fs = require('fs');
 const path = require('path');
 const { dodReport } = require('../lib/dod-status');
+const claims = require('./helpers/coverage-docs-claims');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const SURFACES = ['docs/guides/runtime-coverage.md', 'packages/guards/README.md', 'README.md',
   'packages/pi/README.md', 'packages/codex/README.md', 'docs/HOOKS_GUIDE.md'];
 const row = (text, name) => text.split('\n').find((l) => new RegExp(`^\\|\\s*${name}\\s*\\|`).test(l)) || '';
+
+test('the claim check (the one the mutant tests run) finds no violation in the real docs', () => {
+  expect(claims.violations(claims.docs())).toEqual([]);
+});
 
 describe('AC-008-1: a runtime the parity suites show enforcing is stated active, with mechanism and result', () => {
   const guide = read('docs/guides/runtime-coverage.md');

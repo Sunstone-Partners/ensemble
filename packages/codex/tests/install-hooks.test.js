@@ -86,3 +86,27 @@ describe('codex hooks.json merge (TRD-006)', () => {
     expect(r.stderr).toMatch(/unreadable/);
   });
 });
+
+describe('codex hook installer warns when the guard engine cannot be found', () => {
+  test('a checkout that has packages/guards installs without a warning', () => {
+    const r = run('--codex-hooks');
+    expect(r.status).toBe(0);
+    expect(r.stderr).not.toMatch(/warning/);
+  });
+
+  test('the codex package on its own (no guards beside it) installs, exits 0 and says what is not enforced', () => {
+    const pkg = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-codex-alone-'));
+    try {
+      fs.mkdirSync(path.join(pkg, 'bin'));
+      for (const f of ['install.js', 'ensemble-codex-guard.js']) fs.copyFileSync(path.join(__dirname, '..', 'bin', f), path.join(pkg, 'bin', f));
+      const r = spawnSync(process.execPath, [path.join(pkg, 'bin', 'install.js'), '--codex-hooks'], { env: { ...process.env, CODEX_HOME: home }, encoding: 'utf8' });
+      expect(r.status).toBe(0);
+      expect(r.stderr).toMatch(/guard engine was not found/);
+      expect(r.stderr).toMatch(/git push/);
+      expect(ensembleCount(read())).toBe(1);
+      // Uninstalling needs no engine and does not warn.
+      const u = spawnSync(process.execPath, [path.join(pkg, 'bin', 'install.js'), '--uninstall-codex-hooks'], { env: { ...process.env, CODEX_HOME: home }, encoding: 'utf8' });
+      expect(u.stderr).not.toMatch(/warning/);
+    } finally { fs.rmSync(pkg, { recursive: true, force: true }); }
+  });
+});

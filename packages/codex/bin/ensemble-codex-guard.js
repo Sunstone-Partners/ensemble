@@ -83,4 +83,9 @@ function main() {
 }
 
 if (require.main === module) main();
-module.exports = { evaluate, denyJson };
+// True when the guard engine can be found from this package (the installer warns when it cannot).
+function guardsAvailable() {
+  try { loadGuards(); return true; } catch { return false; }
+}
+
+module.exports = { evaluate, denyJson, guardsAvailable };

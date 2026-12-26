@@ -124,6 +124,9 @@ function runHooks(action, env = process.env) {
   try {
     const result = action === 'uninstall' ? uninstallCodexHook(file) : installCodexHook(file);
     console.log(`ensemble-codex hook ${action}: ${result} (${file})`);
+    if (action !== 'uninstall' && !require('./ensemble-codex-guard').guardsAvailable()) {
+      console.error('warning: the guard engine was not found (packages/guards in a checkout of this repository, or an installed @sunstone-partners/ensemble-guards). Until it is, the hook blocks only a command that mentions `git push`; every other command is permitted.');
+    }
     return 0;
   } catch (err) {
     if (!(err instanceof HooksFileError)) throw err;
