@@ -65,8 +65,10 @@ export function evaluateToolCall(
     const res = g.checkBash(command, g.loadConfig(g.projectDir(input)), input.cwd);
     return res ? { block: true, reason: res.message } : undefined;
   } catch {
-    // With no guard engine (it could not be loaded) the off switch cannot be read either, so a push fails closed.
-    if (command && (g ? !safeDisabled(g) && safeGitPush(g, command) : GIT_PUSH.test(command))) {
+    // With no guard engine (it could not be loaded) the config cannot be read, so a push fails closed; the
+    // environment off switch (ENSEMBLE_GUARDS=0, the one the engine's disabled() reads) is still honoured.
+    const off = process.env.ENSEMBLE_GUARDS === "0";
+    if (command && (g ? !safeDisabled(g) && safeGitPush(g, command) : !off && GIT_PUSH.test(command))) {
       return {
         block: true,
         reason:

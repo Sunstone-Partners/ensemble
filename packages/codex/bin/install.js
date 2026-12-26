@@ -42,6 +42,13 @@ const HOOK_EVENT = 'PreToolUse';
 const HOOK_MARKER = 'ensemble-codex-guard';
 const HOOK_TARGET = path.join(PACKAGE_ROOT, 'bin', `${HOOK_MARKER}.js`);
 
+// The hook command is run by a shell. JSON quoting is not shell quoting: inside double quotes a shell still expands
+// $, a backtick and a backslash. On POSIX the path is single-quoted (a single quote inside is closed, escaped and
+// reopened); on Windows the path keeps double quotes, which cmd does not expand.
+function shellQuote(p) {
+  return process.platform === 'win32' ? JSON.stringify(p) : `'${String(p).replace(/'/g, "'\\''")}'`;
+}
+
 class HooksFileError extends Error {}
 
 function codexHooksPath(env = process.env) {
@@ -54,7 +61,7 @@ function ensembleEntry() {
     matcher: 'Bash',
     hooks: [{
       type: 'command',
-      command: `node ${JSON.stringify(HOOK_TARGET)}`,
+      command: `node ${shellQuote(HOOK_TARGET)}`,
       timeout: 30,
       statusMessage: 'Ensemble guards',
     }],

@@ -53,8 +53,8 @@ const sub = (s: string, from: string, to: string) => {
 };
 const MUTANTS: Array<[string, (s: string) => string, RegExp]> = [
   ["catch rethrows: exception escapes", (s) => sub(s, "  } catch {\n", "  } catch (e) {\n    throw e;\n"), /ordinary command|fail closed|hostile/],
-  ["git push no longer fails closed", (s) => sub(s, "if (command && (g ? !safeDisabled(g) && safeGitPush(g, command) : GIT_PUSH.test(command))) {", "if (false) {"), /git push must fail closed/],
-  ["every internal error blocks", (s) => sub(s, "command && (g ? !safeDisabled(g) && safeGitPush(g, command) : GIT_PUSH.test(command))) {", "true) {"), /ordinary command/],
+  ["git push no longer fails closed", (s) => sub(s, "if (command && (g ? !safeDisabled(g) && safeGitPush(g, command) : !off && GIT_PUSH.test(command))) {", "if (false) {"), /git push must fail closed/],
+  ["every internal error blocks", (s) => sub(s, "command && (g ? !safeDisabled(g) && safeGitPush(g, command) : !off && GIT_PUSH.test(command))) {", "true) {"), /ordinary command/],
   ["command read only after the guard code ran (the old order)", (s) => sub(sub(s, "command = typeof rawCommand === \"string\" ? rawCommand : \"\";", "command = \"\";"), "if (!command) return undefined;\n    const res", "const late = (toolInput as { command?: unknown }).command;\n    if (typeof late !== \"string\" || !late) return undefined;\n    command = late;\n    const res"), /before the command check/],
 ];
 

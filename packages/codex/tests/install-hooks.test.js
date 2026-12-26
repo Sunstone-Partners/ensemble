@@ -110,3 +110,54 @@ describe('codex hook installer warns when the guard engine cannot be found', () 
     } finally { fs.rmSync(pkg, { recursive: true, force: true }); }
   });
 });
+
+describe('codex package layouts and the installed hook command', () => {
+  const BIN = path.join(__dirname, '..', 'bin');
+  const copyBin = (dir) => {
+    fs.mkdirSync(dir, { recursive: true });
+    for (const f of ['install.js', 'ensemble-codex-guard.js']) fs.copyFileSync(path.join(BIN, f), path.join(dir, f));
+    return dir;
+  };
+
+  test('finds the guard engine installed beside the codex package, as npm lays two packages out', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-codex-npm-'));
+    try {
+      const scope = path.join(root, 'node_modules', '@sunstone-partners');
+      copyBin(path.join(scope, 'ensemble-codex', 'bin'));
+      const lib = path.join(scope, 'ensemble-guards', 'lib');
+      fs.mkdirSync(lib, { recursive: true });
+      fs.writeFileSync(path.join(lib, 'guards.js'), 'module.exports = {};\n');
+      fs.writeFileSync(path.join(lib, 'adapter-contract.js'), 'module.exports = {};\n');
+      const r = spawnSync(process.execPath, ['-e', `process.stdout.write(String(require(${JSON.stringify(path.join(scope, 'ensemble-codex', 'bin', 'ensemble-codex-guard.js'))}).guardsAvailable()))`], { encoding: 'utf8' });
+      expect(r.stdout).toBe('true');
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test('without an engine a git push is blocked, and ENSEMBLE_GUARDS=0 still turns that off', () => {
+    const pkg = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-codex-noengine-'));
+    try {
+      const guard = path.join(copyBin(path.join(pkg, 'bin')), 'ensemble-codex-guard.js');
+      const event = JSON.stringify({ session_id: 's', cwd: pkg, tool_name: 'Bash', tool_input: { command: 'git push origin main' } });
+      const run1 = (env) => spawnSync(process.execPath, [guard], { input: event, encoding: 'utf8', env: { ...process.env, ...env } });
+      const on = run1({ ENSEMBLE_GUARDS: '' });
+      expect(JSON.parse(on.stdout).hookSpecificOutput.permissionDecision).toBe('deny');
+      expect(run1({ ENSEMBLE_GUARDS: '0' }).stdout).toBe('');
+    } finally { fs.rmSync(pkg, { recursive: true, force: true }); }
+  });
+
+  test('the installed hook command is shell-quoted: a path with $, a backtick or a quote is not expanded', () => {
+    if (process.platform === 'win32') return;
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-codex-quote-'));
+    try {
+      const pkg = path.join(root, "we ird $HOME `x` it's");
+      copyBin(path.join(pkg, 'bin'));
+      const r = spawnSync(process.execPath, [path.join(pkg, 'bin', 'install.js'), '--codex-hooks'], { env: { ...process.env, CODEX_HOME: home }, encoding: 'utf8' });
+      expect(r.status).toBe(0);
+      const command = read().hooks.PreToolUse.flatMap((g) => g.hooks).find((h) => h.command.includes('ensemble-codex-guard')).command;
+      // The shell must reach the real file: an empty event is read and the hook exits 0 without output.
+      const ran = spawnSync('sh', ['-c', command], { input: '', encoding: 'utf8' });
+      expect(ran.status).toBe(0);
+      expect(ran.stderr).not.toMatch(/Cannot find module/);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+});

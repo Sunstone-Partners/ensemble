@@ -12,6 +12,8 @@ function loadGuards() {
   // Resolved at call time so a monorepo checkout and an installed layout both work.
   const candidates = [
     path.join(__dirname, '..', '..', 'guards', 'lib'),
+    // npm puts a package installed beside this one in the same scope directory, not under this package.
+    path.join(__dirname, '..', '..', 'ensemble-guards', 'lib'),
     path.join(__dirname, '..', 'node_modules', '@sunstone-partners', 'ensemble-guards', 'lib'),
   ];
   let last;
@@ -56,9 +58,11 @@ function evaluate(event, deps) {
   } catch {
     if (!command) return null;
     let push;
-    // With no guard engine (it could not be loaded) the off switch cannot be read either, so a push fails closed.
-    try { push = g ? !g.disabled() && g.mentionsGitPush(command) : GIT_PUSH.test(command); } catch {
-      push = GIT_PUSH.test(command);
+    // With no guard engine (it could not be loaded) the config cannot be read, so a push fails closed; the
+    // environment off switch (ENSEMBLE_GUARDS=0, the one the engine's disabled() reads) is still honoured.
+    const off = process.env.ENSEMBLE_GUARDS === '0';
+    try { push = g ? !g.disabled() && g.mentionsGitPush(command) : !off && GIT_PUSH.test(command); } catch {
+      push = !off && GIT_PUSH.test(command);
     }
     return push ? FAIL_CLOSED : null;
   }
