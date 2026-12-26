@@ -16,7 +16,7 @@ const MUTANTS = {
   // clobber: replace the event array instead of appending
   clobber: ['doc.hooks[HOOK_EVENT] = [...stripEnsemble(groups), ensembleEntry()];', 'doc.hooks[HOOK_EVENT] = [ensembleEntry()];'],
   // not idempotent: always append
-  duplicate: ['if (ours.length && ours.every(', 'if (false && ours.every('],
+  duplicate: ['if (ours.length === 1 && ours[0].matcher', 'if (false && ours[0].matcher'],
   // uninstall removes every PreToolUse entry
   uninstallAll: ['const kept = stripEnsemble(groups);', 'const kept = [];'],
   // a moved package keeps its stale path

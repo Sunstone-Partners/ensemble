@@ -29,7 +29,9 @@ const FAIL_CLOSED ='ensemble-guards [protected-branch]: internal error while ana
 // Codex documents `command` as a string; an argv array is tolerated defensively (never fail open on it).
 function commandText(cmd) {
   if (typeof cmd === 'string') return cmd;
-  if (Array.isArray(cmd) && cmd.every((x) => typeof x === 'string')) {
+  // An element that is not a string cannot be a shell script; read it as its text rather than dropping the command.
+  if (Array.isArray(cmd) && !cmd.every((x) => typeof x === 'string')) return cmd.map((x) => String(x)).join(' ');
+  if (Array.isArray(cmd)) {
     // Unwrap only a shell invocation (`bash -lc "<script>"`): a `-c` that belongs to another program (`git -c k=v push`)
     // is an argument, and taking the word after it as the command would hide the push.
     const isShell = (x) => /^(?:.*\/)?(?:ba|z|da|k|fi|c|tc|a)?sh$/.test(x || '');
@@ -91,8 +93,12 @@ function denyJson(reason) {
 
 function main() {
   let event = null;
-  try { event = JSON.parse(fs.readFileSync(0, 'utf8')); } catch { /* unreadable stdin: nothing to evaluate */ }
-  const reason = evaluate(event);
+  let raw = '';
+  try { raw = fs.readFileSync(0, 'utf8'); event = JSON.parse(raw); } catch { /* unreadable stdin: nothing to evaluate */ }
+  // Stdin that does not parse has no command to read; if its text mentions a git push, fail closed like any other
+  // internal error on a push (the off switch still applies).
+  const unparsedPush = event === null && GIT_PUSH.test(raw) && process.env.ENSEMBLE_GUARDS !== '0';
+  const reason = unparsedPush ? FAIL_CLOSED : evaluate(event);
   if (reason) process.stdout.write(`${denyJson(reason)}\n`);
   process.exit(0);
 }

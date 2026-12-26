@@ -987,3 +987,28 @@ describe('buildHookStdin / defaultExecutor stdin (TRD-003)', () => {
     }
   });
 });
+
+describe('the project directory the host gives the plugin reaches the guard hooks', () => {
+  const { buildHookStdin, createHookBridge } = require('../src/hooks/bridge.js');
+  it('uses the call cwd, else the project directory, else the process cwd', () => {
+    expect(JSON.parse(buildHookStdin({ tool: 'bash', args: {}, cwd: '/a' }, 'PreToolUse', '/proj')).cwd).toBe('/a');
+    expect(JSON.parse(buildHookStdin({ tool: 'bash', args: {} }, 'PreToolUse', '/proj')).cwd).toBe('/proj');
+    expect(JSON.parse(buildHookStdin({ tool: 'bash', args: {} }, 'PreToolUse')).cwd).toBe(process.cwd());
+  });
+  it('the bridge passes its project directory to the hook stdin', async () => {
+    let seen;
+    const hooks = createHookBridge({
+      config: { hooks: [{ point: 'PreToolUse', matcher: '*', command: 'g', pluginRoot: '/p' }] },
+      pluginDir: '/p', cwd: '/the/project',
+      executor: async (_c, _e, stdin) => { seen = JSON.parse(stdin); return { exitCode: 0, stdout: '', stderr: '' }; },
+    });
+    await hooks['tool.execute.before']({ tool: 'bash' }, { args: { command: 'ls' } });
+    expect(seen.cwd).toBe('/the/project');
+  });
+  it('maps OpenCode tool names with inner capitals to their Claude names', () => {
+    const name = (t) => JSON.parse(buildHookStdin({ tool: t, args: {} }, 'PreToolUse')).tool_name;
+    expect(name('webfetch')).toBe('WebFetch');
+    expect(name('notebookedit')).toBe('NotebookEdit');
+    expect(name('bash')).toBe('Bash');
+  });
+});

@@ -147,10 +147,20 @@ function buildHookEnv(input, pluginRoot) {
  * @param {string} tool
  * @returns {string}
  */
+// OpenCode's lower-case tool names whose Claude name is not just the first letter upper-cased.
+const CLAUDE_TOOL_NAMES = {
+  multiedit: 'MultiEdit',
+  webfetch: 'WebFetch',
+  websearch: 'WebSearch',
+  notebookedit: 'NotebookEdit',
+  todowrite: 'TodoWrite',
+  shell: 'Bash', // the name OpenCode's shell tool carries in newer releases
+};
+
 function claudeToolName(tool) {
   if (typeof tool !== 'string' || !tool) return '';
-  if (tool.toLowerCase() === 'multiedit') return 'MultiEdit';
-  if (tool.toLowerCase() === 'shell') return 'Bash'; // the name OpenCode's shell tool carries in newer releases
+  const known = CLAUDE_TOOL_NAMES[tool.toLowerCase()];
+  if (known) return known;
   return tool.charAt(0).toUpperCase() + tool.slice(1);
 }
 
@@ -160,9 +170,11 @@ function claudeToolName(tool) {
  *
  * @param {object} input - The OpenCode hook input context
  * @param {string} [hookEventName='PreToolUse']
+ * @param {string} [projectDir] - The project directory the host gave the plugin; used when the call carries no cwd
+ *   (OpenCode's tool hook input has none), so the guards find the project's config and not the host's cwd.
  * @returns {string} JSON text for the hook's stdin
  */
-function buildHookStdin(input, hookEventName) {
+function buildHookStdin(input, hookEventName, projectDir) {
   const src = input && typeof input === 'object' ? input : {};
   const args = src.args && typeof src.args === 'object' ? src.args : {};
   // OpenCode's edit and write tools name their target `filePath`; the guards read the Claude name `file_path`
@@ -173,7 +185,7 @@ function buildHookStdin(input, hookEventName) {
     hook_event_name: hookEventName || 'PreToolUse',
     tool_name: claudeToolName(src.tool),
     tool_input: toolInput,
-    cwd: typeof src.cwd === 'string' && src.cwd ? src.cwd : process.cwd(),
+    cwd: typeof src.cwd === 'string' && src.cwd ? src.cwd : (typeof projectDir === 'string' && projectDir ? projectDir : process.cwd()),
   };
   if (src.output !== undefined && src.output !== null) {
     payload.tool_response = String(src.output);
@@ -359,10 +371,12 @@ function failsClosed(input) {
  * @param {string} options.pluginDir - Plugin directory for env var resolution
  * @param {boolean} [options.verbose=false] - Enable verbose logging
  * @param {function} [options.executor] - Custom command executor (for testing)
+ * @param {string} [options.cwd] - The project directory (the plugin context's `directory`); the working directory the
+ *   guards resolve the project's config from when a call carries none
  * @returns {{ "tool.execute.before": function, "tool.execute.after": function }}
  */
 function createHookBridge(options) {
-  const { config, pluginDir, verbose = false, executor = defaultExecutor } = options;
+  const { config, pluginDir, verbose = false, executor = defaultExecutor, cwd: projectDir } = options;
   const hooks = config.hooks || [];
 
   const preHooks = hooks.filter(h => h.point === 'PreToolUse');
@@ -383,7 +397,7 @@ function createHookBridge(options) {
         }
 
         try {
-          const result = await executor(hook.command, env, buildHookStdin(input, 'PreToolUse'));
+          const result = await executor(hook.command, env, buildHookStdin(input, 'PreToolUse', projectDir));
 
           if (result.exitCode === GUARD_DENY_EXIT) {
             if (verbose) {
@@ -468,7 +482,7 @@ function createHookBridge(options) {
           }
 
           try {
-            await executor(hook.command, env, buildHookStdin(input, 'PostToolUse'));
+            await executor(hook.command, env, buildHookStdin(input, 'PostToolUse', projectDir));
           } catch (err) {
             if (verbose) {
               console.error(

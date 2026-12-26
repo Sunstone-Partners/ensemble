@@ -50,6 +50,12 @@ function codexBattery(src) {
   return v;
 }
 async function bridgeBattery(src) {
+  // The bridge runs in this process, where the off switch may be set; the spawned batteries delete it from the child's env.
+  const saved = process.env.ENSEMBLE_GUARDS;
+  delete process.env.ENSEMBLE_GUARDS;
+  try { return await bridgeBatteryInner(src); } finally { if (saved !== undefined) process.env.ENSEMBLE_GUARDS = saved; }
+}
+async function bridgeBatteryInner(src) {
   const v = [];
   const m = new Module(BRIDGE, null);
   m.filename = BRIDGE;

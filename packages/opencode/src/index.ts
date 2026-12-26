@@ -122,7 +122,7 @@ function createEnsembleInfoTool(): ToolDefinition {
  * Scans the Ensemble monorepo for hooks.json files and creates OpenCode-compatible
  * hook registrations that bridge PreToolUse/PostToolUse to tool.execute.before/after.
  */
-function loadHookBridge(rootDir: string): {
+function loadHookBridge(rootDir: string, projectDir?: string): {
   "tool.execute.before": (input: HookInput, output: HookOutput) => Promise<void>;
   "tool.execute.after": (input: HookInput, output: HookOutput) => Promise<void>;
 } {
@@ -154,6 +154,7 @@ function loadHookBridge(rootDir: string): {
   return createHookBridge({
     config: { hooks: allHooks },
     pluginDir: rootDir,
+    cwd: projectDir,
     verbose: false,
   });
 }
@@ -164,11 +165,11 @@ function loadHookBridge(rootDir: string): {
  * Registers Ensemble-specific custom tools and hook bridges that adapt
  * Ensemble's PreToolUse/PostToolUse hooks to OpenCode's typed hook API.
  *
- * @param _ctx - Plugin context provided by OpenCode runtime
+ * @param ctx - Plugin context provided by OpenCode runtime
  * @returns Hook and tool registrations
  */
 export const EnsemblePlugin: Plugin = async (
-  _ctx: PluginInput
+  ctx: PluginInput
 ): Promise<PluginHooks> => {
   // Determine the monorepo root from the plugin directory
   // packages/opencode/src/index.ts -> 3 levels up to root
@@ -176,7 +177,9 @@ export const EnsemblePlugin: Plugin = async (
   const rootDir = path.resolve(pluginSrcDir, "..", "..", "..");
 
   // Load hook bridge (DIST-003: wire up hook bridge from OC-S2-HK-*)
-  const hookBridge = loadHookBridge(rootDir);
+  // The guards find the project's config from the working directory; OpenCode's tool hook input carries none, so
+  // hand the bridge the project directory the host gave the plugin.
+  const hookBridge = loadHookBridge(rootDir, ctx && (ctx.directory || ctx.worktree));
 
   return {
     // Custom tools available to the AI (DIST-002)

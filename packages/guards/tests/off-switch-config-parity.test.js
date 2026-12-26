@@ -49,12 +49,13 @@ const drivers = {
   opencode: async ({ withCwd = true, bridgeModule } = {}) => {
     const m = marker();
     const mod = bridgeModule || require(BRIDGE_SRC);
+    // OpenCode's tool hook input carries no cwd; the plugin hands the bridge the project directory it was given.
     const bridge = mod.createHookBridge({
       config: { hooks: [{ point: 'PreToolUse', matcher: '*', command: `node ${PRE_BASH}`, pluginRoot: elsewhere }] },
       pluginDir: elsewhere,
+      ...(withCwd ? { cwd: repo } : {}),
     });
     const input = { tool: 'bash', args: { command: cmdFor(m) } };
-    if (withCwd) input.cwd = repo;
     const out = { cancel: false };
     const prev = process.cwd();
     process.chdir(elsewhere);
@@ -93,7 +94,7 @@ describe('falsifiability (mutants must go red)', () => {
   });
   test('opencode bridge whose stdin omits cwd loses the config (mutant of buildHookStdin)', async () => {
     const src = fs.readFileSync(BRIDGE_SRC, 'utf8');
-    const mutated = src.replace(/cwd: typeof src\.cwd === 'string' && src\.cwd \? src\.cwd : process\.cwd\(\),/, '');
+    const mutated = src.replace(/cwd: typeof src\.cwd === 'string' && src\.cwd \? src\.cwd : \(typeof projectDir === 'string' && projectDir \? projectDir : process\.cwd\(\)\),/, '');
     expect(mutated).not.toBe(src);
     const f = path.join(markerDir, 'bridge-mutant.js');
     fs.writeFileSync(f, mutated);

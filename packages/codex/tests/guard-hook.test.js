@@ -160,3 +160,19 @@ describe('an argv command that wraps a shell is judged by what the shell runs', 
     expect(commandText(command)).toMatch(/git\s+push/);
   });
 });
+
+describe('commands the hook cannot read as a clean string still fail closed on a push', () => {
+  const { commandText } = require('../bin/ensemble-codex-guard');
+  test('an argv with a non-string element keeps its text', () => {
+    expect(commandText(['git', 'push', 1, null, 'origin', 'main'])).toMatch(/git push/);
+  });
+  test('stdin that does not parse but mentions a git push is denied', () => {
+    const { spawnSync } = require('child_process');
+    const r = spawnSync(process.execPath, [require('path').resolve(__dirname, '../bin/ensemble-codex-guard.js')], {
+      input: '{"tool_name":"Bash","tool_input":{"command":"git push origin main"', encoding: 'utf8', env: { ...process.env, ENSEMBLE_GUARDS: '' },
+    });
+    expect(r.stdout).toMatch(/permissionDecision":"deny/);
+    const ok = spawnSync(process.execPath, [require('path').resolve(__dirname, '../bin/ensemble-codex-guard.js')], { input: 'not json', encoding: 'utf8' });
+    expect(ok.stdout).toBe('');
+  });
+});

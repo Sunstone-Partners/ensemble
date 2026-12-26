@@ -24,7 +24,7 @@ const MUTANTS = {
   // engine verdict discarded
   engineIgnored: ['return res ? res.message : null;', 'return null;'],
   // argv-array command shape fails open
-  arrayFailsOpen: ["if (Array.isArray(cmd) && cmd.every((x) => typeof x === 'string')) {", 'if (false) {'],
+  arrayFailsOpen: ["if (Array.isArray(cmd)) {\n    // Unwrap only", 'if (false) {\n    // Unwrap only'],
   // internal error on git push no longer fails closed
   noFailClosed: ['return push ? FAIL_CLOSED : null;', 'return null;'],
 };

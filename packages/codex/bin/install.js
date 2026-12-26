@@ -124,7 +124,8 @@ function installCodexHook(file) {
   const want = ensembleEntry().hooks[0].command;
   const ours = groups.filter(isEnsembleEntry);
   // Already installed at this package's current path: nothing to do.
-  if (ours.length && ours.every((g) => g.hooks.every((h) => !isMarked(h) || h.command === want))) return 'unchanged';
+  const wantMatcher = ensembleEntry().matcher;
+  if (ours.length === 1 && ours[0].matcher === wantMatcher && ours[0].hooks.every((h) => !isMarked(h) || h.command === want)) return 'unchanged';
   // Absent, or recorded at another path (the package moved or was upgraded): drop our hooks and write the current one.
   doc.hooks[HOOK_EVENT] = [...stripEnsemble(groups), ensembleEntry()];
   writeHooksFile(file, doc);

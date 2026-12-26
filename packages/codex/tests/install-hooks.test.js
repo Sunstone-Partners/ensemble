@@ -184,3 +184,26 @@ describe('codex hook installer: moved package and shared groups', () => {
     expect(left[0].hooks).toEqual([ATUIN.hooks[0]]);
   });
 });
+
+describe('an installed entry that no longer matches what the installer writes is repaired', () => {
+  const base = () => ({ hooks: { PreToolUse: [ATUIN] } });
+  test('a hand-edited matcher is restored, and the report is "updated"', () => {
+    seed(base());
+    run('--codex-hooks');
+    const doc = read();
+    doc.hooks.PreToolUse.find((g) => g.hooks.some((h) => h.command.includes('ensemble-codex-guard'))).matcher = 'Read';
+    seed(doc);
+    const r = run('--codex-hooks');
+    expect(r.stdout).toMatch(/hook install: updated/);
+    expect(read().hooks.PreToolUse.find((g) => g.hooks.some((h) => h.command.includes('ensemble-codex-guard'))).matcher).toBe('Bash');
+  });
+  test('a duplicated entry is reduced to one', () => {
+    seed(base());
+    run('--codex-hooks');
+    const doc = read();
+    doc.hooks.PreToolUse.push(JSON.parse(JSON.stringify(doc.hooks.PreToolUse[doc.hooks.PreToolUse.length - 1])));
+    seed(doc);
+    run('--codex-hooks');
+    expect(ensembleCount(read())).toBe(1);
+  });
+});
