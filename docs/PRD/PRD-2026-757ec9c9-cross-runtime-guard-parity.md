@@ -1,12 +1,12 @@
 ---
 document_id: PRD-2026-757ec9c9
 label: prd-cross-runtime-guard-parity
-version: 1.0.0
+version: 1.1.0
 status: Draft
 date: 2026-12-26
 scale_depth: LIGHT
 total_requirements: 9
-readiness_score: 4.0
+readiness_score: 4.25
 design_readiness_score: null
 ---
 
@@ -15,7 +15,10 @@ design_readiness_score: null
 ## PRD Health Summary
 
 - **Risk flags:** REQ-003, REQ-004, REQ-005, REQ-006, REQ-008, REQ-009
-- **Dependencies:** 6 cross-requirement dependencies (see Dependency Map)
+- **Dependencies:** 5 cross-requirement dependencies (see Dependency Map). The draft
+  stated 6; that count predated the merge of REQ-010 into REQ-008 and was never corrected.
+- **Priorities:** 7 Must, 2 Should, 0 Could, 0 Won't
+- **Acceptance criteria:** 26, all Given/When/Then; every Must REQ has ≥2, every Should ≥1
 - **Unresolved clarification markers:** 0 (all four answered; see Resolved Clarifications)
 - **Constitution compliance:** not assessed (LIGHT depth, Draft)
 
@@ -26,6 +29,39 @@ design_readiness_score: null
 **Users:** The repository operator, who works across Claude Code, Pi, Codex and OpenCode against the same repositories.
 
 **Outcome:** A shared parity-probe suite in which the same guard test cases block identically on every supported runtime, backed by one thin adapter per runtime.
+
+## User Analysis
+
+**Who.** One primary user: the repository operator. This PRD adds no new persona and no
+end-user-facing surface. The operator is the person who decides whether a guard fires, and
+they move between Claude Code, Pi, Codex and OpenCode across the same working day against
+the same repositories.
+
+**Current behavior by runtime.**
+
+| Runtime | Tool-call enforcement | Stop/DoD enforcement | Notes |
+|---|---|---|---|
+| Claude Code | yes | yes | The reference implementation every other runtime is measured against |
+| OpenCode | **no — fail-open** | no | Bridge passes env vars; guards read stdin, so every guarded command is allowed |
+| Pi | no | no (cannot deny stop) | `agent_before_settle` can only request a continuation |
+| Codex | no | unproven | Reads only `$CODEX_HOME/hooks.json`; deny needs stdout JSON, not `exit 2` |
+
+**What the operator actually needs.** Not four separate guard systems, but one verdict per
+command that holds regardless of which runtime issued it. Today that guarantee is
+incidental: it holds only when the operator is in Claude Code. The failure is quiet — a
+protected branch looks protected because it is protected in the repository the operator
+prefers, and the same branch is unprotected in the three they also use.
+
+**Operator constraints that shape the design.**
+
+1. Their `~/.codex/hooks.json` holds working personal hooks (Orca, atuin). Any installer
+   that clobbers it destroys a working setup, and the damage is invisible — enforcement
+   silently stops while everything still looks installed.
+2. They accept client-side guards as advisory, not authoritative. Server-side branch
+   protection is the real boundary; these guards exist to stop an agent walking into a
+   rejected push, not to defend against a hostile one.
+3. They will run anything invasive personally. Nothing in this PRD may write to personal
+   config as a side effect of a build, test or install step.
 
 ## Scope
 
@@ -56,14 +92,14 @@ Verified facts that constrain the design:
 
 ## Functional Requirements
 
-### REQ-001: OpenCode bridge delivers the guard's stdin contract (Must)
+### REQ-001: OpenCode bridge delivers the guard's stdin contract (Must · Complexity: Low)
 
 The OpenCode hook bridge writes the tool event to the guard hook's stdin as JSON in the shape the guards already read, in addition to the environment variables it sends today.
 
 - AC-001-1: Given a guarded repository with a protected-branch rule, when OpenCode invokes a `git push` to the protected branch, then the guard receives a stdin JSON payload and the tool call is cancelled.
 - AC-001-2: Given a permitted command such as `ls -la`, when OpenCode invokes it, then the guard allows the call and produces no user-visible output.
 
-### REQ-002: Pi extension enforces guards through its tool_call hook (Must)
+### REQ-002: Pi extension enforces guards through its tool_call hook (Must · Complexity: Medium)
 
 The Pi extension registers a `tool_call` handler that translates the Pi event into the guard's stdin contract, runs the guard, and blocks the tool when the guard returns a non-zero status.
 
@@ -71,7 +107,7 @@ The Pi extension registers a `tool_call` handler that translates the Pi event in
 - AC-002-2: Given a permitted command, when Pi invokes it, then the tool call proceeds unimpeded.
 - AC-002-3: Given a Pi tool named `bash`, `edit` or `write`, when the guard evaluates it, then the handler maps the lowercase name to the casing the guard expects.
 
-### REQ-003: Codex enforcement uses Codex's deny protocol (Must)
+### REQ-003: Codex enforcement uses Codex's deny protocol (Must · Complexity: High)
 
 [RISK: Codex ignores `exit 2`, so a guard that blocks the Claude way would report a block while the command still runs — a guard that looks armed and enforces nothing.]
 
@@ -79,10 +115,20 @@ A Codex hook entry runs the guard and expresses a block using the stdout deny JS
 
 [INFERENCE: Codex's deny protocol was proven with a stub script emitting deny JSON, not with the real guard behind it. The one end-to-end run never reached a clean block because the probe repository had no remote configured. "Codex blocks when wired to the real guard" is unverified and AC-003-1 exists to verify it.]
 
-- AC-003-1: Given a guarded repository, when Codex invokes a `git push` to the protected branch, then the command does not execute and the deny reason is reported.
+**Sequencing decision (from the operator):** REQ-003 is not claimed complete on the strength
+of its design. A TRD task must execute AC-003-1 against the real guard end-to-end before
+this requirement may be marked done, and no documentation may describe Codex as enforcing
+until that task's evidence exists.
+
+- AC-003-1: Given a guarded repository whose remote is reachable, when Codex invokes a `git push` to the protected branch, then the command does not execute, no commit lands on the protected branch, and the deny reason is reported.
 - AC-003-2: Given a permitted command, when Codex invokes it, then the command executes normally and the hook emits no deny JSON.
 
-### REQ-004: A shared parity-probe suite proves per-runtime enforcement (Must)
+**Verified constraint behind AC-003-1:** the earlier probe could not reach a clean block
+because its scratch repository had no remote, so the push failed for an unrelated reason and
+the assertion proved nothing. AC-003-1 therefore requires a reachable remote, which is why
+this REQ stays [INFERENCE] until a TRD task supplies one.
+
+### REQ-004: A shared parity-probe suite proves per-runtime enforcement (Must · Complexity: Medium)
 
 [RISK: without this, a runtime can be documented as guarded while its adapter is not loaded — the exact failure mode that produced the OpenCode fail-open]
 
@@ -93,7 +139,7 @@ One suite, written against the guard's stdin contract rather than any host API, 
 - AC-004-1: Given the suite with no adapter installed, when it runs against any runtime, then that runtime is reported as not enforcing rather than passing vacuously.
 - AC-004-2: Given the suite and one runtime with a working adapter, when it runs, then that runtime's every guard case blocks identically to the Claude Code result while the remaining runtimes still report not enforcing.
 
-### REQ-005: The Codex installer merges without clobbering (Must)
+### REQ-005: The Codex installer merges without clobbering (Must · Complexity: High)
 
 [RISK: the operator's `~/.codex/hooks.json` holds Orca and atuin entries; a clobber destroys working personal configuration]
 
@@ -107,7 +153,7 @@ Because Codex reads only `$CODEX_HOME/hooks.json`, enabling Codex enforcement re
 - AC-005-4: Given `$CODEX_HOME/hooks.json` absent, the installer runs, creates the file containing only the ensemble entry, and exits zero.
 - AC-005-5: Given `$CODEX_HOME/hooks.json` present but unreadable, or present and not a JSON object containing a `hooks` object, the installer exits non-zero with a message naming the problem and leaves the file byte-identical.
 
-### REQ-006: An adapter failure never escapes as an exception (Must)
+### REQ-006: An adapter failure never escapes as an exception (Must · Complexity: Medium)
 
 [RISK: Pi blocks a tool whenever a `tool_call` handler throws, so a crashing adapter would halt every bash call in the session — the inverse of the guards' documented fail-open contract. "Fail open" alone does not express this: the adapter must guarantee no exception escapes.]
 
@@ -117,14 +163,19 @@ An adapter that cannot evaluate a guard allows the tool call. On runtimes whose 
 - AC-006-2: Given a command whose text mentions `git push` and an internal guard error, when the tool call is made, then the call is blocked, preserving the guards' existing fail-closed exception.
 - AC-006-3: Given a test that injects a crashing guard behind each adapter, when the adapter is exercised, then no exception escapes the adapter and the runtime does not lock the session.
 
-### REQ-007: Off-switch and project config work on every runtime (Should)
+### REQ-007: Off-switch and project config work on every runtime (Should · Complexity: Low)
 
 Each runtime supplies the environment the guards depend on for the `ENSEMBLE_GUARDS=0` off-switch and for locating project configuration, so the operator can disable guards uniformly.
+
+**Priority note.** REQ-007 is tagged Should, but REQ-002, REQ-003 and REQ-009 all depend on
+it, so in practice it must land first or those Musts cannot pass. The Should tag reflects
+that no runtime is worse off if it ships alone; it does not license deferring it below its
+dependents. Treat REQ-007 as a scheduling prerequisite, not optional work.
 
 - AC-007-1: Given `ENSEMBLE_GUARDS=0` set, when any supported runtime invokes a guarded command, then the guard allows it.
 - AC-007-2: Given a repository with a `.ensemble/guards.json` rule, when any supported runtime invokes a matching command, then the guard reads that project configuration.
 
-### REQ-008: Claims of enforcement follow the parity result (Should)
+### REQ-008: Claims of enforcement follow the parity result (Should · Complexity: Low)
 
 [RISK: this is the failure mode that produced the OpenCode fail-open — a runtime reading as armed while nothing enforces anything. Stating enforcement merely because adapter source exists would re-introduce the very overclaim this requirement exists to prevent.]
 
@@ -132,9 +183,10 @@ Each runtime supplies the environment the guards depend on for the `ENSEMBLE_GUA
 
 - AC-008-1: Given the coverage documentation, when REQ-004 reports a runtime passing, then that row states enforcement is active, names its mechanism, and cites the parity result.
 - AC-008-2: Given a runtime with no adapter, or an adapter REQ-004 cannot prove, then no surface states that runtime enforces guards.
-- AC-008-3: Given a runtime whose stop boundary cannot deny a stop, then the documentation reports DoD enforcement as degraded rather than enforced.
+- AC-008-3: Given a runtime whose stop boundary cannot deny a stop, when the coverage documentation is read, then the DoD row for that runtime states degraded rather than enforced. This AC governs documentation only; AC-009-1 governs the runtime's actual stop behavior. Where the two apply to the same runtime, AC-009-1 decides what the runtime does and AC-008-3 decides what the docs may claim about it.
+- AC-008-4: Given a runtime on which OpenCode DoD parity was deferred (see Resolved Clarifications), when the coverage documentation is read, then its DoD row states not enforced, and no surface implies the DoD gate is armed there.
 
-### REQ-009: DoD gate parity on runtimes with a stop boundary (Must)
+### REQ-009: DoD gate parity on runtimes with a stop boundary (Must · Complexity: Medium)
 
 [RISK: `stop-gate.js` is a second guard hook. A runtime that enforces tool calls but not the DoD gate still lets an agent finish work without running the acceptance command, and half-parity is easier to mistake for full parity.]
 
@@ -142,8 +194,13 @@ The DoD gate fires on session stop rather than per tool call, so it needs its ow
 
 - AC-009-1: Given a repository with an unaccepted DoD command, when the agent attempts to stop on a runtime with a deny-capable stop boundary, then the stop is refused and the gate's message is delivered.
 - AC-009-2: Given a runtime whose stop boundary can only request a continuation rather than deny a stop, then enforcement is reported as degraded rather than enforced, and the documentation names the difference.
+- AC-009-3: Given OpenCode, which has no session-stop hook wired today and whose DoD parity was deferred by operator decision, when the parity suite reports DoD status, then OpenCode is reported as DoD-not-enforced and no work in this PRD adds a session-stop surface to OpenCode.
 
 **Verified constraint behind AC-009-2:** Pi's `agent_before_settle` can append entries and request one continuation; it cannot deny a stop, and an unconditional continuation loops. Pi therefore cannot offer Claude-equivalent stop denial, and REQ-009 requires that limitation to be reported rather than papered over.
+
+**Verified constraint behind AC-009-3:** OpenCode's bridge exposes tool-call events only.
+Adding a session-stop surface is new plugin work beyond wiring the existing guards through,
+so it is out of scope here and the coverage table must say so rather than implying parity.
 
 ## Dependency Map
 
@@ -208,27 +265,52 @@ reason a requirement reads the way it does now.
   install for every new user.
 - **REQ-008 / REQ-010 duplication:** merged into REQ-008; REQ-010 removed.
 
+## Refined in v1.1.0
+
+Seven findings from the refine pass, all applied:
+
+1. **Health Summary dependency count corrected** from 6 to 5. The stale figure predated the
+   merge of REQ-010 into REQ-008.
+2. **AC-008-3 now states its boundary against AC-009-1.** The two govern different things —
+   AC-009-1 decides what the runtime does, AC-008-3 decides what the docs may claim — and the
+   draft left a reader to guess which won.
+3. **AC-008-4 added** so the deferred-OpenCode decision is verified, not just recorded.
+   Without it, nothing asserted OpenCode reports DoD as not enforced.
+4. **Complexity tags added to all nine REQs** (2 High, 4 Medium, 3 Low), pairing with the
+   existing RISK markers as the create-prd convention expects.
+5. **REQ-003's sequencing decision recorded in the requirement itself**, not only in the
+   clarification section, so a TRD inherits it. AC-003-1 now also requires a reachable
+   remote, which is the specific reason the earlier probe could not prove a clean block.
+6. **REQ-007's Should tag annotated** as a scheduling prerequisite. It is a Must in practice
+   because REQ-002, REQ-003 and REQ-009 all depend on it.
+7. **Version bumped to 1.1.0** — the absent/malformed split changed a Must requirement's
+   observable behavior, which 1.0.0 no longer describes.
+
 ## Implementation Readiness Gate
 
-Re-scored after the operator resolved all four clarifications. The draft scored 4.0 (PASS)
-before its own findings existed; that score was not trustworthy, since the findings below
-were already visible in it.
+Re-scored after the v1.1.0 refinement. History of this score, in order: the original draft
+self-scored 4.0 (PASS) before its own findings existed, which was not trustworthy; the
+post-clarification pass scored 4.0; this pass scores 4.25 on the strength of seven applied
+refinements.
 
 | Dimension | Score | Rationale |
 |---|---|---|
-| Completeness | 4 | DoD gate covered (REQ-009); OpenCode and Pi DoD limits now explicit decisions, not gaps |
-| Testability | 4 | REQ-004 ordered first as a falsifiable baseline; AC-006-3 injects a real crash |
-| Clarity | 4 | No open markers; absent-vs-malformed install behavior split into separate ACs |
+| Completeness | 4 | DoD gate covered (REQ-009); OpenCode and Pi DoD limits are verified ACs (AC-008-4, AC-009-3), not just recorded decisions |
+| Testability | 5 | REQ-004 is a falsifiable baseline ordered first; AC-006-3 injects a real crash; AC-003-1 now names the reachable-remote condition the earlier probe was missing |
+| Clarity | 4 | No open markers; install behavior split into separate ACs; AC-008-3/AC-009-1 boundary stated |
 | Feasibility | 4 | Mechanisms verified by probe; Codex install is operator-run, never unattended |
 
-**Overall: 4.0 (PASS)** — meets the threshold. Two conditions travel with that score and
-are not resolved by it:
+**Overall: 4.25 (PASS)** — above the 4.0 threshold. Three conditions travel with that score
+and none is resolved by it:
 
 1. REQ-003 remains [INFERENCE]. Its deny protocol was proven with a stub, not with the real
-   guard behind it, so AC-003-1 must be executed before REQ-003 is called done.
+   guard behind it. AC-003-1 must be executed with a reachable remote before REQ-003 is
+   called done — this is now stated inside the requirement, so a TRD inherits it.
 2. The score assumes REQ-005's absent/malformed split. That rule was wrong in the draft and
    is only correct now; if a future revision reintroduces "absent → abort", the score is
    invalid again.
+3. REQ-007 is tagged Should but is a scheduling prerequisite. A TRD that honours the tag
+   literally will order it after its dependents and fail REQ-002, REQ-003 and REQ-009.
 
 ## Adversarial Review Findings
 
@@ -271,3 +353,11 @@ Raised during self-critique. Items 3 and 5 were resolved by the clarifications a
    state enforcement is active once an adapter ships, with no requirement that
    the claim be backed by REQ-004's parity result. Docs could therefore claim
    parity no probe has demonstrated.
+
+## Version History
+
+| Version | Date | Change |
+|---|---|---|
+| 1.0.0 | 2026-12-26 | Initial draft. Self-scored 4.0 (PASS) before its own adversarial findings existed. |
+| 1.0.1 | 2026-12-26 | Operator resolved all four clarifications. REQ-005's absent-vs-malformed install behavior split into AC-005-4 and AC-005-5, correcting a defect that would have made Codex enforcement uninstallable for a new user. Re-scored 3.75 (CONCERNS) → 4.0 (PASS). |
+| 1.1.0 | 2026-12-26 | Refine pass applied seven findings: dependency count corrected, AC-008-3/AC-009-1 boundary stated, AC-008-4 and AC-009-3 added, complexity tags on all nine REQs, REQ-003 sequencing decision recorded in-requirement, REQ-007 annotated as a scheduling prerequisite, and User Analysis plus Version History sections added. Re-scored 4.0 → 4.25 (PASS). |
