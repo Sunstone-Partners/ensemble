@@ -23,6 +23,7 @@ const USAGE = [
   '  list    [--store <file>]',
   '  revoke  --id dod|check:<name> [--project <dir>] [--store <file>]',
   'Without an interactive terminal, accept needs --digest equal to the current digest (see the digest verb).',
+  'The recorded acceptance names how it was granted (terminal or digest), so trust-cli.js list shows it.',
 ].join('\n');
 
 const NOT_COVERED = [
@@ -32,6 +33,10 @@ const NOT_COVERED = [
 ].join('\n');
 
 const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+/** Pause without spinning the CPU while waiting for stdin to become readable. */
+function sleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
 const VALUE_FLAGS = new Set(['--id', '--command', '--digest', '--project', '--store']);
 
 function shq(s) { return `'${String(s).replace(/'/g, `'\\''`)}'`; }
@@ -80,7 +85,18 @@ function readLineSync() {
   let line = '';
   for (;;) {
     let n;
-    try { n = fs.readSync(0, buf, 0, 1, null); } catch { break; }
+    try {
+      n = fs.readSync(0, buf, 0, 1, null);
+    } catch (e) {
+      // A non-blocking stdin (agent host, wrapper) reports EAGAIN when no
+      // input is ready yet. That is "not yet", not "no answer": wait for the
+      // next byte instead of recording an empty answer and refusing.
+      if (e && (e.code === 'EAGAIN' || e.code === 'EWOULDBLOCK')) {
+        sleep(10);
+        continue;
+      }
+      break;
+    }
     if (n === 0 || buf[0] === 10) break;
     line += String.fromCharCode(buf[0]);
   }
@@ -105,7 +121,7 @@ function main(argv, ctx = {}) {
     if (verb === 'list') {
       const rows = acceptance.list(storeOpts);
       if (rows.length === 0) out('No accepted commands.');
-      for (const r of rows) out(`${r.id}\t${r.project}\t${r.digest}\t${r.trusted_at}`);
+      for (const r of rows) out(`${r.id}\t${r.project}\t${r.digest}\t${r.trusted_at}\t${r.via || 'unknown'}`);
       return 0;
     }
 
@@ -132,6 +148,7 @@ function main(argv, ctx = {}) {
 
     const stdin = ctx.stdin || process.stdin;
     const interactive = Boolean(stdin.isTTY) && Boolean(ctx.stdoutIsTTY !== undefined ? ctx.stdoutIsTTY : stdout.isTTY);
+    let via;
     if (interactive) {
       out(`Accept this command for ${project}?\n`);
       out(`  id:      ${id}\n  command: ${command}\n  digest:  ${digest}\n`);
@@ -139,6 +156,7 @@ function main(argv, ctx = {}) {
       stdout.write('Type "yes" to accept: ');
       const answer = (ctx.readAnswer || readLineSync)();
       if (String(answer).trim() !== 'yes') return fail('not accepted; nothing was recorded');
+      via = 'terminal';
     } else {
       if (opts.digest === undefined) {
         return fail(`no interactive terminal and no --digest: nothing was recorded. Run this in your own terminal, or pass --digest ${digest} after reviewing the command.\n${NOT_COVERED}`);
@@ -146,9 +164,13 @@ function main(argv, ctx = {}) {
       if (!DIGEST_RE.test(opts.digest) || opts.digest !== digest) {
         return fail(`--digest does not match the command's current digest (${digest}): nothing was recorded. The command or its definitions changed, or the digest is wrong.`);
       }
+      via = 'digest';
     }
-    acceptance.accept(project, id, command, storeOpts);
-    out(`Accepted ${id} for ${project}.\n${NOT_COVERED}`);
+    // Record how the acceptance was granted so an agent-granted trust is
+    // distinguishable from a human-confirmed one (REQ-008 audit).
+    acceptance.accept(project, id, command, { ...storeOpts, via });
+    out(`Accepted ${id} for ${project} (granted via ${via === 'terminal' ? 'your terminal' : 'an explicit --digest'}).`);
+    out(`\n${NOT_COVERED}`);
     return 0;
   } catch (e) {
     return fail(e && e.message ? e.message : String(e));
