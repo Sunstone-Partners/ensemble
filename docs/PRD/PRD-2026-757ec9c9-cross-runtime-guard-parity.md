@@ -1,7 +1,7 @@
 ---
 document_id: PRD-2026-757ec9c9
 label: prd-cross-runtime-guard-parity
-version: 1.1.1
+version: 1.1.2
 status: Draft
 date: 2026-12-26
 scale_depth: LIGHT
@@ -161,9 +161,9 @@ Because Codex reads only `$CODEX_HOME/hooks.json`, enabling Codex enforcement re
 ### REQ-006: An adapter failure never escapes as an exception
 **Priority:** Must | **Complexity:** Medium
 
-[RISK: Pi blocks a tool whenever a `tool_call` handler throws, so a crashing adapter would halt every bash call in the session — the inverse of the guards' documented fail-open contract. "Fail open" alone does not express this: the adapter must guarantee no exception escapes.]
+[RISK: the host's treatment of a throwing handler differs by runtime, and neither direction can be assumed. Measured on Pi 1.2.0: the extension runner catches a throwing `tool_call` handler and reports it through `onError` without blocking the call, so a throw there fails **open** — the opposite of this draft's original assumption. The requirement is unchanged in substance but its rationale is corrected: "no exception may escape" is required because each runtime must observe an explicit verdict rather than an accident of the host's error handling, not because a throw would block. The adapter converts every internal error itself — allow, or block for the `git push` case — so the fail-open verdict is what the host observes.]
 
-An adapter that cannot evaluate a guard allows the tool call. On runtimes whose host treats a throwing handler as a block, the adapter must contain every internal error itself so the fail-open verdict is what the host observes.
+An adapter that cannot evaluate a guard allows the tool call. The adapter must contain every internal error itself and return an explicit verdict, so the fail-open decision is the one the host observes. Where the host treats a throwing handler as a block rather than an error, the same containment is what prevents the crash; where it treats a throw as an error, the containment is what prevents a silent fail-open.
 
 - AC-006-1: Given a guard that raises an internal error while evaluating an ordinary command, when the tool call is made, then the tool call proceeds and the host reports allow.
 - AC-006-2: Given a command whose text mentions `git push` and an internal guard error, when the tool call is made, then the call is blocked, preserving the guards' existing fail-closed exception.
@@ -370,3 +370,4 @@ Raised during self-critique. Items 3 and 5 were resolved by the clarifications a
 | 1.0.0 | 2026-12-26 | Initial draft. Self-scored 4.0 (PASS) before its own adversarial findings existed. The operator then resolved all four clarifications, during which REQ-005's absent-vs-malformed install behavior split into AC-005-4 and AC-005-5 — correcting a defect that would have made Codex enforcement uninstallable for a new user. Re-scored 3.75 (CONCERNS) → 4.0 (PASS). |
 | 1.1.0 | 2026-12-26 | Refine pass applied seven findings: dependency count corrected, AC-008-3/AC-009-1 boundary stated, AC-008-4 and AC-009-3 added, complexity tags on all nine REQs, REQ-003 sequencing decision recorded in-requirement, REQ-007 annotated as a scheduling prerequisite, and User Analysis plus Version History sections added. Re-scored 4.0 → 4.25 (PASS). |
 | 1.1.1 | 2026-12-26 | Tooling-readability pass during TRD Phase 1: moved MoSCoW priority and complexity tags out of the REQ headings onto dedicated `**Priority:** … / **Complexity:** …` lines (the inline form resolved to `null` and silently disabled the Must/Should coverage gate); re-wrapped two prose mentions so no line begins with an AC id, which had been overwriting the AC-009-1, AC-008-3 and AC-006-3 definitions; added the missing `when` clause to AC-005-4, AC-005-5, AC-008-2 and AC-009-2. All 9 REQs and 26 ACs now parse complete with priorities intact. No scope or requirement change. |
+| 1.1.2 | 2026-12-26 | Corrected REQ-006's stated rationale. The draft asserted that Pi blocks a tool when a `tool_call` handler throws. Measured against the installed host, the extension runner catches a throwing handler and reports it through `onError` without blocking, so a throw on Pi fails **open**. The requirement is unchanged in substance — the adapter must still contain every internal error and return an explicit verdict — but the reason is now that each runtime must observe a deliberate verdict rather than an accident of the host's error handling. Found while authoring the TRD; the TRD was written to the measured mechanism, not to the assertion. |
