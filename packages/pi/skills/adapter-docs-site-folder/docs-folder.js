@@ -133,7 +133,7 @@ function upsert(folderDir, args) {
 
   let action = previous ? 'updated' : 'created';
   if (previous && previous.path === relative && previous.fileSha === fileSha && previous.contentHash === args.hash) {
-    let onDisk = null;
+    let onDisk;
     try {
       onDisk = sha256(fs.readFileSync(target));
     } catch {
