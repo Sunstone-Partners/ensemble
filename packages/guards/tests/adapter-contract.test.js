@@ -60,7 +60,7 @@ describe('AC-007-2: project config found from adapter-supplied cwd', () => {
     expect(run({ cwd: path.join(repo, 'src') }).status).toBe(2);
   });
   test('mutant: an adapter that omits cwd cannot find the config (suite can fail)', () => {
-    expect(run({ withCwd: false }).status).not.toBe(2);
+    expect(run({ withCwd: false }).status).toBe(0);
   });
 });
 

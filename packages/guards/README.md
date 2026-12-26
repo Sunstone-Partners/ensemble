@@ -8,7 +8,7 @@ Hooks that enforce rules prompts only request. Any internal error fails open (ex
 | `bypass-flags` | `--no-verify`, `--no-gpg-sign` on git commands |
 | `br-close-reason` | `br close` without non-empty `--reason` |
 | `dod` | Stop/SubagentStop: an unaccepted Definition-of-Done command is not run — a visible warning is printed and the stop proceeds (exit 0). Opt-in. |
-| `trust-self-accept` | An agent accepting a command for itself or writing the trust store (`~/.ensemble/trusted-hooks.json`). Not disableable: neither a repository `disable` entry nor `ENSEMBLE_GUARDS=0` applies. |
+| `trust-self-accept` | An agent accepting a command for itself or writing the trust store (`~/.ensemble/trusted-hooks.json`). Not disableable: neither a repository `disable` entry nor `ENSEMBLE_GUARDS=0` applies. On Codex the hook matches `Bash` only, so a file write there is not seen. |
 
 Configure `.ensemble/guards.json`:
 
