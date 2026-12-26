@@ -1,0 +1,75 @@
+category: docs-site
+version: "1.0"
+
+# Where generated documentation is published (issue #703, PRD-2026-367d7694).
+#
+# A document is one Markdown file with front matter; an adapter is handed that file and never a
+# target-specific payload. `project` names one project on a target that hosts several; an
+# adapter for a single-project target leaves it unreferenced. `contentHash` is computed by the
+# caller and is opaque to the target: `upsert` stores it and `list` returns it verbatim, or
+# returns it empty when the target cannot store it, which makes the caller publish again.
+
+capabilities:
+  docs-site.list:
+    description: >-
+      List the documents the target holds. Each entry of `documents` carries `key` and
+      `contentHash`, and `kind`, `title`, `status` and `updatedAt` where the target has them.
+    inputs: [project]
+    outputs: [documents]
+    required: true
+    sideEffect: false
+
+  docs-site.upsert:
+    description: >-
+      Publish one document file under `key`, creating or replacing it, and record `contentHash`
+      for `list` to return. `action` is `created`, `updated` or `unchanged`.
+    inputs: [project, file, key, kind, contentHash]
+    outputs: [status, key, action, url]
+    required: true
+    sideEffect: true
+
+  docs-site.describe:
+    description: >-
+      Report which document kinds and audiences the target accepts and whether it renders
+      variants. Without it, callers assume every kind and audience is accepted and that
+      variants are not rendered.
+    inputs: [project]
+    outputs: [kinds, audiences, variants]
+    required: false
+    sideEffect: false
+
+  docs-site.get:
+    description: >-
+      Return one published document as a document file. Without it, callers rely on the
+      `contentHash` from `list` and never read a published body.
+    inputs: [project, key]
+    outputs: [content]
+    required: false
+    sideEffect: false
+
+  docs-site.remove:
+    description: >-
+      Remove a published document. Without it, callers report the document as stale and leave
+      it in place.
+    inputs: [project, key]
+    outputs: [status]
+    required: false
+    sideEffect: true
+
+  docs-site.validate:
+    description: >-
+      Check a document file against the target's own rules without publishing it. Without it,
+      the caller's own document validation is the only check before `upsert`.
+    inputs: [project, file]
+    outputs: [status, errors]
+    required: false
+    sideEffect: false
+
+  docs-site.publish:
+    description: >-
+      Build or deploy the target after its documents have been upserted, for targets that need
+      a separate step. Without it, a run ends after its upserts.
+    inputs: [project]
+    outputs: [status, url]
+    required: false
+    sideEffect: true

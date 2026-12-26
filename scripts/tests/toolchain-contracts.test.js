@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Tests for TRD-2026-8d825f54 TRD-001: the 14-category taxonomy, the skeleton category
+ * Tests for TRD-2026-8d825f54 TRD-001: the 15-category taxonomy, the skeleton category
  * contracts and `loadContracts()`/`validateContract()` in
  * packages/development/lib/toolchain/contracts.js (PRD REQ-001, REQ-002, AC-002-1).
  */
@@ -35,17 +35,18 @@ const EXPECTED_CATEGORIES = [
   'container-deploy',
   'iac',
   'platform-cloud',
-  'package-runner'
+  'package-runner',
+  'docs-site'
 ];
 
 describe('category taxonomy', () => {
-  test('exactly 14 category yaml files exist, named for the 14 categories', () => {
+  test('exactly 15 category yaml files exist, named for the 15 categories', () => {
     const files = fs
       .readdirSync(CATEGORIES_DIR)
       .filter((name) => name.endsWith('.yaml'))
       .sort();
 
-    expect(files).toHaveLength(14);
+    expect(files).toHaveLength(15);
     expect(files).toEqual([...EXPECTED_CATEGORIES].sort().map((name) => `${name}.yaml`));
   });
 });
@@ -72,7 +73,7 @@ describe('validateContract', () => {
 
   test('every real category contract loaded from disk validates with no errors', () => {
     const contracts = loadContracts(CATEGORIES_DIR);
-    expect(Object.keys(contracts)).toHaveLength(14);
+    expect(Object.keys(contracts)).toHaveLength(15);
 
     for (const [fileName, contract] of Object.entries(contracts)) {
       const result = validateContract(contract, fileName);
@@ -202,7 +203,7 @@ describe('loadContracts', () => {
 describe('TRD-001-TEST: contract capabilities are fully stated', () => {
   test('Scenario: Contract capabilities are fully stated -- every loaded capability states inputs, outputs and required/optional status', () => {
     const contracts = loadContracts(CATEGORIES_DIR);
-    expect(Object.keys(contracts)).toHaveLength(14);
+    expect(Object.keys(contracts)).toHaveLength(15);
 
     for (const [fileName, contract] of Object.entries(contracts)) {
       const result = validateContract(contract, fileName);

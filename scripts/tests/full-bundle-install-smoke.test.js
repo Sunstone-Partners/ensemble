@@ -66,6 +66,7 @@ const SHIPPED_TOOLCHAIN_DEFAULTS = {
   iac: 'terraform',
   'platform-cloud': 'aws',
   'package-runner': 'npm',
+  'docs-site': 'folder',
 };
 
 /** Directories of the bundle that are not shipped plugin content. */

@@ -4,6 +4,7 @@
     "act-local-ci": null,
     "adapter-ci-local-act": null,
     "adapter-container-deploy-docker-kubectl": null,
+    "adapter-docs-site-folder": null,
     "adapter-dotnet": null,
     "adapter-e2e-quality-playwright": null,
     "adapter-host-azure-devops": null,

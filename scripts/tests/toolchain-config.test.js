@@ -237,9 +237,10 @@ describe('TRD-003-TEST: provider selection precedence chain', () => {
       'container-deploy': 'docker-kubectl',
       iac: 'terraform',
       'platform-cloud': 'aws',
-      'package-runner': 'npm'
+      'package-runner': 'npm',
+      'docs-site': 'folder'
     };
-    expect(Object.keys(expectedDefaults)).toHaveLength(14);
+    expect(Object.keys(expectedDefaults)).toHaveLength(15);
 
     for (const [category, expectedValue] of Object.entries(expectedDefaults)) {
       const result = resolveCategory(category, { projectRoot: tmpEmptyDir, env: {} });

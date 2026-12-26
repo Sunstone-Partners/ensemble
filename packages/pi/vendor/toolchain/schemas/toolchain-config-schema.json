@@ -19,6 +19,7 @@
     "iac": { "type": "string" },
     "platform-cloud": { "type": "string" },
     "package-runner": { "type": "string" },
+    "docs-site": { "type": "string" },
     "timeouts": {
       "type": "object",
       "additionalProperties": false,

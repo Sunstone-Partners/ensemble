@@ -1,0 +1,72 @@
+adapter: folder
+version: "1.0.0"
+
+categories:
+  - docs-site
+
+contract:
+  docs-site: "1.0"
+
+binaries:
+  - node
+
+allowlist:
+  - bin: node
+    sub:
+      - "${ADAPTER_DIR}/docs-folder.js"
+      - "--version"
+
+env: []
+
+health:
+  - id: node-installed
+    run: ["node", "--version"]
+    timeoutMs: 5000
+
+# The shipped default, never detected: a default with no signal cannot make another adapter's
+# unmatched signal ambiguous.
+detect: []
+
+capabilities:
+  # `project` is unreferenced: a folder in the repository holds one project.
+  docs-site.list:
+    run:
+      - node
+      - "${ADAPTER_DIR}/docs-folder.js"
+      - list
+    parse:
+      format: json
+      map:
+        documents: "$.documents"
+
+  docs-site.upsert:
+    run:
+      - node
+      - "${ADAPTER_DIR}/docs-folder.js"
+      - upsert
+      - "--file"
+      - "${file}"
+      - "--key"
+      - "${key}"
+      - "--kind"
+      - "${kind}"
+      - "--hash"
+      - "${contentHash}"
+    parse:
+      format: json
+      map:
+        status: "$.status"
+        key: "$.key"
+        action: "$.action"
+
+  docs-site.remove:
+    run:
+      - node
+      - "${ADAPTER_DIR}/docs-folder.js"
+      - remove
+      - "--key"
+      - "${key}"
+    parse:
+      format: json
+      map:
+        status: "$.status"
