@@ -72,15 +72,27 @@ function changedLines(response) {
 const COLON_FORM = /^(.+?):(\d+)(?::(\d+))?:?\s+(.*\S.*)$/;
 const PAREN_FORM = /^(.+?)\((\d+)(?:,(\d+))?\)\s*:?\s*(.*\S.*)$/;
 
-/** Parse `file:line:col msg` and `file(line,col): msg` lines. Paths are returned as written. */
+// ESLint's default "stylish" format: a bare file-path header line, then indented `line:col  severity  msg  rule`.
+const STYLISH_ROW = /^\s+(\d+):(\d+)\s+(\S.*\S|\S)\s*$/;
+// The stylish summary ("✖ 3 problems (...)") and "N errors and M warnings potentially fixable" footers.
+const STYLISH_FOOTER = /^(\u2716|\u2714|\d+ errors? and\b)/;
+
+/** Parse `file:line:col msg`, `file(line,col): msg` and ESLint stylish output. Paths are returned as written. */
 function parseDiagnostics(output) {
   const out = [];
+  let header = null; // current stylish file header
   for (const raw of String(output).split(/\r?\n/)) {
-    const line = raw.replace(/\u001b\[[0-9;]*m/g, '').trim();
-    if (!line) continue;
+    const noAnsi = raw.replace(/\u001b\[[0-9;]*m/g, '');
+    const line = noAnsi.trim();
+    if (!line) { header = null; continue; }
+    const row = STYLISH_ROW.exec(noAnsi);
+    if (row) {
+      if (header !== null) out.push({ file: header, line: Number(row[1]), col: Number(row[2]), message: row[3] });
+      continue; // an indented line:col row with no header is not a `file:line` diagnostic
+    }
     const m = PAREN_FORM.exec(line) || COLON_FORM.exec(line);
-    if (!m) continue;
-    out.push({ file: m[1], line: Number(m[2]), col: m[3] ? Number(m[3]) : null, message: m[4] });
+    if (m) { header = null; out.push({ file: m[1], line: Number(m[2]), col: m[3] ? Number(m[3]) : null, message: m[4] }); continue; }
+    header = /^\s/.test(noAnsi) || STYLISH_FOOTER.test(line) ? null : line;
   }
   return out;
 }

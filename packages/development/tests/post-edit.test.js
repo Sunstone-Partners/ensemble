@@ -67,6 +67,39 @@ describe('parsing', () => {
   });
 });
 
+// Real ESLint (default stylish formatter), not a fake linter: file header line, then indented line:col rows.
+const ESLINT_BIN = path.join(__dirname, '..', '..', '..', 'node_modules', 'eslint', 'bin', 'eslint.js');
+function realEslint() {
+  fs.writeFileSync(path.join(proj, 'eslint.config.js'), "module.exports = [{ rules: { 'no-var': 'error' } }];\n");
+  fs.writeFileSync(path.join(proj, 'a.js'), 'var one = 1;\nvar two = 2;\nvar three = 3;\n');
+  return { name: 'eslint', match: '**/*.js', run: ['node', ESLINT_BIN] };
+}
+
+describe('real ESLint stylish output', () => {
+  test('parseDiagnostics attributes indented line:col rows to the header file', () => {
+    const out = '/p/a.js\n  2:1  error  Unexpected var, use let or const instead  no-var\n  3:5  warning  Meh  some-rule\n\n\u2716 2 problems (1 error, 1 warning)\n';
+    expect(parseDiagnostics(out)).toEqual([
+      { file: '/p/a.js', line: 2, col: 1, message: 'error  Unexpected var, use let or const instead  no-var' },
+      { file: '/p/a.js', line: 3, col: 5, message: 'warning  Meh  some-rule' },
+    ]);
+  });
+  test('hook reports a lint error on the edited line from real eslint output', () => {
+    configure(realEslint());
+    const r = run('a.js');
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('a.js:2:1');
+    expect(r.stderr).toContain('no-var');
+    expect(r.stderr).toMatch(/2 more problems in a\.js not on the lines you changed/);
+  });
+  test('unparseable eslint failure (broken config) is passed through, not swallowed', () => {
+    configure(realEslint());
+    fs.writeFileSync(path.join(proj, 'eslint.config.js'), 'module.exports = [{ rules: { "no-var": "nonsense" } }];\n');
+    const r = run('a.js');
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain('exited');
+  });
+});
+
 describe('post-edit hook', () => {
   test('AC-006-1: error on a changed line gives file, line and message on stderr, exit 2', () => {
     configure(linter('a.js:2:3: Unexpected token\n'));
