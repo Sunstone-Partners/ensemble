@@ -358,6 +358,5 @@ Raised during self-critique. Items 3 and 5 were resolved by the clarifications a
 
 | Version | Date | Change |
 |---|---|---|
-| 1.0.0 | 2026-12-26 | Initial draft. Self-scored 4.0 (PASS) before its own adversarial findings existed. |
-| 1.0.1 | 2026-12-26 | Operator resolved all four clarifications. REQ-005's absent-vs-malformed install behavior split into AC-005-4 and AC-005-5, correcting a defect that would have made Codex enforcement uninstallable for a new user. Re-scored 3.75 (CONCERNS) → 4.0 (PASS). |
+| 1.0.0 | 2026-12-26 | Initial draft. Self-scored 4.0 (PASS) before its own adversarial findings existed. The operator then resolved all four clarifications, during which REQ-005's absent-vs-malformed install behavior split into AC-005-4 and AC-005-5 — correcting a defect that would have made Codex enforcement uninstallable for a new user. Re-scored 3.75 (CONCERNS) → 4.0 (PASS). |
 | 1.1.0 | 2026-12-26 | Refine pass applied seven findings: dependency count corrected, AC-008-3/AC-009-1 boundary stated, AC-008-4 and AC-009-3 added, complexity tags on all nine REQs, REQ-003 sequencing decision recorded in-requirement, REQ-007 annotated as a scheduling prerequisite, and User Analysis plus Version History sections added. Re-scored 4.0 → 4.25 (PASS). |
