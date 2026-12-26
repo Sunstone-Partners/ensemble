@@ -902,3 +902,50 @@ describe('HookBridgeGenerator.generate() - reports unreadable hooks.json', () =>
     expect(new HookBridgeGenerator({ rootDir: root }).generate().errors).toEqual([]);
   });
 });
+
+describe('buildHookStdin / defaultExecutor stdin (TRD-003)', () => {
+  const { buildHookStdin, defaultExecutor, createHookBridge } = require('../src/hooks/bridge');
+  const { execFileSync } = require('child_process');
+  const path = require('path');
+  const os = require('os');
+  const fs = require('fs');
+
+  test('builds Claude-shaped payload', () => {
+    const p = JSON.parse(buildHookStdin({ tool: 'bash', args: { command: 'ls -la' }, cwd: '/x' }));
+    expect(p).toMatchObject({ tool_name: 'Bash', tool_input: { command: 'ls -la' }, cwd: '/x', hook_event_name: 'PreToolUse' });
+  });
+
+  test('absent/non-object input does not throw', () => {
+    for (const bad of [undefined, null, 'x', 5]) {
+      const p = JSON.parse(buildHookStdin(bad));
+      expect(p.tool_input).toEqual({});
+      expect(typeof p.cwd).toBe('string');
+    }
+  });
+
+  test('defaultExecutor delivers stdin to the child', async () => {
+    const r = await defaultExecutor('cat', {}, '{"a":1}');
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toBe('{"a":1}');
+  });
+
+  test('guard blocks git push to protected branch and allows ls via the bridge', async () => {
+    const dir = fs.mkdtempSync(path.join(os.homedir(), '.omp-tb-'));
+    try {
+      execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+      const hook = path.resolve(__dirname, '../../guards/hooks/pre-bash.js');
+      const bridge = createHookBridge({
+        config: { hooks: [{ point: 'PreToolUse', matcher: '*', command: `node ${hook}`, pluginRoot: dir }] },
+        pluginDir: dir,
+      });
+      const push = { cancel: false };
+      await bridge['tool.execute.before']({ tool: 'bash', args: { command: 'git push origin main' }, cwd: dir }, push);
+      expect(push.cancel).toBe(true);
+      const ok = { cancel: false };
+      await bridge['tool.execute.before']({ tool: 'bash', args: { command: 'ls -la' }, cwd: dir }, ok);
+      expect(ok.cancel).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
