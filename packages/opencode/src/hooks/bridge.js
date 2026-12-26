@@ -64,7 +64,8 @@ const BRIDGEABLE_HOOK_POINTS = ['PreToolUse', 'PostToolUse'];
  * Tests whether a tool name matches a hook matcher pattern.
  *
  * Matcher patterns follow Ensemble conventions:
- * - Exact string match: "Task" matches only "Task"
+ * - Exact string match: "Task" matches the tool "Task" and OpenCode's lower-case "task" (a tool matches under its own
+ *   name or its Claude-cased name; OpenCode's "shell" is Claude's "Bash"), and nothing else
  * - Wildcard: "*" matches any tool name
  * - Regex with pipe: "Bash|mcp__.*" matches "Bash" or any mcp__ prefixed tool
  * - undefined/null treated as wildcard (matches everything)
