@@ -16,6 +16,11 @@
  *  - Output that cannot be parsed, with a non-zero exit, is passed through marked unparsed.
  *  - A missing tool, a crash or a timeout never blocks the agent (the whole process group is killed
  *    at the time limit).
+ *  - All checks share one time budget below the hook's own limit (hooks.json gives PostToolUse 60 s).
+ *    A check is cut at the remaining budget, or not started when none is left, and is reported as
+ *    skipped. No check process outlives the hook (AC-007-2): groups are killed on exit and on SIGTERM.
+ *  - Debug statements (console.log, debugger, print, ...) on changed lines give a non-blocking
+ *    warning when checks.json exists; patterns live in checks.json "debugStatements".
  */
 
 const fs = require('fs');
@@ -27,6 +32,28 @@ const MAX_REPORTED = 20;
 const MAX_CAPTURE = 1024 * 1024;
 const UNPARSED_TAIL_LINES = 15;
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit']);
+// hooks.json gives PostToolUse 60 s; stay under it so the hook reports instead of being killed.
+const DEFAULT_BUDGET_SEC = 50;
+const MIN_RUN_SEC = 1;
+
+function budgetSec() {
+  const v = Number(process.env.ENSEMBLE_EDIT_CHECK_BUDGET_SEC);
+  return Number.isFinite(v) && v > 0 ? v : DEFAULT_BUDGET_SEC;
+}
+
+// Process groups of checks still running; killed when the hook exits or is terminated.
+const liveGroups = new Set();
+function killGroup(pid) {
+  try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ }
+}
+function killAllGroups() { for (const pid of liveGroups) killGroup(pid); liveGroups.clear(); }
+let guardsInstalled = false;
+function installExitGuards() {
+  if (guardsInstalled) return;
+  guardsInstalled = true;
+  process.on('exit', killAllGroups);
+  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { killAllGroups(); process.exit(0); });
+}
 
 function realOr(p) {
   try { return fs.realpathSync(p); } catch { return path.resolve(p); }
@@ -113,10 +140,17 @@ function runCommand(command, args, cwd, timeoutSec) {
     let out = '';
     let done = false;
     let timer = null;
-    const finish = (r) => { if (done) return; done = true; if (timer) clearTimeout(timer); resolve(r); };
+    const finish = (r) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      if (child && child.pid) { killGroup(child.pid); liveGroups.delete(child.pid); } // no grandchild outlives the check
+      resolve(r);
+    };
     try {
       child = spawn(command, args, { cwd, shell: false, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     } catch { return finish({ ok: false, reason: 'spawn-failed' }); }
+    if (child.pid) liveGroups.add(child.pid);
     const take = (b) => { if (out.length < MAX_CAPTURE) out += b.toString('utf8'); };
     child.stdout.on('data', take);
     child.stderr.on('data', take);
@@ -126,15 +160,17 @@ function runCommand(command, args, cwd, timeoutSec) {
       finish({ ok: true, code: code === null ? 0 : code, output: out });
     });
     timer = setTimeout(() => {
-      try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* gone */ } }
+      try { child.kill('SIGKILL'); } catch { /* gone */ }
       finish({ ok: false, reason: 'timeout' });
-    }, Math.max(1, timeoutSec) * 1000);
+    }, Math.max(MIN_RUN_SEC, timeoutSec) * 1000);
   });
 }
 
 /** One short warning for checks that could not run or finish (REQ-007). The edit always stands. */
 function describeSkips(skips) {
   const parts = skips.map((s) => {
+    if (s.reason === 'budget') return `[${s.name}] not run: the ${s.budgetSec}s edit-check time budget was used up`;
+    if (s.reason === 'timeout' && s.cutByBudget) return `[${s.name}] cut off after ${s.timeoutSec}s: the ${s.budgetSec}s edit-check time budget ran out (its own limit is ${s.configuredSec}s)`;
     if (s.reason === 'timeout') return `[${s.name}] timed out after ${s.timeoutSec}s and was stopped`;
     if (s.reason === 'missing-tool') return `[${s.name}] tool not found`;
     return `[${s.name}] crashed`;
@@ -172,7 +208,9 @@ async function evaluate(input, opts = {}) {
   const none = { code: 0, message: '' };
   const skips = [];
   const notRun = [];
+  const warns = []; // non-blocking notes (debug statements)
   const done = (code, lines) => {
+    if (warns.length > 0) lines = lines.concat(warns);
     if (skips.length > 0) lines = lines.concat(describeSkips(skips));
     if (notRun.length > 0) lines = lines.concat(describeNotAccepted(notRun, root));
     if (lines.length === 0) return none;
@@ -188,7 +226,23 @@ async function evaluate(input, opts = {}) {
   const loaded = loadChecks(root);
   if (loaded.status === 'invalid') return { code: 2, message: `ensemble edit-check: ${loaded.warning}` };
   const matched = matchChecks(loaded.checks, root, absEdited);
-  if (matched.length === 0) return none;
+  const rel = path.relative(root, absEdited).split(path.sep).join('/');
+  let changed = changedLines(input.tool_response);
+
+  // Debug statements on changed lines: in-process, non-blocking, scanned before any formatter moves lines.
+  if (loaded.status === 'ok' && loaded.debug && loaded.debug.enabled) {
+    let text = null;
+    try { text = fs.readFileSync(absEdited, 'utf8'); } catch { /* unreadable: nothing to scan */ }
+    if (text !== null) {
+      const { findDebugStatements } = require('./checks');
+      const hits = findDebugStatements(loaded.debug, rel, text, changed);
+      for (const h of hits.slice(0, MAX_REPORTED)) {
+        warns.push(`${rel}:${h.line} [debug-statement:${h.name}] leftover debug statement: ${h.text} (warning only; tune or turn off "debugStatements" in .ensemble/checks.json)`);
+      }
+      if (hits.length > MAX_REPORTED) warns.push(`ensemble edit-check: ${hits.length - MAX_REPORTED} more debug statements on changed lines in ${rel}.`);
+    }
+  }
+  if (matched.length === 0) return done(0, []);
 
   let acceptance = null;
   try { acceptance = require('./acceptance'); } catch { return none; }
@@ -200,17 +254,31 @@ async function evaluate(input, opts = {}) {
   }
   if (accepted.length === 0) return done(0, []);
 
-  const rel = path.relative(root, absEdited).split(path.sep).join('/');
   const lines = [];
-  let changed = changedLines(input.tool_response);
   const formatters = accepted.filter((c) => c.mode === 'format');
   const checkers = accepted.filter((c) => c.mode !== 'format');
 
+  installExitGuards();
+  const total = budgetSec();
+  const deadline = Date.now() + total * 1000;
+  // Run one check inside the shared budget. Returns the run result, or null when it was skipped.
+  const runBudgeted = async (c) => {
+    const left = (deadline - Date.now()) / 1000;
+    if (left < MIN_RUN_SEC) { skips.push({ name: c.name, reason: 'budget', budgetSec: total }); return null; }
+    const limit = Math.min(c.timeoutSec, left);
+    const { command, args } = spawnArgsFor(c, absEdited);
+    const r = await runCommand(command, args, root, limit);
+    if (!r.ok) {
+      skips.push({ name: c.name, reason: r.reason, timeoutSec: Math.round(limit * 10) / 10, cutByBudget: limit < c.timeoutSec, budgetSec: total, configuredSec: c.timeoutSec });
+      return null;
+    }
+    return r;
+  };
+
   for (const c of formatters) {
     const before = digestOf(absEdited);
-    const { command, args } = spawnArgsFor(c, absEdited);
-    const r = await runCommand(command, args, root, c.timeoutSec);
-    if (!r.ok) { skips.push({ name: c.name, reason: r.reason, timeoutSec: c.timeoutSec }); continue; }
+    const r = await runBudgeted(c);
+    if (r === null) continue;
     const after = digestOf(absEdited);
     if (before !== null && after !== null && before !== after) {
       lines.push(`ensemble edit-check [${c.name}]: formatter changed ${rel}; re-read it before editing further (line numbers may have moved).`);
@@ -219,13 +287,14 @@ async function evaluate(input, opts = {}) {
   }
 
   for (const c of checkers) {
-    const { command, args } = spawnArgsFor(c, absEdited);
-    const r = await runCommand(command, args, root, c.timeoutSec);
-    if (!r.ok) { skips.push({ name: c.name, reason: r.reason, timeoutSec: c.timeoutSec }); continue; } // fail open, warn once
+    const r = await runBudgeted(c); // fail open, warn once
+    if (r === null) continue;
     const diags = parseDiagnostics(r.output);
     if (diags.length === 0) {
       if (r.code !== 0) {
-        lines.push(`ensemble edit-check [${c.name}] exited ${r.code} for ${rel} (unparsed output, last lines):`);
+        lines.push(c.scope === 'project'
+          ? `ensemble edit-check [${c.name}] project-wide check exited ${r.code} (unparsed output; not necessarily caused by your edit to ${rel}), last lines:`
+          : `ensemble edit-check [${c.name}] exited ${r.code} for ${rel} (unparsed output, last lines):`);
         for (const l of tailLines(r.output, UNPARSED_TAIL_LINES)) lines.push(`  ${l}`);
       }
       continue;
@@ -267,4 +336,4 @@ async function main(opts = {}) {
 
 if (require.main === module) main();
 
-module.exports = { main, evaluate, changedLines, parseDiagnostics, projectRoot };
+module.exports = { main, evaluate, changedLines, parseDiagnostics, projectRoot, DEFAULT_BUDGET_SEC };
