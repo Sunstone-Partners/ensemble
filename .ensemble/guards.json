@@ -1,6 +1,0 @@
-{
-  "dod": {
-    "command": "npm run validate",
-    "timeoutSec": 300
-  }
-}
