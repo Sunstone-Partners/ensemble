@@ -209,7 +209,15 @@ async function evaluate(input, opts = {}) {
   const skips = [];
   const notRun = [];
   const warns = []; // non-blocking notes (debug statements)
+  const outcomes = []; // per file+check state for the session handoff (br-o4kg6.3)
   const done = (code, lines) => {
+    for (const c of notRun) outcomes.push({ file: rel, check: c.name, state: 'skipped' });
+    for (const s of skips) outcomes.push({ file: rel, check: s.name, state: 'skipped' });
+    const res = done0(code, lines);
+    res.outcomes = outcomes;
+    return res;
+  };
+  const done0 = (code, lines) => {
     if (warns.length > 0) lines = lines.concat(warns);
     if (skips.length > 0) lines = lines.concat(describeSkips(skips));
     if (notRun.length > 0) lines = lines.concat(describeNotAccepted(notRun, root));
@@ -221,12 +229,12 @@ async function evaluate(input, opts = {}) {
   if (typeof filePath !== 'string' || !filePath) return none;
   const root = projectRoot(input);
   const absEdited = path.isAbsolute(filePath) ? filePath : path.resolve(input.cwd || root, filePath);
+  const rel = path.relative(root, absEdited).split(path.sep).join('/');
 
   const { loadChecks, matchChecks, spawnArgsFor } = require('./checks');
   const loaded = loadChecks(root);
   if (loaded.status === 'invalid') return { code: 2, message: `ensemble edit-check: ${loaded.warning}` };
   const matched = matchChecks(loaded.checks, root, absEdited);
-  const rel = path.relative(root, absEdited).split(path.sep).join('/');
   let changed = changedLines(input.tool_response);
 
   // Debug statements on changed lines: in-process, non-blocking, scanned before any formatter moves lines.
@@ -279,6 +287,7 @@ async function evaluate(input, opts = {}) {
     const before = digestOf(absEdited);
     const r = await runBudgeted(c);
     if (r === null) continue;
+    outcomes.push({ file: rel, check: c.name, state: 'ok' });
     const after = digestOf(absEdited);
     if (before !== null && after !== null && before !== after) {
       lines.push(`ensemble edit-check [${c.name}]: formatter changed ${rel}; re-read it before editing further (line numbers may have moved).`);
@@ -290,6 +299,7 @@ async function evaluate(input, opts = {}) {
     const r = await runBudgeted(c); // fail open, warn once
     if (r === null) continue;
     const diags = parseDiagnostics(r.output);
+    const start = lines.length;
     if (diags.length === 0) {
       if (r.code !== 0) {
         lines.push(c.scope === 'project'
@@ -297,16 +307,17 @@ async function evaluate(input, opts = {}) {
           : `ensemble edit-check [${c.name}] exited ${r.code} for ${rel} (unparsed output, last lines):`);
         for (const l of tailLines(r.output, UNPARSED_TAIL_LINES)) lines.push(`  ${l}`);
       }
-      continue;
+    } else {
+      const mine = diags.filter((d) => sameFile(root, d.file, absEdited));
+      const inChange = mine.filter((d) => changed === null || changed.has(d.line));
+      const others = mine.length - inChange.length;
+      for (const d of inChange.slice(0, MAX_REPORTED)) {
+        lines.push(`${rel}:${d.line}${d.col === null ? '' : `:${d.col}`} [${c.name}] ${d.message}`);
+      }
+      if (inChange.length > MAX_REPORTED) lines.push(`ensemble edit-check [${c.name}]: ${inChange.length - MAX_REPORTED} more on changed lines in ${rel}.`);
+      if (others > 0) lines.push(`ensemble edit-check [${c.name}]: ${others} more problem${others === 1 ? '' : 's'} in ${rel} not on the lines you changed.`);
     }
-    const mine = diags.filter((d) => sameFile(root, d.file, absEdited));
-    const inChange = mine.filter((d) => changed === null || changed.has(d.line));
-    const others = mine.length - inChange.length;
-    for (const d of inChange.slice(0, MAX_REPORTED)) {
-      lines.push(`${rel}:${d.line}${d.col === null ? '' : `:${d.col}`} [${c.name}] ${d.message}`);
-    }
-    if (inChange.length > MAX_REPORTED) lines.push(`ensemble edit-check [${c.name}]: ${inChange.length - MAX_REPORTED} more on changed lines in ${rel}.`);
-    if (others > 0) lines.push(`ensemble edit-check [${c.name}]: ${others} more problem${others === 1 ? '' : 's'} in ${rel} not on the lines you changed.`);
+    outcomes.push({ file: rel, check: c.name, state: lines.length > start ? 'failed' : 'ok' });
   }
 
   return done(lines.length > 0 ? 2 : 0, lines);
@@ -325,6 +336,12 @@ async function main(opts = {}) {
     let first = true;
     if (opts.dedupe) { try { first = require('./dedupe').claim(input); } catch { /* run normally */ } }
     if (first) res = await evaluate(input);
+    // Remember unresolved failures and skipped checks for the session handoff; never blocks.
+    if (res.outcomes && res.outcomes.length > 0) {
+      try {
+        if (require('./handoff').isEnabled({ cwd: projectRoot(input) })) require('./edit-check-state').record({ root: projectRoot(input), outcomes: res.outcomes });
+      } catch { /* the handoff is best effort */ }
+    }
   } catch { /* an internal error never blocks an edit */ }
   if (res.message) process.stderr.write(`${res.message}\n`);
   else if (res.warning) {
