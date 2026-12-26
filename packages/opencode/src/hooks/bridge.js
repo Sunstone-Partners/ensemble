@@ -120,11 +120,49 @@ function buildHookEnv(input, pluginRoot) {
     CLAUDE_PLUGIN_ROOT: pluginRoot,
   };
 
+  // Guards off-switch (TRD-002): forward explicitly so it survives any env filtering.
+  if (process.env.ENSEMBLE_GUARDS !== undefined) {
+    env.ENSEMBLE_GUARDS = process.env.ENSEMBLE_GUARDS;
+  }
+
   if (input.output !== undefined && input.output !== null) {
     env.TOOL_OUTPUT = String(input.output);
   }
 
   return env;
+}
+
+/**
+ * Maps an OpenCode (lowercase) tool name to the Claude-style name guards read.
+ * @param {string} tool
+ * @returns {string}
+ */
+function claudeToolName(tool) {
+  if (typeof tool !== 'string' || !tool) return '';
+  if (tool.toLowerCase() === 'multiedit') return 'MultiEdit';
+  return tool.charAt(0).toUpperCase() + tool.slice(1);
+}
+
+/**
+ * Builds the Claude-shaped JSON payload that guard hooks read from stdin
+ * (`readInput()` in packages/guards). Without it every guard rule fails open.
+ *
+ * @param {object} input - The OpenCode hook input context
+ * @param {string} [hookEventName='PreToolUse']
+ * @returns {string} JSON text for the hook's stdin
+ */
+function buildHookStdin(input, hookEventName) {
+  const src = input && typeof input === 'object' ? input : {};
+  const payload = {
+    hook_event_name: hookEventName || 'PreToolUse',
+    tool_name: claudeToolName(src.tool),
+    tool_input: src.args && typeof src.args === 'object' ? src.args : {},
+    cwd: typeof src.cwd === 'string' && src.cwd ? src.cwd : process.cwd(),
+  };
+  if (src.output !== undefined && src.output !== null) {
+    payload.tool_response = String(src.output);
+  }
+  return JSON.stringify(payload);
 }
 
 // ---------------------------------------------------------------------------
@@ -213,15 +251,17 @@ function parseHooksJson(hooksJson, pluginRoot) {
  *
  * @param {string} command - Shell command to execute
  * @param {object} env - Environment variables to set
+ * @param {string} [stdin] - Text written to the child's stdin (guard JSON payload)
  * @returns {Promise<{exitCode: number, stdout: string, stderr: string}>}
  */
-async function defaultExecutor(command, env) {
+async function defaultExecutor(command, env, stdin) {
   try {
     const mergedEnv = { ...process.env, ...env };
     const stdout = execSync(command, {
       env: mergedEnv,
       encoding: 'utf-8',
       timeout: 30000,
+      input: typeof stdin === 'string' ? stdin : '',
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     return { exitCode: 0, stdout: stdout || '', stderr: '' };
@@ -287,7 +327,7 @@ function createHookBridge(options) {
         }
 
         try {
-          const result = await executor(hook.command, env);
+          const result = await executor(hook.command, env, buildHookStdin(input, 'PreToolUse'));
 
           if (result.exitCode !== 0) {
             if (verbose) {
@@ -330,7 +370,7 @@ function createHookBridge(options) {
         }
 
         try {
-          await executor(hook.command, env);
+          await executor(hook.command, env, buildHookStdin(input, 'PostToolUse'));
         } catch (err) {
           if (verbose) {
             console.error(
@@ -355,6 +395,7 @@ module.exports = {
   discoverHooksFiles,
   matchToolName,
   buildHookEnv,
+  buildHookStdin,
 
   // Constants
   UNMAPPED_OPENCODE_HOOKS,
