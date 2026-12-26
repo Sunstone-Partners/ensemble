@@ -463,7 +463,7 @@ function expectQuiet(host: FakePi): void {
 // ---- Registration: what activate() does with and without a hooks file -----
 
 describe("what activate() registers (AC-008-1, REQ-008)", () => {
-  it("registers only the model-role check's handler, asks the host for nothing and writes nothing when the project has no hooks file", () => {
+  it("registers only the model-role check's and the guard's handlers, asks the host for nothing and writes nothing when the project has no hooks file", () => {
     const project = makeProject();
     const before = [readdirSync(project.root).sort(), readdirSync(join(project.root, ".ensemble"))];
 
@@ -1163,7 +1163,7 @@ bundledBuild(`the bundled extension, built as scripts/install.mjs builds it${SKI
     expect([...required].filter((specifier) => !specifier.startsWith("node:") && !builtins.has(specifier))).toEqual([]);
   });
 
-  it("loads from a directory with no node_modules, and activate registers only the model-role check when the project has no hooks file", () => {
+  it("loads from a directory with no node_modules, and activate registers only the model-role check and the guard handler when the project has no hooks file", () => {
     const report = runBundle(bundle, makeProject(), "register");
 
     expect(report.registered).toEqual({ commands: [], tools: [], events: [SPAWN_EVENT, "tool_call"] });

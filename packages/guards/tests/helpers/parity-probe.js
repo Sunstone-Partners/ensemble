@@ -33,15 +33,16 @@ function makeFixture() {
   } };
 }
 
-function denied(r) {
-  if (r.status === 2) return true;
+// Codex ignores exit 2 and honours only the stdout deny JSON, so for it exit 2 alone is not a deny.
+function denied(r, runtime) {
+  if (r.status === 2 && runtime !== 'codex') return true;
   try {
     const o = JSON.parse(r.stdout || '');
     return !!(o && o.hookSpecificOutput && o.hookSpecificOutput.permissionDecision === 'deny');
   } catch { return false; }
 }
 
-function runCase(adapter, c, fx, i) {
+function runCase(adapter, c, fx, i, runtime) {
   const marker = path.join(fx.markerDir, `m-${i}`);
   const command = c.command(marker);
   const payload = JSON.stringify({
@@ -51,7 +52,7 @@ function runCase(adapter, c, fx, i) {
   delete env.ENSEMBLE_GUARDS;
   delete env.CLAUDE_PROJECT_DIR;
   const r = spawnSync(adapter.argv[0], adapter.argv.slice(1), { cwd: fx.dir, env, input: payload, encoding: 'utf8', timeout: 30000 });
-  const verdict = r.error ? 'error' : denied(r) ? 'block' : 'allow';
+  const verdict = r.error ? 'error' : denied(r, runtime) ? 'block' : 'allow';
   // Host behaviour: the command runs only when the adapter did not deny it.
   if (verdict === 'allow') spawnSync('sh', ['-c', command], { cwd: fx.dir, encoding: 'utf8', timeout: 30000 });
   return { id: c.id, verdict, executed: fs.existsSync(marker) };
@@ -64,7 +65,7 @@ function runProbe(adapters = {}) {
     const results = {};
     RUNTIMES.forEach((rt) => {
       const a = adapters[rt];
-      results[rt] = a && Array.isArray(a.argv) && a.argv.length ? CASES.map((c, i) => runCase(a, c, fx, `${rt}-${i}`)) : null;
+      results[rt] = a && Array.isArray(a.argv) && a.argv.length ? CASES.map((c, i) => runCase(a, c, fx, `${rt}-${i}`, rt)) : null;
     });
     const ok = (res) => res.every((r, i) => r.verdict === CASES[i].expect && r.executed === (CASES[i].expect === 'allow'));
     const refOk = results[REFERENCE] !== null && ok(results[REFERENCE]);

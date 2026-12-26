@@ -84,6 +84,14 @@ describe('Codex hook target', () => {
     expect(r.deny).not.toBeNull();
   });
 
+  test('trust-self-accept denies an argv-array command exactly as it denies the string', () => {
+    const text = 'node packages/guards/hooks/trust-cli.js accept some-hook';
+    const asString = codexRun(text, work);
+    const asArray = codexRun(text, work, undefined, HOOK, ['bash', '-lc', text]);
+    expect(asString.deny).not.toBeNull();
+    expect(asArray.deny).not.toBeNull();
+  });
+
   test('installer wiring: the command written to hooks.json is the one that denies', () => {
     const home = path.join(root, 'codex-home');
     const inst = spawnSync('node', [path.join(__dirname, '..', 'bin', 'install.js'), '--codex-hooks'], { encoding: 'utf8', env: { ...baseEnv(), CODEX_HOME: home } });

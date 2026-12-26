@@ -49,7 +49,8 @@ function evaluate(event, deps) {
     const loaded = deps && deps.g ? deps : loadGuards();
     g = loaded.g;
     const input = loaded.c.guardInput({ toolName, toolInput, cwd: event && event.cwd, sessionId: event && event.session_id });
-    const self = g.checkSelfAccept(toolName, toolInput);
+    // The normalised command text, so an argv-array command meets the same trust-self-accept rule as a string.
+    const self = g.checkSelfAccept(toolName, command ? { ...toolInput, command } : toolInput);
     if (self) return self.message;
     if (g.disabled() || toolName !== 'Bash') return null;
     if (!command) return null;

@@ -14,11 +14,13 @@ const base = () => ({ hooks: { PermissionRequest: [ORCA], PreToolUse: [ATUIN], P
 
 const MUTANTS = {
   // clobber: replace the event array instead of appending
-  clobber: ['doc.hooks[HOOK_EVENT] = [...groups, ensembleEntry()];', 'doc.hooks[HOOK_EVENT] = [ensembleEntry()];'],
+  clobber: ['doc.hooks[HOOK_EVENT] = [...stripEnsemble(groups), ensembleEntry()];', 'doc.hooks[HOOK_EVENT] = [ensembleEntry()];'],
   // not idempotent: always append
-  duplicate: ['if (groups.some(isEnsembleEntry)) return \'unchanged\';', ''],
+  duplicate: ['if (ours.length && ours.every(', 'if (false && ours.every('],
   // uninstall removes every PreToolUse entry
-  uninstallAll: ['const kept = groups.filter((g) => !isEnsembleEntry(g));', 'const kept = [];'],
+  uninstallAll: ['const kept = stripEnsemble(groups);', 'const kept = [];'],
+  // a moved package keeps its stale path
+  staleKept: ['doc.hooks[HOOK_EVENT] = [...stripEnsemble(groups), ensembleEntry()];', 'doc.hooks[HOOK_EVENT] = [...groups, ensembleEntry()];'],
   // absent file treated as fatal
   absentAborts: ["if (err.code === 'ENOENT') return { doc: { hooks: {} }, existed: false };", ''],
   // malformed content treated as empty and overwritten

@@ -161,3 +161,26 @@ describe('codex package layouts and the installed hook command', () => {
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 });
+
+describe('codex hook installer: moved package and shared groups', () => {
+  const entries = () => (read().hooks.PreToolUse || []).flatMap((g) => g.hooks).filter((h) => h.command.includes('ensemble-codex-guard'));
+
+  test('a hook recorded at another package path is replaced, not kept', () => {
+    const stale = { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: "node '/old/place/bin/ensemble-codex-guard.js'" }] }] } };
+    seed(stale);
+    const r = run('--codex-hooks');
+    expect(r.status).toBe(0);
+    expect(r.stdout).toMatch(/updated/);
+    expect(entries()).toHaveLength(1);
+    expect(entries()[0].command).not.toMatch(/\/old\/place/);
+    expect(run('--codex-hooks').stdout).toMatch(/unchanged/);
+  });
+
+  test('uninstall removes only our hook from a group that holds another command', () => {
+    seed({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [ATUIN.hooks[0], { type: 'command', command: "node '/x/ensemble-codex-guard.js'" }] }] } });
+    expect(run('--uninstall-codex-hooks').status).toBe(0);
+    const left = read().hooks.PreToolUse;
+    expect(left).toHaveLength(1);
+    expect(left[0].hooks).toEqual([ATUIN.hooks[0]]);
+  });
+});

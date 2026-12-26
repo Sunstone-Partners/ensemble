@@ -68,9 +68,22 @@ function ensembleEntry() {
   };
 }
 
+const isMarked = (h) => !!h && typeof h.command === 'string' && h.command.includes(HOOK_MARKER);
+
 function isEnsembleEntry(group) {
-  return !!group && Array.isArray(group.hooks) &&
-    group.hooks.some((h) => h && typeof h.command === 'string' && h.command.includes(HOOK_MARKER));
+  return !!group && Array.isArray(group.hooks) && group.hooks.some(isMarked);
+}
+
+// Removes only Ensemble's own hook entries. A group that also holds someone else's command keeps that command; a
+// group left empty by the removal goes.
+function stripEnsemble(groups) {
+  const out = [];
+  for (const g of groups) {
+    if (!isEnsembleEntry(g)) { out.push(g); continue; }
+    const rest = g.hooks.filter((h) => !isMarked(h));
+    if (rest.length) out.push({ ...g, hooks: rest });
+  }
+  return out;
 }
 
 // Returns { doc, existed }. Throws HooksFileError (nothing written) for unreadable / malformed content.
@@ -108,10 +121,14 @@ function writeHooksFile(file, doc) {
 function installCodexHook(file) {
   const { doc } = readHooksFile(file);
   const groups = doc.hooks[HOOK_EVENT] || [];
-  if (groups.some(isEnsembleEntry)) return 'unchanged';
-  doc.hooks[HOOK_EVENT] = [...groups, ensembleEntry()];
+  const want = ensembleEntry().hooks[0].command;
+  const ours = groups.filter(isEnsembleEntry);
+  // Already installed at this package's current path: nothing to do.
+  if (ours.length && ours.every((g) => g.hooks.every((h) => !isMarked(h) || h.command === want))) return 'unchanged';
+  // Absent, or recorded at another path (the package moved or was upgraded): drop our hooks and write the current one.
+  doc.hooks[HOOK_EVENT] = [...stripEnsemble(groups), ensembleEntry()];
   writeHooksFile(file, doc);
-  return 'installed';
+  return ours.length ? 'updated' : 'installed';
 }
 
 function uninstallCodexHook(file) {
@@ -119,7 +136,7 @@ function uninstallCodexHook(file) {
   const { doc } = readHooksFile(file);
   const groups = doc.hooks[HOOK_EVENT];
   if (!groups || !groups.some(isEnsembleEntry)) return 'unchanged';
-  const kept = groups.filter((g) => !isEnsembleEntry(g));
+  const kept = stripEnsemble(groups);
   if (kept.length) doc.hooks[HOOK_EVENT] = kept;
   else delete doc.hooks[HOOK_EVENT];
   writeHooksFile(file, doc);
