@@ -45,7 +45,19 @@ function battery(installer) {
     fs.writeFileSync(file, JSON.stringify(base()));
     check('AC-005-1', () => { run('--codex-hooks'); const d = read(); return JSON.stringify(d.hooks.PermissionRequest) === JSON.stringify([ORCA]) &&
       JSON.stringify(d.hooks.PostToolUse) === JSON.stringify([ORCA]) && JSON.stringify(d.hooks.PreToolUse[0]) === JSON.stringify(ATUIN) && count(d) === 1; });
-    check('AC-005-2', () => { run('--codex-hooks'); return count(read()) === 1; });
+    // A second install reports "unchanged" and leaves the file byte-for-byte as it was.
+    check('AC-005-2', () => { const before = fs.readFileSync(file, 'utf8'); const r = run('--codex-hooks'); return count(read()) === 1 && fs.readFileSync(file, 'utf8') === before && /hook install: unchanged/.test(r.stdout); });
+    // A hook recorded at a path the package no longer has is replaced, not kept beside the new one.
+    check('AC-005-stale', () => {
+      const d = read();
+      const ours = d.hooks.PreToolUse.find((g) => g.hooks.some((h) => h.command.includes('ensemble-codex-guard')));
+      ours.hooks.forEach((h) => { h.command = h.command.replace(/\S*ensemble-codex-guard\.js/, '/old/place/ensemble-codex-guard.js'); });
+      fs.writeFileSync(file, JSON.stringify(d));
+      run('--codex-hooks');
+      const after = read();
+      const all = after.hooks.PreToolUse.flatMap((g) => g.hooks.map((h) => h.command));
+      return count(after) === 1 && !all.some((c) => c.includes('/old/place/'));
+    });
     check('AC-005-3', () => { run('--uninstall-codex-hooks'); return JSON.stringify(read()) === JSON.stringify(base()); });
     const bad = '{not json';
     fs.writeFileSync(file, bad);
@@ -67,7 +79,12 @@ describe('TRD-006-TEST installer scenarios are falsifiable', () => {
 
   test.each(Object.entries(MUTANTS))('mutant %s goes red', (name, [from, to]) => {
     expect(SRC).toContain(from); // guards against the mutation silently not applying
-    const file = path.join(dir, `${name}.js`);
+    // The installer requires ./ensemble-codex-guard beside it after a merge; a copy without it would exit 1 and every
+    // scenario would fail for that reason, not for the injected defect. Put the guard next to each mutant.
+    const sub = path.join(dir, name);
+    fs.mkdirSync(sub);
+    fs.copyFileSync(path.join(path.dirname(REAL), 'ensemble-codex-guard.js'), path.join(sub, 'ensemble-codex-guard.js'));
+    const file = path.join(sub, 'install.js');
     fs.writeFileSync(file, SRC.replace(from, to));
     expect(battery(file).length).toBeGreaterThan(0);
   });

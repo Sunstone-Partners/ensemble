@@ -256,9 +256,10 @@ describe('OC-S2-HK-003 / HK-004: Tool name matcher logic', () => {
     expect(matchToolName('Bash|mcp__.*', 'Task')).toBe(false);
   });
 
-  it('should be case-sensitive', () => {
-    expect(matchToolName('Task', 'task')).toBe(false);
+  it('matches a tool under its own name or its Claude-cased name, and no other casing', () => {
+    expect(matchToolName('Task', 'task')).toBe(true); // OpenCode's lower-case name, Claude's matcher
     expect(matchToolName('task', 'Task')).toBe(false);
+    expect(matchToolName('TASK', 'task')).toBe(false);
   });
 
   it('should handle undefined matcher as wildcard', () => {
@@ -360,6 +361,22 @@ describe('OC-S2-HK-003/004: createHookBridge hook registration', () => {
 // ---------------------------------------------------------------------------
 // OC-S2-HK-006: Hook blocking behavior
 // ---------------------------------------------------------------------------
+describe('matchToolName: Claude matchers against OpenCode tool names', () => {
+  const { matchToolName } = require('../src/hooks/bridge.js');
+  it('matches a lower-case OpenCode tool name against a Claude-cased matcher', () => {
+    for (const t of ['bash', 'write', 'edit', 'multiedit', 'Bash']) {
+      expect(matchToolName('Bash|Write|Edit|MultiEdit', t)).toBe(true);
+    }
+    expect(matchToolName('Bash', 'bash')).toBe(true);
+    expect(matchToolName('Bash|Write|Edit|MultiEdit', 'shell')).toBe(true);
+  });
+  it('does not match a tool the matcher does not name', () => {
+    expect(matchToolName('Bash|Write|Edit|MultiEdit', 'read')).toBe(false);
+    expect(matchToolName('Bash', 'webfetch')).toBe(false);
+    expect(matchToolName('Task', 'task')).toBe(true);
+  });
+});
+
 describe('OC-S2-HK-006: Hook blocking behavior', () => {
   const { createHookBridge } = require('../src/hooks/bridge.js');
 

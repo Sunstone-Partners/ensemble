@@ -7,7 +7,7 @@ No fork or patch of Pi's agent loop. It also reports, loudly, an OMP model
 role that an Ensemble agent needs and you have not set (see "Model role
 check" below), and it blocks, in every session, a tool call the shared Ensemble
 guards deny (a protected-branch push, an edit of the trust store;
-`ENSEMBLE_GUARDS=0` turns this off).
+`ENSEMBLE_GUARDS=0` turns this off, except the rule that stops an agent editing the trust store, which stays on).
 
 Each dispatcher registration (`registerDispatcherCommand` in
 `src/dispatcher-commands.ts`) is a no-op in any repo that doesn't have the

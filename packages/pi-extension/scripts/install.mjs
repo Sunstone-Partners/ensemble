@@ -116,6 +116,6 @@ console.log(`  -> ${BUNDLE}`);
 console.log("");
 console.log("Command completion is active only in repositories containing a prd/trd/issue/feature/reqnroll/standards dispatcher skill.");
 console.log("The model-role check is active in every session: it reports an unset high/medium model role when an Ensemble agent needs it.");
-console.log("The guard handler is active in every session too: it blocks a tool call the Ensemble guards deny (ENSEMBLE_GUARDS=0 turns it off).");
+console.log("The guard handler is active in every session too: it blocks a tool call the Ensemble guards deny (ENSEMBLE_GUARDS=0 turns it off, except the trust-store rule, which stays on).");
 console.log("Verify with:  omp -p --no-session 'hi'  in such a repo, then check the command is available.");
 console.log("Remove with:  node scripts/install.mjs --uninstall");

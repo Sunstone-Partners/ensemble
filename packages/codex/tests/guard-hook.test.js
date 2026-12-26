@@ -146,3 +146,17 @@ describe('Codex hook target', () => {
     expect(evaluate(null, selfAcceptBoom)).toBeNull();
   });
 });
+
+describe('an argv command that wraps a shell is judged by what the shell runs', () => {
+  const { commandText } = require('../bin/ensemble-codex-guard');
+  const push = 'git push origin HEAD:main';
+  const shapes = {
+    'env wrapper': ['env', 'X=1', 'bash', '-c', push],
+    'sudo wrapper': ['sudo', 'sh', '-c', push],
+    'shell option before -c': ['bash', '--noprofile', '-c', push],
+    'script split across argv': ['bash', '-lc', 'git', 'push', 'origin', 'HEAD:main'],
+  };
+  test.each(Object.entries(shapes))('%s: a push is still seen as a push', (_n, command) => {
+    expect(commandText(command)).toMatch(/git\s+push/);
+  });
+});

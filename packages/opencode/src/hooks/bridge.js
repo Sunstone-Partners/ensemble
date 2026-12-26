@@ -78,6 +78,15 @@ function matchToolName(matcher, toolName) {
   if (matcher == null) return true;
   if (matcher === '*') return true;
 
+  // Matchers are written with Claude Code's tool names (`Bash|Write|Edit|MultiEdit`); OpenCode names its tools in
+  // lower case (`bash`, `write`). A tool matches under its own name or its Claude name, so the shipped guard hooks
+  // reach an OpenCode call.
+  const claude = claudeToolName(toolName);
+  if (claude && claude !== toolName) return matchesExactly(matcher, toolName) || matchesExactly(matcher, claude);
+  return matchesExactly(matcher, toolName);
+}
+
+function matchesExactly(matcher, toolName) {
   // Check for regex-style pattern (contains pipe or regex chars)
   if (matcher.includes('|') || matcher.includes('.*') || matcher.includes('[')) {
     try {
@@ -140,6 +149,7 @@ function buildHookEnv(input, pluginRoot) {
 function claudeToolName(tool) {
   if (typeof tool !== 'string' || !tool) return '';
   if (tool.toLowerCase() === 'multiedit') return 'MultiEdit';
+  if (tool.toLowerCase() === 'shell') return 'Bash'; // the name OpenCode's shell tool carries in newer releases
   return tool.charAt(0).toUpperCase() + tool.slice(1);
 }
 

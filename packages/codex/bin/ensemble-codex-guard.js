@@ -32,8 +32,15 @@ function commandText(cmd) {
   if (Array.isArray(cmd) && cmd.every((x) => typeof x === 'string')) {
     // Unwrap only a shell invocation (`bash -lc "<script>"`): a `-c` that belongs to another program (`git -c k=v push`)
     // is an argument, and taking the word after it as the command would hide the push.
-    const shell = /^(?:.*\/)?(?:ba|z|da|k|fi|c|tc|a)?sh$/.test(cmd[0] || '');
-    if (shell && /^-[a-zA-Z]*c$/.test(cmd[1] || '') && typeof cmd[2] === 'string') return cmd[2];
+    const isShell = (x) => /^(?:.*\/)?(?:ba|z|da|k|fi|c|tc|a)?sh$/.test(x || '');
+    if (cmd.length === 3 && isShell(cmd[0]) && /^-[a-zA-Z]*c$/.test(cmd[1])) return cmd[2];
+    // A shell behind a wrapper (`env X=1 bash -c ...`, `sudo sh -c ...`) or after options (`bash --noprofile -c ...`):
+    // judge the joined argv and also what the shell is told to run (the word after -c, and the rest as the shell would join it).
+    const at = cmd.findIndex((x, i) => isShell(x) && cmd.slice(i + 1).some((y) => /^-[a-zA-Z]*c$/.test(y)));
+    if (at >= 0) {
+      const flag = cmd.findIndex((y, i) => i > at && /^-[a-zA-Z]*c$/.test(y));
+      return [cmd.join(' '), cmd[flag + 1], cmd.slice(flag + 1).join(' ')].filter((x) => typeof x === 'string').join('\n');
+    }
     return cmd.join(' ');
   }
   return '';
@@ -96,4 +103,4 @@ function guardsAvailable() {
   try { loadGuards(); return true; } catch { return false; }
 }
 
-module.exports = { evaluate, denyJson, guardsAvailable };
+module.exports = { evaluate, denyJson, guardsAvailable, commandText };

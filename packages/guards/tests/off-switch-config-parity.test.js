@@ -60,7 +60,8 @@ const drivers = {
     process.chdir(elsewhere);
     let blocked = false;
     // OpenCode blocks a call when its before-hook throws.
-    try { await bridge['tool.execute.before'](input, out); } catch { blocked = true; } finally { process.chdir(prev); }
+    // Only the bridge's own block counts: a different exception is a bridge bug, not a deny.
+    try { await bridge['tool.execute.before'](input, out); } catch (e) { blocked = /^\[ensemble\]/.test(String(e && e.message)); if (!blocked) throw e; } finally { process.chdir(prev); }
     return finish(blocked, m);
   },
 };

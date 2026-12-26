@@ -53,6 +53,21 @@ describe('OpenCode guard enforcement (TRD-003-TEST)', () => {
     expect(fs.existsSync(marker)).toBe(false);
   });
 
+  test('the shipped guards matcher reaches OpenCode\'s lower-case tool name: a push through it is blocked', async () => {
+    // hooks.json matches `Bash|Write|Edit|MultiEdit`; OpenCode calls its shell tool `bash`.
+    const shipped = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../guards/hooks/hooks.json'), 'utf8'));
+    const matcher = shipped.hooks.PreToolUse[0].matcher;
+    expect(matcher).toBe('Bash|Write|Edit|MultiEdit');
+    const bridge = require(BRIDGE_SRC).createHookBridge({
+      config: { hooks: [{ point: 'PreToolUse', matcher, command: `node ${GUARD_HOOK}`, pluginRoot: dir }] },
+      pluginDir: dir,
+    });
+    const marker = path.join(dir, 'PUSH_RAN2');
+    const out = await hostInvoke(bridge, dir, `touch ${marker} && git push origin main`);
+    expect(out.cancel).toBe(true);
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+
   test('AC-001-2: permitted command is allowed and the command executes', async () => {
     const bridge = makeBridge(require(BRIDGE_SRC), dir);
     const marker = path.join(dir, 'LS_RAN');
