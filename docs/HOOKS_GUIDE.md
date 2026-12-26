@@ -60,4 +60,4 @@ node "<plugin root>/lib/trust-cli.js" accept --project <repo> --id dod
 
 In an interactive terminal it asks for confirmation; non-interactively, pass `--digest <sha256:...>` (see the `digest` verb). Acceptance is keyed to `<realpath>::ensemble-command::<id>` in `~/.ensemble/trusted-hooks.json` (outside the repository); if the command's definition changes, acceptance is required again. An unaccepted command prints a visible warning and the stop proceeds (exit 0) — it never blocks. The `trust-self-accept` rule blocks an agent from running the accept command or writing the trust store, and is not disableable.
 
-Full rule reference: [`packages/guards/README.md`](../packages/guards/README.md). Runtime support (Claude Code only): [`docs/guides/runtime-coverage.md`](guides/runtime-coverage.md).
+Full rule reference: [`packages/guards/README.md`](../packages/guards/README.md). Runtime support (per-runtime mechanism and parity result): [`docs/guides/runtime-coverage.md`](guides/runtime-coverage.md).
