@@ -58,8 +58,10 @@ const drivers = {
     const out = { cancel: false };
     const prev = process.cwd();
     process.chdir(elsewhere);
-    try { await bridge['tool.execute.before'](input, out); } finally { process.chdir(prev); }
-    return finish(out.cancel === true, m);
+    let blocked = false;
+    // OpenCode blocks a call when its before-hook throws.
+    try { await bridge['tool.execute.before'](input, out); } catch { blocked = true; } finally { process.chdir(prev); }
+    return finish(blocked, m);
   },
 };
 function finish(blocked, m) {

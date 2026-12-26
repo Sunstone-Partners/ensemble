@@ -34,7 +34,8 @@ function makeBridge(bridgeModule, dir) {
 /** Minimal OpenCode host: run the command via sh only if the bridge did not cancel. */
 async function hostInvoke(bridge, dir, command) {
   const output = { cancel: false };
-  await bridge['tool.execute.before']({ tool: 'bash', args: { command }, cwd: dir }, output);
+  // A throw from the before-hook is how OpenCode blocks the call.
+  try { await bridge['tool.execute.before']({ tool: 'bash', args: { command }, cwd: dir }, output); } catch { output.cancel = true; }
   if (!output.cancel) spawnSync('sh', ['-c', command], { cwd: dir });
   return output;
 }

@@ -46,12 +46,15 @@ interface ToolDefinition {
 /** Hook input context from OpenCode */
 interface HookInput {
   tool: string;
-  args: Record<string, unknown>;
+  args?: Record<string, unknown>;
   output?: string;
 }
 
 /** Hook output context from OpenCode */
 interface HookOutput {
+  /** The tool arguments OpenCode will run with; the before-hook reads the call here. */
+  args?: Record<string, unknown>;
+  /** Set when the bridge blocks a call. OpenCode blocks by the before-hook throwing, which the bridge also does. */
   cancel?: boolean;
 }
 

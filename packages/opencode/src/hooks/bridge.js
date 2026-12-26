@@ -284,6 +284,22 @@ async function defaultExecutor(command, env, stdin) {
 // is allowed to escape the handler. Ordinary command -> allow; command text mentioning `git push` -> block.
 // ---------------------------------------------------------------------------
 
+/**
+ * The host's view of one call. OpenCode hands a `tool.execute.before` hook the arguments on `output.args` (the
+ * object the tool will run with); `input` carries only the tool name and ids. `output.args` wins; `input.args`
+ * is the fallback for a host or test that supplies them there. Never throws.
+ */
+function callView(input, output) {
+  try {
+    const out = output && typeof output === 'object' ? output.args : undefined;
+    if (out && typeof out === 'object') return { ...input, args: out };
+  } catch (_e) { /* fall through to the input as given */ }
+  return input;
+}
+
+/** The deny exit a guard uses (Claude Code's convention); any other non-zero exit is a guard error, not a verdict. */
+const GUARD_DENY_EXIT = 2;
+
 /** Best-effort command text of a tool call; never throws. */
 function safeCommandText(input) {
   try {
@@ -319,8 +335,9 @@ function failsClosed(input) {
  * functions that can be spread into the OpenCode plugin return object.
  *
  * For PreToolUse hooks (tool.execute.before):
- * - If a hook command exits with non-zero, sets output.cancel = true to block
- *   tool execution (OC-S2-HK-006)
+ * - If a hook command exits 2 (the guards' deny), the handler throws, which is how OpenCode blocks the call
+ *   (OC-S2-HK-006); output.cancel is also set. Any other non-zero exit is a hook error: allow, except a
+ *   command mentioning git push, which is blocked (REQ-006)
  * - Stops executing further hooks after a blocking hook
  *
  * For PostToolUse hooks (tool.execute.after):
@@ -340,7 +357,9 @@ function createHookBridge(options) {
   const preHooks = hooks.filter(h => h.point === 'PreToolUse');
   const postHooks = hooks.filter(h => h.point === 'PostToolUse');
 
-  async function runPreHooks(input, output) {
+  // Returns { blocked: true, reason } when a guard denies the call, else { blocked: false }.
+  async function runPreHooks(rawInput, output) {
+    const input = callView(rawInput, output);
     for (const hook of preHooks) {
         if (!matchToolName(hook.matcher, input.tool)) continue;
 
@@ -355,14 +374,26 @@ function createHookBridge(options) {
         try {
           const result = await executor(hook.command, env, buildHookStdin(input, 'PreToolUse'));
 
-          if (result.exitCode !== 0) {
+          if (result.exitCode === GUARD_DENY_EXIT) {
             if (verbose) {
               console.log(
                 `[ensemble-opencode] PreToolUse hook blocked execution: ${hook.command} (exit=${result.exitCode})`
               );
             }
-            output.cancel = true;
-            return; // Stop processing further hooks
+            const why = typeof result.stderr === 'string' ? result.stderr.trim() : '';
+            return { blocked: true, reason: why || `blocked by ${hook.command}` }; // Stop processing further hooks
+          }
+          if (result.exitCode !== 0) {
+            // The hook failed (crash, timeout, bad exit); that is an error, not a deny. Same policy as a thrown
+            // error: allow, except a command mentioning git push fails closed (REQ-006).
+            if (verbose) {
+              console.error(
+                `[ensemble-opencode] PreToolUse hook error: ${hook.command} (exit=${result.exitCode})`
+              );
+            }
+            if (failsClosed(input)) {
+              return { blocked: true, reason: `guard error on a git push (${hook.command}, exit=${result.exitCode})` };
+            }
           }
         } catch (err) {
           if (verbose) {
@@ -373,11 +404,11 @@ function createHookBridge(options) {
           }
           // Internal error: allow, except a command mentioning git push fails closed (REQ-006).
           if (failsClosed(input)) {
-            output.cancel = true;
-            return;
+            return { blocked: true, reason: `guard error on a git push (${hook.command})` };
           }
         }
       }
+    return { blocked: false };
   }
 
   return {
@@ -386,16 +417,22 @@ function createHookBridge(options) {
      *
      * For each registered PreToolUse hook whose matcher matches the current
      * tool name, executes the hook command with bridged environment variables.
-     * If any hook exits non-zero, sets output.cancel = true and stops.
+     * If a hook denies (exit 2), the handler throws to block the call and stops.
      */
     'tool.execute.before': async (input, output) => {
+      let verdict = { blocked: false };
       try {
-        await runPreHooks(input, output);
+        verdict = await runPreHooks(input, output);
       } catch (_err) {
-        // Containment (REQ-006): never throw; return an explicit verdict instead.
+        // Containment (REQ-006): an internal error becomes an explicit verdict, never a stray exception.
         try {
-          if (failsClosed(input) && output && typeof output === 'object') output.cancel = true;
+          if (failsClosed(callView(input, output))) verdict = { blocked: true, reason: 'guard error on a git push' };
         } catch (_e) { /* allow */ }
+      }
+      if (verdict && verdict.blocked) {
+        // OpenCode blocks a tool call when its before-hook throws; this is the one deliberate throw.
+        try { if (output && typeof output === 'object') output.cancel = true; } catch (_e) { /* the throw below blocks */ }
+        throw new Error(`[ensemble] ${verdict.reason}`);
       }
     },
 

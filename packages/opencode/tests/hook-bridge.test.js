@@ -377,12 +377,24 @@ describe('OC-S2-HK-006: Hook blocking behavior', () => {
       pluginDir: '/fake/plugin',
       verbose: false,
       // Use a mock executor for testing
-      executor: async (_cmd, _env) => ({ exitCode: 1, stdout: '', stderr: 'blocked' }),
+      executor: async (_cmd, _env) => ({ exitCode: 2, stdout: '', stderr: 'blocked' }),
     });
 
     const output = {};
-    await hooks['tool.execute.before']({ tool: 'Task', args: {} }, output);
+    await expect(hooks['tool.execute.before']({ tool: 'Task', args: {} }, output)).rejects.toThrow('blocked');
     expect(output.cancel).toBe(true);
+  });
+
+  it('should not block when a PreToolUse hook fails with a non-deny exit (REQ-006: an error is not a verdict)', async () => {
+    const hooks = createHookBridge({
+      config: { hooks: [{ point: 'PreToolUse', matcher: 'Task', command: 'exit 1', pluginRoot: '/fake' }] },
+      pluginDir: '/fake/plugin',
+      verbose: false,
+      executor: async () => ({ exitCode: 1, stdout: '', stderr: 'crashed' }),
+    });
+    const output = {};
+    await expect(hooks['tool.execute.before']({ tool: 'Task', args: {} }, output)).resolves.toBeUndefined();
+    expect(output.cancel).toBeUndefined();
   });
 
   it('should not set output.cancel when PreToolUse hook exits zero', async () => {
@@ -709,7 +721,7 @@ describe('OC-S2-TEST-008: Integration test with mock tool execution', () => {
     const callOrder = [];
     const executor = async (cmd, _env) => {
       callOrder.push(cmd);
-      if (cmd.includes('blocker')) return { exitCode: 1, stdout: '', stderr: '' };
+      if (cmd.includes('blocker')) return { exitCode: 2, stdout: '', stderr: '' };
       return { exitCode: 0, stdout: '', stderr: '' };
     };
 
@@ -736,7 +748,7 @@ describe('OC-S2-TEST-008: Integration test with mock tool execution', () => {
     });
 
     const output = {};
-    await hooks['tool.execute.before']({ tool: 'Task', args: {} }, output);
+    await expect(hooks['tool.execute.before']({ tool: 'Task', args: {} }, output)).rejects.toThrow();
     expect(output.cancel).toBe(true);
     // Should have stopped after blocker
     expect(callOrder).toEqual(['/plugin/hooks/blocker.js']);
@@ -948,7 +960,7 @@ describe('buildHookStdin / defaultExecutor stdin (TRD-003)', () => {
         pluginDir: dir,
       });
       const push = { cancel: false };
-      await bridge['tool.execute.before']({ tool: 'bash', args: { command: 'git push origin main' }, cwd: dir }, push);
+      await expect(bridge['tool.execute.before']({ tool: 'bash', args: { command: 'git push origin main' }, cwd: dir }, push)).rejects.toThrow();
       expect(push.cancel).toBe(true);
       const ok = { cancel: false };
       await bridge['tool.execute.before']({ tool: 'bash', args: { command: 'ls -la' }, cwd: dir }, ok);

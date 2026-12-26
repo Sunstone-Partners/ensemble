@@ -57,19 +57,30 @@ async function bridgeBattery(src) {
   m._compile(src, BRIDGE);
   const config = { hooks: [{ point: 'PreToolUse', matcher: '*', command: 'guard', pluginRoot: '/p' }] };
   const bridge = m.exports.createHookBridge({ config, pluginDir: '/p', executor: async () => { throw new Error('guard crashed'); } });
-  const call = async (command) => {
+  // OpenCode blocks a call when its before-hook throws, so a throw carrying the bridge's own marker is the block
+  // verdict; any other throw is an exception escaping.
+  const run = async (b, command) => {
     const out = {};
-    try { await bridge['tool.execute.before']({ tool: 'bash', args: { command } }, out); } catch { return { threw: true, out }; }
-    return { threw: false, out };
+    try { await b['tool.execute.before']({ tool: 'bash', args: { command } }, out); } catch (e) {
+      return /^\[ensemble\]/.test(String(e && e.message)) ? { blocked: true, escaped: false } : { blocked: false, escaped: true };
+    }
+    return { blocked: false, escaped: false };
   };
-  const ok = await call('ls -la');
-  if (ok.threw || ok.out.cancel) v.push('AC-006-1/3: ordinary command must be allowed with no escape');
-  const push = await call('git push origin main');
-  if (push.threw || push.out.cancel !== true) v.push('AC-006-2: git push must fail closed');
+  const ok = await run(bridge, 'ls -la');
+  if (ok.blocked || ok.escaped) v.push('AC-006-1/3: ordinary command must be allowed with no escape');
+  const push = await run(bridge, 'git push origin main');
+  if (push.escaped || !push.blocked) v.push('AC-006-2: git push must fail closed');
   const hostile = {};
   let threw = false;
   try { await bridge['tool.execute.before']({ get tool() { throw new Error('getter'); }, args: {} }, hostile); } catch { threw = true; }
   if (threw) v.push('AC-006-3: hostile input must not escape');
+  // A guard that exits with anything but its deny code (2) has errored; that is not a verdict to block on.
+  const crashExit = m.exports.createHookBridge({ config, pluginDir: '/p', executor: async () => ({ exitCode: 1, stdout: '', stderr: 'boom' }) });
+  const okExit = await run(crashExit, 'ls -la');
+  if (okExit.blocked || okExit.escaped) v.push('AC-006-1: a non-deny guard exit on an ordinary command must be allowed');
+  const denyExit = m.exports.createHookBridge({ config, pluginDir: '/p', executor: async () => ({ exitCode: 2, stdout: '', stderr: 'denied' }) });
+  const denied = await run(denyExit, 'ls -la');
+  if (!denied.blocked) v.push('AC-006-2: a guard deny (exit 2) must block');
   return v;
 }
 
@@ -88,8 +99,11 @@ const CODEX_MUTANTS = [
 ];
 const BRIDGE_MUTANTS = [
   ['outer containment rethrows', (s) => sub(s, '} catch (_err) {\n        // Containment (REQ-006)', '} catch (_err) {\n        throw _err;\n        // Containment (REQ-006)'), /hostile input|ordinary command|fail closed/],
-  ['executor error on git push no longer cancels', (s) => sub(s, 'if (failsClosed(input)) {\n            output.cancel = true;\n            return;', 'if (false) {\n            output.cancel = true;\n            return;'), /git push must fail closed/],
-  ['executor error always cancels', (s) => sub(s, 'if (failsClosed(input)) {\n            output.cancel = true;\n            return;', 'if (true) {\n            output.cancel = true;\n            return;'), /ordinary command/],
+  ['executor error on git push no longer blocks', (s) => sub(s, 'if (failsClosed(input)) {\n            return { blocked: true, reason: `guard error on a git push (\${hook.command})`', 'if (false) {\n            return { blocked: true, reason: `guard error on a git push (\${hook.command})`'), /git push must fail closed/],
+  ['executor error always blocks', (s) => sub(s, 'if (failsClosed(input)) {\n            return { blocked: true, reason: `guard error on a git push (\${hook.command})`', 'if (true) {\n            return { blocked: true, reason: `guard error on a git push (\${hook.command})`'), /ordinary command/],
+  ['any non-zero guard exit blocks', (s) => sub(s, 'if (result.exitCode === GUARD_DENY_EXIT) {', 'if (result.exitCode !== 0) {'), /non-deny guard exit/],
+  ['a guard deny no longer blocks', (s) => sub(s, 'if (result.exitCode === GUARD_DENY_EXIT) {', 'if (false) {'), /guard deny \(exit 2\) must block/],
+  ['a block is no longer thrown to the host', (s) => sub(s, "throw new Error(`[ensemble] \${verdict.reason}`);", 'return;'), /git push must fail closed|guard deny/],
 ];
 
 describe.each([
