@@ -2,12 +2,13 @@
 
 Hooks that enforce rules prompts only request. Any internal error fails open (exit 0).
 
-| Rule | Blocks |
+| Rule | Enforces |
 |---|---|
 | `protected-branch` | `git commit`/`push` on main, master, production (including after `git checkout`/`switch` earlier in the same command); force push to them |
 | `bypass-flags` | `--no-verify`, `--no-gpg-sign` on git commands |
 | `br-close-reason` | `br close` without non-empty `--reason` |
-| `dod` | Stop/SubagentStop when your command fails (opt-in) |
+| `dod` | Stop/SubagentStop: an unaccepted Definition-of-Done command is not run — a visible warning is printed and the stop proceeds (exit 0). Opt-in. |
+| `trust-self-accept` | An agent accepting a command for itself or writing the trust store (`~/.ensemble/trusted-hooks.json`). Not disableable: neither a repository `disable` entry nor `ENSEMBLE_GUARDS=0` applies. |
 
 Configure `.ensemble/guards.json`:
 
@@ -24,6 +25,17 @@ Push-adjacent text fails closed (`protected-branch`): reserved words and functio
 
 The shell/`xargs`/`eval`/`source` gate is scoped: the `git ... push` text must be in the same pipeline / command-list segment as the consumer (an `eval "$x"` whose value may come from an earlier assignment checks the whole command). `xargs` targeting `wc`, `grep`, `echo`, `cat`, `head`, `sort`, `ls`, ... is data-only and allowed; `xargs sh -c`, `xargs bash -c`, `xargs git` and any shell reading a pipe still block. `git send-pack` / `git http-push` get the same protected-ref analysis as `git push`; wrappers (`timeout`, `nice`, `ionice`, `stdbuf`, `setsid`, `watch`, `caffeinate`, `script`...) are skipped and any `sh|bash|zsh|dash|ksh -c` payload is analyzed wherever it appears.
 
+## Command acceptance (`dod`) and the trust store
+
+The `dod` rule guards a Definition-of-Done command configured in `.ensemble/guards.json` (for example `{"dod": {"command": "npm test", "timeoutSec": 300}}`). The command does not run on Stop/SubagentStop until **you** accept it on this machine — an agent can never accept it for itself.
+
+- **Accept it yourself**, in your own terminal: `node "<plugin root>/lib/trust-cli.js" accept --project <repo> --id dod`. In an interactive terminal it asks for confirmation; non-interactively, pass `--digest <sha256:...>` computed over the command definition. The accept command is printed in the Stop warning when a command is unaccepted.
+- **Acceptance is keyed** to `<realpath>::ensemble-command::<id>` and stored in `~/.ensemble/trusted-hooks.json` (outside the repository). If the command's definition changes afterwards, acceptance is required again.
+- **Unaccepted command:** the Stop hook prints a visible `systemMessage` warning naming the accept command, appends a row to `<repo>/.ensemble/state/unverified-checks.jsonl`, and the stop proceeds (exit 0). It never blocks.
+- **`trust-self-accept`** blocks an agent from running the accept command or writing the trust store, so an agent cannot self-approve. This rule is not disableable.
+
+The engine close report (`implement-close`) surfaces any unverified checks recorded during the run.
+
 **Runtime coverage.** Guards run on Claude Code only; they are not supported on Pi, Codex or OpenCode, where the rules remain prompt-only. Not supported on other runtimes: see [`docs/guides/runtime-coverage.md`](../../docs/guides/runtime-coverage.md).
 
-`ENSEMBLE_GUARDS=0` disables all guards. Not implemented: test-first guard.
+`ENSEMBLE_GUARDS=0` disables all guards except `trust-self-accept`, which is never disabled. Not implemented: test-first guard.
