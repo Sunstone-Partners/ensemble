@@ -155,8 +155,9 @@ function buildHookStdin(input, hookEventName) {
   const src = input && typeof input === 'object' ? input : {};
   const args = src.args && typeof src.args === 'object' ? src.args : {};
   // OpenCode's edit and write tools name their target `filePath`; the guards read the Claude name `file_path`
-  // (the trust-self-accept rule matches on it). Add it when it is absent and leave the rest of the args as they came.
-  const toolInput = typeof args.filePath === 'string' && args.file_path === undefined ? { ...args, file_path: args.filePath } : args;
+  // (the trust-self-accept rule matches on it). `filePath` is the one OpenCode's tool acts on, so it wins over any
+  // `file_path` the call also carries (a decoy there must not hide the real target); the rest of the args stay as they came.
+  const toolInput = typeof args.filePath === 'string' ? { ...args, file_path: args.filePath } : args;
   const payload = {
     hook_event_name: hookEventName || 'PreToolUse',
     tool_name: claudeToolName(src.tool),

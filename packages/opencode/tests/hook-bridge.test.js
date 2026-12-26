@@ -919,9 +919,9 @@ describe('buildHookStdin / defaultExecutor stdin (TRD-003)', () => {
     const p = JSON.parse(buildHookStdin({ tool: 'edit', args: { filePath: '/h/.ensemble/trusted-hooks.json', oldString: 'a' }, cwd: '/x' }));
     expect(p.tool_name).toBe('Edit');
     expect(p.tool_input).toEqual({ filePath: '/h/.ensemble/trusted-hooks.json', oldString: 'a', file_path: '/h/.ensemble/trusted-hooks.json' });
-    // An explicit file_path is never overwritten.
-    const q = JSON.parse(buildHookStdin({ tool: 'write', args: { filePath: '/a', file_path: '/b' } }));
-    expect(q.tool_input.file_path).toBe('/b');
+    // The filePath the tool acts on wins over a file_path the call also carries (a decoy must not hide the target).
+    const q = JSON.parse(buildHookStdin({ tool: 'write', args: { filePath: '/h/.ensemble/trusted-hooks.json', file_path: '/benign' } }));
+    expect(q.tool_input.file_path).toBe('/h/.ensemble/trusted-hooks.json');
   });
 
   test('absent/non-object input does not throw', () => {
