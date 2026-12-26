@@ -1,13 +1,14 @@
 ---
 document_id: PRD-2026-367d7694
 label: prd-docs-site
-version: 1.1.1
+version: 1.2.0
 status: Draft
 date: 2026-12-26
 scale_depth: STANDARD
 total_requirements: 22
 readiness_score: null
 design_readiness_score: null
+Source-Issue: #703
 ---
 
 # PRD-2026-367d7694: Documentation Generation With a Pluggable Docs Site
@@ -16,7 +17,7 @@ design_readiness_score: null
 
 - **Risk flags:** REQ-001, REQ-006, REQ-012, REQ-015, REQ-017
 - **Dependencies:** see Dependency Map
-- **Unresolved clarification markers:** 3 (see Open Questions)
+- **Unresolved clarification markers:** 0. The three questions are answered as proposed in issue #703, pending the maintainer's reply there (see Open Questions).
 - **Constitution compliance:** not yet gated. Drafted by hand against `docs/standards/constitution.md`, Non-Negotiable Rules 1-9. Run `/ensemble:refine-prd` to score it.
 
 ## Product Summary
@@ -102,7 +103,7 @@ design_readiness_score: null
 ### REQ-002: The contract's required capabilities are `list` and `upsert` (Must)
 
 - AC-002-1: Given `docs-site.list`, when it succeeds, then it returns one entry per published document carrying `key` and `contentHash`, and carrying `kind`, `title`, `status` and `updatedAt` only where the target has them. The `project` input identifies one project on a target that hosts several; an adapter for a target that holds a single project ignores it.
-- AC-002-2: Given `docs-site.upsert` with inputs `project`, `file` and `contentHash`, when it succeeds, then it returns `status`, `key`, `action` (`created`, `updated` or `unchanged`) and, where the target has one, `url`.
+- AC-002-2: Given `docs-site.upsert` with inputs `project`, `file`, `key`, `kind` and `contentHash`, when it succeeds, then it returns `status`, `key`, `action` (`created`, `updated` or `unchanged`) and, where the target has one, `url`.
 - AC-002-3: Given `docs-site.list` is declared `sideEffect: false` and `docs-site.upsert` is declared `sideEffect: true`, when preflight runs, then health checks run before the first `upsert` and are not required before `list`.
 - AC-002-4: Given an adapter that omits either capability, when `toolchain-cli validate` runs against it, then validation fails naming the missing capability.
 - AC-002-5: Given the `contentHash` passed to `upsert`, when `list` later reports that document, then it returns the same value verbatim. The target stores it and never computes, interprets or replaces it. An adapter whose target cannot store it returns an empty `contentHash`.
@@ -121,7 +122,7 @@ The optional capabilities are `docs-site.describe`, `docs-site.get`, `docs-site.
 
 - AC-004-1: Given no configuration, detection signal or user setting selects a `docs-site` adapter, when the category is resolved, then the shipped default from `toolchain.default.yaml` is used.
 - AC-004-2: Given the default adapter and a document with key `k` and kind `c`, when it is upserted, then one Markdown file is written under the configured folder at a path derived only from `c` and `k`.
-- AC-004-3: Given the default adapter, when `list` runs, then it reports the documents in that folder, computing each `contentHash` from the file with Ensemble's own hash function (REQ-007), since a folder stores nothing beside the file.
+- AC-004-3: Given the default adapter, when `upsert` runs, then it records the `contentHash` it was given in an index file in the folder, and `list` returns it from there. When a document's file no longer holds the bytes that were written, `list` returns an empty `contentHash` for it, so a document edited by hand is published again.
 - AC-004-4: Given a key containing `..`, an absolute path or a path separator, when it reaches the default adapter, then the write is refused (Constitution rule 2).
 - AC-004-5: Given the default adapter, when it runs on Windows and on Linux, then the paths it reports use `/` on both.
 
@@ -160,7 +161,7 @@ The hash is computed by Ensemble over the neutral document and is opaque to ever
 ### REQ-008: Variants are declared per section (Must)
 
 - AC-008-1: Given a document with variants, when it is read, then front matter `variants` lists each variant's `id` and its `when` conditions, and the body marks each variant's extent with an opening `<!-- variant:ID -->` and a closing `<!-- /variant:ID -->` carrying the same `id`.
-- AC-008-6: Given a marker, when it is recognized, then it is alone on its line apart from whitespace, its `id` matches `[a-z0-9][a-z0-9-]*`, and a marker inside a fenced code block is treated as code and ignored.
+- AC-008-6: Given a marker, when it is recognized, then it starts its line and nothing else is on that line, it is outside any list, block quote and code block, and its `id` matches `[a-z0-9][a-z0-9-]*`. One `id` may mark more than one section, and each section has its own opening and closing marker.
 - AC-008-2: Given a `when` condition, when it is validated, then it names a `dimension`, a `key` and one or more `values`. A dimension is any name the configuration catalogue lists (REQ-010); `feature-flag` and `tenant-setting` are the two the shipped discovery skill looks for, and a project may declare others.
 - AC-008-3: Given a variant `id` declared in front matter with no marker in the body, or a marker with no declaration, when the document is validated, then validation fails naming the `id`.
 - AC-008-4: Given a body rendered by a Markdown renderer that knows nothing about variants, when it is displayed, then every variant's content is visible and no marker text is.
@@ -267,9 +268,11 @@ The hash is computed by Ensemble over the neutral document and is opaque to ever
 
 ## Open Questions
 
-1. [NEEDS CLARIFICATION: Is a fifteenth category acceptable to the maintainer, or should documentation targets be modelled another way?] The alternative considered was a separate configuration file read only by `generate-docs`. It was rejected because it would duplicate adapter resolution, trust, the allowlist and health checks.
-2. [NEEDS CLARIFICATION: Where does the generator's own configuration live?] Proposed: `.ensemble/docs.yaml`, holding the optional `project`, the kinds and audiences in use and which to generate, any rule on which kinds an audience may receive, the default adapter's folder and any declared configuration keys. Settings specific to one adapter, such as a site's base URL, stay with that adapter and its environment, because the `adapters:` block of `toolchain.yaml` currently allows only status mappings.
-3. [NEEDS CLARIFICATION: Which package owns the command?] Proposed: `packages/development`, beside `documentation-specialist` and the toolchain. A new `packages/docs` package would keep the diff out of `development` but would need its own registration in `packages/full`.
+None open. The three questions below were put to the maintainers in issue #703. Work is proceeding on the proposed answers, and each is cheap to reverse until the command ships.
+
+1. **Is a fifteenth category the right seam?** Assumed yes. The alternative, a separate configuration file read only by `generate-docs`, would duplicate adapter resolution, trust, the allowlist and health checks.
+2. **Where does the generator's own configuration live?** Assumed `.ensemble/docs.yaml`: the optional `project`, the kinds and audiences in use and which to generate, any rule on which kinds an audience may receive, the default adapter's `folder` and any declared configuration keys. Settings specific to one adapter, such as a site's base URL, stay with that adapter and its environment, because the `adapters:` block of `toolchain.yaml` allows only status mappings.
+3. **Which package owns the command?** Assumed `packages/development`, beside `documentation-specialist` and the toolchain.
 
 ## Dependency Map
 
@@ -284,16 +287,16 @@ The hash is computed by Ensemble over the neutral document and is opaque to ever
 
 **Suggested delivery, each within the hand-written diff guideline:**
 
-1. The category, its contract, the schema changes and the generated contract docs (REQ-001 to REQ-003).
+1. The category, its contract, the schema changes, the generated contract docs and the default adapter, which the category needs before `npm run validate` passes (REQ-001 to REQ-004).
 2. The document model: validator, content hash and variant flattening (REQ-005 to REQ-009).
-3. The default adapter (REQ-004).
+3. A fixture adapter for a minimal target (REQ-022).
 4. The configuration catalogue and its discovery skill (REQ-010 to REQ-012).
 5. The `generate-docs` command (REQ-013 to REQ-017).
 6. The guide (REQ-021).
 
 ## Implementation Readiness Gate
 
-Not yet scored. This draft was written by hand from a design discussion and has not been through `/ensemble:create-prd` or `/ensemble:refine-prd`. The three open questions must be resolved before a TRD is created.
+Not yet scored. This draft was written by hand from a design discussion and has not been through `/ensemble:create-prd` or `/ensemble:refine-prd`. Delivery is issue-driven from #703, one pull request per step of the suggested delivery.
 
 ## Changelog
 
@@ -301,3 +304,4 @@ Not yet scored. This draft was written by hand from a design discussion and has 
 - 1.0.1 (2026-12-26): The content hash is Ensemble's own and opaque to targets (REQ-002, REQ-004, REQ-007). Literal variant marker syntax (REQ-008).
 - 1.1.0 (2026-12-26): Neutrality toward targets (REQ-022). Kinds, audiences and the audience rule are project-configurable defaults; `project`, `summary` and `status` are optional; variant dimensions are open; only `key` and `contentHash` are required from `list`.
 - 1.1.1 (2026-12-26): The configuration catalogue is structured front matter, not body-only (REQ-010).
+- 1.2.0 (2026-12-26): Linked to issue #703 and the open questions answered as proposed there. `upsert` takes `key` and `kind`. The default adapter keeps the content hash in an index file. Variant markers start their line at the top level, and one id may mark several sections. Delivery steps 1 and 3 reordered.
