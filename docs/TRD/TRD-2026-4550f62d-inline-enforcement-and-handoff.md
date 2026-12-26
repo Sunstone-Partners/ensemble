@@ -102,11 +102,13 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
 **Shippable State:** A repository's definition-of-done command no longer runs until the user has accepted it on this machine.
 
 - [x] **TRD-024** In `agent-core`, move trust-store I/O into a module that imports only Node builtins and add keyed record, check, list and revoke functions; regenerate `bead-hooks-runtime`, rebuild `lifecycle-claude/bundle` and bump `ensemble-lifecycle` (8h) [satisfies REQ-008]
+  - Target Files: packages/agent-core/src/lifecycle-hooks/index.ts, packages/agent-core/src/lifecycle-hooks/trust-store-io.ts, packages/agent-core/src/lifecycle-hooks/trust-store.ts, packages/development/lib/bead-hooks-runtime/agent-core/src/lifecycle-hooks/index.js, packages/development/lib/bead-hooks-runtime/agent-core/src/lifecycle-hooks/trust-store-io.js, packages/development/lib/bead-hooks-runtime/agent-core/src/lifecycle-hooks/trust-store.js
   - Validates PRD ACs: AC-008-4
   - Implementation AC:
     - [x] Given a key of `<realpath>::ensemble-command::<id>`, when it is recorded and checked, then the repository-containment check uses the real project path, not the key
     - [x] Given existing lifecycle-hook records, when the new functions write, then those records are unchanged
 - [ ] **TRD-024-TEST** Keyed store API tests in agent-core (4h) [verifies TRD-024] [satisfies REQ-008] [depends: TRD-024]
+  - Target Files: packages/agent-core/tests/lifecycle-hooks/trust-store-keyed.test.ts
   - Validates PRD ACs: AC-008-4
   - Test AC:
     - [ ] Scenario: AC-008-4 -- Given accepted commands, When the user lists them, Then they can revoke any of them
@@ -115,7 +117,8 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
   - Implementation AC:
     - [ ] Given a copy of `packages/guards` or `packages/development` outside the repository, when each hook and CLI is loaded, then no module outside Node builtins and the package is needed
     - [ ] Given a hand edit to a generated copy, when `npm run generate:validate` runs, then it fails
-- [ ] **TRD-002** Command acceptance: `guards/lib/acceptance.js` with digest over the command and its definition files, records keyed `<realpath>::ensemble-command::<id>` in `trusted-hooks.json`, list and revoke (8h) [satisfies REQ-008] [depends: TRD-001]
+- [x] **TRD-002** Command acceptance: `guards/lib/acceptance.js` with digest over the command and its definition files, records keyed `<realpath>::ensemble-command::<id>` in `trusted-hooks.json`, list and revoke (8h) [satisfies REQ-008] [depends: TRD-001]
+  - Target Files: packages/guards/tests/acceptance.test.js
   - Validates PRD ACs: AC-008-2, AC-008-6
   - Implementation AC:
     - [ ] Given a command `npm run x`, when its digest is computed, then it covers the command text and the `scripts.x`, `scripts.prex` and `scripts.postx` entries
@@ -124,38 +127,45 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
     - [ ] Given an acceptance id, when it is formed, then it is `dod` or `check:<name>`
     - [ ] Given an existing lifecycle-hook record, when a command record is written by either the old or the new code, then both records survive
 - [ ] **TRD-002-TEST** Acceptance digest and store tests (5h) [verifies TRD-002] [satisfies REQ-008] [depends: TRD-002]
+  - Target Files: packages/guards/tests/acceptance.test.js
   - Validates PRD ACs: AC-008-2, AC-008-6
   - Test AC:
     - [ ] Scenario: AC-008-2 -- Given an accepted command that later changes, When it would run, Then acceptance is required again
     - [ ] Scenario: AC-008-6 -- Given an accepted command whose definition lives in a repository file (a `package.json` script, a Makefile target or similar), When that definition changes, Then acceptance is required again
-- [ ] **TRD-003** Accept flow: `trust-cli.js` shipped in `guards` and `development` and mirrored in `full` (`ensemble trust` delegates to it); interactive confirm in the user's own terminal or non-interactive with an explicit digest; states what is not covered (8h) [satisfies REQ-008] [depends: TRD-002]
+- [x] **TRD-003** Accept flow: `trust-cli.js` shipped in `guards` and `development` and mirrored in `full` (`ensemble trust` delegates to it); interactive confirm in the user's own terminal or non-interactive with an explicit digest; states what is not covered (8h) [satisfies REQ-008] [depends: TRD-002]
+  - Target Files: packages/guards/tests/trust-accept-e2e.test.js
   - Validates PRD ACs: AC-008-3, AC-008-7, AC-008-8
   - Implementation AC:
     - [ ] Given no TTY and no `--digest`, when accept is run, then nothing is recorded and the exit code is non-zero
     - [ ] Given a store path inside the repository, when accept is run, then it is refused
     - [ ] Given a guards-only or development-only install, when a command is skipped, then the warning prints a full `node "<plugin root>/lib/trust-cli.js" accept` command that works in any terminal
 - [ ] **TRD-003-TEST** Accept-flow tests through the CLI entry point (4h) [verifies TRD-003] [satisfies REQ-008] [depends: TRD-003]
+  - Target Files: packages/guards/tests/trust-accept-e2e.test.js
   - Validates PRD ACs: AC-008-3, AC-008-7, AC-008-8
   - Test AC:
     - [ ] Scenario: AC-008-3 -- Given a folder already trusted in Claude Code but with no Ensemble acceptance, When a configured command would run, Then it does not run and the user is told how to accept it
     - [ ] Scenario: AC-008-7 -- Given a command being accepted, When the user is asked, Then they are told that files the command goes on to call or read are not covered
     - [ ] Scenario: AC-008-8 -- Given an operator setting up a machine, When they accept an exact command without an interactive terminal, Then the acceptance is recorded outside the repository, and nothing inside the repository can grant it
-- [ ] **TRD-004** Guard rule `trust-self-accept` for `Bash`, `Write`, `Edit` and `MultiEdit`: block agent calls that accept a command or write the trust store; not disableable: add a `Write|Edit|MultiEdit` matcher to `hooks.json`, read `tool_input.file_path` in `pre-bash.js`, and run this rule before the `disabled()` test (6h) [satisfies REQ-008] [depends: TRD-003]
+- [x] **TRD-004** Guard rule `trust-self-accept` for `Bash`, `Write`, `Edit` and `MultiEdit`: block agent calls that accept a command or write the trust store; not disableable: add a `Write|Edit|MultiEdit` matcher to `hooks.json`, read `tool_input.file_path` in `pre-bash.js`, and run this rule before the `disabled()` test (6h) [satisfies REQ-008] [depends: TRD-003]
+  - Target Files: packages/guards/tests/self-accept-prebash.test.js
   - Validates PRD ACs: AC-008-8
   - Implementation AC:
     - [ ] Given an agent Bash, Write or Edit call targeting the store, `trust-cli.js accept` or `ensemble-cli.js trust accept`, when PreToolUse runs, then it is blocked with rule `trust-self-accept`
     - [ ] Given `ENSEMBLE_GUARDS=0`, when an agent tries to accept a command, then it is still blocked
     - [ ] Given a repository `guards.json` that lists the rule in `disable`, when PreToolUse runs, then the rule still applies and no block message suggests disabling it
 - [ ] **TRD-004-TEST** Self-acceptance is blocked through `pre-bash.js` (3h) [verifies TRD-004] [satisfies REQ-008] [depends: TRD-004]
+  - Target Files: packages/guards/tests/self-accept-prebash.test.js
   - Validates PRD ACs: AC-008-8
   - Test AC:
     - [ ] Scenario: AC-008-8 -- Given an operator setting up a machine, When they accept an exact command without an interactive terminal, Then the acceptance is recorded outside the repository, and nothing inside the repository can grant it
-- [ ] **TRD-005** Gate the definition-of-done command in `stop-gate.js`: unaccepted or changed commands do not run, warn visibly, never block the stop; acceptance is loaded inside `checkStop` only (5h) [satisfies REQ-008] [depends: TRD-002]
+- [x] **TRD-005** Gate the definition-of-done command in `stop-gate.js`: unaccepted or changed commands do not run, warn visibly, never block the stop; acceptance is loaded inside `checkStop` only (5h) [satisfies REQ-008] [depends: TRD-002]
+  - Target Files: packages/guards/tests/stop-gate-acceptance.test.js
   - Validates PRD ACs: AC-008-1, AC-008-5
   - Implementation AC:
     - [ ] Given acceptance code that fails to load, when a protected-branch push is attempted, then it is still blocked and the gate command does not run
     - [ ] Given an unaccepted command, when the Stop hook runs, then it exits 0, prints JSON with a `systemMessage` warning on stdout naming the accept command and writes an entry to `.ensemble/state/unverified-checks.jsonl`
 - [ ] **TRD-005-TEST** Stop-gate acceptance tests with real Stop payloads (4h) [verifies TRD-005] [satisfies REQ-008] [depends: TRD-005]
+  - Target Files: packages/guards/tests/stop-gate-acceptance.test.js
   - Validates PRD ACs: AC-008-1, AC-008-5
   - Test AC:
     - [ ] Scenario: AC-008-1 -- Given a freshly cloned repository with configured commands, When a session edits a file or stops, Then no configured command runs until the user accepts it
@@ -184,7 +194,8 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
 ### PR 2: Guards in `ensemble-full`
 **Shippable State:** A new ensemble-full install blocks protected-branch commits and hook bypasses with no further setup.
 
-- [ ] **TRD-007** Once-per-event dedupe in `~/.ensemble/locks`: key `tool_use_id` for tool events, session id, `agent_id` when present, and transcript size for `Stop` and `SubagentStop`, 10-minute expiry; a lock never turns a block into a pass (6h) [satisfies REQ-002] [depends: TRD-005]
+- [x] **TRD-007** Once-per-event dedupe in `~/.ensemble/locks`: key `tool_use_id` for tool events, session id, `agent_id` when present, and transcript size for `Stop` and `SubagentStop`, 10-minute expiry; a lock never turns a block into a pass (6h) [satisfies REQ-002] [depends: TRD-005]
+  - Target Files: packages/guards/tests/duplicate-registration.test.js
   - Validates PRD ACs: AC-002-1
   - Implementation AC:
     - [ ] Given two PreToolUse processes for one call, when both run, then both evaluate and block alike, and only one prints the message
@@ -192,6 +203,7 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
     - [ ] Given a stale or pre-existing lock older than the expiry, when a hook runs, then it is ignored
     - [ ] Given a lock that cannot be created, when a hook runs, then it evaluates normally
 - [ ] **TRD-007-TEST** Duplicate-registration tests spawning both hooks (4h) [verifies TRD-007] [satisfies REQ-002] [depends: TRD-007]
+  - Target Files: packages/guards/tests/duplicate-registration.test.js
   - Validates PRD ACs: AC-002-1
   - Test AC:
     - [ ] Scenario: AC-002-1 -- Given `ensemble-full` and `ensemble-guards` both installed, When a guarded action is attempted, Then the user sees one message, and a configured definition-of-done command runs once per stop
@@ -218,7 +230,8 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
     - [ ] Scenario: AC-001-2 -- Given the same install, When a permission request occurs, Then the permitter still handles it
     - [ ] Scenario: AC-001-3 -- Given the bundle, When bundle validation runs, Then every file the hooks load resolves inside it, and removing one makes validation fail
     - [ ] Scenario: AC-002-2 -- Given only `ensemble-guards` installed, When the release is applied, Then the rules it enforces are unchanged; only the acceptance step (REQ-008) is new
-- [ ] **TRD-025** Old-copy detection in `full`: an `ensemble-guards` older than the acceptance release that applies to this project and is enabled (user, project and local `enabledPlugins`, honouring `CLAUDE_CONFIG_DIR`) blocks new prompts while the project configures a gate command, accepted or not; otherwise warn (8h) [satisfies REQ-008] [satisfies REQ-002] [depends: TRD-009]
+- [x] **TRD-025** Old-copy detection in `full`: an `ensemble-guards` older than the acceptance release that applies to this project and is enabled (user, project and local `enabledPlugins`, honouring `CLAUDE_CONFIG_DIR`) blocks new prompts while the project configures a gate command, accepted or not; otherwise warn (8h) [satisfies REQ-008] [satisfies REQ-002] [depends: TRD-009]
+  - Target Files: packages/development/tests/post-edit-failopen.test.js, packages/full/tests/guards-coexistence.test.js
   - Validates PRD ACs: AC-008-5, AC-002-1
   - Implementation AC:
     - [ ] Given an old copy enabled and a configured gate command, when a prompt is submitted, interactively or headless, then it is blocked, telling the user to update or remove the old plugin, so no Stop follows
@@ -226,16 +239,19 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
     - [ ] Given a disabled old copy, or one installed for another project, when a prompt is submitted, then it proceeds without a warning
     - [ ] Given an unreadable installed-plugins record, when a prompt is submitted, then it proceeds with a warning
 - [ ] **TRD-025-TEST** Detection and blocking tests against recorded registry and settings fixtures (5h) [verifies TRD-025] [satisfies REQ-008] [satisfies REQ-002] [depends: TRD-025]
+  - Target Files: packages/development/tests/post-edit-failopen.test.js, packages/full/tests/guards-coexistence.test.js
   - Validates PRD ACs: AC-008-5, AC-002-1
   - Test AC:
     - [ ] Scenario: AC-008-5 -- Given an existing `ensemble-guards` user with an unaccepted definition-of-done command, When a session stops, with either plugin installed, Then the command does not run, a visible warning says so, stopping is not blocked, and the changelog describes the change
     - [ ] Scenario: AC-002-1 -- Given `ensemble-full` and `ensemble-guards` both installed, When a guarded action is attempted, Then the user sees one message, and a configured definition-of-done command runs once per stop
-- [ ] **TRD-010** Live verification of the guards in real Claude Code sessions; record evidence in `docs/reports/` (4h) [satisfies REQ-004] [depends: TRD-025]
+- [x] **TRD-010** Live verification of the guards in real Claude Code sessions; record evidence in `docs/reports/` (4h) [satisfies REQ-004] [depends: TRD-025]
+  - Target Files: packages/development/tests/live-evidence-guards.test.js
   - Validates PRD ACs: AC-004-1, AC-004-2
   - Implementation AC:
     - [ ] Given the built bundle installed, when protected-branch, `br close` reason, stop-gate, acceptance, duplicate-install and old-copy cases are tried interactively and headless, then each result is recorded
     - [ ] Given any failed case, when release is prepared, then the feature is held
 - [ ] **TRD-010-TEST** Evidence report exists and covers every case (1h) [verifies TRD-010] [satisfies REQ-004] [depends: TRD-010]
+  - Target Files: packages/development/tests/live-evidence-guards.test.js
   - Validates PRD ACs: AC-004-1, AC-004-2
   - Test AC:
     - [ ] Scenario: AC-004-1 -- Given a real Claude Code session with the built bundle, When the protected-branch, `br close` reason and stop-gate cases are tried, Then each result is recorded as release evidence
@@ -255,20 +271,24 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
     - [x] Scenario: AC-005-1 -- Given no configuration, When a file is edited, Then no command runs
     - [x] Scenario: AC-005-3 -- Given a configured command, When a matching file is edited, Then it runs for that file; when a non-matching file is edited, it does not
 - [x] **TRD-012** Propose checks from the detected stack and save only on approval (skill plus `ensemble checks propose`) (5h) [satisfies REQ-005] [depends: TRD-011]
+  - Target Files: packages/development/tests/checks-propose-approval.test.js
   - Validates PRD ACs: AC-005-2
   - Implementation AC:
     - [ ] Given a detected stack, when propose runs, then it prints proposed entries and writes nothing
 - [ ] **TRD-012-TEST** Propose-without-writing tests (2h) [verifies TRD-012] [satisfies REQ-005] [depends: TRD-012]
+  - Target Files: packages/development/tests/checks-propose-approval.test.js
   - Validates PRD ACs: AC-005-2
   - Test AC:
     - [ ] Scenario: AC-005-2 -- Given a detected stack, When the user asks for setup, Then proposed commands are shown and saved only on approval
-- [ ] **TRD-013** `post-edit.js` hook (`Edit|Write|MultiEdit`): run accepted checks, report changed-line errors from `structuredPatch`, count the rest, report formatter changes (10h) [satisfies REQ-006] [depends: TRD-002, TRD-011]
+- [x] **TRD-013** `post-edit.js` hook (`Edit|Write|MultiEdit`): run accepted checks, report changed-line errors from `structuredPatch`, count the rest, report formatter changes (10h) [satisfies REQ-006] [depends: TRD-002, TRD-011]
+  - Target Files: packages/development/tests/post-edit-payloads.test.js
   - Validates PRD ACs: AC-006-1, AC-006-2, AC-006-3, AC-006-4, AC-006-5
   - Implementation AC:
     - [ ] Given `file:line:col` or `file(line,col)` output, when it is parsed, then only the edited file's diagnostics are attributed to the edit
     - [ ] Given unparseable output with a non-zero exit, when the hook reports, then the last lines are passed through and marked unparsed
     - [ ] Given diagnostics to report, when the hook exits, then they are on stderr with exit code 2
 - [ ] **TRD-013-TEST** Edit-check tests with real PostToolUse payloads (7h) [verifies TRD-013] [satisfies REQ-006] [depends: TRD-013]
+  - Target Files: packages/development/tests/post-edit-payloads.test.js
   - Validates PRD ACs: AC-006-1, AC-006-2, AC-006-3, AC-006-4, AC-006-5
   - Test AC:
     - [ ] Scenario: AC-006-1 -- Given an edit that introduces a lint error, When the check runs, Then the agent receives the file, line and message
@@ -276,11 +296,13 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
     - [ ] Scenario: AC-006-3 -- Given a formatter that changes the file, When it runs, Then the agent is told the file changed
     - [ ] Scenario: AC-006-4 -- Given a clean edit, When checks run, Then nothing is added to the agent's context
     - [ ] Scenario: AC-006-5 -- Given an edited file that already had errors, When the check runs, Then errors on changed lines are reported in full and the others only as a count
-- [ ] **TRD-014** Fail-open and time limit handling for checks (4h) [satisfies REQ-007] [depends: TRD-013]
+- [x] **TRD-014** Fail-open and time limit handling for checks (4h) [satisfies REQ-007] [depends: TRD-013]
+  - Target Files: packages/development/tests/post-edit-failopen.test.js, packages/full/tests/guards-coexistence.test.js
   - Validates PRD ACs: AC-007-1, AC-007-2
   - Implementation AC:
     - [ ] Given a check process tree exceeding its limit, when the limit is reached, then the whole process group is killed
 - [ ] **TRD-014-TEST** Missing-tool, crash and timeout tests (3h) [verifies TRD-014] [satisfies REQ-007] [depends: TRD-014]
+  - Target Files: packages/development/tests/post-edit-failopen.test.js, packages/full/tests/guards-coexistence.test.js
   - Validates PRD ACs: AC-007-1, AC-007-2
   - Test AC:
     - [ ] Scenario: AC-007-1 -- Given a missing tool or a crash, When the hook runs, Then the edit stands and one short warning is shown
@@ -302,32 +324,38 @@ Trigger: REQ-008 (running repository-supplied commands) and REQ-009 to REQ-012 (
 ### PR 4: Handoff record
 **Shippable State:** Every session now leaves a local, private record of where its work stood.
 
-- [ ] **TRD-016** `development/lib/handoff.js`: collect branch, worktree, commit, changed files, in-progress beads and run state; write atomically to `~/.ensemble/handoff/<worktree-hash>/<session_id>.json` (8h) [satisfies REQ-009]
+- [x] **TRD-016** `development/lib/handoff.js`: collect branch, worktree, commit, changed files, in-progress beads and run state; write atomically to `~/.ensemble/handoff/<worktree-hash>/<session_id>.json` (8h) [satisfies REQ-009]
+  - Target Files: packages/development/tests/handoff.test.js
   - Validates PRD ACs: AC-009-2, AC-009-3
   - Implementation AC:
     - [ ] Given `br` or `git` slower than 5 seconds, when the record is written, then that field is marked unavailable
     - [ ] Given a record, when git status is read in the project, then the record is not listed
 - [ ] **TRD-016-TEST** Record content and isolation tests (5h) [verifies TRD-016] [satisfies REQ-009] [depends: TRD-016]
+  - Target Files: packages/development/tests/handoff.test.js
   - Validates PRD ACs: AC-009-2, AC-009-3
   - Test AC:
     - [ ] Scenario: AC-009-2 -- Given a repository without Beads or a directory without git, When the record is written, Then the missing fields are marked unavailable and nothing fails
     - [ ] Scenario: AC-009-3 -- Given two worktrees or concurrent sessions, When each writes, Then neither overwrites the other's record
-- [ ] **TRD-017** Writer hooks on `Stop`, `PreCompact` and `SessionEnd`, registered and mirrored in `full` and `development`, deduped (7h) [satisfies REQ-009] [depends: TRD-007, TRD-016]
+- [x] **TRD-017** Writer hooks on `Stop`, `PreCompact` and `SessionEnd`, registered and mirrored in `full` and `development`, deduped (7h) [satisfies REQ-009] [depends: TRD-007, TRD-016]
+  - Target Files: packages/development/tests/handoff-hook.test.js
   - Validates PRD ACs: AC-009-1, AC-009-4
   - Implementation AC:
     - [ ] Given a `Stop` payload, when the hook runs, then the record is updated within its timeout and the hook exits 0
 - [ ] **TRD-017-TEST** Writer tests with real event payloads, including a kill after one turn (4h) [verifies TRD-017] [satisfies REQ-009] [depends: TRD-017]
+  - Target Files: packages/development/tests/handoff-hook.test.js
   - Validates PRD ACs: AC-009-1, AC-009-4
   - Test AC:
     - [ ] Scenario: AC-009-1 -- Given changed files and an in-progress bead, When compaction starts, Then the record names both
     - [ ] Scenario: AC-009-4 -- Given a session that is killed after completing a turn, When a new session starts, Then a record from that turn is restored
-- [ ] **TRD-018** Off switch (project and user), notes via `ensemble handoff note`, credential scrubbing and size cap (7h) [satisfies REQ-012] [satisfies REQ-011] [depends: TRD-016]
+- [x] **TRD-018** Off switch (project and user), notes via `ensemble handoff note`, credential scrubbing and size cap (7h) [satisfies REQ-012] [satisfies REQ-011] [depends: TRD-016]
+  - Target Files: packages/development/tests/handoff-off-switch-privacy.test.js
   - Validates PRD ACs: AC-011-1, AC-012-2, AC-012-3, AC-012-4, AC-012-5, AC-012-6
   - Implementation AC:
     - [ ] Given a new install, when a session ends, then a record is written
     - [ ] Given a note with a token, key or password pattern, when it is saved, then the value is replaced
     - [ ] Given a note longer than 2000 characters, when it is saved, then it is shortened and marked
 - [ ] **TRD-018-TEST** Off-switch, note and scrubbing tests (5h) [verifies TRD-018] [satisfies REQ-012] [satisfies REQ-011] [depends: TRD-018]
+  - Target Files: packages/development/tests/handoff-off-switch-privacy.test.js
   - Validates PRD ACs: AC-011-1, AC-012-2, AC-012-3, AC-012-4, AC-012-5, AC-012-6
   - Test AC:
     - [ ] Scenario: AC-011-1 -- Given a note, When a later automatic write occurs, Then the note is still in the record
