@@ -153,10 +153,14 @@ function claudeToolName(tool) {
  */
 function buildHookStdin(input, hookEventName) {
   const src = input && typeof input === 'object' ? input : {};
+  const args = src.args && typeof src.args === 'object' ? src.args : {};
+  // OpenCode's edit and write tools name their target `filePath`; the guards read the Claude name `file_path`
+  // (the trust-self-accept rule matches on it). Add it when it is absent and leave the rest of the args as they came.
+  const toolInput = typeof args.filePath === 'string' && args.file_path === undefined ? { ...args, file_path: args.filePath } : args;
   const payload = {
     hook_event_name: hookEventName || 'PreToolUse',
     tool_name: claudeToolName(src.tool),
-    tool_input: src.args && typeof src.args === 'object' ? src.args : {},
+    tool_input: toolInput,
     cwd: typeof src.cwd === 'string' && src.cwd ? src.cwd : process.cwd(),
   };
   if (src.output !== undefined && src.output !== null) {

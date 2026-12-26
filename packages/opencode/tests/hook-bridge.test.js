@@ -915,6 +915,15 @@ describe('buildHookStdin / defaultExecutor stdin (TRD-003)', () => {
     expect(p).toMatchObject({ tool_name: 'Bash', tool_input: { command: 'ls -la' }, cwd: '/x', hook_event_name: 'PreToolUse' });
   });
 
+  test("maps OpenCode's filePath argument to the file_path the guards read, and keeps the original args", () => {
+    const p = JSON.parse(buildHookStdin({ tool: 'edit', args: { filePath: '/h/.ensemble/trusted-hooks.json', oldString: 'a' }, cwd: '/x' }));
+    expect(p.tool_name).toBe('Edit');
+    expect(p.tool_input).toEqual({ filePath: '/h/.ensemble/trusted-hooks.json', oldString: 'a', file_path: '/h/.ensemble/trusted-hooks.json' });
+    // An explicit file_path is never overwritten.
+    const q = JSON.parse(buildHookStdin({ tool: 'write', args: { filePath: '/a', file_path: '/b' } }));
+    expect(q.tool_input.file_path).toBe('/b');
+  });
+
   test('absent/non-object input does not throw', () => {
     for (const bad of [undefined, null, 'x', 5]) {
       const p = JSON.parse(buildHookStdin(bad));

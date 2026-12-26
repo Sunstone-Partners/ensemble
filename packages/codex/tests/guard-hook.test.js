@@ -109,4 +109,20 @@ describe('Codex hook target', () => {
     expect(evaluate({ tool_name: 'Bash', tool_input: { command: 'git push' }, cwd: work }, boom2)).toMatch(/fail closed/);
     expect(evaluate({ tool_name: 'Bash', tool_input: { command: 'ls' }, cwd: work }, boom2)).toBeNull();
   });
+
+  // The command is read before any guard code runs, so a failure early in the pipeline still fails a push closed.
+  test('an error before the command was checked (self-accept, input building) still fails a git push closed', () => {
+    const { evaluate } = require(HOOK);
+    const selfAcceptBoom = { g: { checkSelfAccept() { throw new Error('x'); }, mentionsGitPush: (c) => /push/.test(c), disabled: () => false }, c: { guardInput: () => ({}) } };
+    const inputBoom = { g: { checkSelfAccept: () => null, mentionsGitPush: (c) => /push/.test(c), disabled: () => false }, c: { guardInput() { throw new Error('x'); } } };
+    for (const deps of [selfAcceptBoom, inputBoom]) {
+      expect(evaluate({ tool_name: 'Bash', tool_input: { command: 'git push origin main' }, cwd: work }, deps)).toMatch(/fail closed/);
+      expect(evaluate({ tool_name: 'Bash', tool_input: { command: 'ls' }, cwd: work }, deps)).toBeNull();
+    }
+    // The off switch is still honoured when the engine is there to read it.
+    const off = { g: { checkSelfAccept() { throw new Error('x'); }, mentionsGitPush: () => true, disabled: () => true }, c: { guardInput: () => ({}) } };
+    expect(evaluate({ tool_name: 'Bash', tool_input: { command: 'git push' }, cwd: work }, off)).toBeNull();
+    // An unreadable event has no command to check.
+    expect(evaluate(null, selfAcceptBoom)).toBeNull();
+  });
 });

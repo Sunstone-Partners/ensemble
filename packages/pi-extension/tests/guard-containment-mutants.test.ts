@@ -39,6 +39,9 @@ function battery(src: string): string[] {
   if (ok.threw || ok.r !== undefined) v.push("AC-006-1/3: ordinary command must be allowed with no escape");
   const push = call(bash("git push origin main"));
   if (push.threw || push.r?.block !== true) v.push("AC-006-2: git push must fail closed");
+  // The crash comes before the command was checked (the contract fails first): a push must still fail closed.
+  const early = (() => { try { return { r: evaluate(bash("git push origin main"), "/", crashing, { guardInput: boom }), threw: false }; } catch { return { r: undefined, threw: true }; } })();
+  if (early.threw || early.r?.block !== true) v.push("AC-006-2: git push must fail closed when the crash is before the command check");
   const hostile = call({ get toolName() { throw new Error("getter"); }, input: {} });
   if (hostile.threw) v.push("AC-006-3: hostile input must not escape");
   return v;
@@ -49,9 +52,10 @@ const sub = (s: string, from: string, to: string) => {
   return s.replace(from, to);
 };
 const MUTANTS: Array<[string, (s: string) => string, RegExp]> = [
-  ["catch rethrows: exception escapes", (s) => sub(s, "  } catch {\n    if (g &&", "  } catch (e) {\n    throw e;\n    if (g &&"), /ordinary command|fail closed|hostile/],
-  ["git push no longer fails closed", (s) => sub(s, "if (g && typeof command === \"string\" && !safeDisabled(g) && safeGitPush(g, command)) {", "if (false) {"), /git push must fail closed/],
-  ["every internal error blocks", (s) => sub(s, "typeof command === \"string\" && !safeDisabled(g) && safeGitPush(g, command)) {", "true) {"), /ordinary command/],
+  ["catch rethrows: exception escapes", (s) => sub(s, "  } catch {\n", "  } catch (e) {\n    throw e;\n"), /ordinary command|fail closed|hostile/],
+  ["git push no longer fails closed", (s) => sub(s, "if (command && (g ? !safeDisabled(g) && safeGitPush(g, command) : GIT_PUSH.test(command))) {", "if (false) {"), /git push must fail closed/],
+  ["every internal error blocks", (s) => sub(s, "command && (g ? !safeDisabled(g) && safeGitPush(g, command) : GIT_PUSH.test(command))) {", "true) {"), /ordinary command/],
+  ["command read only after the guard code ran (the old order)", (s) => sub(sub(s, "command = typeof rawCommand === \"string\" ? rawCommand : \"\";", "command = \"\";"), "if (!command) return undefined;\n    const res", "const late = (toolInput as { command?: unknown }).command;\n    if (typeof late !== \"string\" || !late) return undefined;\n    command = late;\n    const res"), /before the command check/],
 ];
 
 describe("Pi guard containment is falsifiable", () => {

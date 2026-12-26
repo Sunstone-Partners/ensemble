@@ -21,7 +21,8 @@ function loadGuards() {
   throw last;
 }
 
-const FAIL_CLOSED = 'ensemble-guards [protected-branch]: internal error while analyzing a command that mentions git push; blocked (fail closed). Run the git command directly.';
+const GIT_PUSH = /\bgit\b[\s\S]*\bpush\b/;
+const FAIL_CLOSED ='ensemble-guards [protected-branch]: internal error while analyzing a command that mentions git push; blocked (fail closed). Run the git command directly.';
 
 // Codex documents `command` as a string; an argv array is tolerated defensively (never fail open on it).
 function commandText(cmd) {
@@ -36,24 +37,28 @@ function commandText(cmd) {
 // Returns the deny reason string, or null to permit.
 function evaluate(event, deps) {
   let g = deps && deps.g;
-  let command;
+  // The command is read before anything that can throw (loading the guard engine, building its input, the
+  // self-accept check), so a failure in any of those still reaches the fail-closed branch below. Reading it
+  // here touches no guard code.
+  const toolName = event && typeof event.tool_name === 'string' ? event.tool_name : '';
+  const toolInput = event && event.tool_input && typeof event.tool_input === 'object' ? event.tool_input : {};
+  const command = toolName === 'Bash' ? commandText(toolInput.command) : '';
   try {
     const loaded = deps && deps.g ? deps : loadGuards();
     g = loaded.g;
-    const toolName = event && typeof event.tool_name === 'string' ? event.tool_name : '';
-    const toolInput = event && event.tool_input && typeof event.tool_input === 'object' ? event.tool_input : {};
     const input = loaded.c.guardInput({ toolName, toolInput, cwd: event && event.cwd, sessionId: event && event.session_id });
     const self = g.checkSelfAccept(toolName, toolInput);
     if (self) return self.message;
     if (g.disabled() || toolName !== 'Bash') return null;
-    command = commandText(toolInput.command);
     if (!command) return null;
     const res = g.checkBash(command, g.loadConfig(g.projectDir(input)), input.cwd);
     return res ? res.message : null;
   } catch {
+    if (!command) return null;
     let push;
-    try { push = !!g && typeof command === 'string' && !g.disabled() && g.mentionsGitPush(command); } catch {
-      push = typeof command === 'string' && /\bgit\b[\s\S]*\bpush\b/.test(command);
+    // With no guard engine (it could not be loaded) the off switch cannot be read either, so a push fails closed.
+    try { push = g ? !g.disabled() && g.mentionsGitPush(command) : GIT_PUSH.test(command); } catch {
+      push = GIT_PUSH.test(command);
     }
     return push ? FAIL_CLOSED : null;
   }

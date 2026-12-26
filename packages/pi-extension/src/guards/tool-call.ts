@@ -40,24 +40,33 @@ export function evaluateToolCall(
   guards?: Guards,
   contract?: Contract,
 ): GuardVerdict | undefined {
-  let command: string | undefined;
   let g: Guards | undefined = guards;
+  // The command is read before anything that can throw (loading the guard engine, building its input, the
+  // self-accept check), so a failure in any of those still reaches the fail-closed branch below.
+  let toolName = "";
+  let toolInput: object = {};
+  let command = "";
+  try {
+    toolName = guardToolName(event?.toolName);
+    toolInput = event?.input && typeof event.input === "object" ? event.input : {};
+    const rawCommand = toolName === "Bash" ? (toolInput as { command?: unknown }).command : undefined;
+    command = typeof rawCommand === "string" ? rawCommand : "";
+  } catch {
+    return undefined; // an event that cannot be read has no command to check, and must never escape
+  }
   try {
     g = guards ?? (require("../../../guards/lib/guards") as Guards);
     const c = contract ?? (require("../../../guards/lib/adapter-contract") as Contract);
-    const toolName = guardToolName(event?.toolName);
-    const toolInput = event?.input && typeof event.input === "object" ? event.input : {};
     const input = c.guardInput({ toolName, toolInput, cwd }) as { cwd: string };
     const self = g.checkSelfAccept(toolName, toolInput);
     if (self) return { block: true, reason: self.message };
     if (g.disabled() || toolName !== "Bash") return undefined;
-    const cmd = (toolInput as { command?: unknown }).command;
-    if (typeof cmd !== "string" || !cmd) return undefined;
-    command = cmd;
-    const res = g.checkBash(cmd, g.loadConfig(g.projectDir(input)), input.cwd);
+    if (!command) return undefined;
+    const res = g.checkBash(command, g.loadConfig(g.projectDir(input)), input.cwd);
     return res ? { block: true, reason: res.message } : undefined;
   } catch {
-    if (g && typeof command === "string" && !safeDisabled(g) && safeGitPush(g, command)) {
+    // With no guard engine (it could not be loaded) the off switch cannot be read either, so a push fails closed.
+    if (command && (g ? !safeDisabled(g) && safeGitPush(g, command) : GIT_PUSH.test(command))) {
       return {
         block: true,
         reason:
@@ -68,11 +77,13 @@ export function evaluateToolCall(
   }
 }
 
+const GIT_PUSH = /\bgit\b[\s\S]*\bpush\b/;
+
 function safeDisabled(g: Guards): boolean {
   try { return g.disabled(); } catch { return false; }
 }
 function safeGitPush(g: Guards, command: string): boolean {
-  try { return g.mentionsGitPush(command); } catch { return /\bgit\b[\s\S]*\bpush\b/.test(command); }
+  try { return g.mentionsGitPush(command); } catch { return GIT_PUSH.test(command); }
 }
 
 export function registerGuardToolCall(pi: ExtensionAPI): void {

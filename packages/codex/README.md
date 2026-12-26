@@ -68,7 +68,7 @@ This makes the published package directly usable without cloning the Ensemble mo
 - `.codex/skills/<name>/SKILL.md` — copied framework and test skills
 - `.codex/skills/commands/ensemble-*/SKILL.md` — translated Ensemble commands as Codex skills
 
-**Runtime coverage.** Tool-call guards are enforced on Codex once `ensemble-codex-install --codex-hooks` has merged the PreToolUse hook into `$CODEX_HOME/hooks.json`; a deny is returned as stdout JSON because Codex ignores exit 2 (parity result: `packages/codex/tests/guard-hook.test.js`). The DoD stop gate is not claimed on Codex. Post-edit checks and the session handoff record are not supported on Codex. Per-runtime detail: see [`docs/guides/runtime-coverage.md`](../../docs/guides/runtime-coverage.md).
+**Runtime coverage.** Tool-call guards are enforced on Codex once `ensemble-codex-install --codex-hooks` has merged the PreToolUse hook into `$CODEX_HOME/hooks.json`; a deny is returned as stdout JSON because Codex ignores exit 2 (parity result: `packages/codex/tests/guard-hook.test.js`). The hook finds the guard engine in `packages/guards` of a checkout of this repository or in an installed `@sunstone-partners/ensemble-guards`; this package does not ship it, so without one of those only a command that mentions `git push` is blocked (fail closed) and every other command is permitted. The DoD stop gate is not claimed on Codex. Post-edit checks and the session handoff record are not supported on Codex. Per-runtime detail: see [`docs/guides/runtime-coverage.md`](../../docs/guides/runtime-coverage.md).
 
 ## Usage
 

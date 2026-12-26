@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A `git push` now fails closed when the guard handler errors before it has checked the command (loading the guard engine, building its input, the self-accept check). The command was read only after that code ran, so an early error let the push through. A new mutant in `tests/guard-containment-mutants.test.ts` restores the old order and goes red.
+
 ### Added
 
 - Model role check (`src/model-roles.ts`). When an Ensemble agent asks for the OMP tier role `high` or `medium` and `modelRoles` does not set it, the extension now says so loudly instead of OMP staying quiet. It handles OMP's `before_subagent_spawn` event, which carries the model list after OMP has applied `task.agentModelOverrides` and the role expansion, so it reads no settings or agent file and never fires for a configured role or a pinned agent. With a fallback model that resolves, the agent still runs and you get one warning per session. With nothing to fall back to, the spawn is refused with a message naming the missing `modelRoles.<role>` keys, `~/.omp/agent/config.yml` and an example, instead of OMP's "No model selected" and its advice to `/login`. Measured on omp 18.16.0; Pi and older OMP never emit the event and keep the quiet fallback.
@@ -14,5 +18,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `activate()` now registers a second handler in every session: the guard `tool_call` handler (`src/guards/tool-call.ts`), which runs the shared guard engine and blocks a denied tool call. The entry below that says `activate()` registers one handler, for `before_subagent_spawn`, describes the release before it.
 - Dispatcher completions (`/ensemble-prd <TAB>` and the other five) now read the `## Subcommands` bullets of the dispatcher's skill (`packages/<pkg>/skills/ensemble-<name>/SKILL.md`) instead of `dispatch.subcommands` in its command YAML, which is now only a manifest. `registerDispatcherCommand` takes `skillRelPath` instead of `yamlRelPath` and still registers only when that file exists. `tests/lifecycle-resolve-command.test.ts` compares `DISPATCHER_TARGETS` to the same bullets.
 - `activate()` now registers one handler, for `before_subagent_spawn`, in every session, including repositories with no dispatcher skill or hooks file, where it registered nothing before. The handler says nothing unless a spawn asked for an unset tier role. The installed shim's comment and the installer's closing message say so.

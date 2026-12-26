@@ -65,6 +65,19 @@ describe("REQ-006 fail policy: errors never escape", () => {
   test("internal error on another command fails open", () => {
     expect(evaluateToolCall(bash("ls"), repo, broken, contract)).toBeUndefined();
   });
+  // The command is read before any guard code runs, so a failure early in the pipeline still fails a push closed.
+  test("an error before the command was checked (input building, self-accept) still fails a git push closed", () => {
+    const inputBoom = { guardInput: boom };
+    const selfBoom = { ...broken, checkSelfAccept: boom };
+    expect(evaluateToolCall(bash("git push origin x"), repo, broken, inputBoom)?.block).toBe(true);
+    expect(evaluateToolCall(bash("git push origin x"), repo, selfBoom, contract)?.block).toBe(true);
+    expect(evaluateToolCall(bash("ls"), repo, broken, inputBoom)).toBeUndefined();
+    expect(evaluateToolCall(bash("ls"), repo, selfBoom, contract)).toBeUndefined();
+  });
+  test("the off switch is still honoured when the engine can read it", () => {
+    const off = { ...broken, checkSelfAccept: boom, disabled: () => true };
+    expect(evaluateToolCall(bash("git push origin x"), repo, off, contract)).toBeUndefined();
+  });
 });
 
 describe("registration through the real activation path", () => {

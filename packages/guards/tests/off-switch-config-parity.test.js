@@ -99,8 +99,10 @@ describe('falsifiability (mutants must go red)', () => {
   });
 });
 
-const codexTest = fs.existsSync(CODEX_GUARD) ? describe : describe.skip;
-codexTest('codex adapter (runs once TRD-005 delivers the hook target)', () => {
+// Not skipped when the hook target is missing: a rename or removal must turn this red, not silently drop the cases.
+describe('codex adapter', () => {
+  test('the Codex hook target exists', () => { expect(fs.existsSync(CODEX_GUARD)).toBe(true); });
+
   const run = (env) => {
     const m = marker();
     const payload = { hook_event_name: 'PreToolUse', tool_name: 'Bash', cwd: repo, tool_input: { command: cmdFor(m) } };

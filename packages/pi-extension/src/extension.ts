@@ -32,10 +32,12 @@ function resolveRepoRoot(startDir: string): string {
  * It also registers the command lifecycle hooks adapter, which is likewise
  * inert unless the repo has an `.ensemble/hooks.yaml`.
  *
- * Unlike those, the model-role check registers in every session: Ensemble
- * agents run in any repository. Its handler says nothing unless a spawn asked
- * for a tier role (`high`, `medium`) that the user has not set; see
- * model-roles.ts.
+ * Unlike those, two handlers register in every session, because Ensemble
+ * agents and the guards apply in any repository. The model-role check says
+ * nothing unless a spawn asked for a tier role (`high`, `medium`) that the
+ * user has not set; see model-roles.ts. The guard `tool_call` handler runs the
+ * shared guard engine on each tool call and blocks a denied one (a protected
+ * branch push, a trust-store edit); see guards/tool-call.ts.
  */
 function activate(pi: ExtensionAPI): void {
   const repoRoot = resolveRepoRoot(process.cwd());

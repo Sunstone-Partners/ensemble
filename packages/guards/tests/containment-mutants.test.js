@@ -82,7 +82,7 @@ const CLAUDE_MUTANTS = [
   ['every internal error blocks', (s) => sub(s, "typeof command === 'string' && g.mentionsGitPush(command)) {", "true) {"), /ordinary command/],
 ];
 const CODEX_MUTANTS = [
-  ['catch rethrows: exception escapes', (s) => sub(s, '} catch {\n    let push;', '} catch (e) {\n    throw e;\n    let push;'), /ordinary command|fail closed/],
+  ['catch rethrows: exception escapes', (s) => sub(s, '} catch {\n    if (!command) return null;', '} catch (e) {\n    throw e;\n    if (!command) return null;'), /ordinary command|fail closed/],
   ['git push no longer fails closed', (s) => sub(s, 'return push ? FAIL_CLOSED : null;', 'return null;'), /git push must fail closed/],
   ['every internal error denies', (s) => sub(s, 'return push ? FAIL_CLOSED : null;', 'return FAIL_CLOSED;'), /ordinary command/],
 ];
