@@ -9,7 +9,7 @@ const SOURCE_AGENTS = path.join(PACKAGE_ROOT, 'AGENTS.md');
 const SOURCE_CODEX_DIR = path.join(PACKAGE_ROOT, '.codex');
 
 function usage() {
-  console.log('Usage: ensemble-codex-install <target-dir> [--link] [--force]');
+  console.log('Usage: ensemble-codex-install <target-dir> [--link] [--force]\n       ensemble-codex-install --codex-hooks | --uninstall-codex-hooks   (merge into $CODEX_HOME/hooks.json)');
 }
 
 function rmIfExists(targetPath) {
@@ -34,8 +34,109 @@ function symlinkPath(source, target) {
   fs.symlinkSync(source, target);
 }
 
+// ---- Codex hooks.json merge (TRD-006, REQ-005) -------------------------------------------------
+// Codex reads only $CODEX_HOME/hooks.json. The ensemble PreToolUse entry is merged in without touching
+// any other entry, is idempotent, and is removable. Absent file => created; unreadable / not an object
+// with a `hooks` object => abort with the file untouched.
+const HOOK_EVENT = 'PreToolUse';
+const HOOK_MARKER = 'ensemble-codex-guard';
+const HOOK_TARGET = path.join(PACKAGE_ROOT, 'bin', `${HOOK_MARKER}.js`);
+
+class HooksFileError extends Error {}
+
+function codexHooksPath(env = process.env) {
+  const home = env.CODEX_HOME || path.join(require('os').homedir(), '.codex');
+  return path.join(home, 'hooks.json');
+}
+
+function ensembleEntry() {
+  return {
+    matcher: 'Bash',
+    hooks: [{
+      type: 'command',
+      command: `node ${JSON.stringify(HOOK_TARGET)}`,
+      timeout: 30,
+      statusMessage: 'Ensemble guards',
+    }],
+  };
+}
+
+function isEnsembleEntry(group) {
+  return !!group && Array.isArray(group.hooks) &&
+    group.hooks.some((h) => h && typeof h.command === 'string' && h.command.includes(HOOK_MARKER));
+}
+
+// Returns { doc, existed }. Throws HooksFileError (nothing written) for unreadable / malformed content.
+function readHooksFile(file) {
+  let raw;
+  try {
+    raw = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return { doc: { hooks: {} }, existed: false };
+    throw new HooksFileError(`${file} is unreadable: ${err.message}`);
+  }
+  let doc;
+  try {
+    doc = JSON.parse(raw);
+  } catch (err) {
+    throw new HooksFileError(`${file} is not valid JSON: ${err.message}`);
+  }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc) ||
+      !doc.hooks || typeof doc.hooks !== 'object' || Array.isArray(doc.hooks)) {
+    throw new HooksFileError(`${file} is not a JSON object containing a "hooks" object`);
+  }
+  if (doc.hooks[HOOK_EVENT] !== undefined && !Array.isArray(doc.hooks[HOOK_EVENT])) {
+    throw new HooksFileError(`${file} has a non-array hooks.${HOOK_EVENT}`);
+  }
+  return { doc, existed: true };
+}
+
+function writeHooksFile(file, doc) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.ensemble-tmp-${process.pid}`;
+  fs.writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`);
+  fs.renameSync(tmp, file);
+}
+
+function installCodexHook(file) {
+  const { doc } = readHooksFile(file);
+  const groups = doc.hooks[HOOK_EVENT] || [];
+  if (groups.some(isEnsembleEntry)) return 'unchanged';
+  doc.hooks[HOOK_EVENT] = [...groups, ensembleEntry()];
+  writeHooksFile(file, doc);
+  return 'installed';
+}
+
+function uninstallCodexHook(file) {
+  if (!fs.existsSync(file)) return 'absent';
+  const { doc } = readHooksFile(file);
+  const groups = doc.hooks[HOOK_EVENT];
+  if (!groups || !groups.some(isEnsembleEntry)) return 'unchanged';
+  const kept = groups.filter((g) => !isEnsembleEntry(g));
+  if (kept.length) doc.hooks[HOOK_EVENT] = kept;
+  else delete doc.hooks[HOOK_EVENT];
+  writeHooksFile(file, doc);
+  return 'removed';
+}
+
+function runHooks(action, env = process.env) {
+  const file = codexHooksPath(env);
+  try {
+    const result = action === 'uninstall' ? uninstallCodexHook(file) : installCodexHook(file);
+    console.log(`ensemble-codex hook ${action}: ${result} (${file})`);
+    return 0;
+  } catch (err) {
+    if (!(err instanceof HooksFileError)) throw err;
+    console.error(`ensemble-codex hook ${action} aborted, file left untouched: ${err.message}`);
+    return 1;
+  }
+}
+
 function main(argv) {
   const args = argv.slice(2);
+  if (args.includes('--codex-hooks') || args.includes('--uninstall-codex-hooks')) {
+    process.exit(runHooks(args.includes('--uninstall-codex-hooks') ? 'uninstall' : 'install'));
+  }
   if (args.length === 0 || args.includes('--help') || args.includes('-h')) {
     usage();
     process.exit(args.length === 0 ? 1 : 0);
@@ -77,3 +178,5 @@ function main(argv) {
 if (require.main === module) {
   main(process.argv);
 }
+
+module.exports = { installCodexHook, uninstallCodexHook, codexHooksPath, runHooks, HOOK_MARKER };
