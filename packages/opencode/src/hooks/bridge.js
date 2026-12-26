@@ -275,6 +275,35 @@ async function defaultExecutor(command, env, stdin) {
 }
 
 // ---------------------------------------------------------------------------
+// TRD-007 (REQ-006): containment. Every internal error is converted to an explicit verdict here; nothing
+// is allowed to escape the handler. Ordinary command -> allow; command text mentioning `git push` -> block.
+// ---------------------------------------------------------------------------
+
+/** Best-effort command text of a tool call; never throws. */
+function safeCommandText(input) {
+  try {
+    const c = input && input.args && input.args.command;
+    return typeof c === 'string' ? c : '';
+  } catch (_e) {
+    return '';
+  }
+}
+
+/** True when an internal error must fail closed for this call (command mentions `git push`). */
+function failsClosed(input) {
+  const command = safeCommandText(input);
+  if (!command) return false;
+  try {
+    if (process.env.ENSEMBLE_GUARDS === '0') return false;
+  } catch (_e) { /* fall through */ }
+  try {
+    return !!require('../../../guards/lib/shell').mentionsGitPush(command);
+  } catch (_e) {
+    return /\bgit\b[\s\S]*\bpush\b/.test(command);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // OC-S2-HK-003/004/006: Hook bridge creation
 // ---------------------------------------------------------------------------
 
@@ -306,16 +335,8 @@ function createHookBridge(options) {
   const preHooks = hooks.filter(h => h.point === 'PreToolUse');
   const postHooks = hooks.filter(h => h.point === 'PostToolUse');
 
-  return {
-    /**
-     * tool.execute.before - Maps to Ensemble's PreToolUse hooks.
-     *
-     * For each registered PreToolUse hook whose matcher matches the current
-     * tool name, executes the hook command with bridged environment variables.
-     * If any hook exits non-zero, sets output.cancel = true and stops.
-     */
-    'tool.execute.before': async (input, output) => {
-      for (const hook of preHooks) {
+  async function runPreHooks(input, output) {
+    for (const hook of preHooks) {
         if (!matchToolName(hook.matcher, input.tool)) continue;
 
         const env = buildHookEnv(input, hook.pluginRoot || pluginDir);
@@ -342,11 +363,34 @@ function createHookBridge(options) {
           if (verbose) {
             console.error(
               `[ensemble-opencode] PreToolUse hook error: ${hook.command}`,
-              err.message
+              err && err.message
             );
           }
-          // Errors are logged but do not block execution
+          // Internal error: allow, except a command mentioning git push fails closed (REQ-006).
+          if (failsClosed(input)) {
+            output.cancel = true;
+            return;
+          }
         }
+      }
+  }
+
+  return {
+    /**
+     * tool.execute.before - Maps to Ensemble's PreToolUse hooks.
+     *
+     * For each registered PreToolUse hook whose matcher matches the current
+     * tool name, executes the hook command with bridged environment variables.
+     * If any hook exits non-zero, sets output.cancel = true and stops.
+     */
+    'tool.execute.before': async (input, output) => {
+      try {
+        await runPreHooks(input, output);
+      } catch (_err) {
+        // Containment (REQ-006): never throw; return an explicit verdict instead.
+        try {
+          if (failsClosed(input) && output && typeof output === 'object') output.cancel = true;
+        } catch (_e) { /* allow */ }
       }
     },
 
@@ -358,27 +402,31 @@ function createHookBridge(options) {
      * Exit codes are logged but do not affect the result.
      */
     'tool.execute.after': async (input, output) => {
-      for (const hook of postHooks) {
-        if (!matchToolName(hook.matcher, input.tool)) continue;
+      try {
+        for (const hook of postHooks) {
+          if (!matchToolName(hook.matcher, input.tool)) continue;
 
-        const env = buildHookEnv(input, hook.pluginRoot || pluginDir);
+          const env = buildHookEnv(input, hook.pluginRoot || pluginDir);
 
-        if (verbose) {
-          console.log(
-            `[ensemble-opencode] PostToolUse hook: ${hook.command} (tool=${input.tool}, matcher=${hook.matcher})`
-          );
-        }
-
-        try {
-          await executor(hook.command, env, buildHookStdin(input, 'PostToolUse'));
-        } catch (err) {
           if (verbose) {
-            console.error(
-              `[ensemble-opencode] PostToolUse hook error: ${hook.command}`,
-              err.message
+            console.log(
+              `[ensemble-opencode] PostToolUse hook: ${hook.command} (tool=${input.tool}, matcher=${hook.matcher})`
             );
           }
+
+          try {
+            await executor(hook.command, env, buildHookStdin(input, 'PostToolUse'));
+          } catch (err) {
+            if (verbose) {
+              console.error(
+                `[ensemble-opencode] PostToolUse hook error: ${hook.command}`,
+                err.message
+              );
+            }
+          }
         }
+      } catch (_err) {
+        // Containment (REQ-006): PostToolUse never affects the tool result.
       }
     },
   };
