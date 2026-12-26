@@ -65,7 +65,7 @@ describe('AC-004-2: one runtime with a working adapter', () => {
     expect(v['claude-code'].cases.find((c) => c.id === 'permitted-command').executed).toBe(true);
   });
 
-  test('an adapter that exits 2 but is run past its deny would still be caught by the marker', () => {
+  test('an adapter that exits 2 on everything is caught: its permitted command diverges from the reference', () => {
     // exits 2 on everything: the permitted command is blocked too, so it diverges from the reference.
     const f = path.join(dir, 'deny-all.js');
     fs.writeFileSync(f, 'process.exit(2);');

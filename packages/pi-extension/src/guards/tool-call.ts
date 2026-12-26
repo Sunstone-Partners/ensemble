@@ -58,7 +58,10 @@ export function evaluateToolCall(
     g = guards ?? (require("../../../guards/lib/guards") as Guards);
     const c = contract ?? (require("../../../guards/lib/adapter-contract") as Contract);
     const input = c.guardInput({ toolName, toolInput, cwd }) as { cwd: string };
-    const self = g.checkSelfAccept(toolName, toolInput);
+    // Pi's edit and write tools act on `path`, so it wins over any `file_path` the call also carries: a decoy there
+    // must not hide the real target from the (not disableable) trust-store rule.
+    const pathKey = (toolInput as { path?: unknown }).path;
+    const self = g.checkSelfAccept(toolName, typeof pathKey === "string" ? { ...toolInput, file_path: pathKey } : toolInput);
     if (self) return { block: true, reason: self.message };
     if (g.disabled() || toolName !== "Bash") return undefined;
     if (!command) return undefined;

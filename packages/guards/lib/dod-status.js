@@ -29,7 +29,7 @@ const STATUS = {
 };
 
 function dodStatus(runtime) {
-  const s = STATUS[runtime];
+  const s = Object.prototype.hasOwnProperty.call(STATUS, runtime) ? STATUS[runtime] : undefined;
   return s ? { runtime, ...s } : { runtime, level: 'not-enforced', mechanism: 'unknown runtime', note: 'No DoD delivery is known for this runtime.' };
 }
 

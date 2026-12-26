@@ -30,8 +30,11 @@ const FAIL_CLOSED ='ensemble-guards [protected-branch]: internal error while ana
 function commandText(cmd) {
   if (typeof cmd === 'string') return cmd;
   if (Array.isArray(cmd) && cmd.every((x) => typeof x === 'string')) {
-    const i = cmd.findIndex((x) => x === '-c' || x === '-lc');
-    return i >= 0 && typeof cmd[i + 1] === 'string' ? cmd[i + 1] : cmd.join(' ');
+    // Unwrap only a shell invocation (`bash -lc "<script>"`): a `-c` that belongs to another program (`git -c k=v push`)
+    // is an argument, and taking the word after it as the command would hide the push.
+    const shell = /^(?:.*\/)?(?:ba|z|da|k|fi|c|tc|a)?sh$/.test(cmd[0] || '');
+    if (shell && /^-[a-zA-Z]*c$/.test(cmd[1] || '') && typeof cmd[2] === 'string') return cmd[2];
+    return cmd.join(' ');
   }
   return '';
 }

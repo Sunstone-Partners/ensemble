@@ -60,6 +60,7 @@ describe('report shape', () => {
     expect(Object.keys(rep).sort()).toEqual([...DOD_RUNTIMES].sort());
     Object.values(rep).forEach((v) => expect(['enforced', 'degraded', 'not-enforced', 'not-evaluated']).toContain(v.level));
     expect(dodStatus('nope').level).toBe('not-enforced');
+    for (const inherited of ['constructor', 'toString', '__proto__']) expect(dodStatus(inherited).level).toBe('not-enforced');
     expect(Object.values(rep).filter((v) => v.level === 'enforced').length).toBe(1);
   });
 });

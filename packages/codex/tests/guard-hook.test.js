@@ -84,6 +84,18 @@ describe('Codex hook target', () => {
     expect(r.deny).not.toBeNull();
   });
 
+  test('an argv-array git push is denied whichever way the word -c appears (git -c k=v push, bash -lc, plain)', () => {
+    for (const argv of [
+      ['git', '-c', 'core.x=1', 'push', 'origin', 'HEAD:main'],
+      ['git', '-C', '.', '-c', 'user.name=x', 'push', 'origin', 'HEAD:main'],
+      ['bash', '-lc', 'git push origin HEAD:main'],
+      ['/bin/sh', '-c', 'git push origin HEAD:main'],
+      ['git', 'push', 'origin', 'HEAD:main'],
+    ]) {
+      expect(codexRun('git push origin HEAD:main', work, undefined, HOOK, argv).deny).not.toBeNull();
+    }
+  });
+
   test('trust-self-accept denies an argv-array command exactly as it denies the string', () => {
     const text = 'node packages/guards/hooks/trust-cli.js accept some-hook';
     const asString = codexRun(text, work);

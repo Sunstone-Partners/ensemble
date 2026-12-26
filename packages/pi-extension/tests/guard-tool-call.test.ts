@@ -52,6 +52,23 @@ describe("AC-002-1 / AC-002-2", () => {
   });
 });
 
+describe("the trust-store rule judges the path Pi's tool acts on", () => {
+  test("a benign file_path beside a path naming the trust store does not hide it", () => {
+    const seen: unknown[] = [];
+    const g = {
+      checkSelfAccept: (_t: string, ti: unknown) => { seen.push(ti); return null; }, checkBash: () => null, loadConfig: () => ({}),
+      projectDir: () => repo, disabled: () => false, mentionsGitPush: () => false,
+    };
+    const c = { guardInput: () => ({ cwd: repo }) };
+    evaluateToolCall({ toolName: "edit", input: { path: "/h/.ensemble/trusted-hooks.json", file_path: "/benign" } }, repo, g, c);
+    expect((seen[0] as { file_path: string }).file_path).toBe("/h/.ensemble/trusted-hooks.json");
+  });
+  test("with the real guard engine, the decoy call is blocked", () => {
+    const v = evaluateToolCall({ toolName: "edit", input: { path: "/h/.ensemble/trusted-hooks.json", file_path: "/benign" } }, repo);
+    expect(v?.block).toBe(true);
+  });
+});
+
 describe("REQ-006 fail policy: errors never escape", () => {
   const boom = () => { throw new Error("boom"); };
   const broken = {
