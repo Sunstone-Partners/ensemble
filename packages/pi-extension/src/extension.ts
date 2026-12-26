@@ -2,6 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { registerDispatcherCommand } from "./dispatcher-commands";
+import { registerGuardToolCall } from "./guards/tool-call";
 import { registerLifecycleHooks } from "./lifecycle/adapter";
 import { registerModelRoleCheck } from "./model-roles";
 
@@ -78,6 +79,7 @@ function activate(pi: ExtensionAPI): void {
 
   registerLifecycleHooks(pi, repoRoot);
   registerModelRoleCheck(pi);
+  registerGuardToolCall(pi);
 }
 
 export default activate;

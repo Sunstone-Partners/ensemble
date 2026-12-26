@@ -469,7 +469,7 @@ describe("what activate() registers (AC-008-1, REQ-008)", () => {
 
     const host = loadExtension(project);
 
-    expect(host.registered).toEqual({ commands: [], tools: [], events: [SPAWN_EVENT] });
+    expect(host.registered).toEqual({ commands: [], tools: [], events: [SPAWN_EVENT, "tool_call"] });
     expect([readdirSync(project.root).sort(), readdirSync(join(project.root, ".ensemble"))]).toEqual(before);
     expect(existsSync(join(tempHome, ".ensemble"))).toBe(false); // not even the trust store's directory
     expectQuiet(host);
@@ -478,7 +478,7 @@ describe("what activate() registers (AC-008-1, REQ-008)", () => {
   it("registers only the dispatcher when the repository holds its skill but there is no hooks file", () => {
     const host = loadExtension(makeProject({ dispatcherSkill: true }));
 
-    expect(host.registered).toEqual({ commands: ["ensemble-prd"], tools: [], events: [SPAWN_EVENT] });
+    expect(host.registered).toEqual({ commands: ["ensemble-prd"], tools: [], events: [SPAWN_EVENT, "tool_call"] });
     expectQuiet(host);
   });
 
@@ -488,7 +488,7 @@ describe("what activate() registers (AC-008-1, REQ-008)", () => {
     expect(host.registered).toEqual({
       commands: [TRUST_COMMAND],
       tools: [COMPLETION_TOOL],
-      events: ["agent_before_settle", "agent_settled", "before_agent_start", SPAWN_EVENT, "input", "session_shutdown"],
+      events: ["agent_before_settle", "agent_settled", "before_agent_start", SPAWN_EVENT, "input", "session_shutdown", "tool_call"],
     });
     expectQuiet(host);
   });
@@ -1166,7 +1166,7 @@ bundledBuild(`the bundled extension, built as scripts/install.mjs builds it${SKI
   it("loads from a directory with no node_modules, and activate registers only the model-role check when the project has no hooks file", () => {
     const report = runBundle(bundle, makeProject(), "register");
 
-    expect(report.registered).toEqual({ commands: [], tools: [], events: [SPAWN_EVENT] });
+    expect(report.registered).toEqual({ commands: [], tools: [], events: [SPAWN_EVENT, "tool_call"] });
   });
 
   it("given a hooks file, activate registers the trust command, the completion tool and an input handler", () => {
@@ -1174,7 +1174,7 @@ bundledBuild(`the bundled extension, built as scripts/install.mjs builds it${SKI
 
     expect(report.registered.commands).toEqual([TRUST_COMMAND]);
     expect(report.registered.tools).toEqual([COMPLETION_TOOL]);
-    expect(report.registered.events).toEqual(["agent_before_settle", "agent_settled", "before_agent_start", SPAWN_EVENT, "input", "session_shutdown"]);
+    expect(report.registered.events).toEqual(["agent_before_settle", "agent_settled", "before_agent_start", SPAWN_EVENT, "input", "session_shutdown", "tool_call"]);
   });
 
   it("runs a command's start and end handlers through the bundled agent-core: trust, start, completion, end", () => {

@@ -1,0 +1,82 @@
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import activate from "../src/extension";
+import { evaluateToolCall, guardToolName } from "../src/guards/tool-call";
+
+/** TRD-004: Pi tool_call handler enforces the shared guards. */
+let repo: string;
+const savedGuards = process.env.ENSEMBLE_GUARDS;
+beforeAll(() => {
+  repo = realpathSync(mkdtempSync(join(tmpdir(), "pi-guard-")));
+  spawnSync("git", ["-C", repo, "init", "-q", "-b", "main"]);
+  spawnSync("git", ["-C", repo, "-c", "user.email=p@e.x", "-c", "user.name=p", "commit", "-q", "--allow-empty", "-m", "i"]);
+});
+afterAll(() => rmSync(repo, { recursive: true, force: true }));
+beforeEach(() => { delete process.env.ENSEMBLE_GUARDS; });
+afterEach(() => {
+  if (savedGuards === undefined) delete process.env.ENSEMBLE_GUARDS; else process.env.ENSEMBLE_GUARDS = savedGuards;
+});
+
+const bash = (command: string) => ({ type: "tool_call", toolCallId: "1", toolName: "bash", input: { command } });
+
+describe("AC-002-3 name mapping", () => {
+  test("lowercase Pi names map to guard casing", () => {
+    expect(guardToolName("bash")).toBe("Bash");
+    expect(guardToolName("edit")).toBe("Edit");
+    expect(guardToolName("write")).toBe("Write");
+  });
+  test("a lowercase bash event is evaluated as Bash (blocked), proving the mapping is applied", () => {
+    expect(evaluateToolCall(bash("git commit --allow-empty -m x"), repo)?.block).toBe(true);
+  });
+});
+
+describe("AC-002-1 / AC-002-2", () => {
+  test("git push to the protected branch is blocked with the guard's reason", () => {
+    const v = evaluateToolCall(bash("git push --force origin main"), repo);
+    expect(v?.block).toBe(true);
+    expect(v?.reason).toMatch(/ensemble-guards/);
+  });
+  test("a permitted command proceeds", () => {
+    expect(evaluateToolCall(bash("git status"), repo)).toBeUndefined();
+  });
+  test("ENSEMBLE_GUARDS=0 disables enforcement", () => {
+    process.env.ENSEMBLE_GUARDS = "0";
+    expect(evaluateToolCall(bash("git commit --allow-empty -m x"), repo)).toBeUndefined();
+  });
+  test("non-object input is a defined allow", () => {
+    expect(evaluateToolCall({ toolName: "bash", input: null }, repo)).toBeUndefined();
+    expect(evaluateToolCall({}, repo)).toBeUndefined();
+  });
+});
+
+describe("REQ-006 fail policy: errors never escape", () => {
+  const boom = () => { throw new Error("boom"); };
+  const broken = {
+    checkSelfAccept: () => null, checkBash: boom, loadConfig: () => ({}), projectDir: () => repo,
+    disabled: () => false, mentionsGitPush: (c: string) => /git push/.test(c),
+  };
+  const contract = { guardInput: () => ({ cwd: repo }) };
+  test("internal error on git push fails closed", () => {
+    expect(evaluateToolCall(bash("git push origin x"), repo, broken, contract)?.block).toBe(true);
+  });
+  test("internal error on another command fails open", () => {
+    expect(evaluateToolCall(bash("ls"), repo, broken, contract)).toBeUndefined();
+  });
+});
+
+describe("registration through the real activation path", () => {
+  test("activate() registers a tool_call handler that blocks", async () => {
+    const handlers: Record<string, (e: unknown, c: unknown) => unknown> = {};
+    const pi = {
+      on: (n: string, h: (e: unknown, c: unknown) => unknown) => { handlers[n] = h; return () => undefined; },
+      registerCommand: () => undefined, registerTool: () => undefined, registerFlag: () => undefined,
+    } as unknown as ExtensionAPI;
+    activate(pi);
+    expect(handlers.tool_call).toBeDefined();
+    expect(await handlers.tool_call(bash("git push --force origin main"), { cwd: repo })).toMatchObject({ block: true });
+    expect(await handlers.tool_call(bash("git status"), { cwd: repo })).toBeUndefined();
+  });
+});
