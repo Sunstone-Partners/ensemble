@@ -37,6 +37,7 @@ function linter(output, exit = 1) {
 // Edit-shaped response: line 2 replaced.
 const patchLine2 = [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines: [' one', '-old', '+two', ' three'] }];
 
+const warningOf = (r) => JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
 function run(file, structuredPatch = patchLine2, tool = 'Edit') {
   const f = path.join(home, 'stdin.json');
   fs.writeFileSync(f, JSON.stringify({
@@ -166,6 +167,31 @@ describe('post-edit hook', () => {
     expect(fs.existsSync(path.join(proj, 'ran'))).toBe(true);
   });
 
+  test('an unaccepted check is reported as not run, with the accept command to copy', () => {
+    const e = linter('a.js:2:3: boom\n');
+    configure(e, { accept: false });
+    const r = run('a.js');
+    expect(r.status).toBe(0);
+    const w = warningOf(r);
+    expect(w).toContain('[lint]');
+    expect(w).toContain('did not run');
+    expect(w).toContain('node lint.js');
+    expect(w).toContain('trust-cli.js');
+    expect(w).toContain('accept');
+    expect(w).toContain('check:lint');
+    expect(w).not.toContain('--command');
+    expect(JSON.parse(r.stdout).systemMessage).toContain('did not run');
+  });
+
+  test('the accept command shown is still blocked for an agent (trust-self-accept intact)', () => {
+    const { checkSelfAccept } = require('../lib/self-accept');
+    configure(linter('a.js:2:3: boom\n'), { accept: false });
+    const line = warningOf(run('a.js')).split('\n').find((l) => l.includes('trust-cli.js'));
+    expect(line).toBeTruthy();
+    const hit = checkSelfAccept('Bash', { command: line.trim() });
+    expect(hit && hit.rule).toBe('trust-self-accept');
+  });
+
   test('no configuration and non-matching files run nothing', () => {
     expect(run('a.js').status).toBe(0);
     configure({ name: 'ts', match: '**/*.ts', run: ['node', 'lint.js'] });
@@ -179,7 +205,6 @@ describe('post-edit hook', () => {
     expect(r.stderr).toContain('a.js:4:1');
   });
 
-  const warningOf = (r) => JSON.parse(r.stdout).hookSpecificOutput.additionalContext;
 
   test('AC-007-1: missing tool fails open with one short warning', () => {
     configure({ name: 'gone', match: '**/*.js', run: ['definitely-not-a-binary-xyz'] });

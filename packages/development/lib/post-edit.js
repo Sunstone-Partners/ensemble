@@ -142,6 +142,22 @@ function describeSkips(skips) {
   return `ensemble edit-check: skipped ${parts.join('; ')}. Your edit was kept.`;
 }
 
+/**
+ * Tell the agent and the user that unaccepted checks did not run, with the full accept command to
+ * copy. The command needs no typed argv: trust-cli reads it from checks.json and shows it for
+ * confirmation. The agent is told to relay it, not to run it (trust-self-accept blocks that).
+ */
+function describeNotAccepted(checks, root) {
+  let cli;
+  try { cli = require('./trust-cli'); } catch { cli = null; }
+  const blocks = checks.map((c) => {
+    const head = `ensemble edit-check [${c.name}] did not run: \`${c.run.join(' ')}\` has not been accepted on this machine.`;
+    if (!cli) return head;
+    return `${head}\n  To accept it, the user runs this in their own terminal (it shows the command and asks for confirmation):\n  ${cli.acceptCommandLine({ project: root, id: `check:${c.name}` })}`;
+  });
+  return `${blocks.join('\n')}\nTell the user this check was skipped and give them that command; an agent may not accept it.`;
+}
+
 function tailLines(text, n) {
   return String(text).split(/\r?\n/).filter((l) => l.trim() !== '').slice(-n);
 }
@@ -155,8 +171,10 @@ function tailLines(text, n) {
 async function evaluate(input, opts = {}) {
   const none = { code: 0, message: '' };
   const skips = [];
+  const notRun = [];
   const done = (code, lines) => {
     if (skips.length > 0) lines = lines.concat(describeSkips(skips));
+    if (notRun.length > 0) lines = lines.concat(describeNotAccepted(notRun, root));
     if (lines.length === 0) return none;
     return code === 2 ? { code: 2, message: lines.join('\n') } : { code: 0, message: '', warning: lines.join('\n') };
   };
@@ -174,10 +192,13 @@ async function evaluate(input, opts = {}) {
 
   let acceptance = null;
   try { acceptance = require('./acceptance'); } catch { return none; }
-  const accepted = matched.filter((c) => {
-    try { return acceptance.isAccepted(root, `check:${c.name}`, c.run.join(' '), opts.trust) === true; } catch { return false; }
-  });
-  if (accepted.length === 0) return none;
+  const accepted = [];
+  for (const c of matched) {
+    let ok = false;
+    try { ok = acceptance.isAccepted(root, `check:${c.name}`, c.run.join(' '), opts.trust) === true; } catch { ok = false; }
+    (ok ? accepted : notRun).push(c);
+  }
+  if (accepted.length === 0) return done(0, []);
 
   const rel = path.relative(root, absEdited).split(path.sep).join('/');
   const lines = [];
@@ -238,7 +259,8 @@ async function main(opts = {}) {
   } catch { /* an internal error never blocks an edit */ }
   if (res.message) process.stderr.write(`${res.message}\n`);
   else if (res.warning) {
-    process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: res.warning } })}\n`);
+    // additionalContext reaches the agent; systemMessage is shown to the user.
+    process.stdout.write(`${JSON.stringify({ systemMessage: res.warning, hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: res.warning } })}\n`);
   }
   process.exit(res.code);
 }
