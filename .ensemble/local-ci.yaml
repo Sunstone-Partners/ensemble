@@ -141,3 +141,7 @@ output_paths:
   - packages/pi-extension/node_modules
   - packages/pi/dist
   - packages/agent-core/dist
+  # beads_rust runtime state: a step that opens the tracker (br/bv) creates .beads/*.db-wal,
+  # *.db-shm, daemon.lock, sync-state.json and friends. All of them are local-only (listed in
+  # .beads/.gitignore), never read as permission by a later step.
+  - .beads

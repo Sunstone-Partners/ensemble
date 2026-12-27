@@ -264,6 +264,14 @@ describe('validateConfig', () => {
       expect(r.approvalSet.outputPaths).toEqual(['build', 'out/gen', 'run.log']);
     });
 
+    test("this repository's config lists .beads, so a step that opens the tracker is not failed", () => {
+      // beads_rust writes .beads/*.db-wal, *.db-shm, daemon.lock, sync-state.json on first open.
+      // None of those is a build product, so without this entry a run whose steps touched the
+      // tracker died on unexpected-output even though every step passed.
+      const paths = validateConfig(repoYaml()).approvalSet.outputPaths;
+      expect(paths).toContain('.beads');
+    });
+
     test.each([
       ['an absolute path', ['/etc']],
       ['a parent traversal', ['../x']],
