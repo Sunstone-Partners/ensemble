@@ -235,6 +235,34 @@ describe('create-prd --from-meeting', () => {
   ])('carries the removed command behavior: %s', (phrase) => {
     expect(text).toContain(phrase);
   });
+
+  // The grill-me session added three areas that a meeting summary often never touches. Under
+  // --from-meeting nobody is there to ask, so each must be searched for AND marked
+  // [NEEDS CLARIFICATION] when the summary is silent. Dropping one from either rule must fail here.
+  describe('extraction covers scope and non-goals, failure cases and open risks', () => {
+    const extraction = step(doc, 'Meeting Summary Intake (--from-meeting only)', 'Extraction');
+    const searchRule = collapse(extraction.actions.find((a) => a.startsWith('For each area the Grill-Me Session requires, search the summary')) || '');
+    const gapRule = collapse(extraction.actions.find((a) => a.startsWith('Where the summary does NOT answer a question, do not guess')) || '');
+    const AREAS = ['scope and non-goals', 'failure cases', 'open risks'];
+
+    test('both rules exist in the Extraction step', () => {
+      expect(searchRule).not.toBe('');
+      expect(gapRule).not.toBe('');
+    });
+
+    test.each(AREAS)('the search rule extracts %s from the summary', (area) => {
+      expect(searchRule).toContain(area);
+    });
+
+    test.each(AREAS)('the gap rule marks %s as a gap instead of guessing', (area) => {
+      expect(gapRule).toContain(area);
+    });
+
+    test('the gap rule marks a gap with [NEEDS CLARIFICATION] and treats an unsurfaced risk as a gap', () => {
+      expect(gapRule).toContain('[NEEDS CLARIFICATION:');
+      expect(gapRule).toContain('a risk the summary never surfaced is a gap, not a pass');
+    });
+  });
 });
 
 describe('refine-prd --from-meeting', () => {
