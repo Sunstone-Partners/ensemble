@@ -1,8 +1,10 @@
 'use strict';
-// Shared adapter contract (TRD-002, REQ-007). Every non-Claude runtime adapter builds the guard's
-// Claude-shaped stdin and subprocess environment through these two helpers so that `disabled()` and
-// `loadConfig()` behave identically across runtimes. No non-Claude runtime sets CLAUDE_PROJECT_DIR, so the
-// project directory is carried on the input's `cwd`, which guards.js projectDir() resolves to a git toplevel.
+// Shared adapter contract (TRD-002, REQ-007). `guardInput` builds the guard's Claude-shaped stdin; the Codex and Pi
+// adapters call it, and the OpenCode bridge builds the same shape itself. `guardEnv` is the rule for the subprocess
+// environment (the off switch comes from the host environment only): it is exercised by this package's tests, and the
+// OpenCode bridge applies the same rule inline. Together they keep `disabled()` and `loadConfig()` behaving identically
+// across runtimes. No non-Claude runtime sets CLAUDE_PROJECT_DIR, so the project directory is carried on the input's
+// `cwd`, which guards.js projectDir() resolves to a git toplevel.
 const path = require('path');
 
 // Forward ENSEMBLE_GUARDS explicitly (never dropped by an env allowlist) on top of the host environment. The off switch

@@ -21,7 +21,7 @@ test('every parity test the coverage guide cites passes', () => {
   const cited = claims.citedParityTests(claims.docs().guide);
   expect(cited.length).toBeGreaterThanOrEqual(8);
   expect(claims.failingParityTests(claims.docs().guide)).toEqual([]);
-}, claims.PARITY_TEST_TIMEOUT_MS * 20); // each cited file may take up to PARITY_TEST_TIMEOUT_MS, plus one agent-core build: room for 19 files
+}, claims.PARITY_TEST_TIMEOUT_MS * 20); // a ceiling, not a count: each cited file may take up to PARITY_TEST_TIMEOUT_MS plus one agent-core build, so 20 budgets; the guide cites 8 today and the assertion above only requires at least 8
 
 describe('AC-008-1: a runtime the parity suites show enforcing is stated active, with mechanism and result', () => {
   const guide = read('docs/guides/runtime-coverage.md');
