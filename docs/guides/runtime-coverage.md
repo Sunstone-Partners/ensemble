@@ -1,6 +1,6 @@
 # Runtime coverage: guards, edit checks and handoff
 
-This page states what each runtime does, and it follows the evidence. A runtime is described as enforcing guards only where the parity suites show it enforcing: a `git push` to a protected branch is blocked and the command never executes, while a permitted command still runs. Adapter source existing is not evidence. A runtime with no adapter, or one the suites do not prove, is not described as enforcing.
+This page states what each runtime does, and it follows the evidence. A runtime is described as enforcing guards only where the parity suites show it enforcing: a `git push` to a protected branch is blocked and the command never executes, while a permitted command still runs. Adapter source existing is not evidence, and neither is a cited parity test that exists: the coverage-docs gate (`packages/guards/tests/coverage-docs.test.js`) runs every parity test cited below and fails when one fails. A runtime with no adapter, or one the suites do not prove, is not described as enforcing.
 
 ## Guards (`protected-branch`, `bypass-flags`, `br-close-reason`)
 

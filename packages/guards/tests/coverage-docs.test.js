@@ -15,6 +15,13 @@ test('the claim check (the one the mutant tests run) finds no violation in the r
   expect(claims.violations(claims.docs())).toEqual([]);
 });
 
+// br-kxc0h.1: the gate fails when a cited parity test fails, not only when it is missing. Runs every test file the guide
+// cites on an Enforced row, each under the jest config that compiles it.
+test('every parity test the coverage guide cites passes', () => {
+  expect(claims.citedParityTests(claims.docs().guide).length).toBeGreaterThanOrEqual(8);
+  expect(claims.failingParityTests(claims.docs().guide)).toEqual([]);
+}, 900000);
+
 describe('AC-008-1: a runtime the parity suites show enforcing is stated active, with mechanism and result', () => {
   const guide = read('docs/guides/runtime-coverage.md');
   test.each([

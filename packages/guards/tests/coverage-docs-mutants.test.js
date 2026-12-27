@@ -2,7 +2,7 @@
 // TRD-009-TEST (REQ-008, AC-008-1..4): falsifiability. Each mutant makes the coverage docs claim enforcement
 // that no passing parity result backs; the claim check must reject it. Mutants are applied in memory to the
 // real docs; the unmutated docs must pass. The check is the one the gate runs (helpers/coverage-docs-claims.js).
-const { violations, docs } = require('./helpers/coverage-docs-claims');
+const { violations, docs, citedParityTests, failingParityTests } = require('./helpers/coverage-docs-claims');
 
 const sub = (key, from, to) => (d) => {
   const next = { ...d, [key]: d[key].replace(from, to) };
@@ -30,4 +30,29 @@ test.each(MUTANTS)('mutant "%s" is detected', (_n, mutate, expected) => {
   const after = mutate(before);
   expect(JSON.stringify(after)).not.toBe(JSON.stringify(before)); // the mutation really applied
   expect(violations(after).join('\n')).toMatch(expected);
+});
+
+// br-kxc0h.1: the gate judges that a cited parity test PASSES. A runner that reports one cited test failing must produce a
+// violation naming that test, and a runner that passes every test must produce none.
+describe('a cited parity test that fails is a violation', () => {
+  const { guide } = docs();
+  test('the guide cites the parity tests of all four runtimes', () => {
+    const cited = citedParityTests(guide);
+    for (const f of ['parity-probe.test.js', 'guard-hook.test.js', 'hook-bridge.test.js', 'guard-tool-call.test.ts']) {
+      expect(cited.some((p) => p.endsWith(f))).toBe(true);
+    }
+  });
+  test.each(citedParityTests(guide).map((f) => [f]))('%s failing is reported', (failing) => {
+    const run = (file) => ({ status: file === failing ? 1 : 0, output: '' });
+    const v = failingParityTests(guide, run);
+    expect(v).toHaveLength(1);
+    expect(v[0]).toContain(failing);
+  });
+  test('every cited parity test passing yields no violation', () => {
+    expect(failingParityTests(guide, () => ({ status: 0, output: '' }))).toEqual([]);
+  });
+  test('the violation names the failing test and its exit status', () => {
+    const run = (file) => ({ status: file.endsWith('guard-hook.test.js') ? 1 : 0, output: '' });
+    expect(failingParityTests(guide, run).join('\n')).toMatch(/guard-hook\.test\.js does not pass \(exit 1\)/);
+  });
 });

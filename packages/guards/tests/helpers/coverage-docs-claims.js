@@ -4,6 +4,7 @@
 // docs), so a mutant is judged by the same check that guards the real docs.
 const fs = require('fs');
 const path = require('path');
+const { spawnSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..', '..', '..', '..');
 const GUIDE = 'docs/guides/runtime-coverage.md';
@@ -43,4 +44,45 @@ function violations({ guide, readme }) {
 
 const docs = () => ({ guide: read(GUIDE), readme: read(README) });
 
-module.exports = { violations, docs, rowOf, paths, ROOT, GUIDE, README, read, PROVEN };
+// The parity tests the guide cites on its Enforced tool-guard rows (the same rows `violations` checks for existence).
+function citedParityTests(guide) {
+  const [toolSection] = guide.split(/^## .*DoD.*$/m);
+  const cited = [];
+  for (const line of toolSection.split('\n').filter((l) => /^\|[^|]+\|\s*Enforced/.test(l))) {
+    for (const p of paths(line).filter((f) => /\.test\./.test(f))) if (!cited.includes(p)) cited.push(p);
+  }
+  return cited;
+}
+
+// br-kxc0h.1: a cited parity test has to PASS, not only exist. Runs one test file under the jest config that can compile
+// it: the Pi extension's TypeScript suites run from their own package, the rest from the root. Returns {status, output}.
+const PI_DIR = 'packages/pi-extension/';
+function runParityTest(file) {
+  const jest = path.join(ROOT, 'node_modules', 'jest', 'bin', 'jest.js');
+  const inPi = file.startsWith(PI_DIR);
+  if (inPi && !fs.existsSync(path.join(ROOT, 'packages/agent-core/dist/index.js'))) {
+    const tsc = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
+    const built = spawnSync(process.execPath, [tsc, '-p', 'packages/agent-core'], { cwd: ROOT, encoding: 'utf8' });
+    if (built.status) return { status: built.status, output: `agent-core build failed: ${built.stdout}${built.stderr}` };
+  }
+  const run = spawnSync(process.execPath, [jest, '--ci', '--runTestsByPath', inPi ? file.slice(PI_DIR.length) : file], {
+    cwd: inPi ? path.join(ROOT, PI_DIR) : ROOT,
+    encoding: 'utf8',
+    timeout: 300000,
+  });
+  return { status: run.status === null ? 1 : run.status, output: `${run.stdout || ''}${run.stderr || ''}` };
+}
+
+// Returns one violation per cited parity test that fails. `run` is injectable so the falsifiability test can make a
+// cited test fail without touching the real suites.
+function failingParityTests(guide, run = runParityTest) {
+  const v = [];
+  for (const file of citedParityTests(guide)) {
+    if (!fs.existsSync(path.join(ROOT, file))) continue; // a missing file is reported by `violations`
+    const result = run(file);
+    if (result.status !== 0) v.push(`AC-008-1: cited parity test ${file} does not pass (exit ${result.status})`);
+  }
+  return v;
+}
+
+module.exports = { violations, docs, citedParityTests, failingParityTests, runParityTest, rowOf, paths, ROOT, GUIDE, README, read, PROVEN };
