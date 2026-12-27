@@ -319,8 +319,9 @@ describe('plugin package', () => {
   // a devDependency of this package, so the comparison runs wherever dependencies are installed. It is found without
   // `node_modules/.bin/bun`: npm 12 does not run bun's postinstall, which leaves that file a stub that exits 1, and `npm
   // run` / `npx` put it first on PATH, ahead of a good bun. So the candidates are the PATH entries that are not a
-  // `node_modules/.bin`, then the platform binaries npm installs as bun's optional dependencies (node_modules/@oven/*),
-  // which are the real executables and need no script. Without a matching bun the comparison is skipped on a developer
+  // `node_modules/.bin`, then the platform binaries npm installs as bun's optional dependencies (node_modules/@oven/*,
+  // or node_modules/bun/bin/bun.exe once a postinstall has moved one there), which are the real executables and need
+  // no script. Without a matching bun the comparison is skipped on a developer
   // machine, but never when CI is set: a skipped freshness check is how a stale bundle once reached dev.
   const recordedBun = fs.readFileSync(path.join(PKG, 'bundle', 'BUN_VERSION'), 'utf8').trim();
   const bunVersionOf = (exe) => {
@@ -337,6 +338,11 @@ describe('plugin package', () => {
       const scope = path.join(modules, '@oven');
       if (!fs.existsSync(scope)) continue;
       for (const pkg of fs.readdirSync(scope)) out.push(path.join(scope, pkg, 'bin', exeName));
+    }
+    // npm 10/11 run bun's postinstall, which moves the platform binary to node_modules/bun/bin/bun.exe (the target of
+    // node_modules/.bin/bun) and leaves the @oven/* package empty.
+    for (const modules of [path.join(PKG, 'node_modules'), path.join(PKG, '..', '..', 'node_modules')]) {
+      out.push(path.join(modules, 'bun', 'bin', 'bun.exe'));
     }
     return out.filter((exe) => fs.existsSync(exe));
   };
