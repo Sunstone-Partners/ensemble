@@ -82,7 +82,14 @@ function battery(hook) {
 describe('Codex deny path falsifiability (TRD-005-TEST)', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-codex-guard-mutants-'));
   afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const write = (name, src) => { const f = path.join(dir, `${name}.js`); fs.writeFileSync(f, src.replace(LIB_EXPR, LIB_ABS)); return f; };
+  const write = (name, src) => {
+    const f = path.join(dir, `${name}.js`);
+    const rewritten = src.replace(LIB_EXPR, LIB_ABS);
+    // If the hook's lib-path expression drifted, every mutant would fail to load the engine and be "caught" for the wrong reason.
+    if (rewritten === src) throw new Error('the hook source no longer contains the guards lib path expression');
+    fs.writeFileSync(f, rewritten);
+    return f;
+  };
 
   test('the real hook passes the whole battery', () => {
     expect(battery(REAL)).toEqual([]);

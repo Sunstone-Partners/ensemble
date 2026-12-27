@@ -142,11 +142,6 @@ function buildHookEnv(input, pluginRoot) {
   return env;
 }
 
-/**
- * Maps an OpenCode (lowercase) tool name to the Claude-style name guards read.
- * @param {string} tool
- * @returns {string}
- */
 // OpenCode's lower-case tool names whose Claude name is not just the first letter upper-cased.
 const CLAUDE_TOOL_NAMES = {
   multiedit: 'MultiEdit',
@@ -157,6 +152,11 @@ const CLAUDE_TOOL_NAMES = {
   shell: 'Bash', // the name OpenCode's shell tool carries in newer releases
 };
 
+/**
+ * Maps an OpenCode (lowercase) tool name to the Claude-style name guards read.
+ * @param {string} tool
+ * @returns {string}
+ */
 function claudeToolName(tool) {
   if (typeof tool !== 'string' || !tool) return '';
   const known = CLAUDE_TOOL_NAMES[tool.toLowerCase()];
