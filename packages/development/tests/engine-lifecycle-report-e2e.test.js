@@ -31,6 +31,7 @@ const {
   writeMarks,
   writeTranscripts,
 } = require('./helpers/lifecycle-e2e');
+const { unnestedTemp, withDirs } = require('./helpers/unnested-temp');
 
 jest.setTimeout(240000);
 
@@ -90,8 +91,12 @@ describe('withScratchHome', () => {
   });
 
   test('a scratch base under the OS temp directory is refused', () => {
+    // Home and temp directory are chosen here, not nested: the local CI gate puts TMPDIR inside HOME, where every temp path is allowed.
+    const dirs = unnestedTemp();
     const before = process.env.HOME;
-    expect(() => withScratchHome(() => {}, { base: path.join(os.tmpdir(), 'lifecycle-e2e') })).toThrow(/OS temp directory/);
+    withDirs(dirs, path.join(__dirname, 'helpers', 'lifecycle-e2e'), (sandboxed) => {
+      expect(() => sandboxed.withScratchHome(() => {}, { base: path.join(dirs.tmp, 'lifecycle-e2e') })).toThrow(/OS temp directory/);
+    });
     expect(process.env.HOME).toBe(before);
   });
 });
