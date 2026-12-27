@@ -32,12 +32,17 @@ function realish(p) {
 /**
  * Directory under which every workspace and per-run CI HOME is created: EVALS_WORKDIR, default ~/.omp/evals-work/.
  * Symlinks are resolved first. Refuses /tmp, /var/tmp, /var/folders and $TMPDIR (wiped on reboot) and anything
- * inside the repository.
+ * inside the repository; a path under the operator's HOME is allowed even when HOME is under the temp directory.
  */
 function resolveWorkdir(env = process.env, repoRoot = REPO_ROOT) {
   const dir = realish(env.EVALS_WORKDIR || DEFAULT_WORKDIR);
   const temps = [...FORBIDDEN_ROOTS, os.tmpdir(), env.TMPDIR].filter(Boolean).flatMap((r) => [path.resolve(r), realish(r)]);
-  if (temps.some((r) => within(dir, r))) throw new Error(`EVALS_WORKDIR must not be under /tmp or the temp directory: ${dir}`);
+  // The operator's own home is their choice, even when it is itself under the temp directory: the local CI gate gives
+  // each step a scratch HOME inside the temp directory, and a workdir under that HOME is the one the step asked for.
+  // Only a path under HOME is exempt; /tmp/x and any other temp path stay refused.
+  const home = os.homedir();
+  const underHome = Boolean(home) && [path.resolve(home), realish(home)].some((h) => within(dir, h));
+  if (!underHome && temps.some((r) => within(dir, r))) throw new Error(`EVALS_WORKDIR must not be under /tmp or the temp directory: ${dir}`);
   if (within(dir, realish(repoRoot))) throw new Error(`EVALS_WORKDIR must be outside the repository: ${dir}`);
   return dir;
 }

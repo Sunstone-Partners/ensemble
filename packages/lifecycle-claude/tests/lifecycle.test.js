@@ -316,17 +316,31 @@ describe('plugin package', () => {
 
   // bun's bundle output differs between versions (runtime helpers change), so a byte comparison is only meaningful
   // against the bun that built the committed bundle (bundle/BUN_VERSION, written by scripts/build.mjs). That exact bun is
-  // a devDependency of this package, so `npm ci` installs it and the comparison runs wherever dependencies are installed;
-  // a bun on PATH at the recorded version is used first. Without a matching bun the comparison is skipped on a developer
+  // a devDependency of this package, so the comparison runs wherever dependencies are installed. It is found without
+  // `node_modules/.bin/bun`: npm 12 does not run bun's postinstall, which leaves that file a stub that exits 1, and `npm
+  // run` / `npx` put it first on PATH, ahead of a good bun. So the candidates are the PATH entries that are not a
+  // `node_modules/.bin`, then the platform binaries npm installs as bun's optional dependencies (node_modules/@oven/*),
+  // which are the real executables and need no script. Without a matching bun the comparison is skipped on a developer
   // machine, but never when CI is set: a skipped freshness check is how a stale bundle once reached dev.
   const recordedBun = fs.readFileSync(path.join(PKG, 'bundle', 'BUN_VERSION'), 'utf8').trim();
   const bunVersionOf = (exe) => {
     const r = spawnSync(exe, ['--version'], { encoding: 'utf8' });
     return r.status === 0 ? r.stdout.trim() : null;
   };
-  const bunExe = ['bun', path.join(PKG, 'node_modules', '.bin', 'bun'), path.join(PKG, '..', '..', 'node_modules', '.bin', 'bun')].find(
-    (exe) => bunVersionOf(exe) === recordedBun
-  );
+  const exeName = process.platform === 'win32' ? 'bun.exe' : 'bun';
+  const bunCandidates = () => {
+    const out = [];
+    for (const dir of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+      if (!dir.split(path.sep).join('/').endsWith('node_modules/.bin')) out.push(path.join(dir, exeName));
+    }
+    for (const modules of [path.join(PKG, 'node_modules'), path.join(PKG, '..', '..', 'node_modules')]) {
+      const scope = path.join(modules, '@oven');
+      if (!fs.existsSync(scope)) continue;
+      for (const pkg of fs.readdirSync(scope)) out.push(path.join(scope, pkg, 'bin', exeName));
+    }
+    return out.filter((exe) => fs.existsSync(exe));
+  };
+  const bunExe = bunCandidates().find((exe) => bunVersionOf(exe) === recordedBun);
   if (!bunExe && process.env.CI) {
     test('the recorded bun is installed, so the bundle freshness check cannot be skipped', () => {
       throw new Error(`bun ${recordedBun} (bundle/BUN_VERSION) is not installed: run npm ci, or install that exact version`);

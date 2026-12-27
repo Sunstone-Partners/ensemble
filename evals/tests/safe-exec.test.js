@@ -284,6 +284,20 @@ describe('TRD-006 workspace isolation', () => {
     expect(() => resolveWorkdir({ EVALS_WORKDIR: path.join(REPO_ROOT, 'evals', 'work') })).toThrow(/outside the repository/);
     expect(resolveWorkdir({})).toBe(path.join(os.homedir(), '.omp', 'evals-work'));
   });
+
+  test('a HOME that is itself under the temp directory allows a workdir under it, and still refuses other temp paths', () => {
+    // The local CI gate runs each step with a scratch HOME inside the temp directory.
+    const fakeHome = path.join('/private/tmp', `sandbox-home-${process.pid}`);
+    const spy = jest.spyOn(os, 'homedir').mockReturnValue(fakeHome);
+    try {
+      const under = path.join(fakeHome, '.omp', 'ensemble-entry-eval');
+      expect(resolveWorkdir({ EVALS_WORKDIR: under, TMPDIR: path.join(fakeHome, 'tmp') })).toBe(path.resolve(under).replace(/^\/tmp\//, '/private/tmp/'));
+      expect(() => resolveWorkdir({ EVALS_WORKDIR: '/private/tmp/elsewhere' })).toThrow(/\/tmp/);
+      expect(() => resolveWorkdir({ EVALS_WORKDIR: path.join(REPO_ROOT, 'evals', 'work') })).toThrow(/outside the repository/);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
 
 describe('TRD-007 cost cap, timeout, incomplete', () => {
