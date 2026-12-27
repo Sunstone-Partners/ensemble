@@ -640,6 +640,30 @@ esac`;
       });
     });
 
+    test.each(['/tmp', '/private/tmp', '/var/folders', '/private/var/folders'])(
+      'HOME=%s is a temp root itself and exempts nothing',
+      (fakeHome) => {
+        const spy = jest.spyOn(os, 'homedir').mockReturnValue(fakeHome);
+        try {
+          expect(() => resolveWorkdir({ EVALS_WORKDIR: path.join(fakeHome, 'x', 'w') })).toThrow(/temp/);
+          expect(() => resolveWorkdir({ EVALS_WORKDIR: path.join(fakeHome, '.omp', 'evals-work') })).toThrow(/temp/);
+        } finally {
+          spy.mockRestore();
+        }
+      }
+    );
+
+    test('a HOME outside every temp root exempts nothing under a temp root nested in it', () => {
+      const fakeHome = path.join(path.parse(REPO_ROOT).root, 'home-outside-temp');
+      const spy = jest.spyOn(os, 'homedir').mockReturnValue(fakeHome);
+      try {
+        expect(() => resolveWorkdir({ EVALS_WORKDIR: '/tmp/x' })).toThrow(/temp/);
+        expect(() => resolveWorkdir({ EVALS_WORKDIR: path.join(fakeHome, 'tmp', 'x'), TMPDIR: path.join(fakeHome, 'tmp') })).toThrow(/temp/);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     test('a makeCiHome failure does not leak the workspace', async () => {
       const spy = jest.spyOn(envlib, 'makeCiHome').mockImplementation(() => { throw new Error('no home'); });
       const scenarioDir = sub('sc'); fs.mkdirSync(scenarioDir);
