@@ -90,7 +90,7 @@ describe('AC-012-3: automatic fields hold no prompt text, tool output or credent
     const text = fs.readFileSync(file, 'utf8');
     for (const bad of ['PROMPT-CANARY', 'TOOL-OUTPUT-CANARY', secret, 'sk-abcdef', 'transcript.jsonl']) expect(text).not.toContain(bad);
     const rec = JSON.parse(text);
-    expect(Object.keys(rec).sort()).toEqual(['branch', 'changed_files', 'commit', 'in_progress_beads', 'run_state', 'session_id', 'updated_at', 'version', 'worktree']);
+    expect(Object.keys(rec).sort()).toEqual(['branch', 'changed_files', 'commit', 'edit_checks', 'in_progress_beads', 'run_state', 'session_id', 'updated_at', 'version', 'worktree']);
   });
   test('the record file and its directory are owner-only', () => {
     const f = fx(); fire(f, 'Stop');

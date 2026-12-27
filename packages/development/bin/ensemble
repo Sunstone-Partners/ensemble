@@ -1,0 +1,10 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * `ensemble` for a development-only install (br-o4kg6.8): Claude Code puts a plugin's `bin/`
+ * directory on PATH, so `ensemble checks propose`, `ensemble handoff note` and `ensemble trust ...`
+ * work without the `full` bundle. Same launcher as packages/full/bin/ensemble; no logic of its own.
+ */
+
+require('../lib/ensemble-cli.js').run(process.argv.slice(2));
