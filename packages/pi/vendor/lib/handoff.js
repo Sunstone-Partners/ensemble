@@ -23,6 +23,7 @@ const { spawnSync } = require('child_process');
 const COMMAND_TIMEOUT_MS = 5000;
 const MAX_CHANGED_FILES = 500;
 const MAX_RUNS = 5;
+const MAX_EDIT_CHECKS = 20;
 
 const unavailable = (reason) => ({ unavailable: true, reason });
 
@@ -135,6 +136,19 @@ function collectRunState(root) {
   return { runs: runs.slice(0, MAX_RUNS).map(({ _t, ...r }) => r) };
 }
 
+/**
+ * Unresolved edit-check failures and checks that were skipped (not verified), from the state the
+ * post-edit hook keeps (br-o4kg6.3). Names and states only: no tool output, no command text.
+ */
+function collectEditChecks(root, home) {
+  let list;
+  try { list = require('./edit-check-state').unresolved({ root, home }); } catch { return unavailable('no edit-check state'); }
+  const entries = list.slice(-MAX_EDIT_CHECKS).map((e) => ({ file: scrub(e.file), check: scrub(e.check), state: e.state }));
+  const out = { unresolved: entries };
+  if (list.length > MAX_EDIT_CHECKS) out.more = list.length - MAX_EDIT_CHECKS;
+  return out;
+}
+
 // ---- Off switch, notes, scrubbing (TRD-018, REQ-011, REQ-012) ----
 
 const NOTE_MAX_CHARS_DEFAULT = 2000;
@@ -146,16 +160,29 @@ function readJson(file) {
 }
 
 /**
- * Settings: `<project>/.ensemble/handoff.json` and `~/.ensemble/handoff.json`, each
- * `{ "enabled": false, "noteMaxChars": 2000 }`. On by default; off if EITHER file says
- * `enabled:false` (or ENSEMBLE_HANDOFF=0). The smaller valid noteMaxChars wins.
+ * User-wide settings files, in precedence order (later wins for restore settings):
+ * `<XDG config>/ensemble/handoff.json` (XDG_CONFIG_HOME, else `~/.config`), then
+ * `~/.ensemble/handoff.json`. Both are honoured (br-o4kg6.9).
+ */
+function userSettingsFiles({ home, env } = {}) {
+  const e = env || process.env;
+  const h = home || os.homedir();
+  const xdg = typeof e.XDG_CONFIG_HOME === 'string' && path.isAbsolute(e.XDG_CONFIG_HOME) ? e.XDG_CONFIG_HOME : path.join(h, '.config');
+  return [path.join(xdg, 'ensemble', 'handoff.json'), path.join(h, '.ensemble', 'handoff.json')];
+}
+
+/**
+ * Settings: `<project>/.ensemble/handoff.json`, `~/.ensemble/handoff.json` and
+ * `<XDG config>/ensemble/handoff.json`, each `{ "enabled": false, "noteMaxChars": 2000 }`.
+ * On by default; off if ANY file says `enabled:false` (or ENSEMBLE_HANDOFF=0).
+ * The smaller valid noteMaxChars wins.
  */
 function settings({ cwd, home, env } = {}) {
   const e = env || process.env;
   const start = safeRealpath(cwd || process.cwd());
   const top = exec(null, 'git', ['rev-parse', '--show-toplevel'], start);
   const roots = [...new Set([start, top.ok ? safeRealpath(top.stdout.trim()) : null].filter(Boolean))];
-  const files = [path.join(home || os.homedir(), '.ensemble', 'handoff.json'), ...roots.map((r) => path.join(r, '.ensemble', 'handoff.json'))];
+  const files = [...userSettingsFiles({ home, env: e }), ...roots.map((r) => path.join(r, '.ensemble', 'handoff.json'))];
   let enabled = !(e.ENSEMBLE_HANDOFF === '0' || e.ENSEMBLE_HANDOFF === 'off' || e.ENSEMBLE_HANDOFF === 'false');
   let noteMaxChars = NOTE_MAX_CHARS_DEFAULT;
   let first = true;
@@ -238,7 +265,7 @@ function writeAtomic(file, record) {
 
 /**
  * Appends a scrubbed, size-capped note to the session's record (creating the record when
- * none exists). Without `sessionId`, uses the newest record of this worktree, else "notes".
+ * none exists). Without `sessionId`, uses the worktree's own "notes" record.
  * Returns { ok, path, note, truncated } | { ok:false, disabled?, error }. Never throws.
  */
 function addNote(opts = {}) {
@@ -248,19 +275,10 @@ function addNote(opts = {}) {
     if (typeof opts.text !== 'string' || opts.text.trim() === '') return { ok: false, error: 'empty note' };
     const g = collectGit(opts.run, safeRealpath(opts.cwd || process.cwd()));
     const worktree = g.worktree || safeRealpath(opts.cwd || process.cwd());
-    let sid = sanitizeSessionId(opts.sessionId);
-    if (!sid) {
-      const dir = path.dirname(recordPath({ home: opts.home, worktree, sessionId: 'x' }));
-      let newest = null;
-      try {
-        for (const n of fs.readdirSync(dir)) {
-          if (!n.endsWith('.json') || n.startsWith('.')) continue;
-          const t = fs.statSync(path.join(dir, n)).mtimeMs;
-          if (!newest || t > newest.t) newest = { n: n.slice(0, -5), t };
-        }
-      } catch { /* no records yet */ }
-      sid = newest ? newest.n : 'notes';
-    }
+    // Without a session id the note goes to this worktree's own "notes" record, never into
+    // another (possibly concurrent) session's record. Restore shows notes from every record of
+    // the worktree and branch, so a note is not lost to the session split.
+    const sid = sanitizeSessionId(opts.sessionId) || 'notes';
     const file = recordPath({ home: opts.home, worktree, sessionId: sid });
     const bad = privacyViolation(file, worktree, opts.run);
     if (bad) return { ok: false, error: bad };
@@ -277,7 +295,38 @@ function addNote(opts = {}) {
   }
 }
 
-function collect({ cwd, sessionId, run, now } = {}) {
+/**
+ * Removes the notes from every record of this worktree and branch (notes otherwise survive later
+ * sessions). Returns { ok, cleared } | { ok:false, error }. Never throws.
+ */
+function clearNotes(opts = {}) {
+  try {
+    const g = collectGit(opts.run, safeRealpath(opts.cwd || process.cwd()));
+    const worktree = g.worktree || safeRealpath(opts.cwd || process.cwd());
+    const dir = path.dirname(recordPath({ home: opts.home, worktree, sessionId: 'x' }));
+    let names = [];
+    try { names = fs.readdirSync(dir); } catch { return { ok: true, cleared: 0 }; }
+    let cleared = 0;
+    for (const n of names) {
+      if (!n.endsWith('.json') || n.startsWith('.')) continue;
+      const file = path.join(dir, n);
+      const rec = readExisting(file);
+      if (!rec || rec.worktree !== worktree || rec.branch !== g.branch) continue;
+      const count = Array.isArray(rec.notes) ? rec.notes.length : (rec.notes ? 1 : 0);
+      if (!count) continue;
+      delete rec.notes;
+      const st = fs.statSync(file);
+      writeAtomic(file, rec);
+      try { fs.utimesSync(file, st.atime, st.mtime); } catch { /* best effort */ } // keep restore's choice of newest record
+      cleared += count;
+    }
+    return { ok: true, cleared };
+  } catch (e) {
+    return { ok: false, error: e && e.message ? e.message : String(e) };
+  }
+}
+
+function collect({ cwd, sessionId, run, now, home } = {}) {
   const start = safeRealpath(cwd || process.cwd());
   const g = collectGit(run, start);
   const worktree = g.worktree || start;
@@ -291,11 +340,44 @@ function collect({ cwd, sessionId, run, now } = {}) {
     changed_files: g.changed_files,
     in_progress_beads: collectBeads(run, worktree),
     run_state: collectRunState(worktree),
+    edit_checks: collectEditChecks(worktree, home),
   };
 }
 
 function readExisting(file) {
   try { const v = JSON.parse(fs.readFileSync(file, 'utf8')); return v && typeof v === 'object' ? v : null; } catch { return null; }
+}
+
+function noteList(rec) {
+  if (!rec) return [];
+  if (Array.isArray(rec.notes)) return rec.notes.filter((n) => n && typeof n.text === 'string');
+  return typeof rec.notes === 'string' && rec.notes ? [{ at: rec.updated_at, text: rec.notes }] : [];
+}
+
+// Own notes plus those of the other records for the same worktree and branch, oldest first,
+// without duplicates, capped at MAX_NOTES. Returns null when there is nothing to change.
+function carriedNotes(dir, file, record, prev) {
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return null; }
+  const all = [...noteList(prev)];
+  let found = false;
+  for (const n of names) {
+    if (!n.endsWith('.json') || n.startsWith('.') || path.join(dir, n) === file) continue;
+    const other = readExisting(path.join(dir, n));
+    if (!other || other.worktree !== record.worktree || other.branch !== record.branch) continue;
+    const list = noteList(other);
+    if (list.length) { found = true; all.push(...list); }
+  }
+  if (!found) return null;
+  const seen = new Set();
+  const out = [];
+  for (const n of all) {
+    const key = `${n.at}\u0000${n.text}`;
+    if (seen.has(key)) continue;
+    seen.add(key); out.push(n);
+  }
+  out.sort((a, b) => String(a.at || '').localeCompare(String(b.at || '')));
+  return out.slice(-MAX_NOTES);
 }
 
 /**
@@ -315,6 +397,10 @@ function write(opts = {}) {
     try { fs.chmodSync(path.join(dir, '..'), 0o700); fs.chmodSync(dir, 0o700); } catch { /* best effort */ }
     const prev = readExisting(file);
     if (prev && prev.notes !== undefined) record.notes = prev.notes;
+    // Notes stay for this worktree and branch across sessions until cleared (br-o4kg6.4):
+    // carry over notes held by this worktree's other records on the same branch.
+    const carried = carriedNotes(dir, file, record, prev);
+    if (carried) record.notes = carried;
     const tmp = path.join(dir, `.${path.basename(file)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`);
     try {
       fs.writeFileSync(tmp, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 });
@@ -328,4 +414,4 @@ function write(opts = {}) {
   }
 }
 
-module.exports = { collect, write, addNote, scrub, prepareNote, settings, isEnabled, NOTE_MAX_CHARS_DEFAULT, recordPath, privacyViolation, worktreeHash, sanitizeSessionId, COMMAND_TIMEOUT_MS };
+module.exports = { collect, write, addNote, clearNotes, userSettingsFiles, scrub, prepareNote, settings, isEnabled, NOTE_MAX_CHARS_DEFAULT, recordPath, privacyViolation, worktreeHash, sanitizeSessionId, COMMAND_TIMEOUT_MS };

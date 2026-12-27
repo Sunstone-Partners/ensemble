@@ -79,6 +79,15 @@ function readGuardsCommand(project) {
   } catch { return null; }
 }
 
+/** The argv of check `name` in .ensemble/checks.json, joined as post-edit joins it (the accepted text). */
+function readCheckCommand(project, name) {
+  try {
+    const c = JSON.parse(fs.readFileSync(path.join(project, '.ensemble', 'checks.json'), 'utf8'));
+    const hit = c && Array.isArray(c.checks) ? c.checks.find(x => x && x.name === name) : null;
+    return hit && Array.isArray(hit.run) && hit.run.length && hit.run.every(a => typeof a === 'string') ? hit.run.join(' ') : null;
+  } catch { return null; }
+}
+
 function readLineSync() {
   const buf = Buffer.alloc(1);
   let line = '';
@@ -139,8 +148,13 @@ function main(argv, ctx = {}) {
       return 0;
     }
 
-    const command = opts.command !== undefined ? opts.command : (id === 'dod' ? readGuardsCommand(project) : null);
-    if (command === null || command.trim() === '') return fail('--command is required (a dod command is read from .ensemble/guards.json when present)');
+    let command = opts.command;
+    if (command === undefined && id === 'dod') command = readGuardsCommand(project);
+    if (command === undefined && id.startsWith('check:')) {
+      command = readCheckCommand(project, id.slice('check:'.length));
+      if (command === null) return fail(`no check named "${id.slice('check:'.length)}" in ${path.join(project, '.ensemble', 'checks.json')}; pass --command to accept a command by hand`);
+    }
+    if (command === undefined || command === null || command.trim() === '') return fail('--command is required (a dod command is read from .ensemble/guards.json, a check command from .ensemble/checks.json, when present)');
     const digest = acceptance.computeDigest(command, project);
 
     if (verb === 'digest') { out(digest); return 0; }

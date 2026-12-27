@@ -62,10 +62,12 @@ describe('notes', () => {
     const rec = JSON.parse(fs.readFileSync(r.path, 'utf8'));
     expect(rec.notes.map((n) => n.text)).toEqual(['tried A; next try B']);
   });
-  test('a note with no session id lands in the newest record', () => {
+  test('a note with no session id never lands in another session record', () => {
     const f = fx(); const first = w(f);
+    const before = fs.readFileSync(first.path, 'utf8');
     const r = handoff.addNote({ cwd: f.proj, home: f.home, env: {}, text: 'n' });
-    expect(r.path).toBe(first.path);
+    expect(r.path).not.toBe(first.path);
+    expect(fs.readFileSync(first.path, 'utf8')).toBe(before);
   });
   test('AC-012-5: credentials are replaced', () => {
     const f = fx();

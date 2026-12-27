@@ -1,7 +1,7 @@
 metadata:
   name: ensemble:create-prd
   description: Create comprehensive Product Requirements Document with structured elicitation and adversarial review, or from a meeting summary with --from-meeting
-  version: 2.7.0
+  version: 2.8.0
   lastUpdated: "2026-10-17"
   category: planning
   output_path: ensemble/create-prd.md
