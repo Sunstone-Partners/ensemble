@@ -15,7 +15,7 @@ const base = () => ({ hooks: { PermissionRequest: [ORCA], PreToolUse: [ATUIN], P
 const MUTANTS = {
   // clobber: replace the event array instead of appending
   clobber: ['doc.hooks[HOOK_EVENT] = [...stripEnsemble(groups), ensembleEntry()];', 'doc.hooks[HOOK_EVENT] = [ensembleEntry()];'],
-  // not idempotent: always append
+  // an unchanged install is no longer reported as unchanged (the file is rewritten): only the AC-005-2 'unchanged' report goes red
   duplicate: ['if (ours.length === 1 && ours[0].matcher', 'if (false && ours[0].matcher'],
   // uninstall removes every PreToolUse entry
   uninstallAll: ['const kept = stripEnsemble(groups);', 'const kept = [];'],

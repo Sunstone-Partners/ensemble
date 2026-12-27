@@ -57,6 +57,8 @@ function citedParityTests(guide) {
 // br-kxc0h.1: a cited parity test has to PASS, not only exist. Runs one test file under the jest config that can compile
 // it: the Pi extension's TypeScript suites run from their own package, the rest from the root. Returns {status, output}.
 const PI_DIR = 'packages/pi-extension/';
+// Each cited file is run one after another, so the gate's own jest timeout has to cover all of them (coverage-docs.test.js).
+const PARITY_TEST_TIMEOUT_MS = 120000;
 function runParityTest(file) {
   const jest = path.join(ROOT, 'node_modules', 'jest', 'bin', 'jest.js');
   const inPi = file.startsWith(PI_DIR);
@@ -68,7 +70,7 @@ function runParityTest(file) {
   const run = spawnSync(process.execPath, [jest, '--ci', '--runTestsByPath', inPi ? file.slice(PI_DIR.length) : file], {
     cwd: inPi ? path.join(ROOT, PI_DIR) : ROOT,
     encoding: 'utf8',
-    timeout: 300000,
+    timeout: PARITY_TEST_TIMEOUT_MS,
   });
   return { status: run.status === null ? 1 : run.status, output: `${run.stdout || ''}${run.stderr || ''}` };
 }
@@ -85,4 +87,4 @@ function failingParityTests(guide, run = runParityTest) {
   return v;
 }
 
-module.exports = { violations, docs, citedParityTests, failingParityTests, runParityTest, rowOf, paths, ROOT, GUIDE, README, read, PROVEN };
+module.exports = { PARITY_TEST_TIMEOUT_MS, violations, docs, citedParityTests, failingParityTests, runParityTest, rowOf, paths, ROOT, GUIDE, README, read, PROVEN };
