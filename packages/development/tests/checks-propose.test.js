@@ -44,7 +44,7 @@ describe('checks propose (AC-005-2)', () => {
     fs.writeFileSync(path.join(root, '.ensemble', 'checks.json'), '{"checks":[]}');
     const before = snapshotTree(root);
     const out = propose(root);
-    expect(out.envelope.data.proposed.checks.map((c) => c.name)).toEqual(['gofmt']);
+    expect(out.envelope.data.proposed.checks.map((c) => c.name)).toEqual(['go-vet', 'gofmt']);
     expect(snapshotTree(root)).toEqual(before);
   });
 
@@ -52,5 +52,26 @@ describe('checks propose (AC-005-2)', () => {
     const out = propose(makeRoot());
     expect(out.exitCode).toBe(0);
     expect(out.envelope.data.proposed.checks).toEqual([]);
+  });
+});
+
+describe('typed stacks get a project-wide type check (br-o4kg6.6)', () => {
+  test('a TypeScript project proposes tsc --noEmit as a project-scope check', () => {
+    const root = makeRoot();
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ devDependencies: { typescript: '5' } }));
+    fs.writeFileSync(path.join(root, 'tsconfig.json'), '{}');
+    const out = propose(root);
+    const tsc = out.envelope.data.proposed.checks.find((c) => c.name === 'tsc');
+    expect(tsc).toMatchObject({ run: ['npx', 'tsc', '--noEmit'], scope: 'project', mode: 'check' });
+    expect(validateChecks(out.envelope.data.proposed).ok).toBe(true);
+  });
+
+  test('mypy is proposed only when configured; go and rust get vet / cargo check', () => {
+    const root = makeRoot();
+    fs.writeFileSync(path.join(root, 'pyproject.toml'), '[tool.mypy]\nstrict = true\n');
+    expect(propose(root).envelope.data.proposed.checks.map((c) => c.name)).toEqual(['mypy']);
+    const go = makeRoot();
+    fs.writeFileSync(path.join(go, 'go.mod'), 'module x\n');
+    expect(propose(go).envelope.data.proposed.checks.find((c) => c.name === 'go-vet').scope).toBe('project');
   });
 });

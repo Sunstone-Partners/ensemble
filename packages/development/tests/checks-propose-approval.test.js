@@ -29,7 +29,7 @@ describe('checks propose approval flow (AC-005-2)', () => {
     expect(out.exitCode).toBe(0);
     const data = out.envelope.data;
     expect(data.stack).toEqual(expect.arrayContaining(['python', 'ruff', 'rust']));
-    expect(data.proposed.checks.map((c) => c.name)).toEqual(['ruff', 'ruff-format', 'rustfmt']);
+    expect(data.proposed.checks.map((c) => c.name)).toEqual(['cargo-check', 'ruff', 'ruff-format', 'rustfmt']);
     expect(data.note).toMatch(/only after the user approves/);
   });
 
@@ -55,7 +55,7 @@ describe('checks propose approval flow (AC-005-2)', () => {
     const loaded = loadChecks(root);
     expect(loaded.status).toBe('ok');
     expect(matchChecks(loaded.checks, root, 'pkg/a.py').map((c) => c.name)).toEqual(['ruff', 'ruff-format']);
-    expect(matchChecks(loaded.checks, root, 'src/lib.rs').map((c) => c.name)).toEqual(['rustfmt']);
+    expect(matchChecks(loaded.checks, root, 'src/lib.rs').map((c) => c.name)).toEqual(['cargo-check', 'rustfmt']);
   });
 
   test('proposing after approval leaves the saved file byte-identical', () => {
