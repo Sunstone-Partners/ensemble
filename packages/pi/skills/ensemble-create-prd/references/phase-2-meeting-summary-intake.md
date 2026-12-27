@@ -20,9 +20,9 @@ Infer project complexity from the summary's own scope, since there is no one to 
 
 **3. Extraction**
    Runs only when --from-meeting is present in $ARGUMENTS; otherwise skip this step.
-Map meeting content onto the default mode's Problem Space questions, marking anything unaddressed
+Map meeting content onto the default mode's Grill-Me Session questions, marking anything unaddressed
 
-- For each of the five Problem Space questions (Q1-Q5 in the Structured Elicitation phase: problem/pain and who feels it, primary users, success metrics, constraints, prior solutions tried), search the summary for an answer
-- Where the summary answers a question, use that content directly and note which part of the summary it came from
-- Where the summary does NOT answer a question, do not guess -- record it as a [NEEDS CLARIFICATION: <the original question, reworded to the specific gap>] to be inserted at the relevant point in the PRD, exactly as the Ambiguity Marking Pass would
-- Do NOT attempt the SCAMPER/failure-scenario elicitation interactively -- there is no one to ask follow-up creative-elicitation questions of here. If the summary happens to surface an edge case, risk, or alternative considered, capture it as a requirement or risk flag; if it doesn't, that's simply outside what this pass covers, not a gap to interview around
+- For each area the Grill-Me Session requires, search the summary for an answer: the problem and who feels it; primary users; scope and non-goals; success metrics; constraints; failure cases; open risks; prior solutions tried
+- Where the summary answers one, use that content directly and note which part of the summary it came from
+- Where the summary does NOT answer a question, do not guess -- scope and non-goals, failure cases and open risks included. Record it as a [NEEDS CLARIFICATION: <the original question, reworded to the specific gap>] at the relevant point in the PRD, exactly as the Ambiguity Marking Pass would; a risk the summary never surfaced is a gap, not a pass
+- Do NOT attempt the SCAMPER/failure-scenario elicitation interactively -- no one is there to ask. If the summary surfaces an edge case, risk, or alternative considered, capture it as a requirement or risk flag

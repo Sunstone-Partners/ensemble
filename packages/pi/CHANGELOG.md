@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- 1.8.8: regenerated the `create-prd` skill and prompt for the grill-me session.
 - 1.8.6: regenerated the vendor mirror and skills for the session handoff note verb and the `SessionStart` restore with its dedupe (inline enforcement and handoff, PR 4).
 
 ### Added

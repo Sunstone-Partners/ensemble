@@ -155,7 +155,7 @@ describe('create-prd --from-meeting', () => {
     }
   });
 
-  test.each(['Scale Detection', 'Problem Space Interview', 'Creative Elicitation'])(
+  test.each(['Scale Detection', 'Grill-Me Session', 'Creative Elicitation'])(
     'the %s interview step is skipped under --from-meeting',
     (title) => {
       const actions = step(doc, 'Structured Elicitation', title).actions;

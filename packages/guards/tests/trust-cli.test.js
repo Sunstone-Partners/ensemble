@@ -258,3 +258,40 @@ describe('reading the typed answer from a non-blocking stdin', () => {
     expect(acc.isAccepted(proj, 'dod', 'npm test', { storePath: store })).toBe(false);
   });
 });
+
+describe('accept a check without typing its argv', () => {
+  const writeChecks = (run) => {
+    fs.mkdirSync(path.join(proj, '.ensemble'), { recursive: true });
+    fs.writeFileSync(path.join(proj, '.ensemble', 'checks.json'), JSON.stringify({ checks: [{ name: 'lint', match: '**/*.js', run }] }));
+  };
+  const args = () => ['--project', proj, '--store', store, '--id', 'check:lint'];
+
+  test('reads the command from checks.json and shows it for confirmation', () => {
+    writeChecks(['npx', 'eslint', '--format', 'unix']);
+    const r = run(['accept', ...args()], { tty: true, input: 'yes' });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('npx eslint --format unix');
+    expect(acc.isAccepted(proj, 'check:lint', 'npx eslint --format unix', { storePath: store })).toBe(true);
+  });
+
+  test('a declined confirmation records nothing', () => {
+    writeChecks(['npx', 'eslint']);
+    const r = run(['accept', ...args()], { tty: true, input: 'no' });
+    expect(r.code).not.toBe(0);
+    expect(fs.existsSync(store)).toBe(false);
+  });
+
+  test('an unknown check name fails and says so', () => {
+    writeChecks(['npx', 'eslint']);
+    const r = run(['accept', '--project', proj, '--store', store, '--id', 'check:nope'], { tty: true, input: 'yes' });
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/nope/);
+  });
+
+  test('an explicit --command still overrides', () => {
+    writeChecks(['npx', 'eslint']);
+    const r = run(['accept', ...args(), '--command', 'other cmd'], { tty: true, input: 'yes' });
+    expect(r.code).toBe(0);
+    expect(acc.isAccepted(proj, 'check:lint', 'other cmd', { storePath: store })).toBe(true);
+  });
+});

@@ -3,15 +3,13 @@ name: ensemble-create-prd
 description: "Create a Product Requirements Document through structured elicitation, research and adversarial self-review, or from a meeting summary with --from-meeting. Use when the user wants to write, draft or spec a PRD, product requirements or a feature specification, even without saying \"PRD\"."
 model: "opus"
 metadata:
-  version: "2.7.0"
+  version: "2.8.0"
   category: planning
 ---
 
-Create a comprehensive Product Requirements Document (PRD) through structured elicitation,
+Create a comprehensive Product Requirements Document (PRD) through a grill-me interview,
 contextual research, and adversarial self-review. Adapts depth to project scale (solo dev
-through enterprise). Uses clarifying interviews and creative elicitation techniques to surface
-hidden requirements before writing. Every PRD passes an Implementation Readiness Gate before
-being saved to ensure handoff quality.
+through enterprise). Every PRD passes an Implementation Readiness Gate before being saved.
 Foreman subject contract: under --foreman the dispatched task -- not the repository --
 decides what this PRD is about. FOREMAN_TASK_TITLE carries that task's title and
 FOREMAN_TASK_DESCRIPTION its description (Foreman dispatch sets them; nothing else
@@ -28,6 +26,7 @@ delivered, naming FOREMAN_TASK_TITLE. Halting is correct there: a well-formed PR
 a subject nobody asked for is worse than no PRD, because the run reports success.
 Outside Foreman dispatch both variables are simply absent, and behavior is unchanged --
 the arguments are the product description.
+
 Meeting-summary mode (--from-meeting): create the PRD from a meeting summary rather than a
 live interactive interview -- the asynchronous counterpart to the default mode, for capturing
 requirements discussed in a meeting a human wasn't available to interview about afterward.
@@ -46,7 +45,7 @@ exclusive.
 - This command creates ONLY a PRD document
 - The arguments describe what should be documented, not what should be built
 - After creating the PRD, stop and wait for user approval before any implementation
-- DO NOT skip the elicitation phase -- always ask clarifying questions before generating requirements (unless --foreman or --from-meeting is set, see parameters)
+- DO NOT skip the elicitation phase -- always run the Grill-Me Session before generating requirements (unless --foreman or --from-meeting is set, see parameters)
 - DO NOT save the PRD until it passes the Implementation Readiness Gate (--from-meeting excepted: it saves a Draft on any score, see the --from-meeting constraints below)
 - DO NOT save the PRD until the Constitution Gate Contract passes
 - Mark every unresolved ambiguity inline with [NEEDS CLARIFICATION: <specific question>] rather than making a best-guess assumption — these markers drive the refine-prd interview
@@ -69,7 +68,7 @@ Work through the phases in numbered order. Each phase's full instructions are in
 
 | Phase | Instructions | Steps |
 |---|---|---|
-| 1. Structured Elicitation | `references/phase-1-structured-elicitation.md` | Scale Detection; Problem Space Interview; Creative Elicitation |
+| 1. Structured Elicitation | `references/phase-1-structured-elicitation.md` | Scale Detection; Grill-Me Session; Creative Elicitation |
 | 2. Meeting Summary Intake (--from-meeting only) | `references/phase-2-meeting-summary-intake.md` | Parse Meeting Summary; Scale Detection (inferred, not asked); Extraction |
 | 3. Research and Context | `references/phase-3-research-and-context.md` | Codebase Reconnaissance; Existing PRD Review; Business Integration Points |
 | 4. Requirements Definition | `references/phase-4-requirements-definition.md` | Functional Requirements; Non-Functional Requirements; Acceptance Criteria; Ambiguity Marking Pass; Dependency Map |

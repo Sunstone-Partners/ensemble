@@ -156,3 +156,7 @@ See the [main ensemble repository](https://github.com/Sunstone-Partners/ensemble
 ## License
 
 Apache License 2.0. See the repository [LICENSE](../../LICENSE) and [NOTICE](../../NOTICE).
+
+## Edit checks, trust and session handoff
+
+`/ensemble:checks-setup` proposes edit checks and saves them on approval, `ensemble trust` accepts them, and `ensemble handoff note` leaves notes for the next session. Setup, accept, notes and every off switch: [docs/guides/edit-checks-and-handoff.md](../../docs/guides/edit-checks-and-handoff.md). `bin/ensemble` is on PATH with this plugin alone.

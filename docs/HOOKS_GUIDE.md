@@ -46,6 +46,18 @@ Defined in `packages/full/hooks/hooks.json`:
 | `SessionStart` | `hooks/handoff-restore.js` | Restores the per-worktree session handoff record |
 | `UserPromptSubmit`, `SessionStart` | `hooks/old-guards-check.js` | Old-copy detection: warns (or blocks) while an old `ensemble-guards` is enabled and a gate command is configured |
 
+### Session handoff settings
+
+The handoff is on by default. Settings are JSON files, each `{ "enabled": false, "noteMaxChars": 2000, "restoreMaxAgeDays": 7, "restoreMaxChars": 4000 }` (all keys optional):
+
+- `<project>/.ensemble/handoff.json`
+- `~/.ensemble/handoff.json`
+- `<XDG config>/ensemble/handoff.json` (`$XDG_CONFIG_HOME/ensemble/handoff.json`, else `~/.config/ensemble/handoff.json`)
+
+`enabled: false` in any of them turns the handoff off; for the other keys the project file wins, then `~/.ensemble`, then the XDG file. `ENSEMBLE_HANDOFF=0` also turns it off.
+
+The record also lists unresolved edit-check failures and checks that were skipped (not verified), by file and check name only. A clean re-run of a check clears its entry. Notes (`ensemble handoff note "<text>"`) stay for the worktree and branch across sessions until `ensemble handoff note --clear`; the restored context tells the agent when to write one.
+
 Sources live in `packages/permitter/` (permission decisions) and `packages/development/` (the rest).
 
 ## Guards, command acceptance and the trust store
