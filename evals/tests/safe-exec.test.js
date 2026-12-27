@@ -13,6 +13,7 @@ const { spawnSync } = require('child_process');
 const envlib = require('../lib/env');
 const { loadLimits, reservationFor, runSuite, runProcess } = require('../lib/exec');
 const { resolveWorkdir } = require('../lib/sandbox');
+const { unnestedTemp, withDirs } = require('../../packages/development/tests/helpers/unnested-temp');
 const { runScenario } = require('../run');
 
 const RUN = path.join(__dirname, '../run.js');
@@ -32,6 +33,11 @@ afterEach(() => {
 });
 
 const sub = (...p) => path.join(root, ...p);
+// A maintainer's HOME for the child run: the directory every test root is created under, so the child's workdir is
+// under ITS home in any layout. A literal /home/maint would put the workdir under a different home, and resolveWorkdir
+// refuses that when the real HOME is under the temp directory, as it is in the local CI gate.
+const MAINT_MARK = SCRATCH;
+const maintHome = () => SCRATCH;
 const COST_LINE = (usd) => `echo '{"type":"result","num_turns":1,"total_cost_usd":${usd}}'`;
 const HAS_SEED = [{ type: 'fileExists', path: 'seed.txt' }];
 
@@ -111,21 +117,21 @@ esac`;
   });
 
   test('HOME passes through locally', () => {
-    const r = run(['--max-usd', '1'], { body: body(`echo "$HOME" > "${root}/home.txt"`), env: { HOME: '/home/maint' } });
+    const r = run(['--max-usd', '1'], { body: body(`echo "$HOME" > "${root}/home.txt"`), env: { HOME: maintHome() } });
     expect(r.status).toBe(0);
-    expect(fs.readFileSync(sub('home.txt'), 'utf8').trim()).toBe('/home/maint');
+    expect(fs.readFileSync(sub('home.txt'), 'utf8').trim()).toBe(maintHome());
     expect(r.report.env.homeMode).toBe('passthrough');
   });
 
   test('credential-free checks get a throwaway empty HOME locally, removed afterwards', () => {
     const r = run(['--max-usd', '1'], {
-      body: COST_LINE(0.01), env: { HOME: '/home/maint' },
+      body: COST_LINE(0.01), env: { HOME: maintHome() },
       graders: () => [{ type: 'testsPass', command: `echo "$HOME" > "${root}/check-home.txt"; ls -A "$HOME" | wc -l > "${root}/check-home-count.txt"` }],
     });
     expect(r.status).toBe(0);
     const home = fs.readFileSync(sub('check-home.txt'), 'utf8').trim();
-    expect(home).not.toBe('/home/maint');
-    expect(home.startsWith(`${r.workdir}${path.sep}`)).toBe(true);
+    expect(home).not.toBe(maintHome());
+    expect(home.startsWith(`${fs.realpathSync(r.workdir)}${path.sep}`)).toBe(true);
     expect(fs.readFileSync(sub('check-home-count.txt'), 'utf8').trim()).toBe('0');
     expect(fs.existsSync(home)).toBe(false);
   });
@@ -133,12 +139,12 @@ esac`;
   test.each([['CI'], ['GITHUB_ACTIONS']])('%s=true gives a fresh per-run HOME outside the repo, removed afterwards', (flag) => {
     const r = run(['--max-usd', '1'], {
       body: body(`echo "$HOME" > "${root}/home.txt"; [ -d "$HOME" ] && echo yes > "${root}/home-existed.txt"`),
-      env: { HOME: '/home/maint', [flag]: 'true' },
+      env: { HOME: maintHome(), [flag]: 'true' },
     });
     expect(r.status).toBe(0);
     const home = fs.readFileSync(sub('home.txt'), 'utf8').trim();
-    expect(home).not.toBe('/home/maint');
-    expect(home.startsWith(`${r.workdir}${path.sep}`)).toBe(true);
+    expect(home).not.toBe(maintHome());
+    expect(home.startsWith(`${fs.realpathSync(r.workdir)}${path.sep}`)).toBe(true);
     expect(path.relative(REPO_ROOT, home).startsWith('..')).toBe(true);
     expect(home.startsWith('/tmp')).toBe(false);
     expect(fs.existsSync(sub('home-existed.txt'))).toBe(true); // it existed during the run
@@ -178,9 +184,9 @@ esac`;
   });
 
   test('stored result carries no environment values beyond allowlisted names', () => {
-    const r = run(['--max-usd', '1'], { body: body(), env: { SECRET_X: 'hunter2-secret', STRAY_VAR: 'stray-value-77', ANTHROPIC_API_KEY: 'sk-allowed', HOME: '/home/maint' } });
+    const r = run(['--max-usd', '1'], { body: body(), env: { SECRET_X: 'hunter2-secret', STRAY_VAR: 'stray-value-77', ANTHROPIC_API_KEY: 'sk-allowed', HOME: maintHome() } });
     const text = JSON.stringify(r.report);
-    for (const v of ['hunter2-secret', 'stray-value-77', 'sk-allowed', '/home/maint']) expect(text).not.toContain(v);
+    for (const v of ['hunter2-secret', 'stray-value-77', 'sk-allowed', MAINT_MARK]) expect(text).not.toContain(v);
     expect(r.report.env.allowlisted.sort()).toEqual(['ANTHROPIC_API_KEY', 'HOME', 'LANG', 'PATH', 'TERM', 'TMPDIR']);
     expect(Object.keys(r.report.env).sort()).toEqual(['allowlisted', 'homeMode']);
   });
@@ -275,14 +281,15 @@ describe('TRD-006 workspace isolation', () => {
     const kept = r.stdout.match(/workspace kept: (.+)/);
     expect(kept).not.toBeNull();
     expect(fs.existsSync(path.join(kept[1], 'scratch.txt'))).toBe(true);
-    expect(kept[1].startsWith(r.workdir)).toBe(true);
+    // The workspace path is resolved through symlinks (/var is /private/var on macOS), so compare with the real workdir.
+    expect(kept[1].startsWith(fs.realpathSync(r.workdir))).toBe(true);
   });
 
   test('EVALS_WORKDIR under /tmp or inside the repository is refused; default is ~/.omp/evals-work', () => {
     expect(() => resolveWorkdir({ EVALS_WORKDIR: '/tmp/x' })).toThrow(/\/tmp/);
     expect(() => resolveWorkdir({ EVALS_WORKDIR: '/private/tmp/x' })).toThrow(/\/tmp/);
     expect(() => resolveWorkdir({ EVALS_WORKDIR: path.join(REPO_ROOT, 'evals', 'work') })).toThrow(/outside the repository/);
-    expect(resolveWorkdir({})).toBe(path.join(os.homedir(), '.omp', 'evals-work'));
+    expect(resolveWorkdir({})).toBe(path.join(fs.realpathSync(os.homedir()), '.omp', 'evals-work'));
   });
 
   test('a HOME that is itself under the temp directory allows a workdir under it, and still refuses other temp paths', () => {
@@ -620,8 +627,17 @@ esac`;
       expect(() => resolveWorkdir({ EVALS_WORKDIR: sub('link', 'x') })).toThrow(/\/tmp/);
       fs.symlinkSync(REPO_ROOT, sub('repolink'));
       expect(() => resolveWorkdir({ EVALS_WORKDIR: sub('repolink', 'x') })).toThrow(/outside the repository/);
-      expect(() => resolveWorkdir({ EVALS_WORKDIR: path.join(os.tmpdir(), 'x') })).toThrow(/temp/);
       expect(() => resolveWorkdir({ EVALS_WORKDIR: '/var/folders/zz/x' })).toThrow(/temp/);
+    });
+
+    test('resolveWorkdir refuses a path under the OS temp directory when HOME is not nested with it', () => {
+      // The temp directory is chosen here: with TMPDIR inside HOME (the local CI gate's layout) os.tmpdir()/x is under
+      // HOME, which resolveWorkdir allows on purpose.
+      const dirs = unnestedTemp();
+      withDirs(dirs, path.join(REPO_ROOT, 'evals', 'lib', 'sandbox'), ({ resolveWorkdir: resolveIn }) => {
+        expect(() => resolveIn({ EVALS_WORKDIR: path.join(dirs.tmp, 'x') })).toThrow(/temp/);
+        expect(resolveIn({ EVALS_WORKDIR: path.join(dirs.home, '.omp', 'x') })).toContain(path.join('.omp', 'x'));
+      });
     });
 
     test('a makeCiHome failure does not leak the workspace', async () => {
