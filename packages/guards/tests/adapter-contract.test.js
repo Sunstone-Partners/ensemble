@@ -50,6 +50,12 @@ describe('guardEnv', () => {
     expect(e.ENSEMBLE_GUARDS).toBe('0');
     expect(e.CLAUDE_PROJECT_DIR).toBeUndefined();
   });
+  test('the host value wins over an ENSEMBLE_GUARDS key in extra', () => {
+    expect(guardEnv({ ENSEMBLE_GUARDS: '1' }, { ENSEMBLE_GUARDS: '0' }).ENSEMBLE_GUARDS).toBe('1');
+  });
+  test('an ENSEMBLE_GUARDS key in extra cannot switch the guards off when the host sets none', () => {
+    expect(guardEnv({ PATH: 'x' }, { ENSEMBLE_GUARDS: '0', FOO: 'bar' })).toEqual({ PATH: 'x', FOO: 'bar' });
+  });
 });
 
 describe('AC-007-2: project config found from adapter-supplied cwd', () => {

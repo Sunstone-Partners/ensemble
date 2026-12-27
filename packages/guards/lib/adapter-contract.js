@@ -5,10 +5,14 @@
 // project directory is carried on the input's `cwd`, which guards.js projectDir() resolves to a git toplevel.
 const path = require('path');
 
-// Forward ENSEMBLE_GUARDS explicitly (never dropped by an env allowlist) on top of the host environment.
+// Forward ENSEMBLE_GUARDS explicitly (never dropped by an env allowlist) on top of the host environment. The off switch
+// comes from the host environment only: an ENSEMBLE_GUARDS key in `extra` is ignored, so a caller cannot turn the guards
+// off (or silently lose to the host value) through it.
 function guardEnv(base = process.env, extra = {}) {
-  const env = { ...base, ...extra };
+  const { ENSEMBLE_GUARDS: ignored, ...rest } = extra || {};
+  const env = { ...base, ...rest };
   if (base && base.ENSEMBLE_GUARDS !== undefined) env.ENSEMBLE_GUARDS = base.ENSEMBLE_GUARDS;
+  else delete env.ENSEMBLE_GUARDS;
   return env;
 }
 
