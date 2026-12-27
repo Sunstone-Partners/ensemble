@@ -1088,6 +1088,7 @@ module.exports = {
   loadSecrets,
   parseSecretsFile,
   redact,
+  isAllowedOutput,
   RUNS_DIR,
   DEFAULT_STALE_MS,
   DEFAULT_IGNORED_ACTIONS,

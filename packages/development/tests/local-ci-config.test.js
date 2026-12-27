@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { validateConfig } = require('../lib/local-ci-config');
+const { isAllowedOutput } = require('../lib/local-ci-runner');
 
 const REPO_CONFIG = path.resolve(__dirname, '../../../.ensemble/local-ci.yaml');
 const repoYaml = () => fs.readFileSync(REPO_CONFIG, 'utf8');
@@ -264,12 +265,23 @@ describe('validateConfig', () => {
       expect(r.approvalSet.outputPaths).toEqual(['build', 'out/gen', 'run.log']);
     });
 
-    test("this repository's config lists .beads, so a step that opens the tracker is not failed", () => {
-      // beads_rust writes .beads/*.db-wal, *.db-shm, daemon.lock, sync-state.json on first open.
-      // None of those is a build product, so without this entry a run whose steps touched the
-      // tracker died on unexpected-output even though every step passed.
+    test("this repository's config exempts only the named beads runtime files, so a step that opens the tracker is not failed", () => {
+      // beads_rust writes the SQLite database and its wal/shm files, lock files and sync-state.json on first open.
+      // None of those is a build product, so without these entries a run whose steps touched the tracker died on
+      // unexpected-output even though every step passed. The matcher has no globs, so each file is listed by name.
       const paths = validateConfig(repoYaml()).approvalSet.outputPaths;
-      expect(paths).toContain('.beads');
+      expect(paths).not.toContain('.beads');
+      for (const f of ['beads.db', 'beads.db-wal', 'beads.db-shm', 'daemon.lock', '.sync.lock', 'sync-state.json']) {
+        expect(isAllowedOutput(`.beads/${f}`, paths)).toBe(true);
+      }
+    });
+
+    test('a file planted under .beads/ is still unexpected output (a redirect or config is never exempt)', () => {
+      const paths = validateConfig(repoYaml()).approvalSet.outputPaths;
+      for (const f of ['redirect', 'config.yaml', 'metadata.json', '.local_version', 'planted', 'sub/beads.db-wal', 'beads.db-wal.evil']) {
+        expect(isAllowedOutput(`.beads/${f}`, paths)).toBe(false);
+      }
+      expect(isAllowedOutput('.beads', paths)).toBe(false);
     });
 
     test.each([

@@ -141,7 +141,12 @@ output_paths:
   - packages/pi-extension/node_modules
   - packages/pi/dist
   - packages/agent-core/dist
-  # beads_rust runtime state: a step that opens the tracker (br/bv) creates .beads/*.db-wal,
-  # *.db-shm, daemon.lock, sync-state.json and friends. All of them are local-only (listed in
-  # .beads/.gitignore), never read as permission by a later step.
-  - .beads
+  # beads_rust runtime state: a step that opens the tracker (br/bv) creates these local-only files (all listed in
+  # .beads/.gitignore). They are named one by one, never as the .beads directory, because the check lists untracked
+  # files without consulting .gitignore: a directory entry would also pass a planted redirect or config file.
+  - .beads/beads.db
+  - .beads/beads.db-wal
+  - .beads/beads.db-shm
+  - .beads/daemon.lock
+  - .beads/.sync.lock
+  - .beads/sync-state.json
