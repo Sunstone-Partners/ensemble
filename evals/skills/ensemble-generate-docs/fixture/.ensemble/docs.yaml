@@ -1,0 +1,11 @@
+# Documentation settings for parceldesk.
+project: parceldesk
+folder: site-docs
+audiences: [developer, end-user]
+
+# Settings the code does not define itself. The plan comes from the billing service.
+settings:
+  - dimension: license-tier
+    key: plan
+    values: [basic, pro]
+    description: The plan the depot company pays for.
