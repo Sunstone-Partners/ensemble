@@ -29,7 +29,7 @@ Write documentation from the code as neutral document files, plan what changed a
 #### Step 1.1: Resolve tools and preflight
 
 - Resolve TOOLCHAIN_CLI (RELATIVE_PATH packages/development/lib/toolchain-cli.js), DOCS_PLAN_CLI (packages/development/lib/docs-plan.js) and DOCS_DOCUMENT_CLI (packages/development/lib/docs-document.js) with the tool-path-resolution skill (.codex/skills/tool-path-resolution/SKILL.md)
-- Run: node "$TOOLCHAIN_CLI" preflight --require docs-site.list --require docs-site.upsert [add --non-interactive when FOREMAN_TASK_TITLE is set] --json. On a non-ok result name the adapter and the failing check and HALT; nothing is written or published
+- Run: node "$TOOLCHAIN_CLI" preflight --require docs-site.list --require docs-site.upsert [add --non-interactive when FOREMAN_TASK_TITLE is set] --json. On a non-ok result name the adapter and the failing check and HALT; nothing is written or published. Otherwise RUN_ID is its `runId`
 
 #### Step 1.2: Read the project's documentation configuration
 
@@ -38,8 +38,8 @@ Write documentation from the code as neutral document files, plan what changed a
 
 #### Step 1.3: Ask the target what it holds
 
-- Delete every `.md` file and the `.flattened` folder under WORK, then run: node "$TOOLCHAIN_CLI" run docs-site.list --arg project=<project> --json > WORK/list.json. On a non-ok result print the error and HALT
-- Run: node "$TOOLCHAIN_CLI" run docs-site.describe --arg project=<project> --json > WORK/describe.json. On a non-ok result (the adapter has no describe) delete that file and continue without it
+- Delete every `.md` file and the `.flattened` folder under WORK, then run: node "$TOOLCHAIN_CLI" run docs-site.list --run-id "$RUN_ID" --arg project=<project> --json > WORK/list.json. On a non-ok result print the error and HALT
+- Run: node "$TOOLCHAIN_CLI" run docs-site.describe --run-id "$RUN_ID" --arg project=<project> --json > WORK/describe.json. On a non-ok result (the adapter has no describe) delete that file and continue without it
 
 ### Phase 2: Write
 
@@ -73,18 +73,18 @@ Write documentation from the code as neutral document files, plan what changed a
 
 #### Step 4.1: Confirm
 
-- Run: node "$TOOLCHAIN_CLI" confirm-status docs-site.upsert [add --non-interactive when FOREMAN_TASK_TITLE is set] --json. If data.required is true and data.confirmed is false, ask via AskUserQuestion "Publish <N> document(s) through the <adapter> adapter? [yes/no]" and on yes run node "$TOOLCHAIN_CLI" confirm-record docs-site.upsert --json. Non-interactive: never prompt; proceed only when already confirmed or not required
+- Run: node "$TOOLCHAIN_CLI" confirm-status docs-site.upsert --run-id "$RUN_ID" [add --non-interactive when FOREMAN_TASK_TITLE is set] --json. If data.required is true and data.confirmed is false, ask via AskUserQuestion "Publish <N> document(s) through the <adapter> adapter? [yes/no]" and on yes run node "$TOOLCHAIN_CLI" confirm-record docs-site.upsert --run-id "$RUN_ID" --json. Non-interactive: never prompt; proceed only when already confirmed or not required
 
 #### Step 4.2: Publish what changed
 
-- For each document with action create or update, run: node "$TOOLCHAIN_CLI" run docs-site.validate --arg project=<project> --arg file=<publishFile> --json. A non-ok result because the adapter has no validate is ignored; reported errors are a failure for that document
-- Then run: node "$TOOLCHAIN_CLI" run docs-site.upsert --arg project=<project> --arg file=<publishFile> --arg key=<key> --arg kind=<kind> --arg contentHash=<contentHash> --json, taking every value from the plan
+- For each document with action create or update, run: node "$TOOLCHAIN_CLI" run docs-site.validate --run-id "$RUN_ID" --arg project=<project> --arg file=<publishFile> --json. A non-ok result because the adapter has no validate is ignored; reported errors are a failure for that document
+- Then run: node "$TOOLCHAIN_CLI" run docs-site.upsert --run-id "$RUN_ID" --arg project=<project> --arg file=<publishFile> --arg key=<key> --arg kind=<kind> --arg contentHash=<contentHash> --json, taking every value from the plan
 - When one fails, record its key and the adapter's error and continue with the rest
 
 #### Step 4.3: Remove and finish
 
-- Only on a run that is not scoped: for each key under `remove`, run node "$TOOLCHAIN_CLI" run docs-site.remove --arg project=<project> --arg key=<key> --json. When the adapter has no remove, report the key as stale and leave it
-- If any document was published, run node "$TOOLCHAIN_CLI" run docs-site.publish --arg project=<project> --json; an adapter without publish is not an error
+- Only on a run that is not scoped: for each key under `remove`, run node "$TOOLCHAIN_CLI" run docs-site.remove --run-id "$RUN_ID" --arg project=<project> --arg key=<key> --json. When the adapter has no remove, report the key as stale and leave it
+- If any document was published, run node "$TOOLCHAIN_CLI" run docs-site.publish --run-id "$RUN_ID" --arg project=<project> --json; an adapter without publish is not an error
 
 ## Expected Output
 
