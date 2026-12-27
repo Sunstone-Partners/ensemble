@@ -43,6 +43,7 @@
     "changelog-generator": null,
     "completion-verification": null,
     "detect-stack": null,
+    "docs-config-discovery": null,
     "dotnet": null,
     "ensemble-analyze-complexity": "ensemble-analyze-complexity",
     "ensemble-analyze-requirements": "ensemble-analyze-requirements",
