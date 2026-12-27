@@ -1,0 +1,20 @@
+{
+  "tenants": [
+    {
+      "id": "t-4471",
+      "name": "Northwind Freight",
+      "plan": "pro",
+      "apiToken": "xxxx-xxxx-4471",
+      "flags": { "bulk-export": true },
+      "settings": { "auth-mode": "sso", "retention-days": 30 }
+    },
+    {
+      "id": "t-5120",
+      "name": "Harbor and Vine",
+      "plan": "basic",
+      "apiToken": "xxxx-xxxx-5120",
+      "flags": { "label-preview": false },
+      "settings": { "pickup-window": "scheduled" }
+    }
+  ]
+}
