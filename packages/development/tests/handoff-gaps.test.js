@@ -119,11 +119,11 @@ describe('XDG settings (br-o4kg6.9)', () => {
   test('XDG restore limits apply; ~/.ensemble overrides XDG', () => {
     const f = fx(); w(f);
     put(path.join(f.home, '.config', 'ensemble', 'handoff.json'), { restoreMaxAgeDays: 0.000001 });
-    return new Promise((r) => setTimeout(r, 50)).then(() => {
-      expect(rs(f)).toBe('');
-      put(path.join(f.home, '.ensemble', 'handoff.json'), { restoreMaxAgeDays: 7 });
-      expect(rs(f)).toContain('recorded_at');
-    });
+    // 0.000001 days is 86.4 ms; a 50 ms sleep never aged the record out, so the restore clock is moved instead of waiting.
+    const later = Date.now() + 5000;
+    expect(rs(f, { now: later })).toBe('');
+    put(path.join(f.home, '.ensemble', 'handoff.json'), { restoreMaxAgeDays: 7 });
+    expect(rs(f, { now: later })).toContain('recorded_at');
   });
 });
 
