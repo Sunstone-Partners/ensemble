@@ -2,12 +2,12 @@
 /**
  * "Default-only" adapter invariant check (TRD-2026-8d825f54 TRD-046).
  *
- * Eight of the fourteen toolchain categories (`worktree`, `ci-local`, `review`, `lint`,
+ * Eight of the toolchain categories (`worktree`, `ci-local`, `review`, `lint`,
  * `e2e-quality`, `container-deploy`, `iac`, `platform-cloud`)
  * were shipped by TRD-042/043/044 with exactly one real adapter each and no detection signal
  * of their own (each one's `adapter.yaml` declares `detect: []`, per TRD interpretation I2):
  * there is deliberately no choice to make for any of them yet, only a shipped default. The
- * remaining six categories are explicitly NOT part of this invariant and are never checked
+ * remaining categories are explicitly NOT part of this invariant and are never checked
  * here:
  *   - `test-runner` and `package-runner` gained an opt-in second adapter, `dotnet`, selected
  *     only by `git config ensemble.dotnet.solution` or `.ensemble/toolchain.yaml`; `default`
@@ -17,6 +17,8 @@
  *   - `workflow` keeps its `plain-git`+`git-town` pair (TRD interpretation I1).
  *   - `work-graph` keeps its `auto`-sentinel/builtin-fallback shape (TRD interpretation I7) and
  *     has no `adapter-work-graph-*` directory of its own to discover at all.
+ *   - `docs-site` (issue #703) ships one adapter, `folder`, but exists so that a project can
+ *     supply its own; it is excluded so a second shipped adapter is never an error.
  *
  * `checkDefaultOnly(categoriesDir, packagesDir)` enumerates every real adapter directory under
  * `packagesDir` (`<pkg>/skills/adapter-*`, generated/vendor package trees excluded -- see
@@ -54,7 +56,8 @@ const yaml = require('js-yaml');
 
 /**
  * The eight toolchain categories this invariant applies to. See the module doc above for why
- * `host`, `tracker`, `workflow`, `work-graph`, `test-runner` and `package-runner` are excluded.
+ * `host`, `tracker`, `workflow`, `work-graph`, `test-runner`, `package-runner` and `docs-site` are
+ * excluded.
  */
 const RESTRICTED_CATEGORIES = [
   'worktree',

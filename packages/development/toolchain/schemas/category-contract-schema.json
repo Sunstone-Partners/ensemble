@@ -23,7 +23,8 @@
         "container-deploy",
         "iac",
         "platform-cloud",
-        "package-runner"
+        "package-runner",
+        "docs-site"
       ],
       "description": "One of the 14 taxonomy categories; must match the file's own base name."
     },

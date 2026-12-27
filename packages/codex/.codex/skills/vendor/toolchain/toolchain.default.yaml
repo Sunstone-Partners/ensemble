@@ -18,3 +18,4 @@ container-deploy: docker-kubectl
 iac: terraform
 platform-cloud: aws
 package-runner: npm
+docs-site: folder
