@@ -94,7 +94,7 @@ describe('falsifiability (mutants must go red)', () => {
   });
   test('opencode bridge whose stdin omits cwd loses the config (mutant of buildHookStdin)', async () => {
     const src = fs.readFileSync(BRIDGE_SRC, 'utf8');
-    const mutated = src.replace(/cwd: typeof src\.cwd === 'string' && src\.cwd \? src\.cwd : \(typeof projectDir === 'string' && projectDir \? projectDir : process\.cwd\(\)\),/, '');
+    const mutated = src.replace(/cwd: hookCwd\(src, args, projectDir\),/, '');
     expect(mutated).not.toBe(src);
     const f = path.join(markerDir, 'bridge-mutant.js');
     fs.writeFileSync(f, mutated);

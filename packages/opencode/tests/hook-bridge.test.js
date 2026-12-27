@@ -995,6 +995,19 @@ describe('the project directory the host gives the plugin reaches the guard hook
     expect(JSON.parse(buildHookStdin({ tool: 'bash', args: {} }, 'PreToolUse', '/proj')).cwd).toBe('/proj');
     expect(JSON.parse(buildHookStdin({ tool: 'bash', args: {} }, 'PreToolUse')).cwd).toBe(process.cwd());
   });
+  it("the shell tool's workdir becomes the guard cwd: a relative one resolves against the project folder, an absolute one is used as is", () => {
+    const cwdOf = (call, proj) => JSON.parse(buildHookStdin(call, 'PreToolUse', proj)).cwd;
+    expect(cwdOf({ tool: 'bash', args: { command: 'git commit', workdir: 'sub/repo' } }, '/proj')).toBe('/proj/sub/repo');
+    expect(cwdOf({ tool: 'bash', args: { command: 'git commit', workdir: '../other' } }, '/proj/a')).toBe('/proj/other');
+    expect(cwdOf({ tool: 'bash', args: { command: 'git commit', workdir: '/elsewhere' } }, '/proj')).toBe('/elsewhere');
+    // a relative workdir resolves against the call's own cwd when it has one
+    expect(cwdOf({ tool: 'bash', args: { workdir: 'r' }, cwd: '/c' }, '/proj')).toBe('/c/r');
+  });
+  it('an empty or non-string workdir, or one on another tool, changes nothing', () => {
+    const cwdOf = (call) => JSON.parse(buildHookStdin(call, 'PreToolUse', '/proj')).cwd;
+    for (const workdir of ['', '   ', 5, null, {}]) expect(cwdOf({ tool: 'bash', args: { workdir } })).toBe('/proj');
+    expect(cwdOf({ tool: 'edit', args: { workdir: '/x', filePath: '/f' } })).toBe('/proj');
+  });
   it('the bridge passes its project directory to the hook stdin', async () => {
     let seen;
     const hooks = createHookBridge({

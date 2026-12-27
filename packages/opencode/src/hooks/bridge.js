@@ -165,6 +165,20 @@ function claudeToolName(tool) {
 }
 
 /**
+ * The directory the guard judges a call in. OpenCode's shell tool takes an optional `workdir` and runs the command there, so
+ * the guard must read the branch and config of THAT directory: a `git commit` or `git push` aimed at another repository
+ * would otherwise be judged against the project folder. A relative `workdir` resolves against the project folder (the
+ * call's own `cwd` when it has one), as OpenCode does; an absolute one is used as is. Only the shell tool carries it.
+ */
+function hookCwd(src, args, projectDir) {
+  const base = typeof src.cwd === 'string' && src.cwd ? src.cwd : (typeof projectDir === 'string' && projectDir ? projectDir : process.cwd());
+  if (claudeToolName(src.tool) === 'Bash' && typeof args.workdir === 'string' && args.workdir.trim()) {
+    return path.resolve(base, args.workdir);
+  }
+  return base;
+}
+
+/**
  * Builds the Claude-shaped JSON payload that guard hooks read from stdin
  * (`readInput()` in packages/guards). Without it every guard rule fails open.
  *
@@ -185,7 +199,7 @@ function buildHookStdin(input, hookEventName, projectDir) {
     hook_event_name: hookEventName || 'PreToolUse',
     tool_name: claudeToolName(src.tool),
     tool_input: toolInput,
-    cwd: typeof src.cwd === 'string' && src.cwd ? src.cwd : (typeof projectDir === 'string' && projectDir ? projectDir : process.cwd()),
+    cwd: hookCwd(src, args, projectDir),
   };
   if (src.output !== undefined && src.output !== null) {
     payload.tool_response = String(src.output);

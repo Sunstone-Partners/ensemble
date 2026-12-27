@@ -68,6 +68,27 @@ describe('OpenCode guard enforcement (TRD-003-TEST)', () => {
     expect(fs.existsSync(marker)).toBe(false);
   });
 
+  test("a shell call whose workdir is a protected-branch repository is judged in that repository, not the project folder", async () => {
+    // The project folder is on a feature branch (a commit there is allowed); the workdir repository is on main (a commit there is denied).
+    execFileSync('git', ['-C', dir, 'checkout', '-q', '-b', 'feature-x']);
+    const other = makeFixture();
+    try {
+      const bridge = makeBridge(require(BRIDGE_SRC), dir);
+      const run = async (args) => {
+        const output = { cancel: false };
+        try { await bridge['tool.execute.before']({ tool: 'bash', args, cwd: dir }, output); } catch { output.cancel = true; }
+        return output.cancel;
+      };
+      const commit = 'git -c user.email=t@e.x -c user.name=t commit -q --allow-empty -m x';
+      expect(await run({ command: commit })).toBe(false); // project folder: feature branch, allowed
+      expect(await run({ command: commit, workdir: other })).toBe(true); // absolute workdir: main, denied
+      const rel = path.relative(dir, other);
+      expect(await run({ command: commit, workdir: rel })).toBe(true); // relative workdir resolves against the project folder
+    } finally {
+      fs.rmSync(other, { recursive: true, force: true });
+    }
+  });
+
   test('AC-001-2: permitted command is allowed and the command executes', async () => {
     const bridge = makeBridge(require(BRIDGE_SRC), dir);
     const marker = path.join(dir, 'LS_RAN');
