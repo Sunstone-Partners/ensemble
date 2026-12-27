@@ -1,6 +1,6 @@
 # Changelog
 
-## 6.0.33
+## 6.0.34
 
 - Regenerated output for the `create-prd` grill-me session.
 
