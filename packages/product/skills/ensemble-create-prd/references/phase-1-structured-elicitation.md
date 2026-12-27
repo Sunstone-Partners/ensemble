@@ -14,7 +14,7 @@
 **2. Grill-Me Session**
    Grill the user until the PRD has the detail it needs. This step is self-contained: no grilling skill needed.
 
-- IF --from-meeting flag is set: skip this step entirely -- ask nothing. The Meeting Summary Intake phase maps the summary onto Q1-Q5, marking gaps [NEEDS CLARIFICATION: ...].
+- IF --from-meeting flag is set: skip this step entirely -- ask nothing. The Meeting Summary Intake phase maps the summary onto every area below, marking gaps [NEEDS CLARIFICATION: ...].
 - IF --foreman flag is set: do not ask these questions. Resolve each area below with a default from the product description, noting the assumption, or mark it inline [NEEDS CLARIFICATION: <question>]. Do not block.
 - INTERVIEW PROTOCOL: ask ONE question at a time, never batched. Give every question a recommended answer with a one-line reason ('Recommended: X, because Y'). Skip what the product description answers.
 - If a fact can be found in the repository (existing behavior, stack, platforms, prior PRDs), read it from the repository instead of asking, and state what you found. Ask only for intent and decisions.
