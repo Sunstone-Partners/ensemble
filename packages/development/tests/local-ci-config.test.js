@@ -266,22 +266,54 @@ describe('validateConfig', () => {
     });
 
     test("this repository's config exempts only the named beads runtime files, so a step that opens the tracker is not failed", () => {
-      // beads_rust writes the SQLite database and its wal/shm files, lock files and sync-state.json on first open.
-      // None of those is a build product, so without these entries a run whose steps touched the tracker died on
-      // unexpected-output even though every step passed. The matcher has no globs, so each file is listed by name.
+      // beads_rust writes the SQLite database and its wal/shm files, lock files and sync-state.json on first open, plus
+      // three lock files whose names carry a per-checkout hash (.br-db-openers-<hash>.lock and its two siblings). None of
+      // those is a build product, so without these entries a run whose steps touched the tracker died on
+      // unexpected-output even though every step passed. Plain files are listed by name; the hashed locks by a pattern.
       const paths = validateConfig(repoYaml()).approvalSet.outputPaths;
       expect(paths).not.toContain('.beads');
-      for (const f of ['beads.db', 'beads.db-wal', 'beads.db-shm', 'daemon.lock', '.sync.lock', 'sync-state.json']) {
-        expect(isAllowedOutput(`.beads/${f}`, paths)).toBe(true);
-      }
+      const files = ['beads.db', 'beads.db-wal', 'beads.db-shm', 'daemon.lock', '.write.lock', '.sync.lock', 'sync-state.json',
+        '.br-db-openers-068aa75c9bbfb191b16260f5.lock', '.br-db-write-3ccfd706b756d701286a7312.lock', '.br-jsonl-write-356c88841f7b91f5eaaf34c1.lock'];
+      for (const f of files) expect(isAllowedOutput(`.beads/${f}`, paths)).toBe(true);
     });
 
     test('a file planted under .beads/ is still unexpected output (a redirect or config is never exempt)', () => {
       const paths = validateConfig(repoYaml()).approvalSet.outputPaths;
-      for (const f of ['redirect', 'config.yaml', 'metadata.json', '.local_version', 'planted', 'sub/beads.db-wal', 'beads.db-wal.evil']) {
-        expect(isAllowedOutput(`.beads/${f}`, paths)).toBe(false);
-      }
+      const planted = ['redirect', 'config.yaml', 'metadata.json', '.local_version', 'planted', 'sub/beads.db-wal', 'beads.db-wal.evil',
+        '.br-db-openers-abc.lock.evil', '.br-db-openers-/x.lock', '.br-db-write-.lock/redirect', '.br-other-abc.lock', 'br-db-openers-abc.lock'];
+      for (const f of planted) expect(isAllowedOutput(`.beads/${f}`, paths)).toBe(false);
       expect(isAllowedOutput('.beads', paths)).toBe(false);
+      expect(isAllowedOutput('other/.br-db-openers-abc.lock', paths)).toBe(false);
+    });
+
+    describe('a pattern in output_paths (one * in the last segment of a file entry)', () => {
+      test('is accepted with a literal directory and a literal part around the star', () => {
+        const r = withOutput(['.beads/.br-db-*.lock']);
+        expect(r.problems).toEqual([]);
+        expect(r.approvalSet.outputPaths).toEqual(['.beads/.br-db-*.lock']);
+      });
+
+      test('matches one file name in that directory, never a path with a slash, a longer suffix or another directory', () => {
+        const paths = ['.beads/.br-db-*.lock'];
+        expect(isAllowedOutput('.beads/.br-db-abc123.lock', paths)).toBe(true);
+        expect(isAllowedOutput('.beads/.br-db-.lock', paths)).toBe(true);
+        for (const f of ['.beads/.br-db-abc.lock.x', '.beads/.br-db-a/b.lock', '.beads/x/.br-db-abc.lock', '.beads/.br-db-abc.lockx', '.br-db-abc.lock', 'x.beads/.br-db-abc.lock']) {
+          expect(isAllowedOutput(f, paths)).toBe(false);
+        }
+      });
+
+      test.each([
+        ['a bare star', ['*']],
+        ['a star as a whole segment', ['.beads/*']],
+        ['a star in a directory', ['*/x.lock']],
+        ['a star in a directory in the middle', ['a/*/x.lock']],
+        ['two stars', ['a/*x*']],
+        ['a double star', ['a/**']],
+        ['a question mark', ['a/x?']],
+        ['a bracket', ['a/x[ab]']],
+      ])('is refused for %s', (_n, list) => {
+        expect(withOutput(list).problems.length).toBeGreaterThan(0);
+      });
     });
 
     test.each([

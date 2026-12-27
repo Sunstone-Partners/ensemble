@@ -204,10 +204,16 @@ function validateSecretNames(value, problems) {
 
 // Paths a trusted step is allowed to leave behind as UNTRACKED files (install and build output). Anything else a step
 // creates fails the run, because an untracked file is the one thing a step can plant that a later command, or its own
-// test, reads as permission to pass. Each entry is a repo-relative directory (covers everything under it) or one exact
-// file: no globs, no `..`, no absolute paths, so the matcher is a plain prefix test with nothing to misparse.
+// test, reads as permission to pass. Each entry is a repo-relative directory (covers everything under it), one exact
+// file, or one file pattern: a single `*` in the LAST segment, between literal text, which stands for any run of name
+// characters (never `/`), so it names files in one literal directory and nothing else. No other glob, no `..`, no
+// absolute paths, so the matcher has nothing to misparse. A pattern exists for files whose names carry a hash.
 const DEFAULT_OUTPUT_PATHS = ['node_modules', 'coverage', '.cache', 'dist'];
 const OUTPUT_PATH_RE = /^[A-Za-z0-9._@+-]+(\/[A-Za-z0-9._@+-]+)*$/;
+// One `*` in the last segment, with literal text on at least one side, after a fully literal directory.
+const OUTPUT_PATTERN_RE = /^([A-Za-z0-9._@+-]+\/)*[A-Za-z0-9._@+-]*\*[A-Za-z0-9._@+-]*$/;
+/** Does this validated output_paths entry contain the one allowed `*`? */
+function isOutputPattern(p) { return typeof p === 'string' && p.includes('*'); }
 function validateOutputPaths(value, problems) {
   if (value === undefined || value === null) return [...DEFAULT_OUTPUT_PATHS];
   if (!Array.isArray(value)) {
@@ -217,9 +223,10 @@ function validateOutputPaths(value, problems) {
   const out = [];
   value.forEach((raw, i) => {
     const p = typeof raw === 'string' ? raw.replace(/\/+$/, '') : raw;
-    const bad = typeof p !== 'string' || !OUTPUT_PATH_RE.test(p) || p.split('/').some((seg) => seg === '.' || seg === '..' || seg === '.git');
+    const shapeOk = typeof p === 'string' && (OUTPUT_PATH_RE.test(p) || (OUTPUT_PATTERN_RE.test(p) && /[A-Za-z0-9._@+-]/.test(p.slice(p.lastIndexOf('/') + 1).replace('*', ''))));
+    const bad = !shapeOk || p.split('/').some((seg) => seg === '.' || seg === '..' || seg === '.git');
     if (bad) {
-      problems.push(`output_paths[${i}]: must be a plain repo-relative path (letters, digits, . _ @ + - and /), not absolute, not containing "..", "." or ".git", and no globs`);
+      problems.push(`output_paths[${i}]: must be a plain repo-relative path (letters, digits, . _ @ + - and /), or a file pattern with one * in the last segment between literal text; not absolute, not containing "..", "." or ".git", and no other glob`);
     } else if (out.includes(p)) {
       problems.push(`output_paths[${i}]: duplicate path "${p}"`);
     } else {

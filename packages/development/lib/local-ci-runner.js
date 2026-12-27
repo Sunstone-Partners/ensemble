@@ -356,9 +356,21 @@ function untrackedFiles({ dir, deps }) {
   return String(r.stdout).split('\0').filter(Boolean);
 }
 
-/** Is `rel` equal to, or inside, one of the allowed output paths (plain directory/file prefixes, no globs)? */
+/**
+ * Is `rel` equal to, or inside, one of the allowed output paths? An entry is a directory or exact file (a prefix test),
+ * or a file pattern with one `*` in its last segment (config validation allows nothing else): that matches one file name
+ * in the entry's literal directory, the `*` standing for name characters only, never `/`. A pattern never covers a directory.
+ */
 function isAllowedOutput(rel, outputPaths) {
-  return outputPaths.some((p) => rel === p || rel.startsWith(`${p}/`));
+  return outputPaths.some((p) => {
+    if (!p.includes('*')) return rel === p || rel.startsWith(`${p}/`);
+    const slash = p.lastIndexOf('/');
+    const dir = slash < 0 ? '' : p.slice(0, slash + 1);
+    const [head, tail] = p.slice(slash + 1).split('*');
+    if (!rel.startsWith(dir)) return false;
+    const name = rel.slice(dir.length);
+    return name.length >= head.length + tail.length && name.startsWith(head) && name.endsWith(tail) && !name.includes('/');
+  });
 }
 
 /**

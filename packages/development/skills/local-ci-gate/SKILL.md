@@ -124,7 +124,7 @@ The run is voided if, afterwards, any tracked file differs from the head's tree
 clone, the index, HEAD or the clone's git config changed. After EVERY step it is
 also voided if the step left an untracked file outside the base config's
 `output_paths` (default `node_modules`, `coverage`, `.cache`, `dist`; plain
-repo-relative paths, no globs): a step can plant one a later command reads as permission to pass; `.gitignore` cannot
+repo-relative paths; the one pattern allowed is a single `*` in a file's last segment, for names that carry a hash): a step can plant one a later command reads as permission to pass; `.gitignore` cannot
 hide it. A build that writes elsewhere lists that path.
 
 Steps get a minimal environment (PATH, CI, LANG, TERM, TMPDIR and a few more).
