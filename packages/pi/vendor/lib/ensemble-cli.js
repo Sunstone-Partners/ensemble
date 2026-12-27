@@ -32,7 +32,7 @@ const { createRegistry } = require('./engine/registry');
 const { isResult, toEnvelope } = require('./engine/result');
 const { readStdinCapped } = require('./engine/validate');
 
-const MOUNTED_GROUPS = [require('./engine/groups/trd'), require('./engine/groups/tool')];
+const MOUNTED_GROUPS = [require('./engine/groups/trd'), require('./engine/groups/tool'), require('./engine/groups/trust')];
 const NATIVE_GROUPS = [
   require('./engine/groups/engine'),
   require('./engine/groups/implement'),

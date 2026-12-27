@@ -1,0 +1,13 @@
+metadata:
+  name: ensemble:checks-setup
+  description: Set up edit checks - propose checks from the detected stack, save them to .ensemble/checks.json on approval, then guide acceptance
+  version: 1.0.0
+  lastUpdated: "2026-12-26"
+  category: configuration
+  output_path: ensemble/checks-setup.md
+  source: sunstone
+  model: medium
+
+# Skill-backed command: the prompt is packages/development/skills/ensemble-checks-setup/SKILL.md,
+# the single source of truth. Edit the skill, not this manifest.
+skill: ensemble-checks-setup
