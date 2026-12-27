@@ -520,6 +520,23 @@ describe('Pi generator: skill-backed commands', () => {
       expect(read('skills/other-skill/SKILL.md')).toContain('Use AskUserQuestion here.');
     });
 
+    it('keeps the name of Claude Code\'s own tool where a command skill names it for the reader, and still maps every other mention', async () => {
+      source('commands/split.yaml', manifestYaml('split', SPLIT));
+      source(`skills/${SPLIT}/SKILL.md`, splitSkillMd(ROWS));
+      source(
+        `skills/${SPLIT}/${REFS[0]}`,
+        '# Phase 1\n\nAsk through the runtime tool (AskUserQuestion in Claude Code, ask in Pi and OMP). Call AskUserQuestion with a choice.\n'
+      );
+      source(`skills/${SPLIT}/${REFS[1]}`, REF_TWO);
+      addPlain('plain');
+      await gen();
+
+      const ref = read(`skills/${SPLIT}/${REFS[0]}`);
+      expect(ref).toContain('(AskUserQuestion in Claude Code, ask in Pi and OMP)');
+      expect(ref).toContain('Call ask with a choice.');
+      expect(ref).not.toContain('ask_user');
+    });
+
     it('proves the references for pruning the way it proves the SKILL.md of their skill', async () => {
       addSplitSkill();
       addPlain('plain');

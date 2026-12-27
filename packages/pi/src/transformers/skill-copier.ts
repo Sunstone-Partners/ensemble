@@ -498,11 +498,12 @@ export async function copySkills(
       // the prompt the command's prompt used to carry, and that prompt had AskUserQuestion
       // mapped to Pi/OMP's native question tool, `ask` (command-transformer.ts). A skill the
       // command's prompt now points at gets the same mapping, or the agent is told to call a
-      // tool Pi does not have. Other skills keep their text.
+      // tool Pi does not have. "AskUserQuestion in Claude Code" is the one exception: it names
+      // Claude Code's own tool for the reader, so it stays. Other skills keep their text.
       const commandRewritten = normalizedContent.replace(/ensemble:([a-z0-9-]+)/g, 'ensemble-$1');
       content = withGeneratedMarker(
         entry.skillDirName.startsWith('ensemble-')
-          ? commandRewritten.replace(/AskUserQuestion/g, 'ask')
+          ? commandRewritten.replace(/AskUserQuestion(?! in Claude Code)/g, 'ask')
           : commandRewritten,
         entry.sourceLabel
       );

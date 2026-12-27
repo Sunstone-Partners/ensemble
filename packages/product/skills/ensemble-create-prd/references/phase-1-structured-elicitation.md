@@ -18,7 +18,7 @@
 - IF --foreman flag is set: do not ask these questions. Resolve each area below with a default from the product description, noting the assumption, or mark it inline [NEEDS CLARIFICATION: <question>]. Do not block.
 - INTERVIEW PROTOCOL: ask ONE question at a time, never batched. Give every question a recommended answer with a one-line reason ('Recommended: X, because Y'). Skip what the product description answers.
 - If a fact can be found in the repository (existing behavior, stack, platforms, prior PRDs), read it from the repository instead of asking, and state what you found. Ask only for intent and decisions.
-- Ask through the runtime's ask tool (AskUserQuestion in Claude Code, ask_user in Pi). With no ask tool, say so and ask each question as plain text; never silently skip the interview.
+- Ask through the runtime's ask tool (AskUserQuestion in Claude Code, ask in Pi and OMP). With no ask tool, say so and ask each question as plain text; never silently skip the interview.
 - Follow each open branch: resolve new questions and contradictions before moving on.
 - 'Enough detail' means each is answered or explicitly deferred by the user: (Q1) the problem and who feels the pain; (Q2) primary users, by role; scope and non-goals; (Q3) success measures; (Q4) constraints -- budget, timeline, regulatory, platforms; failure cases -- data loss, abuse, scale, accessibility, offline; open risks; (Q5) existing solutions tried and why they fell short.
 - The session does not draft anything until every area is answered or the user explicitly defers it. Each deferred area becomes an inline [NEEDS CLARIFICATION: <the open question>] marker.
