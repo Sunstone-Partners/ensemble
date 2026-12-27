@@ -27,13 +27,25 @@ a subject nobody asked for is worse than no PRD, because the run reports success
 Outside Foreman dispatch both variables are simply absent, and behavior is unchanged --
 the arguments are the product description.
 
+Meeting-summary mode (--from-meeting): create the PRD from a meeting summary rather than a
+live interactive interview -- the asynchronous counterpart to the default mode, for capturing
+requirements discussed in a meeting a human wasn't available to interview about afterward.
+$ARGUMENTS (with the flag removed) is the meeting summary, inline text or a path to one, and
+replaces the product description. Extracts what the summary actually states, marks every gap
+the live interview would normally have filled with [NEEDS CLARIFICATION], and produces the
+same PRD structure, Implementation Readiness Gate and Constitution Gate as the default mode
+so a later human-run refine-prd pass closes the gaps interactively. Source-agnostic by
+design: works from any adapter that normalizes its meeting-summary output into the expected
+shape, not tied to any one meeting platform. --from-meeting and --foreman are mutually
+exclusive.
+
 ## Constraints
 
 - DO NOT implement, build, or execute any work described in the product description (or, with --from-meeting, in the meeting summary)
 - This command creates ONLY a PRD document
 - The arguments describe what should be documented, not what should be built
 - After creating the PRD, stop and wait for user approval before any implementation
-- DO NOT skip the elicitation phase -- always grill the user, one question at a time with a recommended answer, until each area of the Grill-Me Session is answered or explicitly deferred before generating requirements (unless --foreman or --from-meeting is set, see parameters)
+- DO NOT skip the elicitation phase -- always run the Grill-Me Session before generating requirements (unless --foreman or --from-meeting is set, see parameters)
 - DO NOT save the PRD until it passes the Implementation Readiness Gate (--from-meeting excepted: it saves a Draft on any score, see the --from-meeting constraints below)
 - DO NOT save the PRD until the Constitution Gate Contract passes
 - Mark every unresolved ambiguity inline with [NEEDS CLARIFICATION: <specific question>] rather than making a best-guess assumption — these markers drive the refine-prd interview
@@ -48,7 +60,7 @@ the arguments are the product description.
 ## Arguments
 
 - **`foreman`** (boolean, optional, default: `false`): Run in Foreman-native non-interactive mode -- skip the Scale Detection question and all clarifying-question interviews, using best-effort defaults (STANDARD depth) and marking unresolved ambiguity inline with [NEEDS CLARIFICATION: ...] instead of asking. Soft "proceed anyway?" confirmations are skipped (default to proceeding, with the warning still logged). Hard gate failures (e.g. Implementation Readiness Gate FAIL) still HALT unchanged. Constitution Gate Contract failures also hard HALT; --foreman cannot bypass missing-source, unmapped-check, or article violation failures. For automated Foreman orchestration.
-- **`from-meeting`** (boolean, optional, default: `false`): Draft the PRD from a meeting summary instead of a live interview -- the asynchronous counterpart to the default mode. $ARGUMENTS (with this flag removed) is a normalized meeting summary, inline text or a path to one -- not raw audio/video, and not a free-form product description. Skips every interview question: scale depth is inferred from the summary, what it states is extracted, and every gap is marked [NEEDS CLARIFICATION: ...] instead of guessed. The Implementation Readiness Gate never blocks the save in this mode: a CONCERNS or FAIL score still saves the PRD with Status Draft and reports the result. The Constitution Gate Contract is unchanged and its failures still hard HALT. Cannot be combined with --foreman (passing both HALTs with an error): --foreman takes the subject from FOREMAN_TASK_TITLE / FOREMAN_TASK_DESCRIPTION, this mode from the meeting summary.
+- **`from-meeting`** (boolean, optional, default: `false`): Draft the PRD from a meeting summary instead of a live interview -- the asynchronous counterpart to the default mode, for capturing requirements discussed in a meeting a human was not available to interview about afterward. $ARGUMENTS (with this flag removed) is a normalized meeting summary, inline text or a path to one -- not raw audio/video, and not a free-form product description (use the default mode for that). Skips every interview question: scale depth is inferred from the summary, what the summary states is extracted, and every gap the interview would have filled is marked [NEEDS CLARIFICATION: ...] instead of guessed. The Implementation Readiness Gate never blocks the save in this mode: a CONCERNS or FAIL score still saves the PRD with Status Draft and reports the result, because there is no live user to ask. The Constitution Gate Contract is unchanged and its failures still hard HALT. Cannot be combined with --foreman (passing both HALTs with an error): --foreman takes the PRD subject from FOREMAN_TASK_TITLE / FOREMAN_TASK_DESCRIPTION, while this mode takes it from the meeting summary.
 
 ## Workflow
 
@@ -69,7 +81,7 @@ Work through the phases in numbered order. Each phase's full instructions are in
 **Format:** Product Requirements Document (PRD)
 
 **Structure:**
-- **PRD Health Summary**: Document metadata (ID, version, status, date, scale depth, readiness score) plus risk-flag and dependency listings
+- **PRD Health Summary**: Document metadata (ID, version, status, date, scale depth, readiness score) plus risk-flag and dependency listings; counts are derived from the REQ/AC structure, not restated
 - **Product Summary**: Problem statement, solution overview, value proposition, target users
 - **User Analysis**: User roles, personas, pain points, success metrics
 - **Requirements by Feature Area**: REQ-NNN identified requirements grouped by feature area with MoSCoW priority (business value only; no effort or complexity tags)
