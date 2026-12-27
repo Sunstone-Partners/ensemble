@@ -389,6 +389,26 @@ function unionChanged(twoArgument, mergeBase) {
   return [...byPath.values()].sort((a, b) => byteOrder(a.path, b.path));
 }
 
+const JEST_CONFIG = /^jest\.config\.(?:js|cjs|mjs|ts|json)$/;
+
+/**
+ * Splits the selected test files by the package that owns them: the nearest ancestor directory of the file that holds its
+ * own jest config in the head tree ('' is the repository root). A package with its own config (ts-jest for the TypeScript
+ * suites of packages/pi-extension) compiles its tests only under that config; the root jest cannot parse them. Returns
+ * `[{ dir, files }]` in directory order, `files` relative to `dir`.
+ */
+function groupByJestOwner(entries, selection) {
+  const configDirs = new Set(entries.filter((e) => e.type === 'blob' && JEST_CONFIG.test(path.posix.basename(e.path))).map((e) => path.posix.dirname(e.path) === '.' ? '' : path.posix.dirname(e.path)));
+  const groups = new Map();
+  for (const { file } of selection) {
+    let dir = path.posix.dirname(file) === '.' ? '' : path.posix.dirname(file);
+    while (dir !== '' && !configDirs.has(dir)) dir = path.posix.dirname(dir) === '.' ? '' : path.posix.dirname(dir);
+    if (!groups.has(dir)) groups.set(dir, []);
+    groups.get(dir).push(dir === '' ? file : file.slice(dir.length + 1));
+  }
+  return [...groups.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([dir, files]) => ({ dir, files }));
+}
+
 function resolveBaselineCommand(options, nodeModules) {
   if (options.testCommand) return options.testCommand.slice();
   const jest = nodeModules ? path.join(nodeModules, 'jest', 'bin', 'jest.js') : null;
@@ -476,19 +496,29 @@ function runBaseline({ deps, options, scratch, tarPath, entries, changedPaths, h
     if (fs.existsSync(modulesDir)) throw new PrepareError('baseline-not-run', 'baseline', 'the head tree has a node_modules of its own; it is not mixed with the one provided');
     skippedLinks = copyNodeModules(nodeModules, modulesDir);
   }
-  const argv = [...command, ...selection.map((s) => s.file)];
-  // An argument inside the real node_modules (the default jest, or a testCommand naming one of its binaries) runs from the copy.
-  const runArgv = modulesDir === null ? argv : argv.map((arg) => (arg.startsWith(nodeModules + path.sep) ? path.join(modulesDir, arg.slice(nodeModules.length + 1)) : arg));
-  const r = deps.run(runArgv, {
-    cwd: workDir,
-    env: buildBaselineEnv(process.env, { homeDir, nodeModules: modulesDir, gitCeiling: fs.realpathSync(scratch) }),
-    timeoutMs: options.baselineTimeoutMs || DEFAULT_BASELINE_TIMEOUT_MS,
-  });
-  if (r.spawnError) throw new PrepareError('baseline-not-run', 'baseline', `could not start ${argv[0]}: ${r.spawnError}`);
-  const log = scrubSecretValues(redact(`# stdout\n${r.stdout}\n# stderr\n${r.stderr}\n`), inheritedSecretValues(process.env));
+  // The default jest runs each package's tests under that package's own config; a caller's testCommand runs everything as given.
+  const groups = options.testCommand ? [{ dir: '', files: selection.map((s) => s.file) }] : groupByJestOwner(entries, selection);
+  const toCopy = (arg) => (modulesDir !== null && arg.startsWith(nodeModules + path.sep) ? path.join(modulesDir, arg.slice(nodeModules.length + 1)) : arg);
+  const env = buildBaselineEnv(process.env, { homeDir, nodeModules: modulesDir, gitCeiling: fs.realpathSync(scratch) });
+  let logText = '';
+  let exitCode = 0;
+  let signal = null;
+  let timedOut = false;
+  const runs = [];
+  for (const group of groups) {
+    // An argument inside the real node_modules (the default jest, or a testCommand naming one of its binaries) runs from the copy.
+    const runArgv = [...command, ...group.files].map(toCopy);
+    const r = deps.run(runArgv, { cwd: group.dir === '' ? workDir : path.join(workDir, ...group.dir.split('/')), env, timeoutMs: options.baselineTimeoutMs || DEFAULT_BASELINE_TIMEOUT_MS });
+    if (r.spawnError) throw new PrepareError('baseline-not-run', 'baseline', `could not start ${command[0]}: ${r.spawnError}`);
+    runs.push({ dir: group.dir, files: group.files, exitCode: r.status });
+    logText += `${groups.length > 1 ? `# run in ${group.dir || '.'}\n` : ''}# stdout\n${r.stdout}\n# stderr\n${r.stderr}\n`;
+    if (r.status !== 0 && exitCode === 0) { exitCode = r.status; signal = r.signal; }
+    if (r.timedOut) timedOut = true;
+  }
+  const log = scrubSecretValues(redact(logText), inheritedSecretValues(process.env));
   return {
     record: {
-      ...base, ran: true, command: argv.slice(0, command.length), exitCode: r.status, signal: r.signal, timedOut: r.timedOut, skippedLinks,
+      ...base, ran: true, command, exitCode, signal, timedOut, skippedLinks, ...(groups.length > 1 && { runs }),
     },
     log,
   };
@@ -1004,6 +1034,7 @@ module.exports = {
   prepareReview,
   removePrepared,
   parseNumstatZ,
+  groupByJestOwner,
   verifySnapshot,
   parseLsTreeZ,
   scanReferenceLines,

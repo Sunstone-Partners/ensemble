@@ -108,6 +108,7 @@ logins).
 ```ensemble-review-policy
 {
   "roundCap": 3,
+  "maxConcurrentAgents": 13,
   "maintainerLogins": ["@ldangelo"],
   "botLogins": ["@coderabbitai", "@claude", "@github-actions"],
   "sensitivePaths": [

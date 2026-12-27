@@ -12,7 +12,10 @@
  * `match` is a glob (or list of globs) against the project-relative path.
  * A glob without a slash matches the basename at any depth. `run` is an argv
  * array: it is never passed through a shell, and the edited path is appended
- * as ONE final argument.
+ * as ONE final argument, unless `"scope": "project"` (project-wide checker such as
+ * `tsc --noEmit`): then it runs as written and only the edited file's changed lines
+ * are reported. Optional `"debugStatements"` (true | false | {enabled, defaults,
+ * patterns:[{name,match,pattern}]}) tunes the non-blocking debug-statement warning.
  */
 
 const fs = require('fs');
@@ -22,7 +25,26 @@ const CHECKS_FILE = path.join('.ensemble', 'checks.json');
 const MODES = ['check', 'format'];
 const DEFAULT_TIMEOUT_SEC = 30;
 const MAX_TIMEOUT_SEC = 600;
-const ENTRY_KEYS = ['name', 'match', 'run', 'mode', 'timeoutSec'];
+const ENTRY_KEYS = ['name', 'match', 'run', 'mode', 'timeoutSec', 'scope'];
+const SCOPES = ['file', 'project'];
+const DEBUG_KEYS = ['enabled', 'defaults', 'patterns'];
+const DEBUG_PATTERN_KEYS = ['name', 'match', 'pattern'];
+const MAX_PATTERN_LEN = 200;
+const MAX_SCAN_LINE = 500; // lines are truncated before matching so no pattern can run long
+const TOP_KEYS = ['checks', 'debugStatements'];
+
+/**
+ * Built-in debug-statement patterns (br-o4kg6.5), chosen by the edited file's extension (the stack).
+ * Overridable in checks.json under "debugStatements" (see validateDebugStatements).
+ */
+const DEFAULT_DEBUG_PATTERNS = [
+  { name: 'console-log', match: ['**/*.{js,jsx,mjs,cjs,ts,tsx}'], pattern: '\\bconsole\\.(log|debug|trace)\\s*\\(' },
+  { name: 'debugger', match: ['**/*.{js,jsx,mjs,cjs,ts,tsx}'], pattern: '^\\s*debugger;?\\s*$' },
+  { name: 'python-print', match: ['**/*.py'], pattern: '^\\s*print\\s*\\(' },
+  { name: 'python-breakpoint', match: ['**/*.py'], pattern: '\\b(breakpoint\\s*\\(|pdb\\.set_trace\\s*\\()' },
+  { name: 'rust-dbg', match: ['**/*.rs'], pattern: '\\bdbg!\\s*\\(' },
+  { name: 'ruby-debugger', match: ['**/*.rb'], pattern: '\\b(binding\\.pry|byebug|debugger)\\b' },
+];
 
 function isObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -36,7 +58,7 @@ function validateChecks(config) {
   const errors = [];
   if (!isObject(config)) return { ok: false, checks: [], errors: ['top level must be an object'] };
   for (const k of Object.keys(config)) {
-    if (k !== 'checks') errors.push(`unknown top-level key "${k}"`);
+    if (!TOP_KEYS.includes(k)) errors.push(`unknown top-level key "${k}"`);
   }
   if (!Array.isArray(config.checks)) {
     errors.push('"checks" must be an array');
@@ -69,10 +91,71 @@ function validateChecks(config) {
         errors.push(`${at}: "timeoutSec" must be a number in (0, ${MAX_TIMEOUT_SEC}]`);
       } else timeoutSec = raw.timeoutSec;
     }
-    checks.push({ name: raw.name, match: globs, run: raw.run, mode, timeoutSec });
+    const scope = raw.scope === undefined ? 'file' : raw.scope;
+    if (!SCOPES.includes(scope)) errors.push(`${at}: "scope" must be one of ${SCOPES.join(', ')}`);
+    else if (scope === 'project' && mode === 'format') errors.push(`${at}: a "format" check cannot have scope "project"`);
+    checks.push({ name: raw.name, match: globs, run: raw.run, mode, timeoutSec, scope });
   });
+  const debug = validateDebugStatements(config.debugStatements, errors);
   if (errors.length) return { ok: false, checks: [], errors };
-  return { ok: true, checks, errors: [] };
+  return { ok: true, checks, debug, errors: [] };
+}
+
+/**
+ * Normalise "debugStatements": absent => defaults on; `false` => off; `{enabled, defaults, patterns}`.
+ * `patterns` are added to the built-ins unless `defaults` is false. Returns { enabled, rules }.
+ */
+function validateDebugStatements(raw, errors) {
+  const at = 'debugStatements';
+  const builtin = DEFAULT_DEBUG_PATTERNS.map((r) => ({ ...r, regex: new RegExp(r.pattern) }));
+  if (raw === undefined) return { enabled: true, rules: builtin };
+  if (raw === false) return { enabled: false, rules: [] };
+  if (raw === true) return { enabled: true, rules: builtin };
+  if (!isObject(raw)) { errors.push(`${at}: must be true, false or an object`); return { enabled: false, rules: [] }; }
+  for (const k of Object.keys(raw)) if (!DEBUG_KEYS.includes(k)) errors.push(`${at}: unknown key "${k}"`);
+  for (const k of ['enabled', 'defaults']) {
+    if (raw[k] !== undefined && typeof raw[k] !== 'boolean') errors.push(`${at}: "${k}" must be a boolean`);
+  }
+  const custom = [];
+  if (raw.patterns !== undefined && !Array.isArray(raw.patterns)) errors.push(`${at}: "patterns" must be an array`);
+  else (raw.patterns || []).forEach((p, i) => {
+    const pat = `${at}.patterns[${i}]`;
+    if (!isObject(p)) { errors.push(`${pat} must be an object`); return; }
+    for (const k of Object.keys(p)) if (!DEBUG_PATTERN_KEYS.includes(k)) errors.push(`${pat}: unknown key "${k}"`);
+    const globs = typeof p.match === 'string' ? [p.match] : p.match;
+    if (!isText(p.name)) errors.push(`${pat}: "name" must be a non-empty string`);
+    if (!Array.isArray(globs) || globs.length === 0 || !globs.every(isText)) errors.push(`${pat}: "match" must be a non-empty glob string or array of globs`);
+    if (!isText(p.pattern)) { errors.push(`${pat}: "pattern" must be a non-empty regular expression string`); return; }
+    if (p.pattern.length > MAX_PATTERN_LEN) { errors.push(`${pat}: "pattern" is longer than ${MAX_PATTERN_LEN} characters`); return; }
+    if (/\([^)]*[+*][^)]*\)\s*[+*{]/.test(p.pattern)) { errors.push(`${pat}: "pattern" has a nested quantifier (risk of catastrophic backtracking)`); return; }
+    let regex;
+    try { regex = new RegExp(p.pattern); } catch (e) { errors.push(`${pat}: "pattern" is not a valid regular expression (${e.message})`); return; }
+    custom.push({ name: p.name, match: globs, pattern: p.pattern, regex });
+  });
+  const enabled = raw.enabled !== false;
+  return { enabled, rules: enabled ? [...(raw.defaults === false ? [] : builtin), ...custom] : [] };
+}
+
+/**
+ * Debug statements in `text` for the edited file `rel`. `changed` is a Set of 1-based line
+ * numbers, or null for the whole file. Lines that are only a comment are skipped.
+ * Returns [{ line, name, text }] in line order.
+ */
+function findDebugStatements(debug, rel, text, changed) {
+  if (!debug || !debug.enabled) return [];
+  const rules = debug.rules.filter((r) => r.match.some((g) => globMatches(g, rel)));
+  if (rules.length === 0) return [];
+  const found = [];
+  String(text).split(/\r?\n/).forEach((line, i) => {
+    let src = line;
+    const n = i + 1;
+    if (src.length > MAX_SCAN_LINE) src = src.slice(0, MAX_SCAN_LINE);
+    if (changed !== null && !changed.has(n)) return;
+    if (/^\s*(\/\/|#|\*|\/\*)/.test(src)) return;
+    const hit = rules.find((r) => r.regex.test(src));
+    if (hit) found.push({ line: n, name: hit.name, text: src.trim().slice(0, 120) });
+  });
+  return found;
 }
 
 /**
@@ -99,7 +182,7 @@ function loadChecks(root) {
   if (!v.ok) {
     return { status: 'invalid', checks: [], warning: `${CHECKS_FILE}: ${v.errors.join('; ')}; no checks run` };
   }
-  return { status: 'ok', checks: v.checks };
+  return { status: 'ok', checks: v.checks, debug: v.debug };
 }
 
 /** Compile a glob to a RegExp. Supports ** * ? {a,b} and character-literal rest. */
@@ -143,9 +226,13 @@ function matchChecks(checks, root, file) {
   return checks.filter((c) => c.match.some((g) => globMatches(g, rel)));
 }
 
-/** argv for a no-shell spawn: the edited path is ONE final argument. */
+/**
+ * argv for a no-shell spawn. A file-scope check gets the edited path as ONE final argument; a
+ * project-scope check (a type checker that needs tsconfig.json) runs without it.
+ */
 function spawnArgsFor(check, absFile) {
-  return { command: check.run[0], args: [...check.run.slice(1), absFile], options: { shell: false } };
+  const rest = check.run.slice(1);
+  return { command: check.run[0], args: check.scope === 'project' ? rest : [...rest, absFile], options: { shell: false } };
 }
 
 module.exports = {
@@ -156,4 +243,6 @@ module.exports = {
   globToRegExp,
   matchChecks,
   spawnArgsFor,
+  findDebugStatements,
+  DEFAULT_DEBUG_PATTERNS,
 };
