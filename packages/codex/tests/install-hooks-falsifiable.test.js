@@ -16,7 +16,7 @@ const MUTANTS = {
   // clobber: replace the event array instead of appending
   clobber: ['doc.hooks[HOOK_EVENT] = [...stripEnsemble(groups), ensembleEntry()];', 'doc.hooks[HOOK_EVENT] = [ensembleEntry()];'],
   // an unchanged install is no longer reported as unchanged (the file is rewritten): only the AC-005-2 'unchanged' report goes red
-  duplicate: ['if (ours.length === 1 && ours[0].matcher', 'if (false && ours[0].matcher'],
+  unchangedReportDropped: ['if (ours.length === 1 && ours[0].matcher', 'if (false && ours[0].matcher'],
   // uninstall removes every PreToolUse entry
   uninstallAll: ['const kept = stripEnsemble(groups);', 'const kept = [];'],
   // a moved package keeps its stale path

@@ -48,6 +48,10 @@ describe('a cited parity test that fails is a violation', () => {
     expect(v).toHaveLength(1);
     expect(v[0]).toContain(failing);
   });
+  test('a failing cited test reports the tail of its output', () => {
+    const run = (file) => (file.endsWith('guard-hook.test.js') ? { status: 1, output: 'line one\nthe assertion that failed' } : { status: 0, output: '' });
+    expect(failingParityTests(guide, run).join('\n')).toMatch(/does not pass \(exit 1\)\nline one\nthe assertion that failed/);
+  });
   test('every cited parity test passing yields no violation', () => {
     expect(failingParityTests(guide, () => ({ status: 0, output: '' }))).toEqual([]);
   });

@@ -64,8 +64,9 @@ function runParityTest(file) {
   const inPi = file.startsWith(PI_DIR);
   if (inPi && !fs.existsSync(path.join(ROOT, 'packages/agent-core/dist/index.js'))) {
     const tsc = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
-    const built = spawnSync(process.execPath, [tsc, '-p', 'packages/agent-core'], { cwd: ROOT, encoding: 'utf8' });
-    if (built.status) return { status: built.status, output: `agent-core build failed: ${built.stdout}${built.stderr}` };
+    const built = spawnSync(process.execPath, [tsc, '-p', 'packages/agent-core'], { cwd: ROOT, encoding: 'utf8', timeout: PARITY_TEST_TIMEOUT_MS });
+    // A build killed by a signal or the timeout has no exit status (null): that is a failed build, not a passing one.
+    if (built.status !== 0) return { status: built.status === null ? 1 : built.status, output: `agent-core build failed: ${built.stdout}${built.stderr}` };
   }
   const run = spawnSync(process.execPath, [jest, '--ci', '--runTestsByPath', inPi ? file.slice(PI_DIR.length) : file], {
     cwd: inPi ? path.join(ROOT, PI_DIR) : ROOT,
@@ -82,7 +83,10 @@ function failingParityTests(guide, run = runParityTest) {
   for (const file of citedParityTests(guide)) {
     if (!fs.existsSync(path.join(ROOT, file))) continue; // a missing file is reported by `violations`
     const result = run(file);
-    if (result.status !== 0) v.push(`AC-008-1: cited parity test ${file} does not pass (exit ${result.status})`);
+    if (result.status !== 0) {
+      const tail = String(result.output || '').trim().split('\n').slice(-12).join('\n');
+      v.push(`AC-008-1: cited parity test ${file} does not pass (exit ${result.status})${tail ? `\n${tail}` : ''}`);
+    }
   }
   return v;
 }

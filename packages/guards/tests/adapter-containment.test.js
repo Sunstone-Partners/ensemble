@@ -14,7 +14,7 @@ function run(script, command) {
   const event = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command }, cwd: repo });
   const env = { ...process.env };
   delete env.ENSEMBLE_GUARDS;
-  return spawnSync('node', ['-r', PRELOAD, script], { input: event, encoding: 'utf8', env });
+  return spawnSync(process.execPath, ['-r', PRELOAD, script], { input: event, encoding: 'utf8', env });
 }
 
 describe('crashing guard behind the Claude Code adapter', () => {
