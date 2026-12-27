@@ -44,6 +44,7 @@
     "ensemble-analyze-requirements": "skills/ensemble-analyze-requirements/SKILL.md",
     "ensemble-beads-build": "skills/ensemble-beads-build/SKILL.md",
     "ensemble-beads-build-wave": "skills/ensemble-beads-build-wave/SKILL.md",
+    "ensemble-checks-setup": "skills/ensemble-checks-setup/SKILL.md",
     "ensemble-configure-team": "skills/ensemble-configure-team/SKILL.md",
     "ensemble-create-trd": "skills/ensemble-create-trd/SKILL.md",
     "ensemble-feature": "skills/ensemble-feature/SKILL.md",
@@ -151,6 +152,8 @@
     "ensemble:beads-build-wave": "ensemble-beads-build-wave",
     "beads-build": "ensemble-beads-build",
     "ensemble:beads-build": "ensemble-beads-build",
+    "checks-setup": "ensemble-checks-setup",
+    "ensemble:checks-setup": "ensemble-checks-setup",
     "configure-team": "ensemble-configure-team",
     "ensemble:configure-team": "ensemble-configure-team",
     "create-trd": "ensemble-create-trd",
@@ -400,6 +403,9 @@
     "doc-maintenance.js": [
       "packages/development/lib/doc-maintenance.js"
     ],
+    "edit-check-state.js": [
+      "packages/development/lib/edit-check-state.js"
+    ],
     "agents.js": [
       "packages/development/lib/engine/agents.js"
     ],
@@ -446,6 +452,9 @@
     ],
     "trd.js": [
       "packages/development/lib/engine/groups/trd.js"
+    ],
+    "trust.js": [
+      "packages/development/lib/engine/groups/trust.js"
     ],
     "input.js": [
       "packages/development/lib/engine/input.js"
@@ -1287,6 +1296,10 @@
         "work-graph.plan",
         "workflow.merge-base"
       ]
+    },
+    "ensemble-checks-setup": {
+      "required": [],
+      "optional": []
     },
     "ensemble-configure-team": {
       "required": [],

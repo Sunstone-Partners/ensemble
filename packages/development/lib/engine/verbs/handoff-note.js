@@ -2,12 +2,17 @@
 
 /**
  * TRD-018: `ensemble handoff note` -- add a short note (what failed, what is next) to the
- * session handoff record. The text is scrubbed of credentials and capped before it is saved.
+ * session handoff record (`--clear` removes this worktree and branch's notes). The text is scrubbed of credentials and capped before it is saved.
  */
 
-const { addNote } = require('../../handoff');
+const { addNote, clearNotes } = require('../../handoff');
 
 function handler(call) {
+  if (call.input.clear) {
+    const c = clearNotes({ cwd: call.projectRoot });
+    if (!c.ok) return { saved: false, path: '', truncated: false, note: `Notes not cleared: ${c.error}` };
+    return { saved: false, path: '', truncated: false, note: `Cleared ${c.cleared} note(s) for this worktree and branch.` };
+  }
   const text = call.input.text || '';
   const r = addNote({ cwd: call.projectRoot, sessionId: call.input.session, text });
   if (r.disabled) return { saved: false, path: '', truncated: false, note: 'The handoff is turned off; nothing was written.' };
@@ -22,6 +27,7 @@ const spec = {
   inputSchema: {
     additionalProperties: false,
     properties: {
+      clear: { type: 'boolean' },
       session: { type: 'string' },
       text: { type: 'string', 'x-operand': true },
     },
