@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `create-prd` opens its interview with a self-contained grill-me session: one question at a time, each with a recommended answer, repository facts read instead of asked, and no drafting until problem, users, scope and non-goals, success measures, constraints, failure cases and open risks are answered or deferred (deferred and early-ended areas become `[NEEDS CLARIFICATION]` markers). It folds the old Problem Space questions, uses the runtime ask tool with a stated plain-text fallback, and leaves `--foreman` and `--from-meeting` non-interactive and unchanged.
 - Inline enforcement and session handoff (TRD-2026-4550f62d): `ensemble-guards` hooks bundled into `ensemble-full`, post-edit checks with trusted commands, and a per-worktree session handoff record restored at `SessionStart`. See the `ensemble-guards` and `ensemble-development` changelogs and `docs/guides/runtime-coverage.md` for per-runtime coverage.
 
 ## [10.6.0] - 2026-12-24
