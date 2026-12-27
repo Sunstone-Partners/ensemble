@@ -16,7 +16,7 @@ design_readiness_score: null
 
 - **Risk flags:** REQ-003, REQ-004, REQ-005, REQ-006, REQ-008, REQ-009
 - **Dependencies:** 5 cross-requirement dependencies (see Dependency Map). The draft
-  stated 6; that count predated the merge of REQ-010 into REQ-008 and was never corrected.
+  stated 6; that count predated the merge of the former tenth requirement into REQ-008 and was never corrected.
 - **Priorities:** 7 Must, 2 Should, 0 Could, 0 Won't
 - **Acceptance criteria:** 26, all Given/When/Then; every Must REQ has ≥2, every Should ≥1
 - **Unresolved clarification markers:** 0 (all four answered; see Resolved Clarifications)
@@ -272,14 +272,14 @@ reason a requirement reads the way it does now.
   rule was a defect: `~/.codex/hooks.json` is personal config outside the repo, so a clean
   machine has none, and aborting on absent would make Codex enforcement impossible to
   install for every new user.
-- **REQ-008 / REQ-010 duplication:** merged into REQ-008; REQ-010 removed.
+- **Duplication with a former tenth requirement:** merged into REQ-008; that requirement removed.
 
 ## Refined in v1.1.0
 
 Seven findings from the refine pass, all applied:
 
 1. **Health Summary dependency count corrected** from 6 to 5. The stale figure predated the
-   merge of REQ-010 into REQ-008.
+   merge of the former tenth requirement into REQ-008.
 2. **AC-008-3 now states its boundary against AC-009-1.** The two govern different
    things: AC-008-3 governs what the docs may claim, AC-009-1 governs what the runtime
    does. The earlier draft left the reader to guess which governs which.

@@ -53,6 +53,7 @@
     "ensemble-beads-build-wave": null,
     "ensemble-check-binding-drift": null,
     "ensemble-check-feature-drift": null,
+    "ensemble-checks-setup": "ensemble-checks-setup",
     "ensemble-configure-team": "ensemble-configure-team",
     "ensemble-create-prd": "ensemble-create-prd",
     "ensemble-create-trd": "ensemble-create-trd",

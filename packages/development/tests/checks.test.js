@@ -87,3 +87,57 @@ describe('checks config (TRD-011)', () => {
     expect(JSON.parse(out.stdout)).toEqual([weird]);
   });
 });
+
+describe('project scope and debug statements (br-o4kg6.5, .6)', () => {
+  test('a project-scope check runs without the edited path; a file-scope check gets it', () => {
+    const v = checks.validateChecks({ checks: [
+      { name: 'tsc', match: '**/*.ts', run: ['npx', 'tsc', '--noEmit'], scope: 'project' },
+      { name: 'lint', match: '**/*.ts', run: ['eslint'] },
+    ] });
+    expect(v.ok).toBe(true);
+    expect(checks.spawnArgsFor(v.checks[0], '/p/a.ts').args).toEqual(['tsc', '--noEmit']);
+    expect(checks.spawnArgsFor(v.checks[1], '/p/a.ts').args).toEqual(['/p/a.ts']);
+  });
+
+  test('scope must be file or project; a project-scope formatter is rejected', () => {
+    expect(checks.validateChecks({ checks: [{ name: 'a', match: '*', run: ['x'], scope: 'repo' }] }).ok).toBe(false);
+    expect(checks.validateChecks({ checks: [{ name: 'a', match: '*', run: ['x'], mode: 'format', scope: 'project' }] }).ok).toBe(false);
+  });
+
+  const find = (cfg, rel, text, changed = null) => checks.findDebugStatements(checks.validateChecks(cfg).debug, rel, text, changed);
+
+  test('defaults flag console.log, debugger and print only on changed lines, skipping comments', () => {
+    const text = 'a\nconsole.log(1)\n// console.log(2)\ndebugger;\nconsole.debug(3)\n';
+    expect(find({ checks: [] }, 'x.ts', text, new Set([2, 3, 4])).map((h) => h.line)).toEqual([2, 4]);
+    expect(find({ checks: [] }, 'x.ts', text, null).map((h) => h.line)).toEqual([2, 4, 5]);
+    expect(find({ checks: [] }, 'x.py', 'print("hi")\nbreakpoint()\n', null).map((h) => h.line)).toEqual([1, 2]);
+    expect(find({ checks: [] }, 'x.md', 'console.log(1)', null)).toEqual([]);
+  });
+
+  test('debugStatements false turns it off; custom patterns extend or replace the defaults', () => {
+    expect(find({ checks: [], debugStatements: false }, 'x.js', 'console.log(1)', null)).toEqual([]);
+    expect(find({ checks: [], debugStatements: { enabled: false } }, 'x.js', 'console.log(1)', null)).toEqual([]);
+    const custom = { name: 'todo-log', match: '**/*.js', pattern: 'myLogger\\.' };
+    expect(find({ checks: [], debugStatements: { patterns: [custom] } }, 'x.js', 'myLogger.x()\nconsole.log(1)', null)).toHaveLength(2);
+    expect(find({ checks: [], debugStatements: { defaults: false, patterns: [custom] } }, 'x.js', 'myLogger.x()\nconsole.log(1)', null)).toHaveLength(1);
+  });
+
+  test('a bad debugStatements config invalidates the file with a clear error', () => {
+    const v = checks.validateChecks({ checks: [], debugStatements: { patterns: [{ name: 'n', match: '*', pattern: '(' }], bogus: 1 } });
+    expect(v.ok).toBe(false);
+    expect(v.errors.join(';')).toMatch(/regular expression/);
+    expect(v.errors.join(';')).toMatch(/unknown key "bogus"/);
+  });
+});
+
+describe('debug-statement scan is bounded (review F1)', () => {
+  test('nested-quantifier and over-long custom patterns are rejected; long lines scan fast', () => {
+    const bad = (pattern) => checks.validateChecks({ checks: [], debugStatements: { patterns: [{ name: 'n', match: '*', pattern }] } }).ok;
+    expect(bad('(a+)+$')).toBe(false);
+    expect(bad('a'.repeat(201))).toBe(false);
+    const v = checks.validateChecks({ checks: [] });
+    const t0 = Date.now();
+    checks.findDebugStatements(v.debug, 'x.js', `debugger${' '.repeat(60000)}x`, null);
+    expect(Date.now() - t0).toBeLessThan(500);
+  });
+});
