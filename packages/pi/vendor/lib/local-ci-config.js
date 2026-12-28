@@ -223,7 +223,7 @@ function validateOutputPaths(value, problems) {
   const out = [];
   value.forEach((raw, i) => {
     const p = typeof raw === 'string' ? raw.replace(/\/+$/, '') : raw;
-    const shapeOk = typeof p === 'string' && (OUTPUT_PATH_RE.test(p) || (OUTPUT_PATTERN_RE.test(p) && /[A-Za-z0-9._@+-]/.test(p.slice(p.lastIndexOf('/') + 1).replace('*', ''))));
+    const shapeOk = typeof p === 'string' && (OUTPUT_PATH_RE.test(p) || (OUTPUT_PATTERN_RE.test(p) && /[A-Za-z0-9._@+-]/.test(p.slice(p.lastIndexOf('/') + 1).replace(/\*/g, ''))));
     const bad = !shapeOk || p.split('/').some((seg) => seg === '.' || seg === '..' || seg === '.git');
     if (bad) {
       problems.push(`output_paths[${i}]: must be a plain repo-relative path (letters, digits, . _ @ + - and /), or a file pattern with one * in the last segment between literal text; not absolute, not containing "..", "." or ".git", and no other glob`);
