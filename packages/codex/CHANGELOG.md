@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.0.36
+
+- Regenerated the `docs-site` folder adapter (`adapter-docs-site-folder/docs-folder.js`): a `constructor` key, symlinked folders and `.`/`.git` as the configured folder (see the ensemble-development 7.12.4 entry).
+
 ## 6.0.35
 
 - Regenerated output for the `create-prd` ask-tool wording (`ask` in Pi and OMP, not `ask_user`).

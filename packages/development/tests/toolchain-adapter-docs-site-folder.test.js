@@ -304,6 +304,18 @@ describe('docs-folder.js: index keys, symbolic links and unsafe folders (br-8oh7
   });
 });
 
+describe('generated copies of the adapter', () => {
+  // The Pi and Codex packages ship generated copies of docs-folder.js; a copy that was not regenerated keeps old defects
+  // (the symlink escape, the constructor key) for the users of that runtime, and the tests above only run the source.
+  const source = fs.readFileSync(SCRIPT, 'utf8');
+  test.each([
+    ['pi', path.join('packages', 'pi', 'skills', 'adapter-docs-site-folder', 'docs-folder.js')],
+    ['codex', path.join('packages', 'codex', '.codex', 'skills', 'adapter-docs-site-folder', 'docs-folder.js')]
+  ])('the %s copy is byte-identical to the source (regenerate with npm run generate:%s)', (_runtime, relative) => {
+    expect(fs.readFileSync(path.join(REPO_ROOT, relative), 'utf8')).toBe(source);
+  });
+});
+
 describe('through toolchain-cli', () => {
   test('docs-site resolves to the shipped default', () => {
     expect(cli('resolve').data['docs-site']).toEqual({ adapter: 'folder', source: 'default' });
