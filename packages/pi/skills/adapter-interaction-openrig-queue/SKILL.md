@@ -85,9 +85,9 @@ would make it invisible to the operator's approval flow. Use `decision`.
 `rig queue create` returns the row object, not an envelope. It has `qitemId`,
 `destinationSession`, `summary`, `humanIntent`, `humanAnswers`, `humanQuestions`,
 `state` and `tags` — and no `ok`. The adapter therefore treats a present
-`qitemId` as delivery and a missing one as failure. The CLI prints its own
-warning to stderr alongside the JSON, including "not proof persistence": check the
-returned id before assuming the row is stored.
+`qitemId` as delivery and a missing one as failure. The CLI may print a
+warning to stderr alongside the JSON; check the returned id before assuming the row
+is stored.
 
 ## What the adapter must never do
 
@@ -99,9 +99,31 @@ returned id before assuming the row is stored.
   blocks on a human answer holds a session open for an unbounded time, which is
   the failure mode `--foreman` exists to avoid.
 - **Never sign as another sender.** `rig queue create` attributes a row to
-  `OPENRIG_SESSION_NAME`. If it is unset, report failure. Do not supply a session
-  name, and do not work around an unsigned row by posting anyway — a receiving
-  seat that refuses an unsigned row is behaving correctly.
+  `OPENRIG_SESSION_NAME`. If it is unset, `interaction.ask` fails with
+  `MISSING_ENV` and posts nothing (`requireEnv` in the manifest, enforced by the
+  runner). Do not supply a session name, and do not work around an unsigned row by
+  posting anyway — a receiving seat that refuses an unsigned row is behaving
+  correctly.
+
+### What is enforced, and what is trusted
+
+Enforced by the manifest and runner: the fixed `rig queue` argv (no shell, and a
+value starting with `-` is rejected, so an input cannot add a flag); the allowlist
+(`rig queue create|show|list`, `whoami`, `--version` only, so no `queue update`, no
+answering, no document edit); the 60 s bound on every call; `OPENRIG_SESSION_NAME`
+on `interaction.ask`; and `NO_TRANSPORT` when nothing is selected.
+
+**Decision: `destination`, `bodyFile`, `tags` and `summary` are trusted from the
+calling command.** The adapter does not check that `bodyFile` is under `~/.omp/` or
+that `destination` is the operator. Those are rules for the command that calls
+`ask`. The contract's inputs have no pattern mechanism, "the operator" is a
+per-project session name the adapter cannot know, and the caller is the command the
+user already ran. A wrong value sends a row to the wrong seat or quotes a file the
+caller could already read; it runs nothing. Revisit if an untrusted party can ever
+supply these inputs.
+
+What a calling command does with a result (halt on the marker, never treat a missing
+answer as consent) is that command's obligation; the adapter cannot enforce it.
 
 ## Resuming
 

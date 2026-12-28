@@ -20,6 +20,8 @@ const { spawnSync } = require('child_process');
 
 const { run, preflight, confirmStatus, confirmRecord } = require('../lib/toolchain-cli');
 const { mapOutput } = require('../lib/toolchain/mapping');
+const { runCapability, runCapabilitySync } = require('../lib/toolchain/runner');
+const { validateAdapterDir } = require('../lib/toolchain/validate');
 const { assertAdapterSelected } = require('../lib/toolchain/resolve-guard');
 const { CATEGORIES_WITHOUT_DEFAULT_ADAPTER } = require('../../../scripts/lib/taxonomy-coverage');
 
@@ -349,5 +351,113 @@ describe('round 3: the category count, and the review notes that cost nothing to
 
   test('the one category allowed a null default is a named constant', () => {
     expect([...CATEGORIES_WITHOUT_DEFAULT_ADAPTER]).toEqual(['interaction']);
+  });
+});
+
+describe('round 4: OPENRIG_SESSION_NAME is enforced, and the trusted inputs are recorded', () => {
+  const ASK_ARGS = { destination: 'operator@rig', tags: 'clarification,test', summary: 'Which provider?', bodyFile: '/home/x/.omp/task/body.md' };
+  const READ_ROOT = path.join(__dirname, '..');
+
+  // A stand-in `rig` that records every call and answers like `rig queue create`.
+  let binDir;
+  let log;
+  const writeFakeRig = () => {
+    binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'toolchain-interaction-bin-'));
+    log = path.join(binDir, 'calls.log');
+    const file = path.join(binDir, 'rig');
+    fs.writeFileSync(
+      file,
+      `#!/bin/sh\necho "$@" >> '${log}'\necho '{"qitemId":"qitem-1","destinationSession":"operator@rig","summary":"s","humanIntent":"decision"}'\n`,
+      { mode: 0o755 }
+    );
+  };
+  afterEach(() => {
+    if (binDir) fs.rmSync(binDir, { recursive: true, force: true });
+    binDir = undefined;
+  });
+  const posix = process.platform === 'win32' ? test.skip : test;
+  const env = (extra = {}) => ({ PATH: `${binDir}${path.delimiter}${process.env.PATH}`, ...extra });
+
+  test('the manifest requires it for ask only, and declares it in env', () => {
+    expect(adapter.capabilities['interaction.ask'].requireEnv).toEqual(['OPENRIG_SESSION_NAME']);
+    expect(adapter.env).toContain('OPENRIG_SESSION_NAME');
+    expect(adapter.capabilities['interaction.status'].requireEnv).toBeUndefined();
+    expect(adapter.capabilities['interaction.list-open'].requireEnv).toBeUndefined();
+  });
+
+  test('the adapter directory still passes validation with the new key', () => {
+    const result = validateAdapterDir(path.dirname(ADAPTER_FILE));
+    expect(result).toEqual({ ok: true, errors: [] });
+  });
+
+  test('a requireEnv entry that is not an env-var name is rejected by the schema', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'toolchain-interaction-bad-'));
+    try {
+      fs.copyFileSync(path.join(path.dirname(ADAPTER_FILE), 'SKILL.md'), path.join(dir, 'SKILL.md'));
+      const bad = JSON.parse(JSON.stringify(adapter));
+      bad.capabilities['interaction.ask'].requireEnv = ['not a name'];
+      fs.writeFileSync(path.join(dir, 'adapter.yaml'), yaml.dump(bad));
+      expect(validateAdapterDir(dir).ok).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  posix('ask with the variable unset fails with MISSING_ENV and runs nothing', async () => {
+    writeFakeRig();
+    for (const unset of [{}, { OPENRIG_SESSION_NAME: '' }]) {
+      const result = await runCapability(adapter, 'interaction.ask', ASK_ARGS, { parentEnv: env(unset) });
+      expect(result.ok).toBe(false);
+      expect(result.error.code).toBe('MISSING_ENV');
+      expect(result.error.message).toMatch(/OPENRIG_SESSION_NAME/);
+    }
+    expect(fs.existsSync(log)).toBe(false); // the fake rig was never called: nothing was posted
+  });
+
+  posix('the sync runner refuses the same way', () => {
+    writeFakeRig();
+    const result = runCapabilitySync(adapter, 'interaction.ask', ASK_ARGS, { parentEnv: env() });
+    expect(result.ok).toBe(false);
+    expect(result.error.code).toBe('MISSING_ENV');
+    expect(fs.existsSync(log)).toBe(false);
+  });
+
+  posix('ask with the variable set posts the row and reports delivered: true', async () => {
+    writeFakeRig();
+    const result = await runCapability(adapter, 'interaction.ask', ASK_ARGS, { parentEnv: env({ OPENRIG_SESSION_NAME: 'seat@rig' }) });
+    expect(result.ok).toBe(true);
+    expect(result.data).toMatchObject({ id: 'qitem-1', delivered: true });
+    expect(fs.readFileSync(log, 'utf8')).toMatch(/^queue create --destination operator@rig /);
+  });
+
+  posix('the read-only capabilities do not need the variable', async () => {
+    writeFakeRig();
+    const result = await runCapability(adapter, 'interaction.list-open', { filter: 'pending' }, { parentEnv: env() });
+    expect(result.error && result.error.code).not.toBe('MISSING_ENV');
+  });
+
+  test('a name the adapter did not declare in env can never be satisfied, so it fails closed', async () => {
+    const undeclared = JSON.parse(JSON.stringify(adapter));
+    undeclared.env = [];
+    const result = await runCapability(undeclared, 'interaction.ask', ASK_ARGS, { parentEnv: { PATH: process.env.PATH, OPENRIG_SESSION_NAME: 'seat@rig' } });
+    expect(result.ok).toBe(false);
+    expect(result.error.code).toBe('MISSING_ENV');
+  });
+
+  test('a flag cannot be smuggled in through an input (dash-prefixed values are rejected)', async () => {
+    const result = await runCapability(adapter, 'interaction.ask', { ...ASK_ARGS, destination: '--source' }, { parentEnv: { PATH: process.env.PATH, OPENRIG_SESSION_NAME: 'seat@rig' } });
+    expect(result.ok).toBe(false);
+    expect(result.error.code).toBe('INVALID_ARG');
+  });
+
+  test('the decision about destination and bodyFile is recorded where a reader of the adapter looks', () => {
+    const yamlText = fs.readFileSync(ADAPTER_FILE, 'utf8');
+    const skill = fs.readFileSync(path.join(path.dirname(ADAPTER_FILE), 'SKILL.md'), 'utf8');
+    for (const text of [yamlText, skill]) {
+      expect(text).toMatch(/Decision/);
+      expect(text).toMatch(/trusted from the\s+(?:#\s*)?calling command/);
+    }
+    // And no prose claims the manifest verifies what it does not.
+    expect(yamlText).not.toMatch(/the session can attribute a row/);
   });
 });

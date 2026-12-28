@@ -1129,6 +1129,37 @@ function buildCapabilityArgv(cap, args) {
 }
 
 /**
+ * Build the `MISSING_ENV` envelope for a capability that declares `requireEnv`, or `null` when
+ * every named variable reached the child environment non-empty. Checked on the SAME `childEnv`
+ * the spawn would get, so a name the adapter did not declare in `env[]` counts as missing.
+ * Shared by `runCapability` and `runCapabilitySync`; runs before anything is spawned.
+ *
+ * @param {string} adapterId
+ * @param {string} capability capability id, for the message
+ * @param {{requireEnv?: string[]}} cap the capability's manifest entry
+ * @param {NodeJS.ProcessEnv} childEnv the environment built by `buildChildEnv`
+ * @returns {{ok:false, error:{code:'MISSING_ENV', message:string}} | null}
+ */
+function checkRequiredEnvEnvelope(adapterId, capability, cap, childEnv) {
+  const required = cap && Array.isArray(cap.requireEnv) ? cap.requireEnv : [];
+  const missing = required.filter(
+    (name) => typeof name !== 'string' || childEnv[name] === undefined || childEnv[name] === ''
+  );
+  if (missing.length === 0) {
+    return null;
+  }
+  return {
+    ok: false,
+    error: {
+      code: 'MISSING_ENV',
+      message:
+        `${adapterId}: capability '${capability}' requires environment variable ` +
+        `${missing.join(', ')} to be set (and declared in the adapter's env list); nothing was run`
+    }
+  };
+}
+
+/**
  * Build the `NOT_ALLOWED` envelope for `denyRuntimeAllowlist`'s runtime allowlist check, or
  * `null` when the substituted argv is permitted -- shared so `runCapability` and
  * `runCapabilitySync` apply the exact same binary/subcommand gate to the exact same argv.
@@ -1507,6 +1538,8 @@ async function runCapabilityRaw(adapter, capability, args = {}, opts = {}) {
     opts.parentEnv || process.env,
     opts.execFileOptions && opts.execFileOptions.env
   );
+  const envEnvelope = checkRequiredEnvEnvelope(adapterId, capability, cap, childEnv);
+  if (envEnvelope) return envEnvelope;
 
   return new Promise((resolve) => {
     let pollTimer = null;
@@ -1783,6 +1816,8 @@ function runCapabilitySyncRaw(adapter, capability, args = {}, opts = {}) {
     opts.parentEnv || process.env,
     opts.execFileOptions && opts.execFileOptions.env
   );
+  const envEnvelope = checkRequiredEnvEnvelope(adapterId, capability, cap, childEnv);
+  if (envEnvelope) return envEnvelope;
 
   let stdout;
   try {

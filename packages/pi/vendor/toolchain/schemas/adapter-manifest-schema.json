@@ -201,6 +201,13 @@
         "additionalProperties": false,
         "oneOf": [{ "required": ["run"] }, { "required": ["module"] }],
         "properties": {
+          "requireEnv": {
+            "type": "array",
+            "uniqueItems": true,
+            "minItems": 1,
+            "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+            "description": "Environment variable NAMES this capability must have set and non-empty before it runs. If one is missing the runner returns MISSING_ENV and spawns nothing. Each name must also be declared in the manifest's 'env' list, or the child never receives it and the check fails. Use it where an unset variable would make the call do the wrong thing without failing (an unsigned queue row), not for every credential."
+          },
           "timeoutClass": {
             "type": "string",
             "enum": ["short", "long"],

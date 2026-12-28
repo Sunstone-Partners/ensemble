@@ -34,6 +34,8 @@ allowlist:
 # Environment the adapter needs. OPENRIG_SESSION_NAME is how `rig queue create`
 # attributes a row to a sender; without it the row is unsigned and the receiving
 # seat may refuse it, which is the behaviour the adapter must not work around.
+# Enforced, not just declared: `interaction.ask` carries `requireEnv` below, so the
+# runner returns MISSING_ENV and spawns nothing when the variable is unset or empty.
 env:
   - OPENRIG_SESSION_NAME
 
@@ -42,7 +44,9 @@ env:
 detect: []
 
 # The transport's own health. `rig --version` proves the CLI is present; the
-# `whoami` probe proves the daemon answers and the session can attribute a row.
+# `whoami` probe proves the daemon answers and this session resolves to an identity.
+# It does not prove OPENRIG_SESSION_NAME is set (whoami can resolve a seat another
+# way): that is `requireEnv` on `interaction.ask`.
 # A transport that cannot reach the daemon is worse than no transport, because
 # the command would announce a question that was never delivered.
 health:
@@ -67,8 +71,23 @@ timeouts:
 # `interaction.ask` reads its body from a file, because a multi-line body passed
 # inline on a command line is corrupted. The file path is an input, not a
 # literal, so the adapter never composes a shell string.
+#
+# Decision (PR #785 review, round 4): `destination`, `bodyFile`, `tags` and `summary`
+# are trusted from the calling command and are NOT constrained here. What is
+# enforced: the argv template is fixed (no shell; the runner rejects any value
+# beginning with `-`, so an input cannot add a flag such as `--source`), and the
+# allowlist admits only the `rig queue` verbs above. What is not: that `bodyFile`
+# sits under ~/.omp/ (never /tmp) and that `destination` is the operator. Those are
+# rules for the command that calls `ask`. Reasons: the contract's inputs are plain
+# names with no pattern mechanism, so enforcing them means inventing one for a low
+# finding; "the operator" is a per-project session name the adapter cannot know; and
+# the caller is the command the user already ran with the same file access. The cost
+# of a wrong value is a row sent to the wrong seat or a file the caller could already
+# read quoted into a queue row, not a command run. Revisit if an untrusted party can
+# ever supply these inputs.
 capabilities:
   interaction.ask:
+    requireEnv: [OPENRIG_SESSION_NAME]
     run: ["rig", "queue", "create", "--destination", "${destination}", "--human-intent", "decision", "--gate", "human", "--tags", "${tags}", "--summary", "${summary}", "--body-file", "${bodyFile}"]
     parse:
       format: json
@@ -143,6 +162,13 @@ capabilities:
 #     Resolving is a human act on the file.
 #   - It never waits. `interaction.ask` returns after the row is posted.
 #   - It never signs a row as a different sender, and never supplies a session
-#     name of its own. If OPENRIG_SESSION_NAME is unset it reports failure rather
-#     than guessing.
+#     name of its own. If OPENRIG_SESSION_NAME is unset `interaction.ask` fails with
+#     MISSING_ENV rather than guessing (`requireEnv`).
+#
+# Which of these the manifest enforces: no answering, no editing a document and no
+# `queue update` are enforced by the allowlist (only `rig queue create|show|list`,
+# `whoami` and `--version` can run); no waiting by the 60 s call bound; no foreign
+# sender by the fixed argv plus `requireEnv`. What a calling command does with a
+# result (halting on its marker, not treating a missing answer as consent) is that
+# command's obligation, not something the adapter can enforce.
 
