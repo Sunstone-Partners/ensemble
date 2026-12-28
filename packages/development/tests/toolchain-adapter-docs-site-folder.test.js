@@ -289,6 +289,64 @@ describe('docs-folder.js: index keys, symbolic links and unsafe folders (br-8oh7
     }
   });
 
+  describe('list refuses a symbolic link instead of skipping it', () => {
+    let outside;
+    beforeEach(() => { outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'docs-site-outside-'))); });
+    afterEach(() => { fs.rmSync(outside, { recursive: true, force: true }); });
+    const kindDir = () => path.join(project, 'docs', 'generated', 'guide');
+
+    test('a symlinked document (to a file outside the folder) is refused, not silently left out', () => {
+      expect(script(...upsertArgs('alpha')).status).toBe(0);
+      expect(script('list').json.documents.map((d) => d.key)).toEqual(['alpha']);
+      fs.writeFileSync(path.join(outside, 'secret.md'), 'outside');
+      fs.rmSync(path.join(kindDir(), 'alpha.md'));
+      fs.symlinkSync(path.join(outside, 'secret.md'), path.join(kindDir(), 'alpha.md'));
+      const r = script('list');
+      expect(r.status).toBe(2);
+      expect(r.stderr).toMatch(/document 'guide\/alpha\.md' resolves outside/);
+    });
+
+    test('a symlinked document that points at another file inside the folder is refused too', () => {
+      expect(script(...upsertArgs('alpha')).status).toBe(0);
+      expect(script(...upsertArgs('beta')).status).toBe(0);
+      fs.rmSync(path.join(kindDir(), 'alpha.md'));
+      fs.symlinkSync(path.join(kindDir(), 'beta.md'), path.join(kindDir(), 'alpha.md'));
+      expect(script('list').status).toBe(2);
+    });
+
+    test('a symlinked kind directory is refused', () => {
+      expect(script(...upsertArgs('alpha')).status).toBe(0);
+      fs.writeFileSync(path.join(outside, 'alpha.md'), 'outside');
+      fs.rmSync(kindDir(), { recursive: true });
+      fs.symlinkSync(outside, kindDir());
+      const r = script('list');
+      expect(r.status).toBe(2);
+      expect(r.stderr).toMatch(/resolves outside/);
+    });
+
+    test('a symlink at the index path is refused for list, upsert and remove, and nothing is written through it', () => {
+      expect(script(...upsertArgs('alpha')).status).toBe(0);
+      const index = path.join(project, 'docs', 'generated', '.docs-index.json');
+      const real = fs.readFileSync(index, 'utf8');
+      const target = path.join(outside, 'index.json');
+      fs.writeFileSync(target, real);
+      fs.rmSync(index);
+      fs.symlinkSync(target, index);
+      for (const args of [['list'], upsertArgs('beta'), ['remove', '--key', 'alpha']]) {
+        const r = script(...args);
+        expect(r.status).toBe(2);
+        expect(r.stderr).toMatch(/index '\.docs-index\.json' resolves outside/);
+      }
+      expect(fs.readFileSync(target, 'utf8')).toBe(real);
+    });
+
+    test('a document that is simply missing is still left out of the listing', () => {
+      expect(script(...upsertArgs('alpha')).status).toBe(0);
+      fs.rmSync(path.join(kindDir(), 'alpha.md'));
+      expect(script('list').json.documents).toEqual([]);
+    });
+  });
+
   test.each(['.', './', '.git', '.git/docs', '.GIT', './.git/x'])('the configured folder %s is refused', (folder) => {
     fs.mkdirSync(path.join(project, '.ensemble'), { recursive: true });
     fs.writeFileSync(path.join(project, '.ensemble', 'docs.yaml'), `folder: ${folder}\n`);
@@ -311,7 +369,7 @@ describe('generated copies of the adapter', () => {
   test.each([
     ['pi', path.join('packages', 'pi', 'skills', 'adapter-docs-site-folder', 'docs-folder.js')],
     ['codex', path.join('packages', 'codex', '.codex', 'skills', 'adapter-docs-site-folder', 'docs-folder.js')]
-  ])('the %s copy is byte-identical to the source (regenerate with npm run generate:%s)', (_runtime, relative) => {
+  ])('the %s copy is byte-identical to the source (regenerate the generated copies)', (_runtime, relative) => {
     expect(fs.readFileSync(path.join(REPO_ROOT, relative), 'utf8')).toBe(source);
   });
 });

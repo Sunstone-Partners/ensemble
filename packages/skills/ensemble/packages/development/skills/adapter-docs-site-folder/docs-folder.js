@@ -43,6 +43,41 @@ function isContained(relative) {
   return !relative.split(/[\\/]/).includes('..');
 }
 
+/** The real path of `p`, or of its deepest existing ancestor with the missing remainder appended. */
+function realOrAncestor(p) {
+  let current = path.resolve(p);
+  const rest = [];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(current), ...rest.reverse());
+    } catch {
+      const up = path.dirname(current);
+      if (up === current) return path.resolve(p);
+      rest.push(path.basename(current));
+      current = up;
+    }
+  }
+}
+
+function isWithin(root, target) {
+  const relative = path.relative(root, target);
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+}
+
+/**
+ * Refuses a path that leaves `root` once symbolic links are followed, or that is itself a symbolic link
+ * (a dangling one would be written through). The lexical check in isContained cannot see either.
+ */
+function assertInside(root, target, what) {
+  let link = false;
+  try {
+    link = fs.lstatSync(target).isSymbolicLink();
+  } catch { /* absent: the real-path check below covers its ancestors */ }
+  if (link || !isWithin(realOrAncestor(root), realOrAncestor(target))) {
+    throw new Refusal(`${what} '${toPosix(path.relative(root, target) || '.')}' resolves outside ${toPosix(path.basename(root))} (a symbolic link?)`);
+  }
+}
+
 /** The top-level `folder:` scalar of `.ensemble/docs.yaml`, read without a YAML parser. */
 function configuredFolder(projectRoot) {
   let text;
@@ -57,6 +92,10 @@ function configuredFolder(projectRoot) {
   if (!isContained(value)) {
     throw new Refusal(`.ensemble/docs.yaml: folder '${value}' must be a relative path inside the project`);
   }
+  const first = path.posix.normalize(toPosix(value)).split('/')[0];
+  if (first === '.' || first.toLowerCase() === '.git') {
+    throw new Refusal(`.ensemble/docs.yaml: folder '${value}' must be a folder of its own, not the project root or .git`);
+  }
   return value;
 }
 
@@ -65,15 +104,20 @@ function readIndex(folderDir) {
   try {
     parsed = JSON.parse(fs.readFileSync(path.join(folderDir, INDEX_NAME), 'utf8'));
   } catch (err) {
-    if (err.code === 'ENOENT') return {};
+    if (err.code === 'ENOENT') return Object.create(null);
     throw new Refusal(`${INDEX_NAME} is unreadable: ${err.message}`);
   }
   const documents = parsed && parsed.documents;
-  return documents && typeof documents === 'object' && !Array.isArray(documents) ? documents : {};
+  // No prototype: a key such as `constructor` must not find Object.prototype's member, only an entry of the index.
+  const index = Object.create(null);
+  if (documents && typeof documents === 'object' && !Array.isArray(documents)) {
+    for (const key of Object.keys(documents)) index[key] = documents[key];
+  }
+  return index;
 }
 
 function writeIndex(folderDir, documents) {
-  const sorted = {};
+  const sorted = Object.create(null);
   for (const key of Object.keys(documents).sort()) sorted[key] = documents[key];
   const target = path.join(folderDir, INDEX_NAME);
   const temporary = `${target}.${process.pid}.tmp`;
@@ -96,8 +140,12 @@ function list(folderDir) {
     if (!entry || !isContained(entry.path)) continue;
     let bytes;
     try {
+      assertInside(folderDir, path.join(folderDir, entry.path), 'document');
       bytes = fs.readFileSync(path.join(folderDir, entry.path));
-    } catch {
+    } catch (err) {
+      // A document that is a symbolic link, or sits behind one that leaves the folder, is refused (exit 2), as for upsert
+      // and remove; only a document that cannot be read (deleted, unreadable) is left out of the listing.
+      if (err instanceof Refusal) throw err;
       continue;
     }
     documents.push({
@@ -130,6 +178,8 @@ function upsert(folderDir, args) {
   const relative = `${kind}/${key}.md`;
   const fileSha = sha256(bytes);
   const target = path.join(folderDir, kind, `${key}.md`);
+  assertInside(folderDir, path.dirname(target), 'kind folder');
+  assertInside(folderDir, target, 'document');
 
   let action = previous ? 'updated' : 'created';
   if (previous && previous.path === relative && previous.fileSha === fileSha && previous.contentHash === args.hash) {
@@ -145,7 +195,10 @@ function upsert(folderDir, args) {
   if (action !== 'unchanged') {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, bytes);
-    if (previous && previous.path !== relative && isContained(previous.path)) fs.rmSync(path.join(folderDir, previous.path), { force: true });
+    if (previous && previous.path !== relative && isContained(previous.path)) {
+      assertInside(folderDir, path.join(folderDir, previous.path), 'document');
+      fs.rmSync(path.join(folderDir, previous.path), { force: true });
+    }
     index[key] = { kind, path: relative, contentHash: args.hash, fileSha, updatedAt: new Date().toISOString() };
     writeIndex(folderDir, index);
   }
@@ -157,7 +210,10 @@ function remove(folderDir, args) {
   const index = readIndex(folderDir);
   const entry = index[key];
   if (!entry) return { status: 'absent', key };
-  if (isContained(entry.path)) fs.rmSync(path.join(folderDir, entry.path), { force: true });
+  if (isContained(entry.path)) {
+    assertInside(folderDir, path.join(folderDir, entry.path), 'document');
+    fs.rmSync(path.join(folderDir, entry.path), { force: true });
+  }
   delete index[key];
   writeIndex(folderDir, index);
   return { status: 'removed', key };
@@ -180,7 +236,10 @@ function run(argv, projectRoot) {
     throw new Refusal(`unknown command '${command}' (expected list, upsert or remove)`);
   }
   const folder = configuredFolder(projectRoot);
-  const result = commands[command](path.join(projectRoot, folder), parseArgs(rest));
+  const folderDir = path.join(projectRoot, folder);
+  assertInside(projectRoot, folderDir, 'folder');
+  assertInside(folderDir, path.join(folderDir, INDEX_NAME), 'index');
+  const result = commands[command](folderDir, parseArgs(rest));
   if (result.path) result.path = toPosix(path.join(folder, result.path));
   if (result.documents) {
     for (const doc of result.documents) doc.path = toPosix(path.join(folder, doc.path));

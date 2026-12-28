@@ -142,7 +142,10 @@ function list(folderDir) {
     try {
       assertInside(folderDir, path.join(folderDir, entry.path), 'document');
       bytes = fs.readFileSync(path.join(folderDir, entry.path));
-    } catch {
+    } catch (err) {
+      // A document that is a symbolic link, or sits behind one that leaves the folder, is refused (exit 2), as for upsert
+      // and remove; only a document that cannot be read (deleted, unreadable) is left out of the listing.
+      if (err instanceof Refusal) throw err;
       continue;
     }
     documents.push({
