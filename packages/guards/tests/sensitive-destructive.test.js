@@ -28,7 +28,7 @@ describe('sensitive-paths', () => {
     ['id_rsa', 'deny'], ['config/credentials.json', 'deny'], ['aws/credentials', 'deny'],
     ['.github/workflows/ci.yml', 'ask'], ['db/migrations/001_init.sql', 'ask'], ['migrations/002.sql', 'ask'],
   ])('%s -> %s', (f, level) => { expect(hit(f).level).toBe(level); });
-  test.each(['.env.example', '.env.sample', 'id_rsa.pub', 'src/app.ts', 'README.md', '.github/CODEOWNERS', 'src/migrations.md'])('allows %s', (f) => { expect(hit(f)).toBeNull(); });
+  test.each(['.env.example', '.env.sample', 'id_rsa.pub', 'src/app.ts', 'src/credentials.ts', 'src/auth/credentials-service.js', 'README.md', '.github/CODEOWNERS', 'src/migrations.md'])('allows %s', (f) => { expect(hit(f)).toBeNull(); });
   test('custom lists replace the defaults', () => {
     expect(hit('.env', { sensitivePaths: { deny: ['secrets/**'] } })).toBeNull();
     expect(hit('secrets/a.txt', { sensitivePaths: { deny: ['secrets/**'] } }).level).toBe('deny');
@@ -89,7 +89,7 @@ describe('destructive-commands', () => {
   test.each([
     'rm -rf node_modules', 'rm -rf ./dist build', 'rm -r sub/dir', 'rm file.txt', 'rm -f /etc/x', 'rm -rf /tmp/scratch', `rm -rf ${'$'}TMPDIR/x`,
     'rm -rf "$UNKNOWN"/x', 'git reset', 'git reset --soft HEAD~1', 'git reset HEAD file', 'git clean -n', 'git clean -nfd', 'git clean --dry-run -fd',
-    'git checkout main', 'git checkout -b feat/x', 'git checkout -- src/a.js', 'git restore src/a.js', 'git restore --staged .',
+    'git checkout main', 'git checkout -b feat/x', 'git checkout -- src/a.js', 'git restore src/a.js', 'git restore --staged .', 'git restore -S .',
     'psql -c "SELECT 1"', 'echo "drop table" > notes.txt', 'git commit -m "drop table users"', 'grep -r "DROP TABLE" docs/',
   ])('allows %s', (cmd) => { expect(b(cmd)).toBeNull(); });
   test('rm target inside the worktree via absolute path is allowed', () => {

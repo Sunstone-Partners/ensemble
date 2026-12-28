@@ -64,14 +64,14 @@ function gitReason(sub, args) {
     const short = args.filter((a) => /^-[A-Za-z]+$/.test(a)).join('');
     const dry = has('--dry-run') || /n/.test(short);
     const force = has('--force') || /f/.test(short);
-    if (force && !dry) return '`git clean -f` permanently deletes untracked files. Preview with `git clean -n`, then delete specific paths.';
+    if (force && !dry) return '`git clean -f` permanently deletes untracked files. Preview with `git clean -n`, then delete only the files you mean with `rm`.';
   }
   if (sub === 'checkout' || sub === 'restore') {
     const dd = args.indexOf('--');
     const specs = dd >= 0 ? args.slice(dd + 1) : args.filter((a) => !a.startsWith('-'));
     const wholeTree = specs.length > 0 && specs.every((s) => s === '.' || s === ':/' || s === './') &&
       (dd < 0 || args.slice(0, dd).every((a) => a.startsWith('-') || a === 'HEAD')); // `checkout <branch> -- .` copies another tree
-    const stagedOnly = sub === 'restore' && has('--staged') && !has('--worktree', '-W');
+    const stagedOnly = sub === 'restore' && (has('--staged') || has('-S')) && !has('--worktree', '-W');
     if (wholeTree && !stagedOnly && (sub === 'restore' || dd >= 0 || args.filter((a) => !a.startsWith('-')).length === 1)) {
       return `\`git ${sub} ${dd >= 0 ? '-- ' : ''}.\` throws away every uncommitted change in the tree. Restore the specific files you mean.`;
     }

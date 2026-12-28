@@ -4,13 +4,15 @@
 // blocked, `ask` paths ask the user to confirm. Any internal error means "allowed".
 const path = require('path');
 
-const DEFAULT_DENY = ['.env', '.env.*', '*.pem', '*.key', '*.p12', '*.pfx', '*.keystore', 'id_rsa*', 'id_ed25519*', 'id_ecdsa*', 'credentials*'];
+const DEFAULT_DENY = ['.env', '.env.*', '*.pem', '*.key', '*.p12', '*.pfx', '*.keystore', 'id_rsa*', 'id_ed25519*', 'id_ecdsa*', 'credentials', 'credentials.{json,yaml,yml,toml,ini,csv,xml}', '.credentials', '*.credentials'];
 const DEFAULT_ASK = ['.github/workflows/**', '**/migrations/**'];
 // Templates and public halves carry no secret: never matched, whatever the lists say.
 const SAFE_NAME = /^\.env\.(?:[\w.-]+\.)?(?:example|sample|template|dist|defaults)$|\.pub$/i;
 
 function globToRe(g) {
   let re = '';
+  const alt = g.match(/^(.*)\.\{([^}]*)\}$/); // trailing `.{a,b}` alternation only
+  if (alt) return new RegExp(`^${globToRe(alt[1]).source.slice(1, -1)}\\.(?:${alt[2].split(',').map((x) => x.replace(/[.+^${}()|[\]\\]/g, '\\$&')).join('|')})$`, 'i');
   for (let i = 0; i < g.length; i++) {
     const c = g[i];
     if (c === '*' && g[i + 1] === '*') {
