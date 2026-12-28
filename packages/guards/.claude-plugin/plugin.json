@@ -1,7 +1,7 @@
 {
   "name": "ensemble-guards",
-  "version": "5.4.0",
-  "description": "Enforcement hooks: protected-branch, bypass-flag, br-close-evidence and config-protection guards plus opt-in DoD stop gate",
+  "version": "5.5.0",
+  "description": "Enforcement hooks: protected-branch, bypass-flag, br-close-evidence, config-protection and project-defined guard rules plus opt-in DoD stop gate",
   "author": {
     "name": "Sunstone Partners",
     "email": "info@sunstonepartners.com",
@@ -9,5 +9,7 @@
   },
   "repository": "https://github.com/Sunstone-Partners/ensemble",
   "license": "Apache-2.0",
-  "keywords": ["guards", "hooks", "enforcement", "git", "ensemble"]
+  "keywords": ["guards", "hooks", "enforcement", "git", "ensemble"],
+  "commands": "./commands",
+  "skills": "./skills"
 }

@@ -6,6 +6,7 @@ const { commandsOf, mentionsGitPush, INERT, MAX_BYTES } = require('./shell');
 const { checkSelfAccept } = require('./self-accept');
 const { checkConfigEdit } = require('./config-protection');
 const { checkSensitivePath } = require('./sensitive-paths');
+const { checkProjectRules } = require('./project-rules');
 const { checkDestructiveWords, checkDestructiveGit } = require('./destructive-commands');
 
 const DEFAULT_PROTECTED = ['main', 'master', 'production'];
@@ -310,4 +311,14 @@ function checkEdit(toolName, toolInput, cfg, cwd, root) {
   return null;
 }
 
-module.exports = { checkEdit, mentionsGitPush, checkBash, checkStop, checkSelfAccept, loadConfig, readInput, projectDir, disabled };
+// Project-defined rules from .ensemble/guards.json ("rules"). Returns {block, notes}: `block` is a
+// block result (same shape as checkEdit/checkBash) or null; `notes` are warn-action messages and
+// config warnings to show without blocking. Never throws.
+function checkProject(event, input, cfg, root) {
+  try {
+    const r = checkProjectRules(event, input, cfg || {}, root);
+    return { block: r.block ? block(r.block.rule, r.block.message) : null, notes: [...r.notices, ...r.warnings.map((w) => `ensemble-guards: ${w}`)] };
+  } catch { return { block: null, notes: [] }; }
+}
+
+module.exports = { checkProject, checkEdit, mentionsGitPush, checkBash, checkStop, checkSelfAccept, loadConfig, readInput, projectDir, disabled };

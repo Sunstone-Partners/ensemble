@@ -16,6 +16,13 @@ function ask(input, reason) {
   try { first = require('../lib/dedupe').claim(input); } catch { /* evaluate normally */ }
   if (first) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: reason } }) + '\n');
 }
+// Non-blocking output: notes reach the model as context and the user as a system message.
+function note(input, notes) {
+  if (!notes.length) return;
+  let first = true;
+  try { first = require('../lib/dedupe').claim(input); } catch { /* evaluate normally */ }
+  if (first) process.stdout.write(JSON.stringify({ systemMessage: notes.join('\n'), hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: notes.join('\n') } }) + '\n');
+}
 try {
   g = require('../lib/guards');
   const input = g.readInput();
@@ -27,6 +34,9 @@ try {
     const res = g.checkEdit(input.tool_name, input.tool_input, g.loadConfig(root), input.cwd, root);
     if (res && res.ask) { ask(input, res.message); process.exit(0); }
     if (res) { say(input, res.message); process.exit(2); }
+    const proj = g.checkProject('PreToolUse', input, g.loadConfig(root), root);
+    if (proj.block) { say(input, proj.block.message); process.exit(2); }
+    note(input, proj.notes);
   }
   if (!g.disabled() && input && input.tool_name !== 'Write' && input.tool_name !== 'Edit' && input.tool_name !== 'MultiEdit') {
     command = input && input.tool_input && input.tool_input.command;
@@ -35,6 +45,9 @@ try {
       const root = g.projectDir(input);
       const res = g.checkBash(command, g.loadConfig(root), cwd, root);
       if (res) { say(input, res.message); process.exit(2); }
+      const proj = g.checkProject('PreToolUse', input, g.loadConfig(root), root);
+      if (proj.block) { say(input, proj.block.message); process.exit(2); }
+      note(input, proj.notes);
     }
   }
 } catch {

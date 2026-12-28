@@ -16,7 +16,7 @@ Ensemble is a monorepo of plugin packages under `packages/`. Runtime packages (p
 - `ensemble-exunit` - ExUnit testing framework integration for Elixir
 - `ensemble-full` - Complete ensemble ecosystem (meta-package with all plugins)
 - `ensemble-git` - Git workflow automation and conventional commits
-- `ensemble-guards` - Enforcement hooks: protected-branch, bypass-flag, br-close-evidence and config-protection guards plus opt-in DoD stop gate
+- `ensemble-guards` - Enforcement hooks: protected-branch, bypass-flag, br-close-evidence, config-protection and project-defined guard rules plus opt-in DoD stop gate
 - `ensemble-infrastructure` - Infrastructure management for AWS, Kubernetes, Docker, Helm, Fly.io
 - `ensemble-jest` - Jest testing framework integration
 - `ensemble-lifecycle` - Run .ensemble/hooks.yaml command.start / command.end lifecycle hooks in Claude Code

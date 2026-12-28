@@ -62,6 +62,7 @@
     "ensemble-fold-prompt": "ensemble-fold-prompt",
     "ensemble-generate-feature-tests": null,
     "ensemble-generate-reqnroll-bindings": null,
+    "ensemble-guard-rule": "ensemble-guard-rule",
     "ensemble-implement-bead": "ensemble-implement-bead",
     "ensemble-implement-trd-tasks": "ensemble-implement-trd-tasks",
     "ensemble-inject-standards": null,
