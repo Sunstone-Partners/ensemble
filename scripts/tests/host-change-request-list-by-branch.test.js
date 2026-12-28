@@ -79,7 +79,8 @@ describe.each([
   });
 
   test('the variant selects the same fields as the default list, so one parse block serves both', () => {
-    const tail = (run) => run.slice(run.findIndex((word) => word === '--json' || word === '--query'));
+    // Azure DevOps leaves pull requests from forks out of the lookup by branch; the fields are the same.
+    const tail = (run) => run.slice(run.findIndex((word) => word === '--json' || word === '--query')).map((word) => word.replace('[?forkSource == null].', '[].'));
     expect(tail(cap.variants.headBranch['*'])).toEqual(tail(cap.run));
   });
 

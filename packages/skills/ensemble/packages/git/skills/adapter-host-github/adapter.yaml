@@ -135,7 +135,7 @@ capabilities:
   # `state` is normalized via `statusMap` (TRD-2026-8d825f54 PR 9 fix round, item 1): GitHub's
   # own raw `OPEN`/`CLOSED`/`MERGED` vocabulary is translated into this adapter's own
   # `open`/`closed`/`merged` normalized vocabulary (kept as three distinct terminal states,
-  # never collapsed -- unlike Azure DevOps, which has no separate "merged" state of its own);
+  # never collapsed);
   # an unmapped raw `state` (any future GitHub value this adapter does not yet know about)
   # fails closed with `BAD_OUTPUT` naming the value, never silently passed through raw.
   # `change-request.json`'s own `state` field remains unconstrained to an enum at the SCHEMA

@@ -45,7 +45,7 @@ case "$1" in
         esac
         if [ "$has_jq" = 1 ]; then
           case "$*" in
-            *"[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName]]"*) ok; cat "$canned/pr-list-adapter.json"; exit 0 ;;
+            *"[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName, (.headRepositoryOwner.login // \"\") + \"/\" + (.headRepository.name // \"\")]]"*) ok; cat "$canned/pr-list-adapter.json"; exit 0 ;;
           esac
           refuse "$@"
         fi

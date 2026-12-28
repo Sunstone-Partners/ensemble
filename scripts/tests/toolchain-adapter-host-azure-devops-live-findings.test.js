@@ -149,7 +149,7 @@ describe('#778: a merge that is still completing is not reported as open', () =>
 
   test('pr-merge confirms a merge that returns any state but merged before it goes on', () => {
     const step = PR_MERGE_SKILL.split('\n').find((line) => line.startsWith('- Merge: run'));
-    expect(step).toMatch(/with any state but merged, re-run host\.change-request-view \(5 tries, 3s apart\); still unmerged: report it incomplete and HALT\./);
+    expect(step).toMatch(/Unless the result's state is merged, run host\.change-request-view until it is \(5 tries, 3s apart\); still unmerged: report it incomplete and HALT\./);
     const lines = PR_MERGE_SKILL.split('\n');
     expect(lines.indexOf(step)).toBeLessThan(lines.findIndex((line) => line.startsWith('- Run the sweep AFTER merging')));
   });
