@@ -124,8 +124,10 @@ interaction: openrig-queue
 
 With no entry, `resolveCategory('interaction')` finds nothing in project config,
 user config, environment or detection, and the shipped default declares the
-category with a null value, so it resolves to a null adapter. A command then
-writes its marker and halts with no announcement.
+category with a null value, so it resolves to a null adapter. `toolchain-cli run
+interaction.ask`, `preflight`, `confirm-status` and `confirm-record` then return
+`NO_TRANSPORT` (`ok: false`), not a crash. A command reads that as "nothing will
+announce this", writes its marker and halts with no announcement.
 
 That is the right default. Announcing to a queue nobody reads is worse than not
 announcing, because the document looks delivered when it is not.

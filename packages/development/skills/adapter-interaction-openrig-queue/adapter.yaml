@@ -11,11 +11,10 @@ contract:
 # OpenRig already delivers, persists, closes and attributes. Nothing here invents a
 # notification mechanism.
 #
-# `rig` is the only binary. `jq` is optional and used only to shape output; a seat
-# without it can still ask, because ask takes its body from a file.
+# `rig` is the only binary. Ask takes its body from a file `rig` reads itself, so
+# nothing else is needed.
 binaries:
   - rig
-  - cat
 
 allowlist:
   - bin: rig
@@ -28,13 +27,9 @@ allowlist:
       # Resume path: has this been answered?
       - "queue show"
       - "queue list"
-      # Closure is the operator's act, not the adapter's. It is allowlisted only so
-      # a seat can record that it observed a closure, never to decide one.
-      - "queue update"
       - "whoami"
-  - bin: cat
-    sub:
-      - "--"
+      # Not allowlisted on purpose: `queue update`. Closing a row is the operator's
+      # act, and the allowlist is the only thing that enforces it.
 
 # Environment the adapter needs. OPENRIG_SESSION_NAME is how `rig queue create`
 # attributes a row to a sender; without it the row is unsigned and the receiving
@@ -86,11 +81,11 @@ capabilities:
         summary: "$.summary"
         humanIntent: "$.humanIntent"
         # The queue has no `ok` field. A row exists because the command produced
-        # JSON with a qitemId; a missing qitemId is a failure.
-        delivered: "$.qitemId"
-      statusMap:
-        delivered: true
-        undelivered: false
+        # JSON with a qitemId; a missing qitemId is a failure (no default), and a
+        # present one reports `delivered: true`, a real boolean.
+        delivered:
+          path: "$.qitemId"
+          asBoolean: true
     timeoutClass: short
 
   interaction.status:
@@ -100,13 +95,35 @@ capabilities:
       root: "$"
       map:
         state: "$.state"
-        humanIntent: "$.humanIntent"
-        humanAnswers: "$.humanAnswers"
-        answered: "$.humanAnswers"
-        answer: "$.humanAnswers"
+        humanIntent:
+          path: "$.humanIntent"
+          default: null
+        # A row nobody has answered has `humanAnswers: null`, which is not an error.
+        humanAnswers:
+          path: "$.humanAnswers"
+          default: null
+        answer:
+          path: "$.humanAnswers"
+          default: null
+        # `answered` is a boolean, not the answers object: true once there is at
+        # least one answer, false for null, empty or absent.
+        answered:
+          path: "$.humanAnswers"
+          asBoolean: true
+          default: false
+      # Every state `rig queue` reports (`rig queue list --help`: pending,
+      # in-progress, blocked; history done, canceled, handed-off, failed, denied),
+      # so asking about a closed or in-progress row reports it instead of failing.
+      # `state` is passed through; `answered` above is what a resume decides on.
       statusMap:
-        answered: true
-        pending: false
+        pending: pending
+        in-progress: in-progress
+        blocked: blocked
+        done: done
+        canceled: canceled
+        handed-off: handed-off
+        failed: failed
+        denied: denied
     timeoutClass: short
 
   interaction.list-open:

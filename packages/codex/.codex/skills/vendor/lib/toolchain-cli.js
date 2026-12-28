@@ -245,7 +245,7 @@ const {
   resolveWorkGraphAdapter,
   dispatchWorkGraphCapability
 } = require('./toolchain/work-graph-resolve');
-const { assertKnownAdapter } = require('./toolchain/resolve-guard');
+const { assertKnownAdapter, assertAdapterSelected } = require('./toolchain/resolve-guard');
 const runTrace = require('./run-trace');
 
 const CATEGORIES = [
@@ -500,6 +500,8 @@ async function run(ctx = {}, positionals = [], parsed = {}) {
       assertKnownAdapter(category, resolvedCategory, ctx);
       adapterId = resolvedCategory.value;
       source = resolvedCategory.source;
+      // No transport selected (a category the default leaves unset): NO_TRANSPORT, not a null to loadAdapter.
+      assertAdapterSelected(category, resolvedCategory);
     } catch (error) {
       return { ok: false, error: { code: error.code || 'RESOLVE_FAILED', message: error.message } };
     }
@@ -774,6 +776,8 @@ function confirmStatus(ctx = {}, positionals = [], parsed = {}) {
       assertKnownAdapter(category, resolvedCategory, ctx);
       adapterId = resolvedCategory.value;
       source = resolvedCategory.source;
+      // No transport selected (a category the default leaves unset): NO_TRANSPORT, not a null to loadAdapter.
+      assertAdapterSelected(category, resolvedCategory);
     } catch (error) {
       return { ok: false, error: { code: error.code || 'RESOLVE_FAILED', message: error.message } };
     }
@@ -855,6 +859,8 @@ function confirmRecord(ctx = {}, positionals = [], parsed = {}) {
       assertKnownAdapter(category, resolvedCategory, ctx);
       adapterId = resolvedCategory.value;
       source = resolvedCategory.source;
+      // No transport selected (a category the default leaves unset): NO_TRANSPORT, not a null to loadAdapter.
+      assertAdapterSelected(category, resolvedCategory);
     } catch (error) {
       return { ok: false, error: { code: error.code || 'RESOLVE_FAILED', message: error.message } };
     }

@@ -16,10 +16,13 @@ version: "1.0"
 #
 #   1. The marker stays authoritative. An adapter may announce a clarification; it
 #      may not resolve or remove one. Resolving is a human act on the document.
-#   2. Asking is asynchronous by nature. `ask` is required:false because a command
-#      that blocks on a human answer holds a session open for an unbounded time.
-#      The command writes the marker and halts either way; the adapter's job is
-#      only to make the halt visible.
+#   2. Asking is asynchronous by nature, so `ask` never waits: a command that
+#      blocks on a human answer holds a session open for an unbounded time. The
+#      command writes the marker and halts either way; the adapter's job is only
+#      to make the halt visible. `ask` is `required: true`: an adapter for this
+#      category must provide it. A command does not require an adapter at all: with
+#      none selected the category resolves to no transport (`NO_TRANSPORT`) and the
+#      command halts on its marker.
 #   3. sideEffect is true on every mutating capability. A question posted to a
 #      queue is durable state outside the repo and cannot be rolled back by
 #      reverting a commit.
