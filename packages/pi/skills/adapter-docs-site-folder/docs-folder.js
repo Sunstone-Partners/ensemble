@@ -15,6 +15,9 @@
  * The content hash is the caller's and is never computed here. `list` returns it as recorded, or empty when
  * the file no longer has the bytes that were written, so a document edited by hand is published again.
  *
+ * Nothing is read, written or deleted outside the project: a folder, kind folder or document that is a link
+ * leading out of it is refused, and an index entry that leads out of it is ignored.
+ *
  * Every command prints one JSON object. A refused argument exits 2 with the reason on stderr.
  */
 
@@ -39,8 +42,38 @@ function sha256(buffer) {
 
 /** A path that stays inside the project: relative, with no `..` segment. */
 function isContained(relative) {
-  if (!relative || path.isAbsolute(relative) || /^[a-zA-Z]:/.test(relative)) return false;
+  if (typeof relative !== 'string' || relative === '') return false;
+  if (path.isAbsolute(relative) || /^[a-zA-Z]:/.test(relative)) return false;
   return !relative.split(/[\\/]/).includes('..');
+}
+
+/**
+ * Whether `target` is still inside `root` once links are followed. A path that does not exist yet is judged
+ * by its nearest existing parent, and a link whose destination is missing is outside.
+ */
+function resolvesInside(root, target) {
+  let probe = target;
+  let real;
+  for (;;) {
+    try {
+      real = fs.realpathSync(probe);
+      break;
+    } catch (err) {
+      if (err.code !== 'ENOENT' || fs.lstatSync(probe, { throwIfNoEntry: false })) return false;
+      const parent = path.dirname(probe);
+      if (parent === probe) return false;
+      probe = parent;
+    }
+  }
+  const relative = path.relative(fs.realpathSync(root), real);
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+}
+
+/** The value of a one-line YAML scalar: quotes removed, and a trailing `# comment` dropped. */
+function scalarValue(raw) {
+  const quoted = /^(['"])(.*?)\1[ \t]*(?:#.*)?$/.exec(raw);
+  if (quoted) return quoted[2];
+  return raw.replace(/(?:^|[ \t]+)#.*$/, '').trim();
 }
 
 /** The top-level `folder:` scalar of `.ensemble/docs.yaml`, read without a YAML parser. */
@@ -53,7 +86,8 @@ function configuredFolder(projectRoot) {
   }
   const match = /^folder:[ \t]*(.+?)[ \t]*$/m.exec(text);
   if (!match) return DEFAULT_FOLDER;
-  const value = match[1].replace(/^(['"])(.*)\1$/, '$2');
+  const value = scalarValue(match[1]);
+  if (value === '') return DEFAULT_FOLDER;
   if (!isContained(value)) {
     throw new Refusal(`.ensemble/docs.yaml: folder '${value}' must be a relative path inside the project`);
   }
@@ -88,12 +122,13 @@ function requireName(label, value) {
   return value;
 }
 
-function list(folderDir) {
+function list(folderDir, _args, projectRoot) {
   const index = readIndex(folderDir);
   const documents = [];
   for (const key of Object.keys(index).sort()) {
     const entry = index[key];
     if (!entry || !isContained(entry.path)) continue;
+    if (!resolvesInside(projectRoot, path.join(folderDir, entry.path))) continue;
     let bytes;
     try {
       bytes = fs.readFileSync(path.join(folderDir, entry.path));
@@ -111,7 +146,7 @@ function list(folderDir) {
   return { documents };
 }
 
-function upsert(folderDir, args) {
+function upsert(folderDir, args, projectRoot) {
   const key = requireName('key', args.key);
   const kind = requireName('kind', args.kind);
   if (typeof args.hash !== 'string' || !HASH_PATTERN.test(args.hash)) {
@@ -130,6 +165,9 @@ function upsert(folderDir, args) {
   const relative = `${kind}/${key}.md`;
   const fileSha = sha256(bytes);
   const target = path.join(folderDir, kind, `${key}.md`);
+  if (!resolvesInside(projectRoot, target)) {
+    throw new Refusal(`'${relative}' resolves outside the project through a link`);
+  }
 
   let action = previous ? 'updated' : 'created';
   if (previous && previous.path === relative && previous.fileSha === fileSha && previous.contentHash === args.hash) {
@@ -145,19 +183,26 @@ function upsert(folderDir, args) {
   if (action !== 'unchanged') {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, bytes);
-    if (previous && previous.path !== relative && isContained(previous.path)) fs.rmSync(path.join(folderDir, previous.path), { force: true });
+    if (previous && previous.path !== relative) removeFile(folderDir, previous.path, projectRoot);
     index[key] = { kind, path: relative, contentHash: args.hash, fileSha, updatedAt: new Date().toISOString() };
     writeIndex(folderDir, index);
   }
   return { status: 'ok', key, action, path: relative };
 }
 
-function remove(folderDir, args) {
+/** Delete a recorded file, unless its path leaves the folder or resolves outside the project. */
+function removeFile(folderDir, relative, projectRoot) {
+  if (!isContained(relative)) return;
+  const target = path.join(folderDir, relative);
+  if (resolvesInside(projectRoot, target)) fs.rmSync(target, { force: true });
+}
+
+function remove(folderDir, args, projectRoot) {
   const key = requireName('key', args.key);
   const index = readIndex(folderDir);
   const entry = index[key];
   if (!entry) return { status: 'absent', key };
-  if (isContained(entry.path)) fs.rmSync(path.join(folderDir, entry.path), { force: true });
+  removeFile(folderDir, entry.path, projectRoot);
   delete index[key];
   writeIndex(folderDir, index);
   return { status: 'removed', key };
@@ -180,7 +225,11 @@ function run(argv, projectRoot) {
     throw new Refusal(`unknown command '${command}' (expected list, upsert or remove)`);
   }
   const folder = configuredFolder(projectRoot);
-  const result = commands[command](path.join(projectRoot, folder), parseArgs(rest));
+  const folderDir = path.join(projectRoot, folder);
+  if (!resolvesInside(projectRoot, folderDir)) {
+    throw new Refusal(`folder '${folder}' resolves outside the project through a link`);
+  }
+  const result = commands[command](folderDir, parseArgs(rest), projectRoot);
   if (result.path) result.path = toPosix(path.join(folder, result.path));
   if (result.documents) {
     for (const doc of result.documents) doc.path = toPosix(path.join(folder, doc.path));
