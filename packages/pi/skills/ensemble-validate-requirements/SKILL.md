@@ -29,7 +29,7 @@ Tasks are checkbox lines `- [ ] **TRD-NNN**: Title` under `## Master Task List`
 
 Require PRD path then TRD path, both existing; else print the usage or missing-file error and exit 1.
 Resolve TRD_CLI per the tool-path-resolution skill (packages/development/lib/trd-cli.js).
-Run `node "$TRD_CLI" validate "<trd>" --prd "<prd>"`; on `{"error":...}` print it and exit 1.
+Run `node "$TRD_CLI" validate "<trd>" --prd "<prd>"` (add `--strict` only when the user asks: unresolved `[NEEDS CLARIFICATION]`, TODO, TBD and ??? then become errors); on `{"error":...}` print it and exit 1.
 
 #### Step 1.2: Report
 
