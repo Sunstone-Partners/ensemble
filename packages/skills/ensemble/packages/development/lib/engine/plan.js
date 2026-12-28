@@ -64,6 +64,7 @@ const FORWARDED = [
 const PLAN_INPUT = {
   additionalProperties: false,
   properties: {
+    'allow-open-clarifications': { type: 'boolean' },
     branch: { pattern: '^[A-Za-z0-9._/][A-Za-z0-9._/-]{0,199}$', type: 'string' },
     builder: { pattern: '^[a-z][a-z0-9-]{0,63}$', type: 'string' },
     execute: { type: 'boolean' },

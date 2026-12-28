@@ -434,7 +434,8 @@ function findOpenMarkers(markdown, file) {
       return;
     }
     // Code spans and URLs are not prose: `TODO` in code, or `???` in a query string, is not an open question.
-    let line = stripCodeSpans(raw).replace(/https?:\/\/\S+/g, '');
+    // A URL ends before a comment close: `<!-- spec: https://x.io/a-->` must still close the comment, or every later line is skipped.
+    let line = stripCodeSpans(raw).replace(/https?:\/\/(?:(?!-->)\S)+/g, '');
     if (inComment) {
       const end = line.indexOf('-->');
       if (end === -1) return;
@@ -453,6 +454,34 @@ function findOpenMarkers(markdown, file) {
     }
   });
   return found;
+}
+
+/**
+ * The build gate's subset of {@link findOpenMarkers}: only `[NEEDS CLARIFICATION ...]` markers, each
+ * with the question it asks. TODO, TBD and `???` stay analyze warnings and never stop a build.
+ * The question is the text after `NEEDS CLARIFICATION` and an optional `:`, up to the closing `]`;
+ * a bare `[NEEDS CLARIFICATION]` has no question and reports `null`.
+ *
+ * @param {string} markdown
+ * @param {string} [file] reported back on each finding
+ * @returns {Array<{file:string|null, line:number, question:string|null, text:string}>}
+ */
+function findOpenClarifications(markdown, file) {
+  const lines = String(markdown || '').split(/\r?\n/);
+  const seen = new Map();
+  return findOpenMarkers(markdown, file)
+    .filter((m) => m.marker === '[NEEDS CLARIFICATION]')
+    .map((m) => {
+      // A line may hold more than one marker; take them in order from the line with code spans and comments removed,
+      // the same text findOpenMarkers matched.
+      const nth = seen.get(m.line) || 0;
+      seen.set(m.line, nth + 1);
+      const prose = stripCodeSpans(lines[m.line - 1]).replace(/<!--.*?-->/g, '');
+      const hits = [...prose.matchAll(/\[NEEDS CLARIFICATION\b:?\s*([^\]]*)\]?/gi)]
+        .filter((h) => !/^\s*<[^>]*>\s*$/.test(h[1]));
+      const raw = hits[nth] ? hits[nth][1].trim() : '';
+      return { file: m.file, line: m.line, question: raw || null, text: m.text };
+    });
 }
 
 /**
@@ -702,6 +731,7 @@ module.exports = {
   validateTrd,
   analyzeTrd,
   findOpenMarkers,
+  findOpenClarifications,
   requirementStatus,
   evidenceFromComments,
   traceabilityFindings,

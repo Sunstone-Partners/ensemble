@@ -677,6 +677,64 @@ describe('the staleness gate', () => {
   });
 });
 
+describe('the clarification gate (FAC.0.1)', () => {
+  const OPEN = '\nOpen question: [NEEDS CLARIFICATION: how many widgets per tenant?]\n';
+  const openRepo = (extra = {}) =>
+    trdRepo({ files: { 'docs/TRD/widget-engine.md': trdDoc() + OPEN }, ...extra });
+
+  test('a fresh run over an unresolved marker is REFUSED, naming file, line and question', () => {
+    const fx = openRepo();
+
+    const { envelope, exitCode } = run(fx, []);
+
+    expect(`${exitCode} ${envelope.status} ${envelope.error.code}`).toBe('1 REFUSED OPEN_CLARIFICATIONS');
+    expect(envelope.error.details.MARKERS).toEqual([
+      { file: 'docs/TRD/widget-engine.md', line: expect.any(Number), question: 'how many widgets per tenant?' },
+    ]);
+    expect(envelope.error.message).toContain('--allow-open-clarifications');
+  });
+
+  test('--allow-open-clarifications lets the run go on, and the markers are still reported', () => {
+    const fx = openRepo();
+
+    const { envelope, exitCode } = run(fx, ['--allow-open-clarifications']);
+
+    expect(`${exitCode} ${envelope.status}`).toBe('0 OK');
+    expect(envelope.data.CLARIFICATIONS).toMatchObject({ allowed: true, checked: true });
+    expect(envelope.data.CLARIFICATIONS.markers).toHaveLength(1);
+    expect(envelope.data.CLARIFICATIONS.message).toContain('Continuing because --allow-open-clarifications was given');
+  });
+
+  test('a TRD with no unresolved marker passes, checked and not allowed', () => {
+    const fx = trdRepo();
+
+    const { envelope, exitCode } = run(fx, []);
+
+    expect(`${exitCode} ${envelope.status}`).toBe('0 OK');
+    expect(envelope.data.CLARIFICATIONS).toMatchObject({ allowed: false, checked: true, markers: [] });
+  });
+
+  test('a resume skips the gate, as it skips the staleness gate', () => {
+    const fx = openRepo({ issues: resumeIssues() });
+
+    const { envelope, exitCode } = run(fx, []);
+
+    expect(`${exitCode} ${envelope.status}`).toBe('0 OK');
+    expect(envelope.data.CLARIFICATIONS).toMatchObject({ checked: false, message: 'Clarification check: skipped (resume detected)' });
+  });
+
+  test('implement next hands the flag to resume: refused without it, past the gate with it', () => {
+    const fx = openRepo();
+    const next = argv => runMain(['implement', 'next', 'docs/TRD/widget-engine.md', ...argv], makeCtx({ cwd: fx.root, env: { ...fx.env } }));
+
+    const refused = next([]);
+    expect(JSON.stringify(refused.envelope.error || {})).toContain('OPEN_CLARIFICATIONS');
+
+    const allowed = next(['--allow-open-clarifications']);
+    expect(JSON.stringify(allowed.envelope.error || {})).not.toContain('OPEN_CLARIFICATIONS');
+  });
+});
+
 describe('strategy precedence', () => {
   test('the argument wins over the TRD declaration', () => {
     const fx = trdRepo({

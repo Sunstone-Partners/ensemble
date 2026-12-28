@@ -69,6 +69,16 @@ describe('findOpenMarkers', () => {
     expect(findOpenMarkers(md, 'a.md').map((m) => m.line)).toEqual([3]);
   });
 
+  test('a --> straight after a URL still closes the comment, so later markers are found', () => {
+    for (const closer of ['https://x.io/a-->', 'http://x.io/a/b?c=d-->', 'https://x.io/a --> ']) {
+      const md = ['<!-- spec: ' + closer, '[NEEDS CLARIFICATION: after the comment]', 'TODO: later'].join('\n');
+      expect(findOpenMarkers(md, 'a.md').map((m) => [m.line, m.marker])).toEqual([[2, '[NEEDS CLARIFICATION]'], [3, 'TODO']]);
+    }
+    // the URL itself is still not scanned, and a comment that really is open still hides what it covers
+    expect(findOpenMarkers('See https://x.io/?q=TODO???--> end', 'a.md')).toEqual([]);
+    expect(findOpenMarkers('<!-- spec: https://x.io/a\n[NEEDS CLARIFICATION: hidden]\n-->\nTODO', 'a.md').map((m) => m.line)).toEqual([4]);
+  });
+
   test('ignores a fenced block nested in a list item, at 4 and 8 spaces and with tilde fences', () => {
     const md = [
       '- item',

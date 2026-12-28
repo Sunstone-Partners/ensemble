@@ -1459,7 +1459,9 @@ function runChoicesWrite(argv) {
 /**
  * Load the TRD and its PRD. `--prd <path>` wins over the TRD's own PRD
  * reference; an explicit `--prd` that cannot be read is an error, an
- * unresolvable TRD reference degrades to "no PRD" (prdPath null).
+ * unresolvable TRD reference degrades to "no PRD" (prdPath null). `parsed.prdReference` still
+ * names it, so a caller that must not pass silently (the clarification gate) can tell a TRD with
+ * no PRD from one whose PRD could not be found.
  */
 function loadWithPrd(positionals, flags) {
   const trdPath = positionals[0];
@@ -1512,20 +1514,25 @@ function runValidate(argv) {
  */
 function runClarifications(argv) {
   const { positionals, flags } = parseArgs(argv, new Set(['prd']));
-  const { trdPath, trdMarkdown, prdPath, prdMarkdown } = loadWithPrd(positionals, flags);
+  const { trdPath, trdMarkdown, prdPath, prdMarkdown, parsed } = loadWithPrd(positionals, flags);
+  // A TRD that names a PRD which cannot be found would otherwise be scanned alone and pass, hiding every open question in the
+  // PRD. An explicit --prd that cannot be read already throws; this is the same refusal for the reference the TRD carries.
+  const prdUnresolved = !flags.prd && parsed.prdReference && !prdPath ? String(parsed.prdReference) : null;
   const markers = [
     ...findOpenClarifications(trdMarkdown, trdPath),
     ...(prdMarkdown ? findOpenClarifications(prdMarkdown, prdPath) : []),
   ];
   const allowed = flags['allow-open-clarifications'] === true;
+  const unresolved = prdUnresolved !== null;
   return {
-    ok: markers.length === 0 || allowed,
-    allowed: markers.length > 0 && allowed,
+    ok: (markers.length === 0 && !unresolved) || allowed,
+    allowed: (markers.length > 0 || unresolved) && allowed,
     trdPath,
     prdPath,
+    prdUnresolved,
     count: markers.length,
     markers,
-    message: formatClarifications(markers, { allowed, trdPath }),
+    message: formatClarifications(markers, { allowed, trdPath, prdUnresolved }),
   };
 }
 
@@ -1535,14 +1542,18 @@ function runClarifications(argv) {
  * @param {{allowed:boolean, trdPath:string}} opts
  * @returns {string}
  */
-function formatClarifications(markers, { allowed, trdPath }) {
-  if (markers.length === 0) return 'Clarification check: no unresolved [NEEDS CLARIFICATION] markers';
-  const lines = [`${markers.length} unresolved [NEEDS CLARIFICATION] marker(s):`];
+function formatClarifications(markers, { allowed, trdPath, prdUnresolved = null }) {
+  if (markers.length === 0 && prdUnresolved === null) return 'Clarification check: no unresolved [NEEDS CLARIFICATION] markers';
+  const lines = [];
+  if (prdUnresolved !== null) {
+    lines.push(`The TRD's prd_reference '${prdUnresolved}' does not resolve to a PRD file, so the PRD was NOT checked for open questions.`);
+  }
+  if (markers.length > 0) lines.push(`${markers.length} unresolved [NEEDS CLARIFICATION] marker(s):`);
   for (const m of markers) lines.push(`  - ${m.file}:${m.line}: ${m.question || '(no question text)'}`);
   lines.push(
     allowed
       ? 'Continuing because --allow-open-clarifications was given.'
-      : `Resolve them (/ensemble:refine-prd or /ensemble:refine-trd ${trdPath}), or re-run with --allow-open-clarifications to build anyway.`
+      : `Fix the prd_reference or resolve the markers (/ensemble:refine-prd or /ensemble:refine-trd ${trdPath}), or re-run with --allow-open-clarifications to build anyway.`
   );
   return lines.join('\n');
 }

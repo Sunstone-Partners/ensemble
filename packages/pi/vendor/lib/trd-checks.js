@@ -434,7 +434,8 @@ function findOpenMarkers(markdown, file) {
       return;
     }
     // Code spans and URLs are not prose: `TODO` in code, or `???` in a query string, is not an open question.
-    let line = stripCodeSpans(raw).replace(/https?:\/\/\S+/g, '');
+    // A URL ends before a comment close: `<!-- spec: https://x.io/a-->` must still close the comment, or every later line is skipped.
+    let line = stripCodeSpans(raw).replace(/https?:\/\/(?:(?!-->)\S)+/g, '');
     if (inComment) {
       const end = line.indexOf('-->');
       if (end === -1) return;
