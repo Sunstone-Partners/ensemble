@@ -35,9 +35,11 @@ test('a persistent-looking symlink to temporary storage is refused before mutati
 });
 
 test('the task default and an explicit persistent root pass read-only validation', () => {
+  // The root is resolved through symlinks (a HOME under /var is really under /private/var on macOS), so compare against the real home.
+  const home = fs.realpathSync(os.homedir());
   const root = path.join(os.homedir(), '.omp', 'engine-safe-fixtures');
-  expect(runner.workspaceRoot({ EVALS_WORKDIR: root })).toBe(root);
-  expect(runner.workspaceRoot({})).toBe(path.join(os.homedir(), '.omp', 'ensemble-entry-eval'));
+  expect(runner.workspaceRoot({ EVALS_WORKDIR: root })).toBe(path.join(home, '.omp', 'engine-safe-fixtures'));
+  expect(runner.workspaceRoot({})).toBe(path.join(home, '.omp', 'ensemble-entry-eval'));
 });
 
 test.each([false, true])('fixture runs all three real tests (failing=%s)', failing => {

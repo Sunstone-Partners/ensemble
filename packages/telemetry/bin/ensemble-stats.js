@@ -5,6 +5,7 @@
  * ensemble-stats: summarise local usage telemetry.
  *
  * Usage: ensemble-stats [--dir <project>] [--inventory [--repo <root>]] [--json]
+ *                      [--health [--unused-days N]]
  */
 
 const fs = require('fs');
@@ -13,12 +14,17 @@ const path = require('path');
 const KINDS = ['command', 'skill', 'agent'];
 
 function parseArgs(argv) {
-  const opts = { dir: process.cwd(), inventory: false, json: false, repo: null };
+  const opts = { dir: process.cwd(), inventory: false, json: false, repo: null, health: false, unusedDays: 90 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') opts.json = true;
     else if (a === '--inventory') opts.inventory = true;
-    else if (a === '--dir') opts.dir = argv[++i];
+    else if (a === '--health') opts.health = true;
+    else if (a === '--unused-days') {
+      const v = argv[++i];
+      if (!/^\d+$/.test(v || '')) throw new Error('--unused-days needs a non-negative whole number');
+      opts.unusedDays = Number(v);
+    } else if (a === '--dir') opts.dir = argv[++i];
     else if (a === '--repo') opts.repo = argv[++i];
     else if (a === '-h' || a === '--help') opts.help = true;
     else throw new Error(`Unknown argument: ${a}`);
@@ -32,7 +38,7 @@ function normalize(name) {
   return i === -1 ? name : name.slice(i + 1);
 }
 
-function readUsage(dir) {
+function readUsage(dir, health) {
   const file = path.join(dir, '.ensemble', 'telemetry', 'usage.jsonl');
   const counts = { command: new Map(), skill: new Map(), agent: new Map() };
   if (!fs.existsSync(file)) return counts;
@@ -47,6 +53,16 @@ function readUsage(dir) {
     if (!rec || !counts[rec.kind] || typeof rec.name !== 'string') continue;
     const n = normalize(rec.name);
     counts[rec.kind].set(n, (counts[rec.kind].get(n) || 0) + 1);
+    if (health && (rec.kind === 'skill' || rec.kind === 'agent')) {
+      // Rows written before the outcome field existed count as ok.
+      const h = health[rec.kind].get(n) || { uses: 0, errors: 0, last: null };
+      h.uses += 1;
+      if (rec.outcome === 'error') h.errors += 1;
+      const t = typeof rec.ts === 'string' ? Date.parse(rec.ts) : NaN;
+      if (!Number.isNaN(t) && (h.last === null || t > h.last)) h.last = t;
+      health[rec.kind].set(n, h);
+      if (!Number.isNaN(t) && (health.since === null || t < health.since)) health.since = t;
+    }
   }
   return counts;
 }
@@ -109,8 +125,35 @@ function readInventory(repo) {
   return inv;
 }
 
+const HEALTH_KINDS = ['skill', 'agent'];
+const DAY_MS = 86400000;
+
+function buildHealth(raw, opts, usage) {
+  const now = Date.now();
+  const health = { unusedDays: opts.unusedDays, since: raw.since === null ? null : new Date(raw.since).toISOString(), unused: {}, neverUsed: null };
+  for (const k of HEALTH_KINDS) {
+    const entries = [...raw[k].entries()].map(([name, h]) => ({
+      name, uses: h.uses, errors: h.errors, ok: h.uses - h.errors, failureRate: h.errors / h.uses, last: h.last,
+    }));
+    health[k] = entries
+      .map(({ last, ...r }) => r)
+      .sort((a, b) => b.failureRate - a.failureRate || b.errors - a.errors || b.uses - a.uses || a.name.localeCompare(b.name));
+    health.unused[k] = entries
+      .filter((e) => e.last !== null && now - e.last > opts.unusedDays * DAY_MS)
+      .map((e) => ({ name: e.name, lastUsed: new Date(e.last).toISOString(), daysSince: Math.floor((now - e.last) / DAY_MS) }))
+      .sort((a, b) => b.daysSince - a.daysSince || a.name.localeCompare(b.name));
+  }
+  if (opts.inventory) {
+    const inv = readInventory(opts.repo || opts.dir);
+    health.neverUsed = {};
+    for (const k of HEALTH_KINDS) health.neverUsed[k] = [...inv[k]].filter((n) => !usage[k].has(n)).sort();
+  }
+  return health;
+}
+
 function build(opts) {
-  const usage = readUsage(opts.dir);
+  const raw = opts.health ? { skill: new Map(), agent: new Map(), since: null } : null;
+  const usage = readUsage(opts.dir, raw);
   const result = { usage: {}, zeroUse: null };
   for (const k of KINDS) result.usage[k] = ranking(usage[k]);
   if (opts.inventory) {
@@ -118,7 +161,29 @@ function build(opts) {
     result.zeroUse = {};
     for (const k of KINDS) result.zeroUse[k] = [...inv[k]].filter((n) => !usage[k].has(n)).sort();
   }
+  if (opts.health) result.health = buildHealth(raw, opts, usage);
   return result;
+}
+
+function renderHealth(h) {
+  const lines = ['health (failure rate per skill/agent; rows without outcome count as ok):'];
+  if (h.since) lines.push(`  telemetry since ${h.since.slice(0, 10)}`);
+  for (const k of HEALTH_KINDS) {
+    lines.push(`${k}s:`);
+    if (!h[k].length) lines.push('  (none)');
+    for (const r of h[k]) lines.push(`  ${String(Math.round(r.failureRate * 100)).padStart(4)}%  ${`${r.errors}/${r.uses}`.padStart(7)}  ${r.name}`);
+  }
+  for (const k of HEALTH_KINDS) {
+    lines.push(`unused ${k}s (last use more than ${h.unusedDays} days ago) (${h.unused[k].length}):`);
+    for (const u of h.unused[k]) lines.push(`  ${String(u.daysSince).padStart(5)}d  ${u.name}`);
+  }
+  if (h.neverUsed) {
+    for (const k of HEALTH_KINDS) {
+      lines.push(`never-used ${k}s in inventory (${h.neverUsed[k].length}):`);
+      for (const n of h.neverUsed[k]) lines.push(`  ${n}`);
+    }
+  }
+  return lines.join('\n') + '\n';
 }
 
 function render(result) {
@@ -134,13 +199,14 @@ function render(result) {
       for (const n of result.zeroUse[k]) lines.push(`  ${n}`);
     }
   }
+  if (result.health) return lines.join('\n') + '\n' + renderHealth(result.health);
   return lines.join('\n') + '\n';
 }
 
 function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
-    process.stdout.write('Usage: ensemble-stats [--dir <project>] [--inventory [--repo <root>]] [--json]\n');
+    process.stdout.write('Usage: ensemble-stats [--dir <project>] [--inventory [--repo <root>]] [--health [--unused-days N]] [--json]\n');
     return;
   }
   const result = build(opts);
