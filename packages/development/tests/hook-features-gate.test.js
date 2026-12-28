@@ -121,6 +121,19 @@ const SCENARIOS = {
     git(fx.proj, 'checkout', '-q', '-b', 'feature2');
     expect(run(ctx, fx, pre(fx, 'Bash', { command: 'git commit -m x' })).status).toBe(0);
   },
+  'project-rule-prompt-blocks': (ctx, fx) => {
+    fs.mkdirSync(path.join(fx.proj, '.ensemble'), { recursive: true });
+    fs.writeFileSync(path.join(fx.proj, '.ensemble', 'guards.json'), JSON.stringify({ rules: [
+      { id: 'no-prod', event: 'UserPromptSubmit', match: { prompt: 'deploy to prod' }, action: 'block', message: 'Prod deploys go through CI.' }] }));
+    const prompt = base(fx, 'UserPromptSubmit', { prompt: 'please deploy to prod now' });
+    // The refusal is explained every time: a retry finds the dedupe lock held and must not become a silent exit 2.
+    for (let i = 0; i < 2; i++) {
+      const r = run(ctx, fx, prompt, { CLAUDE_PROJECT_DIR: fx.proj });
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain('project-rule:no-prod');
+    }
+    expect(run(ctx, fx, base(fx, 'UserPromptSubmit', { prompt: 'hello' }), { CLAUDE_PROJECT_DIR: fx.proj }).status).toBe(0);
+  },
   'stop-gate-blocks': (ctx, fx) => {
     setupDod(fx, { accept: true }); fx.grow();
     const r = run(ctx, fx, base(fx, ctx.event, { stop_hook_active: false }));
@@ -241,19 +254,20 @@ const COVER = {
   'handoff-write.js|SessionEnd': ['handoff-write', ...WRITE],
   'handoff-restore.js|SessionStart': ['handoff-restore', 'handoff-restore-dedupe', 'handoff-restore-scrub', 'handoff-restore-branch'],
   'old-guards-check.js|UserPromptSubmit': ['old-guards-blocks'],
+  'user-prompt.js|UserPromptSubmit': ['project-rule-prompt-blocks'],
   'old-guards-check.js|SessionStart': [], // the session-start warning is covered by packages/full/tests/old-guards.test.js
 };
 // The development plugin carries only the trust-self-accept rule of pre-bash.js.
-const ONLY = { 'protected-branch': ['guards', 'full'] };
+const ONLY = { 'protected-branch': ['guards', 'full'], 'project-rule-prompt-blocks': ['guards', 'full'] };
 // Registrations that are not hook features of this PRD (PermissionRequest allow-list); named so the exemption is visible.
 const EXEMPT = ['permitter.js|PermissionRequest'];
 
 // What each plugin must register: removing a registration is a failure, not a silent skip.
 const REQUIRED = {
-  guards: ['pre-bash.js|PreToolUse', 'stop-gate.js|Stop', 'stop-gate.js|SubagentStop'],
+  guards: ['pre-bash.js|PreToolUse', 'stop-gate.js|Stop', 'stop-gate.js|SubagentStop', 'user-prompt.js|UserPromptSubmit'],
   development: ['pre-bash.js|PreToolUse', 'post-edit.js|PostToolUse', 'handoff-write.js|Stop', 'handoff-write.js|PreCompact', 'handoff-write.js|SessionEnd', 'handoff-restore.js|SessionStart'],
   full: ['pre-bash.js|PreToolUse', 'stop-gate.js|Stop', 'stop-gate.js|SubagentStop', 'post-edit.js|PostToolUse', 'handoff-write.js|Stop', 'handoff-write.js|PreCompact',
-    'handoff-write.js|SessionEnd', 'handoff-restore.js|SessionStart', 'old-guards-check.js|UserPromptSubmit', 'old-guards-check.js|SessionStart'],
+    'handoff-write.js|SessionEnd', 'handoff-restore.js|SessionStart', 'old-guards-check.js|UserPromptSubmit', 'old-guards-check.js|SessionStart', 'user-prompt.js|UserPromptSubmit'],
 };
 
 describe('AC-014-1: registered hook entry points', () => {
@@ -311,7 +325,7 @@ const MUTATIONS = [
   M('self-accept', 'guards', 'PreToolUse', 'lib/self-accept.js', 'function checkSelfAccept(toolName, toolInput) {', 'function checkSelfAccept(toolName, toolInput) { return null;'),
   M('self-accept', 'development', 'PreToolUse', 'lib/self-accept.js', 'function checkSelfAccept(toolName, toolInput) {', 'function checkSelfAccept(toolName, toolInput) { return null;'),
   M('self-accept-dedupe', 'guards', 'PreToolUse', 'lib/dedupe.js', 'if (age < EXPIRY_MS) return false;', 'return true;'),
-  M('protected-branch', 'guards', 'PreToolUse', 'lib/guards.js', 'function checkBash(command, cfg, cwd) {', 'function checkBash(command, cfg, cwd) { return null;'),
+  M('protected-branch', 'guards', 'PreToolUse', 'lib/guards.js', 'function checkBash(command, cfg, cwd, root) {', 'function checkBash(command, cfg, cwd, root) { return null;'),
   M('stop-gate-blocks', 'guards', 'Stop', 'lib/guards.js', 'if (!r.error && r.status === 0) return null;', 'return null;'),
   M('stop-gate-unaccepted', 'guards', 'Stop', 'lib/guards.js', 'if (!accepted) return skipWarning(', 'if (false) return skipWarning('),
   M('post-edit-reports', 'development', 'PostToolUse', 'lib/post-edit.js', 'return done(lines.length > 0 ? 2 : 0, lines);', 'return done(0, lines);'),
@@ -328,6 +342,7 @@ const MUTATIONS = [
   M('handoff-restore-dedupe', 'development', 'SessionStart', 'hooks/handoff-restore.js', "first = require('../lib/dedupe').claim(input, { scope: 'handoff-restore' });", 'first = true;'),
   M('handoff-restore-scrub', 'development', 'SessionStart', 'lib/handoff.js', 'function scrub(text) {', 'function scrub(text) { return String(text);'),
   M('handoff-restore-branch', 'development', 'SessionStart', 'lib/handoff-restore.js', 'val(r.rec.branch) && r.rec.branch === branch && now - r.t <= maxAgeMs', 'now - r.t <= maxAgeMs'),
+  M('project-rule-prompt-blocks', 'guards', 'UserPromptSubmit', 'hooks/user-prompt.js', "if (res.block) { process.stderr.write(res.block.message + '\\n'); process.exit(2); }", 'if (false) { process.exit(2); }'),
   M('old-guards-blocks', 'full', 'UserPromptSubmit', 'lib/old-guards.js', 'if (found.old.length && gate) {', 'if (false) {'),
 ];
 

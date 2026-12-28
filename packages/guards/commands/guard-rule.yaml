@@ -1,0 +1,13 @@
+metadata:
+  name: ensemble:guard-rule
+  description: Draft a project guard rule in .ensemble/guards.json from a plain-language request, save it on approval
+  version: 1.0.0
+  lastUpdated: "2026-12-27"
+  category: configuration
+  output_path: ensemble/guard-rule.md
+  source: sunstone
+  model: medium
+
+# Skill-backed command: the prompt is packages/guards/skills/ensemble-guard-rule/SKILL.md,
+# the single source of truth. Edit the skill, not this manifest.
+skill: ensemble-guard-rule

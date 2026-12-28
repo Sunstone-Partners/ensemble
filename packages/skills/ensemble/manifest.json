@@ -93,6 +93,7 @@
     "ensemble-pr-merge": "skills/ensemble-pr-merge/SKILL.md",
     "ensemble-release": "skills/ensemble-release/SKILL.md",
     "git-town": "skills/git-town/SKILL.md",
+    "ensemble-guard-rule": "skills/ensemble-guard-rule/SKILL.md",
     "adapter-container-deploy-docker-kubectl": "skills/adapter-container-deploy-docker-kubectl/SKILL.md",
     "adapter-host-azure-devops": "skills/adapter-host-azure-devops/SKILL.md",
     "adapter-iac-terraform": "skills/adapter-iac-terraform/SKILL.md",
@@ -199,6 +200,8 @@
     "ensemble:pr-merge": "ensemble-pr-merge",
     "release": "ensemble-release",
     "ensemble:release": "ensemble-release",
+    "guard-rule": "ensemble-guard-rule",
+    "ensemble:guard-rule": "ensemble-guard-rule",
     "check-binding-drift": "ensemble-check-binding-drift",
     "ensemble:check-binding-drift": "ensemble-check-binding-drift",
     "check-feature-drift": "ensemble-check-feature-drift",
@@ -1061,11 +1064,23 @@
     "adapter-contract.js": [
       "packages/guards/lib/adapter-contract.js"
     ],
+    "config-protection.js": [
+      "packages/guards/lib/config-protection.js"
+    ],
+    "destructive-commands.js": [
+      "packages/guards/lib/destructive-commands.js"
+    ],
     "dod-status.js": [
       "packages/guards/lib/dod-status.js"
     ],
     "guards.js": [
       "packages/guards/lib/guards.js"
+    ],
+    "project-rules.js": [
+      "packages/guards/lib/project-rules.js"
+    ],
+    "sensitive-paths.js": [
+      "packages/guards/lib/sensitive-paths.js"
     ],
     "generate-test.js": [
       "packages/jest/lib/generate-test.js"
@@ -1588,6 +1603,10 @@
       "optional": []
     },
     "git-town": {
+      "required": [],
+      "optional": []
+    },
+    "ensemble-guard-rule": {
       "required": [],
       "optional": []
     },
