@@ -167,7 +167,7 @@ function readIndex(folderDir, projectRoot) {
   const file = path.join(folderDir, INDEX_NAME);
   const index = Object.create(null);
   if (!fs.lstatSync(file, { throwIfNoEntry: false })) return index;
-  if (fs.lstatSync(file).isSymbolicLink() || !resolvesInside(projectRoot, file)) {
+  if (!resolvesInside(projectRoot, file)) {
     throw new Refusal(`${INDEX_NAME} resolves outside the project through a link`);
   }
   let text;
@@ -215,8 +215,10 @@ function list(folderDir, _args, projectRoot) {
   for (const key of Object.keys(index).sort()) {
     const entry = index[key];
     if (!entry || !isContained(entry.path)) continue;
-    if (!resolvesInside(projectRoot, path.join(folderDir, entry.path))) continue;
+    // A document reached through a symbolic link is refused, not skipped: the link is refused first, so a
+    // kind directory that links outside the project is reported rather than silently left out.
     assertDocument(folderDir, path.join(folderDir, entry.path));
+    if (!resolvesInside(projectRoot, path.join(folderDir, entry.path))) continue;
     let bytes;
     try {
       bytes = fs.readFileSync(path.join(folderDir, entry.path));
@@ -255,12 +257,12 @@ function upsert(folderDir, args, projectRoot) {
   const relative = `${kind}/${key}.md`;
   const fileSha = sha256(bytes);
   const target = path.join(folderDir, kind, `${key}.md`);
-  if (!resolvesInside(projectRoot, target)) {
-    throw new Refusal(`'${relative}' resolves outside the project through a link`);
-  }
   assertInside(folderDir, path.dirname(target), 'kind folder');
   assertNoLinkBelow(folderDir, path.dirname(target), 'kind folder');
   assertDocument(folderDir, target);
+  if (!resolvesInside(projectRoot, target)) {
+    throw new Refusal(`'${relative}' resolves outside the project through a link`);
+  }
 
   let action = previous ? 'updated' : 'created';
   if (previous && previous.path === relative && previous.fileSha === fileSha && previous.contentHash === args.hash) {
@@ -287,8 +289,8 @@ function upsert(folderDir, args, projectRoot) {
 function removeFile(folderDir, relative, projectRoot) {
   if (!isContained(relative)) return;
   const target = path.join(folderDir, relative);
-  if (!resolvesInside(projectRoot, target)) return;
   assertDocument(folderDir, target);
+  if (!resolvesInside(projectRoot, target)) return;
   fs.rmSync(target, { force: true });
 }
 

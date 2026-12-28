@@ -344,7 +344,7 @@ describe('docs-folder.js: index keys, symbolic links and unsafe folders (br-8oh7
         const sibling = linkKindToSibling();
         const r = script(...upsertArgs('beta'));
         expect(r.status).toBe(2);
-        expect(r.stderr).toMatch(/symbolic link/); // the kind folder is itself a link, which assertInside already names
+        expect(r.stderr).toMatch(/resolves outside the project through a link/); // the kind folder is itself a link, which assertInside already names
         expect(fs.existsSync(path.join(sibling, 'beta.md'))).toBe(false);
       });
     });
@@ -370,7 +370,7 @@ describe('docs-folder.js: index keys, symbolic links and unsafe folders (br-8oh7
       for (const args of [['list'], upsertArgs('beta'), ['remove', '--key', 'alpha']]) {
         const r = script(...args);
         expect(r.status).toBe(2);
-        expect(r.stderr).toMatch(/index '\.docs-index\.json' resolves outside/);
+        expect(r.stderr).toMatch(/\.docs-index\.json resolves outside/);
       }
       expect(fs.readFileSync(target, 'utf8')).toBe(real);
     });
