@@ -3,7 +3,6 @@
 ## 6.0.37
 
 - Regenerated output for the local CI gate `output_paths` fix (patterns are refused there; use `output_files`).
-||||||| ce3b9cfc
 - Regenerated output for the analyze-requirements and validate-requirements open-marker wording (development 7.12.5).
 
 ## 6.0.36
