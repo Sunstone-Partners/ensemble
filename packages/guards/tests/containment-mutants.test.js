@@ -105,8 +105,8 @@ const CODEX_MUTANTS = [
 ];
 const BRIDGE_MUTANTS = [
   ['outer containment rethrows', (s) => sub(s, '} catch (_err) {\n        // Containment (REQ-006)', '} catch (_err) {\n        throw _err;\n        // Containment (REQ-006)'), /hostile input|ordinary command|fail closed/],
-  ['executor error on git push no longer blocks', (s) => sub(s, 'if (failsClosed(input)) {\n            return { blocked: true, reason: `guard error on a git push (\${hook.command})`', 'if (false) {\n            return { blocked: true, reason: `guard error on a git push (\${hook.command})`'), /git push must fail closed/],
-  ['executor error always blocks', (s) => sub(s, 'if (failsClosed(input)) {\n            return { blocked: true, reason: `guard error on a git push (\${hook.command})`', 'if (true) {\n            return { blocked: true, reason: `guard error on a git push (\${hook.command})`'), /ordinary command/],
+  ['executor error on git push no longer blocks', (s) => sub(s, 'if (failsClosed(input)) {\n            return { blocked: true, reason: `guard error on a \${failClosedKind(input)} (\${hook.command})`', 'if (false) {\n            return { blocked: true, reason: `guard error on a \${failClosedKind(input)} (\${hook.command})`'), /git push must fail closed/],
+  ['executor error always blocks', (s) => sub(s, 'if (failsClosed(input)) {\n            return { blocked: true, reason: `guard error on a \${failClosedKind(input)} (\${hook.command})`', 'if (true) {\n            return { blocked: true, reason: `guard error on a \${failClosedKind(input)} (\${hook.command})`'), /ordinary command/],
   ['any non-zero guard exit blocks', (s) => sub(s, 'if (result.exitCode === GUARD_DENY_EXIT) {', 'if (result.exitCode !== 0) {'), /non-deny guard exit/],
   ['a guard deny no longer blocks', (s) => sub(s, 'if (result.exitCode === GUARD_DENY_EXIT) {', 'if (false) {'), /guard deny \(exit 2\) must block/],
   ['a block is no longer thrown to the host', (s) => sub(s, "throw new Error(`[ensemble] \${verdict.reason}`);", 'return;'), /git push must fail closed|guard deny/],
