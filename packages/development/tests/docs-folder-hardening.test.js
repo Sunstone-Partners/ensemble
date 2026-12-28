@@ -148,21 +148,23 @@ describe('links that lead out of the project', () => {
     link(outside, 'docs/generated/guide');
     const refused = upsert('intro', 'guide');
     expect(refused.status).toBe(2);
-    expect(refused.stderr).toContain("'guide/intro.md' resolves outside the project through a link");
+    expect(refused.stderr).toContain("kind folder 'guide' resolves outside the project through a link");
     expect(outsideFiles()).toEqual([]);
     expect(upsert('intro', 'reference').status).toBe(0);
   });
 
-  test('an indexed document reached through a link to outside is not listed and not deleted', () => {
+  test('an indexed document reached through a link to outside is refused, and the file outside survives', () => {
     fs.writeFileSync(path.join(outside, 'secret.md'), 'keep me\n');
     link(outside, 'docs/generated/guide');
     writeIndex('docs/generated', {
       secret: { kind: 'guide', path: 'guide/secret.md', contentHash: HASH, fileSha: 'x', updatedAt: 'x' }
     });
-    expect(script('list').json).toEqual({ documents: [] });
-    expect(script('remove', '--key', 'secret').json).toEqual({ status: 'removed', key: 'secret' });
+    const listed = script('list');
+    expect(listed.status).toBe(2);
+    expect(listed.stderr).toMatch(/through a link/);
+    const removed = script('remove', '--key', 'secret');
+    expect(removed.status).toBe(2);
     expect(fs.readFileSync(path.join(outside, 'secret.md'), 'utf8')).toBe('keep me\n');
-    expect(readIndex('docs/generated').documents).toEqual({});
   });
 
   test('moving a document to a new kind does not delete its old file through a link to outside', () => {
@@ -171,7 +173,8 @@ describe('links that lead out of the project', () => {
     writeIndex('docs/generated', {
       intro: { kind: 'guide', path: 'guide/intro.md', contentHash: HASH, fileSha: 'x', updatedAt: 'x' }
     });
-    expect(upsert('intro', 'reference').json).toMatchObject({ action: 'updated', path: 'docs/generated/reference/intro.md' });
+    const moved = upsert('intro', 'reference');
+    expect(moved.status).toBe(2);
     expect(fs.readFileSync(path.join(outside, 'intro.md'), 'utf8')).toBe('keep me\n');
   });
 

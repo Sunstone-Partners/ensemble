@@ -200,5 +200,5 @@ character cap the module enforces); branch protection accepted a required check 
   works; it does not show how `dev`'s existing App-pinned hosted checks and `enforce_admins` interact with replacing
   them. The runbook's snapshot, apply, read-back and rollback steps have not been run against `dev`.
 - **Intermittent failures remain possible.** One flaky test was found and fixed. Others may exist; the retained log
-  (`.ensemble/local-ci-runs/logs/`) is how to find them.
+  (`$ENSEMBLE_LOCAL_CI_LOG_DIR`, else `~/.ensemble/local-ci/logs`) is how to find them.
 - A record copied verbatim from a real run satisfies `pr-merge` (honest-actor trust; see the runbook).

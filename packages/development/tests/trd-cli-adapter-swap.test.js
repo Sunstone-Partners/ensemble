@@ -374,8 +374,8 @@ describe("status (getBeadCounts) with a ~3 MB tracker.list response (PR 6 review
         const runnerPath = path.join(path.dirname(mutant.trdCliPath), 'toolchain', 'runner.js');
         mutateFile(
           runnerPath,
-          'stdout = execFileSync(argv[0], argv.slice(1), {\n' + '      maxBuffer: DEFAULT_MAX_BUFFER_BYTES,',
-          'stdout = execFileSync(argv[0], argv.slice(1), {'
+          'stdout = execFileSync(launch.file, launch.args, {\n' + '      maxBuffer: DEFAULT_MAX_BUFFER_BYTES,',
+          'stdout = execFileSync(launch.file, launch.args, {'
         );
 
         const mutantResult = run(

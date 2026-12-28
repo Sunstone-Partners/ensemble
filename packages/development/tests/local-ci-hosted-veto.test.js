@@ -119,8 +119,8 @@ describe('D1. every head-bound refusal of a local run publishes a failure status
     const first = await gate(w, { forceLocal: true });
     expect(first.body).toMatchObject({ ok: false, stage: 'run', posted: true, mergeReady: false });
     expect(w.gh.posts).toHaveLength(2);
-    expect(w.gh.posts[0]).toEqual({ repo: REPO, sha: HEAD, state: 'pending', context: CONTEXT, description: `ci-local running @ ${SHA8}` });
-    expect(w.gh.posts[1]).toEqual({ repo: REPO, sha: HEAD, state: 'failure', context: CONTEXT, description });
+    expect(w.gh.posts[0]).toEqual({ repo: REPO, sha: HEAD, state: 'pending', context: CONTEXT, description: `ci-local running @ ${SHA8}`, targetUrl: `https://github.com/${REPO}/pull/${PR}` });
+    expect(w.gh.posts[1]).toEqual({ repo: REPO, sha: HEAD, state: 'failure', context: CONTEXT, description, targetUrl: `https://github.com/${REPO}/pull/${PR}` });
 
     // what the probe showed: GitHub now holds the failure; the merge payload may well not (statuses [])
     const m = await merge(w, []);

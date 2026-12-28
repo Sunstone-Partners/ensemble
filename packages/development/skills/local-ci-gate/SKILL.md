@@ -129,6 +129,8 @@ also voided if the step left an untracked file outside the base config's
 planted untracked file can read as permission to pass and `.gitignore` cannot
 hide it, so a build that writes elsewhere must list that path.
 
+Baseline failures, log directory and status link: RUNBOOK.md.
+
 Steps get a minimal environment (PATH, CI, LANG, TERM, TMPDIR and a few more).
 `HOME` is a throwaway directory deleted afterwards, so a step cannot rewrite
 `~/.gitconfig` or read `~/.ssh`; the npm cache stays the maintainer's. A step sees

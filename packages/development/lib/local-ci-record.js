@@ -2,13 +2,16 @@
 
 /**
  * Local CI run record: build, parse and verify the compact status description
- * `ci-local <12-hex> | set:<8-hex> | log:<12-hex>` (at most 100 characters).
+ * `ci-local <12-hex> | set:<8-hex> | log:<12-hex>[ | baseline:<n>]` (at most 100 characters).
  *
  *   ci-local  first 12 hex of the git blob hash of the maintainer's trusted .ensemble/local-ci.yaml: the WHOLE config
  *             (steps, matrix, equivalents, exclusions), so this one field binds the command list that ran. 12 hex (48 bits),
  *             not 8, because it is the only field that does; the workflow-set hash below covers file names only.
  *   set       first 8 hex of sha256 over the sorted, de-duplicated workflow set
  *   log       first 12 hex of sha256 of the run log (the log is never embedded)
+ *   baseline  OPTIONAL, 1-999: the run passed only because that many failed steps also fail at the base commit
+ *             (tolerate_baseline_failures). Absent on a fully green run. verifyRecord refuses it unless the caller says
+ *             the trusted config allows it (`allowBaseline`), so a status cannot claim a tolerance the config never granted.
  *
  * The head SHA is implicit: it is the commit the status was posted on.
  * Pure functions, no I/O. FAIL CLOSED: malformed input yields `ok:false`
@@ -19,7 +22,7 @@ const crypto = require('crypto');
 
 const MAX_LENGTH = 100;
 const RUNNER_HEX = 12;
-const RECORD_RE = /^ci-local ([0-9a-f]{12}) \| set:([0-9a-f]{8}) \| log:([0-9a-f]{12})$/;
+const RECORD_RE = /^ci-local ([0-9a-f]{12}) \| set:([0-9a-f]{8}) \| log:([0-9a-f]{12})(?: \| baseline:([1-9][0-9]{0,2}))?$/;
 const HEX_RE = /^[0-9a-fA-F]+$/;
 const SHA_RE = /^[0-9a-fA-F]{40}$/;
 
@@ -45,7 +48,8 @@ function hashWorkflowSet(workflowSet) {
 
 function buildRecord(input) {
   if (input === null || typeof input !== 'object') return fail('input must be an object');
-  const { runnerBlobSha, workflowSet, log } = input;
+  const { runnerBlobSha, workflowSet, log, baseline } = input;
+  if (baseline !== undefined && !(Number.isInteger(baseline) && baseline >= 1 && baseline <= 999)) return fail('baseline must be an integer from 1 to 999 when given');
   if (typeof runnerBlobSha !== 'string' || runnerBlobSha.length < RUNNER_HEX || !HEX_RE.test(runnerBlobSha)) {
     return fail(`runnerBlobSha must be a hex git blob hash of at least ${RUNNER_HEX} characters`);
   }
@@ -58,7 +62,8 @@ function buildRecord(input) {
     set: set.hash,
     log: sha256Hex(log).slice(0, 12),
   };
-  const description = `ci-local ${fields.runner} | set:${fields.set} | log:${fields.log}`;
+  if (baseline !== undefined) fields.baseline = baseline;
+  const description = `ci-local ${fields.runner} | set:${fields.set} | log:${fields.log}${baseline !== undefined ? ` | baseline:${baseline}` : ''}`;
   if (description.length > MAX_LENGTH) return fail('description exceeds 100 characters');
   return { ok: true, description, fields };
 }
@@ -68,7 +73,7 @@ function parseRecord(description) {
   if (description.length > MAX_LENGTH) return fail('description exceeds 100 characters');
   const m = RECORD_RE.exec(description);
   if (!m) return fail('description is not a well-formed local CI record');
-  return { ok: true, fields: { runner: m[1], set: m[2], log: m[3] } };
+  return { ok: true, fields: { runner: m[1], set: m[2], log: m[3], ...(m[4] ? { baseline: Number(m[4]) } : {}) } };
 }
 
 /**
@@ -87,6 +92,10 @@ function verifyRecord(input) {
   if (!set.ok) return set;
 
   const result = { ok: true, fields: parsed.fields };
+  if (parsed.fields.baseline !== undefined && input.allowBaseline !== true) {
+    result.ok = false;
+    result.baselineMismatch = `the record says ${parsed.fields.baseline} failed step(s) were tolerated as baseline failures, but the trusted config does not set tolerate_baseline_failures`;
+  }
   // Commit SHAs are hex: compare case-insensitively (lower-cased).
   if (statusCommitSha.trim().toLowerCase() !== headSha.trim().toLowerCase()) {
     result.ok = false;

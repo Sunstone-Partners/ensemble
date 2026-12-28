@@ -313,7 +313,9 @@
  * `USERPROFILE` must declare those names in its own manifest `env[]` like any other variable
  * it needs -- this module does not add Windows base variables. On `win32` names match
  * case-insensitively (`Path` matches `PATH`), because Windows variable names are
- * case-insensitive and their casing depends on the launching shell.
+ * case-insensitive and their casing depends on the launching shell. A tool that installs on
+ * `win32` as a `.cmd` wrapper cannot be started without a shell; `./launch.js` replaces the
+ * wrappers it knows (the Azure CLI's `az`) with the interpreter they run, keeping `shell:false`.
  *
  * ## runCapabilitySync (TRD-025) -- known limit vs. the process-tree containment above
  *
@@ -339,6 +341,7 @@ const path = require('path');
 const Ajv = require('ajv');
 const { mapOutput } = require('./mapping');
 const { resolveAdapterOverrides } = require('./config');
+const { resolveLaunch } = require('./launch');
 const { applyStatusOverrides } = require('./status-overrides');
 const { redactSecrets } = require('../complexity-analyzer');
 
@@ -1529,14 +1532,16 @@ async function runCapabilityRaw(adapter, capability, args = {}, opts = {}) {
 
     let child;
     try {
+      // Windows only: a tool installed as a `.cmd` wrapper is replaced by what it runs (`./launch.js`).
+      const launch = resolveLaunch(argv, childEnv);
       child = execFile(
-        argv[0],
-        argv.slice(1),
+        launch.file,
+        launch.args,
         {
           maxBuffer: DEFAULT_MAX_BUFFER_BYTES,
           encoding: 'utf8',
           ...opts.execFileOptions,
-          env: childEnv,
+          env: launch.env,
           timeout: timeoutMs,
           killSignal: 'SIGKILL',
           shell: false
@@ -1781,11 +1786,12 @@ function runCapabilitySyncRaw(adapter, capability, args = {}, opts = {}) {
 
   let stdout;
   try {
-    stdout = execFileSync(argv[0], argv.slice(1), {
+    const launch = resolveLaunch(argv, childEnv);
+    stdout = execFileSync(launch.file, launch.args, {
       maxBuffer: DEFAULT_MAX_BUFFER_BYTES,
       encoding: 'utf8',
       ...opts.execFileOptions,
-      env: childEnv,
+      env: launch.env,
       timeout: timeoutMs,
       killSignal: 'SIGKILL',
       shell: false

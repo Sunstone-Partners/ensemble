@@ -45,6 +45,96 @@ function makeDeps(runGateImpl, fx, answer) {
   return { deps: { ...cli.defaultDeps(), postStatus: post, runGate, env: {}, prInfo: fx ? prInfoFor(fx, answer) : undefined }, post, runGate };
 }
 
+describe('gate: baseline-aware run (tolerate_baseline_failures)', () => {
+  const payloadOf = (repo, extra) => ({ repoRoot: repo.dir, headSha: repo.sha, baseRef: repo.baseRef, repo: REPO, pr: PR, ...extra });
+  const baselineFailure = (sha) => ({ kind: 'baseline-failure', step: 'test', node: 22, sha, failing: ['a.test.js :: a › old'], log: '/l/h.log', baselineLog: '/l/b.log' });
+  const tolerated = (sha) => ({
+    ...passing(sha),
+    nodes: [{ node: 22, ok: true, steps: [{ name: 'test', status: 'FAIL', baseline: true }] }],
+    baselineFailures: [baselineFailure(sha)],
+    baseline: { baseSha: 'b'.repeat(40), tolerated: true, steps: [] },
+  });
+
+  it('hands the runner the base commit only when the base-ref config opted in', async () => {
+    const off = maintainer();
+    const a = makeDeps(undefined, off);
+    await cli.runGateFlow(payloadOf(off, { dryRun: true }), a.deps);
+    expect(a.runGate.mock.calls[0][0].baseSha).toBeUndefined();
+
+    const on = maintainer(`${TRUSTED_TEXT}\ntolerate_baseline_failures: true\n`);
+    const b = makeDeps(undefined, on);
+    await cli.runGateFlow(payloadOf(on, { dryRun: true }), b.deps);
+    expect(b.runGate.mock.calls[0][0].baseSha).toBe(on.git('rev-parse', on.baseRef));
+  });
+
+  it('a run that passes only because its failures are baseline posts success, reports them, and binds them into the record log', async () => {
+    const repo = maintainer(`${TRUSTED_TEXT}\ntolerate_baseline_failures: true\n`);
+    const { deps, post } = makeDeps((o) => tolerated(o.headSha), repo);
+    const out = await cli.runGateFlow(payloadOf(repo), deps);
+    expect(out).toMatchObject({ ok: true, mergeReady: true, posted: true });
+    expect(out.baselineFailures).toHaveLength(1);
+    expect(out.baseline).toMatchObject({ tolerated: true });
+    expect(out.logDir).toBe(cli.logDir(deps));
+    // pending then success, each with a link
+    expect(post.calls.map((c) => c.state)).toEqual(['pending', 'success']);
+    expect(post.calls.every((c) => c.targetUrl === `https://github.com/${REPO}/pull/${PR}`)).toBe(true);
+    // the success text says so: the verified record format plus a baseline marker, and it verifies only under this config
+    expect(post.calls[1].description).toMatch(/^ci-local [0-9a-f]{12} \| set:[0-9a-f]{8} \| log:[0-9a-f]{12} \| baseline:1$/);
+    expect(out.record.baseline).toBe(1);
+    const plain = makeDeps((o) => ({ ...tolerated(o.headSha), baselineFailures: undefined }), repo);
+    await cli.runGateFlow(payloadOf(repo), plain.deps);
+    expect(plain.post.calls[1].description).toMatch(/^ci-local [0-9a-f]{12} \| set:[0-9a-f]{8} \| log:[0-9a-f]{12}$/);
+  });
+
+  describe('the merge side honours a baseline marker only under a config that allows it', () => {
+    const allowed = maintainer(`${TRUSTED_TEXT}\ntolerate_baseline_failures: true\n`);
+    const marked = buildRecord({ runnerBlobSha: allowed.short, workflowSet: WORKFLOW_SET, log: 'run', baseline: 1 });
+    const status = () => ({ context: CONTEXT, state: 'success', description: marked.description, sha: allowed.sha });
+    const mergeUnder = (repo, statuses = [status()]) =>
+      cli.runMerge(
+        { headSha: allowed.sha, baseRef: repo.baseRef, statuses, repoRoot: repo.dir, repo: REPO, pr: PR },
+        { ...cli.defaultDeps(), prInfo: prInfoFor(repo), ghApi: statusesApi(asGithub(statuses)) }
+      );
+    const cfgOf = (tolerate) => {
+      const c = cli.runConfig({ repoRoot: allowed.dir, baseRef: allowed.baseRef }, cli.defaultDeps());
+      return { configBlobSha: allowed.blob, approvalSet: { ...c.approvalSet, tolerateBaselineFailures: tolerate } };
+    };
+    const verdict = (cfg) => cli.localRunVerdict({ ghApi: statusesApi(asGithub([status()])) }, { repo: REPO, headSha: allowed.sha, cfg });
+
+    it('runMerge: a baseline-marked success is merge-ready when tolerate_baseline_failures is true', () => {
+      expect(mergeUnder(allowed)).toMatchObject({ ok: true, mergeReady: true, record: { baseline: 1 } });
+    });
+
+    it('localRunVerdict: the marked success clears when the config allows it, and vetoes when it does not', () => {
+      expect(verdict(cfgOf(true)).kind).toBe('verified');
+      const refused = verdict(cfgOf(false));
+      expect(refused.kind).toBe('veto');
+      expect(refused.reason).toMatch(/tolerate_baseline_failures/);
+    });
+  });
+
+  it('merge refuses a baseline-marked success when the base-ref config does not allow tolerating baseline failures', async () => {
+    const allowed = maintainer(`${TRUSTED_TEXT}\ntolerate_baseline_failures: true\n`);
+    const { deps, post } = makeDeps((o) => tolerated(o.headSha), allowed);
+    await cli.runGateFlow(payloadOf(allowed), deps);
+    const marked = post.calls[1].description;
+    const mergePayload = (repo, description) => ({
+      headSha: repo.sha,
+      baseRef: repo.baseRef,
+      repoRoot: repo.dir,
+      repo: REPO,
+      pr: PR,
+      statuses: [{ sha: repo.sha, state: 'success', context: CONTEXT, description }],
+    });
+    // the same description under a config without the key: refused
+    const off = maintainer();
+    const offRun = makeDeps(undefined, off);
+    const refused = await cli.runMerge(mergePayload(off, marked.replace(/ci-local [0-9a-f]{12}/, `ci-local ${off.short}`)), offRun.deps);
+    expect(refused).toMatchObject({ ok: false, mergeReady: false });
+    expect(JSON.stringify(refused)).toMatch(/tolerate_baseline_failures/);
+  });
+});
+
 const SMUGGLED = [
   ['config', TRUSTED_TEXT],
   ['config', { workflows: [] }],
@@ -89,8 +179,10 @@ describe('gate: payload cannot carry config or runner options', () => {
     await cli.runGateFlow({ repoRoot: repo.dir, headSha: repo.sha, baseRef: repo.baseRef, repo: REPO, pr: PR, dryRun: true }, deps);
     const options = runGate.mock.calls[0][0];
     expect(Object.keys(options).sort()).toEqual(['approvalSet', 'equivalents', 'excludedSteps', 'failureLogDir', 'headSha', 'repoRoot', 'secretNames']);
-    // where failing-step logs go is fixed by the CLI under the repo's gitignored runs directory, never taken from the payload
-    expect(options.failureLogDir).toBe(require('path').join(repo.dir, '.ensemble', 'local-ci-runs', 'logs'));
+    // where failing-step logs go is fixed by the CLI (one well-known directory outside every worktree), never taken from the payload
+    expect(options.failureLogDir).toBe(cli.logDir(deps));
+    expect(cli.logDir({ env: {} })).toBe(require('path').join(require('os').homedir(), '.ensemble', 'local-ci', 'logs'));
+    expect(cli.logDir({ env: { ENSEMBLE_LOCAL_CI_LOG_DIR: '/var/ci-logs' } })).toBe('/var/ci-logs');
     expect(options.approvalSet.checks.map((c) => c.matrix['node-version']).filter(Boolean)).toEqual([22, 24]);
   });
 
