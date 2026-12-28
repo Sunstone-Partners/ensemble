@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.0.38
+
+- Regenerated the local-ci-gate bundle for the baseline-aware local CI gate (development 7.12.6).
+
 ## 6.0.36
 
 - Regenerated the local-ci-gate bundle for the `output_paths` file-pattern support and the exact-match fix (#731).

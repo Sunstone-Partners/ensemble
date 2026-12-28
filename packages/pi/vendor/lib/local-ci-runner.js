@@ -491,7 +491,9 @@ function requiredNodeVersions(approvalSet) {
 function worstCaseMs(approvalSet, options) {
   const perStep = options && Number.isFinite(options.stepTimeoutMs) && options.stepTimeoutMs > 0 ? options.stepTimeoutMs : DEFAULT_STEP_TIMEOUT_MS;
   const steps = approvalSet && Array.isArray(approvalSet.steps) ? approvalSet.steps.length : 0;
-  return requiredNodeVersions(approvalSet || {}).length * (DEFAULT_STEP_TIMEOUT_MS + steps * perStep);
+  const one = requiredNodeVersions(approvalSet || {}).length * (DEFAULT_STEP_TIMEOUT_MS + steps * perStep);
+  // The baseline comparison runs the same steps once more at the base commit, still under the same lock.
+  return approvalSet && approvalSet.tolerateBaselineFailures === true ? 2 * one : one;
 }
 
 /* --------------------------------------------------------------- reporting */
@@ -537,6 +539,41 @@ function failureEvidence(text) {
     return `failing tests (extracted):\n${parts.join('\n\n')}\n--- output tail ---\n`;
   } catch {
     return '';
+  }
+}
+
+/**
+ * The identities of the failing tests in a jest step's output, for the baseline comparison, or null when they cannot be
+ * told apart (no `FAIL <file>` line, a suite that failed to run, a failing file with no `●` block, or no blocks at all).
+ * An id is `<file> :: <test title>` taken from jest's `●` blocks under the `FAIL <file>` header they follow; the summary
+ * jest repeats at the end yields the same ids and the Set drops them. The input must already be redacted. Never throws.
+ * Fail closed: null means "cannot classify", and the caller then treats the failure as the head's own.
+ */
+function failingTestIds(text) {
+  try {
+    const src = String(text || '').replace(/\u001b\[[0-9;]*m/g, '');
+    const ids = new Set();
+    const filesWithBlocks = new Set();
+    const failFiles = new Set();
+    let current = null;
+    for (const line of src.split('\n')) {
+      const f = /^[ \t]*FAIL[ \t]+(\S.*?)[ \t]*$/.exec(line);
+      if (f) {
+        current = f[1];
+        failFiles.add(current);
+        continue;
+      }
+      const b = /^[ \t]*●[ \t]+(\S.*?)[ \t]*$/.exec(line);
+      if (!b || /^Console\b/.test(b[1])) continue;
+      if (/^Test suite failed to run\b/.test(b[1]) || current === null) return null;
+      ids.add(`${current} :: ${b[1]}`);
+      filesWithBlocks.add(current);
+    }
+    if (ids.size === 0 || failFiles.size === 0) return null;
+    for (const file of failFiles) if (!filesWithBlocks.has(file)) return null;
+    return [...ids].sort();
+  } catch {
+    return null;
   }
 }
 
@@ -840,6 +877,63 @@ function validateSteps(steps) {
  * PR head is loaded or executed by the runner itself: head files are read as data
  * (workflow YAML) to detect drift, never as a step list or a verdict.
  */
+const stepKey = (major, name) => `${major}:${name}`;
+const FULL_SHA_RE = /^[0-9a-f]{40}$/i;
+
+/**
+ * Baseline-aware verdict. Called after the head's run when it failed and the base-ref config opted in
+ * (`tolerate_baseline_failures`). Runs the same trusted steps at the BASE commit (a second clean clone, same gate lock) and
+ * compares the failing tests of each failed step: a failure is `baseline` only when the step also failed at the base with the
+ * same exit status and EVERY failing test id at the head is also failing there. Anything else is `introduced` and blocks.
+ * It is skipped, and the run stays red, unless every failure of the run is a plain failed step with identifiable failing
+ * tests (a tampered clone, an unmirrored step, a timeout or output nobody can parse is never tolerated), the base commit is
+ * a full SHA different from the head, and the base run itself reached its steps (no clone, node or tamper failure).
+ * Mutates `result` (moves tolerated failures to `result.baselineFailures`, recomputes `ok`) and returns true when it did.
+ */
+function classifyBaseline({ result, steps, opts, sha, stepInfo, injected, stepKey: keyOf }) {
+  const baseSha = opts.baseSha;
+  if (typeof baseSha !== 'string' || !FULL_SHA_RE.test(baseSha) || baseSha.toLowerCase() === String(sha).toLowerCase()) return false;
+  if (result.failures.some((f) => f.kind !== 'step-failed')) return false;
+  const headInfo = (f) => stepInfo.get(keyOf(f.node, f.step));
+  if (result.failures.some((f) => { const i = headInfo(f); return !i || i.ids === null || !Number.isInteger(i.exit); })) return false;
+
+  const baseInfo = new Map();
+  const baseRun = runGate(
+    { ...opts, headSha: baseSha, baseSha: undefined, baselineRun: true, stepInfoSink: baseInfo, failureLogDir: opts.baselineLogDir || opts.failureLogDir },
+    injected
+  );
+  if (!baseRun || (baseRun.failures || []).some((f) => f.kind !== 'step-failed') || !Array.isArray(baseRun.nodes) || baseRun.nodes.length === 0) {
+    result.baseline = { baseSha, tolerated: false, error: 'the base commit could not be run, so its failures are unknown' };
+    return true;
+  }
+
+  const baselineFailures = [];
+  const remaining = [];
+  const report = [];
+  for (const f of result.failures) {
+    const h = headInfo(f);
+    const b = baseInfo.get(keyOf(f.node, f.step));
+    const baseIds = new Set(b && b.ids ? b.ids : []);
+    const introduced = b && b.ids && b.exit === h.exit ? h.ids.filter((id) => !baseIds.has(id)) : h.ids;
+    report.push({ step: f.step, node: f.node, failing: h.ids.length, introduced: introduced.slice(0, 20), baselineLog: b ? b.log : null });
+    if (introduced.length === 0) baselineFailures.push({ ...f, kind: 'baseline-failure', failing: h.ids, baselineLog: b.log, log: h.log });
+    else remaining.push(f);
+  }
+  result.baseline = { baseSha, tolerated: remaining.length === 0, steps: report };
+  if (baselineFailures.length === 0) return true;
+  result.baselineFailures = baselineFailures;
+  result.failures = remaining;
+  for (const n of result.nodes) {
+    for (const st of n.steps) {
+      if (st.status === 'FAIL' && baselineFailures.some((f) => f.node === n.node && f.step === st.name)) st.baseline = true;
+    }
+    n.ok = executedMatches(n.steps, steps) && n.steps.every((x) => x.status === 'PASS' || x.baseline === true);
+  }
+  const versions = requiredNodeVersions(opts.approvalSet);
+  result.ok = result.failures.length === 0 && result.nodes.length === versions.length && result.nodes.every((n) => n.ok);
+  return true;
+}
+
 function runGate(options, injected) {
   const deps = { ...defaultDeps(), ...(injected || {}) };
   const opts = options || {};
@@ -920,6 +1014,9 @@ function runGate(options, injected) {
   // holds the process group of each step process that still had a member when its step ended. Only a process the runner's
   // own process runner started (it reports a pid) can carry the marker, so a fake runner that reports none starts none.
   const marker = crypto.randomBytes(16).toString('hex');
+  // Failing steps' exit status, log file and failing-test ids by node and step: input to the baseline comparison. A nested
+  // baseline run reports its own into `opts.stepInfoSink`.
+  const stepInfo = opts.stepInfoSink instanceof Map ? opts.stepInfoSink : new Map();
   const stepGroups = new Set();
   let startedProcess = false;
   const runCmd = (cmd, runOpts) => {
@@ -962,7 +1059,9 @@ function runGate(options, injected) {
         }
         workflows.push({ file: wf.file, doc });
       }
-      result.unmirrored = findUnmirroredSteps({
+      // A baseline run (the base commit, run only to compare failing tests) is not attested: the base's workflows are not the
+      // head's, and the head's own run already compared them.
+      result.unmirrored = opts.baselineRun === true ? [] : findUnmirroredSteps({
         workflows,
         approvalSet: opts.approvalSet,
         runnable: steps,
@@ -1018,6 +1117,12 @@ function runGate(options, injected) {
               ? `step ${s.name} timed out after ${Math.round((opts.stepTimeoutMs || DEFAULT_STEP_TIMEOUT_MS) / 1000)}s (hung?)`
               : `step "${s.name}" failed on Node ${major} at ${sha} (exit ${r.status})`;
             fail('step-failed', s.name, major, `${why}${logFile ? `; full output: ${logFile}` : ''}: ${failureReport(r.stdout, r.stderr, secretValues)}`);
+            // Kept for the baseline comparison only (never part of the result): a timed-out step has no usable output.
+            stepInfo.set(stepKey(major, s.name), {
+              exit: r.status,
+              log: logFile,
+              ids: r.timedOut ? null : failingTestIds(redact(`${r.stdout}\n${r.stderr}`, secretValues)),
+            });
           }
           // After EVERY step, whether it passed or not: a step may only leave untracked files under the base config's
           // output_paths. Anything else is a file the next command (or this step's own test) could read as permission.
@@ -1060,6 +1165,19 @@ function runGate(options, injected) {
 
   let out = evaluate();
 
+  // Baseline classification (opt-in from the base-ref config): see classifyBaseline. It only ever moves a failed STEP whose
+  // failing tests are all red at the base commit too; every other failure of the run is untouched and still blocks.
+  if (opts.baselineRun !== true && opts.approvalSet.tolerateBaselineFailures === true && result.failures.length > 0) {
+    try {
+      const baseline = classifyBaseline({ result, steps, opts, sha, stepInfo, injected, stepKey });
+      if (baseline) out = finish();
+    } catch (err) {
+      // Never change a verdict on a problem here: the run stays exactly as it was (red).
+      result.baseline = { baseSha: opts.baseSha || null, tolerated: false, error: `baseline comparison failed: ${err.message}` };
+      out = finish();
+    }
+  }
+
   // The end of the run, on EVERY path that returned a result after a step process was started (pass, step failure, timeout,
   // tamper refusal, runner-error): kill what the steps left running BEFORE the clone and the scratch home are removed and
   // before this returns (the caller publishes its final status after that). Reported, not judged: no verdict changes here.
@@ -1096,6 +1214,7 @@ function executedMatches(executed, steps) {
 }
 
 module.exports = {
+  failingTestIds,
   defaultDeps,
   runGate,
   cloneAtSha,

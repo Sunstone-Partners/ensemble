@@ -297,7 +297,7 @@ function runRecord(payload) {
 }
 
 /** Runner options built ONLY from the maintainer's validated config. */
-function runnerOptions(repoRoot, headSha, cfg) {
+function runnerOptions(repoRoot, headSha, cfg, deps) {
   return {
     repoRoot,
     headSha,
@@ -308,8 +308,22 @@ function runnerOptions(repoRoot, headSha, cfg) {
     secretNames: cfg.approvalSet.secretNames,
     // A failing step's FULL output is kept here (redacted, capped, owner-only); the report keeps only a short tail. The
     // directory is under .ensemble/local-ci-runs/, which is gitignored, and the stale-clone sweep skips it (not a SHA name).
-    failureLogDir: path.join(repoRoot, '.ensemble', 'local-ci-runs', 'logs'),
+    failureLogDir: logDir(deps),
+    // Only when the BASE-ref config opted in (tolerate_baseline_failures); the runner compares at this commit.
+    ...(cfg.approvalSet.tolerateBaselineFailures === true ? { baseSha: cfg.baseSha } : {}),
   };
+}
+
+/**
+ * One well-known place for every run's logs, outside every worktree: `$ENSEMBLE_LOCAL_CI_LOG_DIR`, else
+ * `~/.ensemble/local-ci/logs` (beside the gate lock under `~/.ensemble/locks`). File names carry the commit SHA, the Node
+ * major and the step, so runs of different worktrees, heads and the base commit (baseline runs) do not collide.
+ */
+function logDir(deps) {
+  const env = (deps && deps.env) || process.env;
+  const configured = env.ENSEMBLE_LOCAL_CI_LOG_DIR;
+  if (typeof configured === 'string' && configured.trim() !== '') return path.resolve(configured);
+  return path.join(require('os').homedir(), '.ensemble', 'local-ci', 'logs');
 }
 
 /**
@@ -347,7 +361,7 @@ async function runRun(payload, deps) {
   const cfg = loadGateConfig(deps, repoRoot, baseRef, headSha);
   if (!cfg.ok) return { ok: false, error: `local CI config invalid: ${cfg.problems.join('; ')}` };
   // `run` clones and runs the same CI as `gate`, so it queues behind the same lock and is refused the same way.
-  const options = runnerOptions(repoRoot, headSha, cfg);
+  const options = runnerOptions(repoRoot, headSha, cfg, deps);
   const held = await underGateLock(deps, cfg, options, () => deps.runGate(options, deps.runnerDeps));
   if (held.refusal) return { ok: false, stage: 'lock', error: held.refusal.error, ...held.refusal.fields };
   if (!isObject(held.value)) return held.value;
@@ -750,7 +764,7 @@ async function runGateFlow(payload, deps) {
   const post = async (state, description) => {
     if (typeof deps.postStatus !== 'function') return { published: false, reason: 'no postStatus is available' };
     try {
-      const answer = await deps.postStatus({ repo: payload.repo, sha: headSha, state, context: cfg.approvalSet.statusContext, description });
+      const answer = await deps.postStatus({ repo: payload.repo, sha: headSha, state, context: cfg.approvalSet.statusContext, description, targetUrl: `https://github.com/${payload.repo}/pull/${pr}` });
       return isObject(answer) ? answer : { published: false, reason: 'postStatus returned no result' };
     } catch (err) {
       return { published: false, reason: `postStatus threw: ${err && err.message ? err.message : String(err)}` };
@@ -765,7 +779,7 @@ async function runGateFlow(payload, deps) {
   // crash, a SIGKILL, a timeout, a failed final post or a transient failure therefore leaves the LATEST status pending,
   // which vetoes hosted acceptance (localRunVerdict). A gate that cannot record that it is starting does not start: a run
   // it cannot record is a run that could fail unseen. The pending post is inside the lock, so a refused lock posts nothing.
-  const options = runnerOptions(repoRoot, headSha, cfg);
+  const options = runnerOptions(repoRoot, headSha, cfg, deps);
   const held = await underGateLock(deps, cfg, options, async () => {
     if (!dryRun) {
       report.pending = await post('pending', `ci-local running @ ${headSha.slice(0, 8)}`);
@@ -787,6 +801,11 @@ async function runGateFlow(payload, deps) {
   const result = held.value.result;
   report.stage = 'run';
   report.nodes = (result.nodes || []).map((n) => ({ node: n.node, ok: n.ok }));
+  // Failures that are also red at the base commit and so do not block (only when the base-ref config opted in), the
+  // comparison itself, and where the logs of this run are kept.
+  if (Array.isArray(result.baselineFailures) && result.baselineFailures.length > 0) report.baselineFailures = result.baselineFailures;
+  if (result.baseline) report.baseline = result.baseline;
+  report.logDir = options.failureLogDir;
 
   const passed =
     result.ok === true &&
@@ -829,7 +848,7 @@ async function runGateFlow(payload, deps) {
   const record = buildRecord({
     runnerBlobSha: cfg.configBlobSha,
     workflowSet: cfg.approvalSet.workflows.map((w) => w.file),
-    log: JSON.stringify({ sha: headSha, nodes: result.nodes }),
+    log: JSON.stringify({ sha: headSha, nodes: result.nodes, ...(report.baselineFailures ? { baseline: result.baseline } : {}) }),
   });
   if (!record.ok) {
     // The pending stays: no record was written, so the run is not attested and hosted acceptance stays vetoed.
@@ -913,6 +932,7 @@ module.exports = {
   runRollout,
   runMerge,
   runGateFlow,
+  logDir,
   localRunVerdict,
   HANDLERS,
   MAX_STDIN_BYTES,

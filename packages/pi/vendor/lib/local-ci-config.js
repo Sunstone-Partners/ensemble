@@ -14,13 +14,13 @@
  *   checks:[{workflow, job, matrix}], excluded:[{workflow, job, reason}],
  *   excludedSteps:[{workflow, job, step, reason}], steps:[{name, cmd}],
  *   equivalents:[{workflowStep, runs}], secretNames:[envVarName], outputPaths:[repoRelativePath], outputFiles:[repoRelativeFile],
- *   statusContext, botReview:{ skipped, logins } }
+ *   statusContext, tolerateBaselineFailures:boolean, botReview:{ skipped, logins } }
  */
 
 const yaml = require('js-yaml');
 
 const TOP_REQUIRED = ['workflows', 'steps', 'status_context'];
-const TOP_ALLOWED = ['workflows', 'steps', 'excluded', 'excluded_steps', 'equivalents', 'secret_names', 'output_paths', 'output_files', 'status_context', 'bot_reviewers', 'hosted_reuse'];
+const TOP_ALLOWED = ['workflows', 'steps', 'excluded', 'excluded_steps', 'equivalents', 'secret_names', 'output_paths', 'output_files', 'status_context', 'bot_reviewers', 'hosted_reuse', 'tolerate_baseline_failures'];
 
 function isObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -343,6 +343,9 @@ function validateConfig(source) {
   if ('status_context' in config && !isText(config.status_context)) {
     problems.push('status_context: must be non-empty text');
   }
+  if ('tolerate_baseline_failures' in config && typeof config.tolerate_baseline_failures !== 'boolean') {
+    problems.push('tolerate_baseline_failures: must be true or false');
+  }
   if ('app_id' in config) {
     problems.push('app_id: the GitHub App was removed; the gate posts the status with the maintainer\'s own gh login, so delete the app_id key');
   }
@@ -390,6 +393,9 @@ function validateConfig(source) {
       outputPaths,
       outputFiles,
       statusContext: config.status_context.trim(),
+      // Opt-in, from the BASE-ref config only: a step that fails at the head only on tests that also fail at the base
+      // commit does not block (see runner baseline classification). Absent -> false: every red step blocks.
+      tolerateBaselineFailures: config.tolerate_baseline_failures === true,
       botReview,
       hostedReuse,
     },
