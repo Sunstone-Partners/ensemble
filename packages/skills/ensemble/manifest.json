@@ -910,6 +910,9 @@
     "detect.js": [
       "packages/development/lib/toolchain/detect.js"
     ],
+    "launch.js": [
+      "packages/development/lib/toolchain/launch.js"
+    ],
     "mapping.js": [
       "packages/development/lib/toolchain/mapping.js"
     ],

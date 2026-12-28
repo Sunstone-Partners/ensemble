@@ -247,16 +247,23 @@ function generate({ root = ROOT, output = path.join(root, 'packages/skills'), ch
     const old = JSON.parse(fs.readFileSync(oldPath, 'utf8'));
     for (const rel of Object.keys(old.files)) if (!files.has(rel)) stale.push(safePath(output, rel));
   }
+  // The vendored tree under ensemble/node_modules/ is excluded by .gitignore and reproduced on demand by
+  // vendor-bundle-deps, so it is never committed and a fresh checkout has none of it. Checking it would report every
+  // vendored file as missing on every clean checkout, so the check covers the committed mirror only. The vendored
+  // tree is verified against npm's installed copy by scripts/vendor-bundle-deps.js --check.
+  const isVendored = (rel) => rel.startsWith('ensemble/node_modules/');
   const changed = [...files].filter(([rel, bytes]) => {
+    if (check && isVendored(rel)) return false;
     const dest = safePath(output, rel);
     return !fs.existsSync(dest) || !fs.readFileSync(dest).equals(bytes) || (fs.statSync(dest).mode & 0o777) !== bytes.fileMode;
   });
-  if (check && (changed.length || stale.length)) throw new Error(`Skills bundle is stale: ${changed.length} changed, ${stale.length} removed; run npm run generate:skills`);
+  const removed = check ? stale.filter((dest) => !isVendored(path.relative(output, dest))) : stale;
+  if (check && (changed.length || removed.length)) throw new Error(`Skills bundle is stale: ${changed.length} changed, ${removed.length} removed; run npm run generate:skills`);
   if (!check) {
     writeFiles(output, files);
     for (const dest of stale) if (fs.existsSync(dest)) fs.unlinkSync(dest);
   }
-  return { files: files.size, changed: changed.length, removed: stale.length, check };
+  return { files: files.size, changed: changed.length, removed: removed.length, check };
 }
 
 if (require.main === module) {
