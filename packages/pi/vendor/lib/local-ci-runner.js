@@ -590,30 +590,55 @@ function failingTestIds(text) {
 }
 
 /**
- * Jest's own report, and the npm wrapper around it, as lines: anything indented (failure blocks, code frames, stack traces,
- * console output), blank lines, `PASS`/`FAIL`/`RUNS` headers, the end summary, npm's `> pkg@1 test` echo and its warn/notice
- * lines. Every other line of a failed step's output is something the jest failure blocks do not account for.
+ * Jest's own report, and the npm wrapper around it, as lines. Matched case-sensitively and exactly, because a tool that
+ * merely prints a line that starts with `fail`, `Pass` or `FAIL:` must not be taken for jest:
+ *   - a header: `PASS|FAIL|RUNS <path>` (optionally a project name first, optionally jest's ` (5.2 s)` suffix), where the
+ *     path token has a `/` or a `.`, so `FAIL: schema drift` and `FAIL schema drift in api.json` are not headers;
+ *   - the end summary (`Test Suites:`, `Tests:`, `Snapshots:`, `Time:`, `Ran all test suites`, `Summary of all failing tests`);
+ *   - npm's `> pkg@1 test` echo and its `npm warn` / `npm notice` lines.
+ * Indented lines are jest's only INSIDE a block (see residualSignals), never on their own.
  */
-const ACCOUNTED_LINE = /^(?:\s|PASS\b|FAIL\b|RUNS\b|(?:Test Suites|Tests|Snapshots|Time):|Ran all test suites|Summary of all failing tests|> |npm (?:warn|notice)\b)/i;
+const JEST_HEADER = /^(?:PASS|FAIL|RUNS)[ \t]+(?:\S+[ \t]+)?\S*[/.]\S*(?:[ \t]+\(\d+(?:\.\d+)?[ \t]*m?s\))?[ \t]*$/;
+const ACCOUNTED_LINE = /^(?:(?:Test Suites|Tests|Snapshots|Time):|Ran all test suites|Summary of all failing tests|> |npm (?:warn|notice)\b)/;
 const STRONG_SIGNAL = /^(?:npm (?:ERR!|error)\b|Jest:|✖)/;
 
 /**
  * The lines of a failed step's output that the jest failure blocks do NOT account for, for the baseline comparison: the
  * caller requires every one at the head to be present at the base too, so a failure the parser does not recognise (a workspace
- * whose command died, a linter, a coverage threshold, any other line shape) is the head's own. Fail closed by construction:
- * it does not look for known-bad shapes, it takes every line that is not known jest report. Two kinds, both normalised so
- * that two runs of the same failure compare equal: a clone path (the commit SHA), a run timestamp (npm names its debug log by
- * one) and whitespace in both; and, for the lines that are not an `npm error`, `Jest:` or `✖` line, digit runs too (a count,
- * a duration, a port). The strong lines keep their digits, because "2 problems" and "5 problems" are different failures.
- * Input must already be redacted; never throws.
+ * whose command died, a linter, a coverage threshold, any other line shape, indented or not) is the head's own. Fail closed by
+ * construction: it does not look for known-bad shapes, it takes every line that is not known jest report.
+ *
+ * What is accounted for: blank lines; the lines ACCOUNTED_LINE and JEST_HEADER name; and an indented line that sits INSIDE a
+ * jest block, meaning it follows a jest header, a `●` failure header or the summary with no unindented non-jest line in between
+ * (a failure block's code frame, a stack trace, a `console.log` block). An unindented line that jest does not print ends the
+ * block, so an indented error after it is compared like any other line.
+ *
+ * Two kinds of residue, both normalised so that two runs of the same failure compare equal: a clone path (the commit SHA), a run
+ * timestamp (npm names its debug log by one) and whitespace in both; and, for the lines that are not an `npm error`, `Jest:` or
+ * `✖` line, digit runs too (a count, a duration, a port). The strong lines keep their digits, because "2 problems" and
+ * "5 problems" are different failures. Input must already be redacted; never throws.
  */
 function residualSignals(text) {
   try {
     const src = String(text || '').replace(/\u001b\[[0-9;]*m/g, '');
     const out = new Set();
+    let inBlock = false;
     for (const raw of src.split('\n')) {
+      if (raw.trim() === '') continue;
+      const indented = /^\s/.test(raw);
       const strong = STRONG_SIGNAL.test(raw.trim());
-      if (!strong && ACCOUNTED_LINE.test(raw)) continue;
+      if (!strong) {
+        if (!indented && (JEST_HEADER.test(raw) || ACCOUNTED_LINE.test(raw))) {
+          inBlock = !/^> |^npm /.test(raw);
+          continue;
+        }
+        if (indented && /^\s*●\s/.test(raw)) {
+          inBlock = true;
+          continue;
+        }
+        if (indented && inBlock) continue;
+      }
+      inBlock = false;
       let line = raw
         .trim()
         .replace(/[0-9a-f]{40}/gi, '<sha>')

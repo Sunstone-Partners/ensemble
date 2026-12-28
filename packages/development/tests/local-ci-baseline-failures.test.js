@@ -191,6 +191,26 @@ describe('residualSignals', () => {
     ]);
   });
 
+  test.each([
+    ['FAIL: schema drift in api.json'],
+    ['fail: lint'],
+    ['Pass 0 of 4 gates'],
+    ['FAIL schema drift in api.json'],
+    ['RUNS: 3 workers died'],
+    ['pass 1 fail 2'],
+  ])('a non-jest line that only starts like a jest one (%s) is kept, never taken for jest\'s report', (line) => {
+    expect(residualSignals(`${line}\n`)).toHaveLength(1);
+  });
+
+  test('indented lines are jest\'s only inside a jest block', () => {
+    // alone, or after a line jest does not print, an indented line is residue
+    expect(residualSignals('  indented error alone\n')).toEqual(['indented error alone']);
+    expect(residualSignals('FAIL tests/a.test.js\n  ● a\n    frame\nlint failed\n  indented after non-jest\n')).toEqual(['indented after non-jest', 'lint failed']);
+    // inside a block (failure header, frame, console block, project-name header) it is jest's
+    expect(residualSignals('FAIL tests/a.test.js (5.2 s)\n  ● a › b\n\n    expect(1)\n      at x (a.js:1:1)\n')).toEqual([]);
+    expect(residualSignals('PASS server tests/a.test.js\n  console.log\n    hello\n')).toEqual([]);
+  });
+
   test('a per-run timestamp in npm\'s debug-log line does not make two runs of one failure differ', () => {
     const line = (t) => `npm error A complete log of this run can be found in: /home/u/.npm/_logs/${t}-debug-0.log`;
     expect(residualSignals(line('2026-12-28T10_11_23_123Z'))).toEqual(residualSignals(line('2026-12-28T11_59_01_987Z')));
@@ -220,6 +240,17 @@ describe('runGate with tolerate_baseline_failures', () => {
     const { result } = gate({ tolerate: true, at: { head: died('workspace packages/foo: command "build" exited with code 3'), base: red([A]) } });
     expect(result.ok).toBe(false);
     expect(result.baseline.steps[0].introduced).toEqual(['(not part of a jest failure) workspace packages/foo: command "build" exited with code #']);
+  });
+
+  test.each([
+    ['an unindented line that starts like a jest header', 'FAIL: schema drift in api.json'],
+    ['a line that starts with "Pass"', 'Pass 0 of 4 gates'],
+    ['an indented error after a line jest does not print', 'lint failed\n  src/x.js: unexpected token'],
+  ])('%s at the head only blocks even when every jest failure is baseline', (_name, extra) => {
+    const head = { status: 1, stdout: `${jestOutput([A])}\n${extra}\n`, stderr: '' };
+    const { result } = gate({ tolerate: true, at: { head, base: red([A]) } });
+    expect(result.ok).toBe(false);
+    expect(result.baseline.steps[0].introduced.length).toBeGreaterThan(0);
   });
 
   test('the same unlisted line at the base, with different numbers and a different timestamp, is baseline', () => {
