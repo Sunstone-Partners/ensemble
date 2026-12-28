@@ -126,7 +126,8 @@ bot_reviewers: []
 
 # Untracked files the steps may legitimately leave behind. Anything else a step creates fails the run
 # (`unexpected-output`), because an untracked file is the one thing a step could plant that a later command
-# reads as permission to pass. Plain repo-relative paths only (no globs), and setting this key REPLACES the
+# reads as permission to pass. `output_paths` entries are plain repo-relative paths (directory prefixes) or a file
+# pattern with one `*` in its last segment; named files go in `output_files` below. Setting this key REPLACES the
 # defaults, so they are listed again. This repository is an npm workspace monorepo, so installs and builds also
 # write into each workspace: `npm ci` fills each workspace's own node_modules, and the generators and the test
 # run build TypeScript into packages/pi/dist and packages/agent-core/dist. The root entries do not cover those.
@@ -141,3 +142,26 @@ output_paths:
   - packages/pi-extension/node_modules
   - packages/pi/dist
   - packages/agent-core/dist
+  # beads_rust runtime state: a step that opens the tracker (br/bv) creates these local-only files (all listed in
+  # .beads/.gitignore, or in its lock-file family). They live under output_files, matched exactly, never as directory
+  # prefixes: the check lists untracked files without consulting .gitignore, so a planted file under a named runtime file
+  # (`.beads/beads.db-wal/redirect`) must stay unexpected output. Three lock files carry a per-checkout hash in their
+  # name, so they are patterns (one * in the last segment).
+output_files:
+  - .beads/beads.db
+  - .beads/beads.db-wal
+  - .beads/beads.db-shm
+  - .beads/daemon.lock
+  - .beads/.write.lock
+  - .beads/.sync.lock
+  - .beads/sync-state.json
+  - .beads/.br-db-openers-*.lock
+  - .beads/.br-db-write-*.lock
+  - .beads/.br-jsonl-write-*.lock
+  # SQLite backend (fsqlite) namespace markers, WAL certificates and the migration-state receipt: all
+  # local-only beads_rust runtime state, all already listed in .beads/.gitignore. The names carry a
+  # suffix, so they are patterns rather than fixed names.
+  - .beads/beads.db-fsqlite-ns-*
+  - .beads/beads.db-wal-cert
+  - .beads/beads.db-wal-cert-head
+  - .beads/beads.db.fsqlite-migration-state
