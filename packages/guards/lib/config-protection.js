@@ -12,7 +12,7 @@ const THRESHOLD_RE = /\b(branches|functions|lines|statements|fail[_-]under|cov-f
 
 // Each signal: [label, fn(text) -> number]. More after than before = weakened.
 const LINT_OFF = [
-  ['turns a rule off', (s) => count(/["']off["']/g, s) + count(/:\s*0(?![\d.])/g, s) + count(/\[\s*0\s*[,\]]/g, s)],
+  ['turns a rule off', (s) => count(/["']off["']/g, s) + count(/["'][@\w\/.-]+["']\s*:\s*0(?![\d.])/g, s) + count(/\[\s*0\s*[,\]]/g, s)],
   ['downgrades a rule to a warning', (s) => Math.max(0, count(/["']warn["']/g, s) - count(/["']error["']/g, s))],
   ['adds an ignore or inline disable', (s) => count(/\b(?:ignores|ignorePatterns|eslint-disable)\b/g, s)],
 ];
@@ -63,17 +63,28 @@ function reasonsFor(kind, before, after) {
 }
 
 // Returns {file, reasons} when the edit weakens a protected config, else null.
-function checkConfigEdit(toolName, ti) {
+function checkConfigEdit(toolName, ti, cwd) {
   try {
     if (!ti || typeof ti !== 'object' || typeof ti.file_path !== 'string' || !ti.file_path) return null;
-    const file = ti.file_path;
+    const file = path.isAbsolute(ti.file_path) && !cwd ? ti.file_path : path.resolve(typeof cwd === 'string' && cwd ? cwd : process.cwd(), ti.file_path);
     const kind = KINDS.find((k) => k.re.test(path.basename(file)));
     if (!kind) return null;
     const str = (v) => (typeof v === 'string' ? v : null);
     let pairs = [];
-    if (toolName === 'Edit') pairs = [[str(ti.old_string), str(ti.new_string)]];
-    else if (toolName === 'MultiEdit' && Array.isArray(ti.edits)) pairs = ti.edits.map((e) => [str(e && e.old_string), str(e && e.new_string)]);
-    else if (toolName === 'Write') {
+    const edits = toolName === 'Edit' ? [ti] : toolName === 'MultiEdit' && Array.isArray(ti.edits) ? ti.edits : [];
+    if (toolName === 'Edit' || toolName === 'MultiEdit') {
+      // Prefer whole-file before/after so a value change without its key in old_string is seen.
+      let disk = null;
+      try { disk = fs.readFileSync(file, 'utf8'); } catch { /* fall back to fragments */ }
+      let cur = disk;
+      let ok = disk !== null;
+      for (const e of edits) {
+        const o = str(e && e.old_string); const n = str(e && e.new_string);
+        if (!ok || o === null || n === null || !o || !cur.includes(o)) { ok = false; break; }
+        cur = e.replace_all ? cur.split(o).join(n) : cur.replace(o, () => n);
+      }
+      pairs = ok ? [[disk, cur]] : edits.map((e) => [str(e && e.old_string), str(e && e.new_string)]);
+    } else if (toolName === 'Write') {
       if (!fs.existsSync(file)) return null; // creating a config weakens nothing
       pairs = [[fs.readFileSync(file, 'utf8'), str(ti.content)]];
     }

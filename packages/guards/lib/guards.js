@@ -274,9 +274,9 @@ function checkStop(input, cfg, dir) {
 }
 
 // PreToolUse Edit|Write|MultiEdit: rule `config-protection`.
-function checkEdit(toolName, toolInput, cfg) {
+function checkEdit(toolName, toolInput, cfg, cwd) {
   if (!ruleOn(cfg || {}, 'config-protection')) return null;
-  const r = checkConfigEdit(toolName, toolInput);
+  const r = checkConfigEdit(toolName, toolInput, cwd);
   if (!r) return null;
   return block('config-protection', `${path.basename(r.file)}: this edit weakens quality configuration (${r.reasons.join('; ')}). Fix the code so it satisfies the existing lint, format, type and test settings instead of loosening them.`);
 }

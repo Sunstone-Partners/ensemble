@@ -17,7 +17,7 @@ try {
   const self = g.checkSelfAccept(input && input.tool_name, input && input.tool_input);
   if (self) { say(input, self.message); process.exit(2); }
   if (!g.disabled() && input && (input.tool_name === 'Write' || input.tool_name === 'Edit' || input.tool_name === 'MultiEdit')) {
-    const res = g.checkEdit(input.tool_name, input.tool_input, g.loadConfig(g.projectDir(input)));
+    const res = g.checkEdit(input.tool_name, input.tool_input, g.loadConfig(g.projectDir(input)), input.cwd);
     if (res) { say(input, res.message); process.exit(2); }
   }
   if (!g.disabled() && input && input.tool_name !== 'Write' && input.tool_name !== 'Edit' && input.tool_name !== 'MultiEdit') {

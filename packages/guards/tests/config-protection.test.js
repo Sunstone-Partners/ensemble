@@ -73,6 +73,23 @@ describe('checkConfigEdit (weakening detection)', () => {
   });
 });
 
+describe('whole-file comparison for Edit', () => {
+  const e = (f, o, n) => checkConfigEdit('Edit', { file_path: f, old_string: o, new_string: n });
+  test('value-only edits are caught using the file on disk', () => {
+    const j = path.join(proj, 'jest.config.js');
+    fs.writeFileSync(j, 'module.exports = { coverageThreshold: { global: { lines: 80 } } };');
+    expect(e(j, '80', '10')).toBeTruthy();
+    const t = path.join(proj, 'tsconfig.json');
+    fs.writeFileSync(t, '{"compilerOptions":{"strict": true}}');
+    expect(e(t, 'true', 'false')).toBeTruthy();
+    expect(e(t, 'true', 'true')).toBeNull();
+  });
+  test('relative file_path resolves against cwd', () => {
+    fs.writeFileSync(path.join(proj, 'tsconfig.json'), '{"strict": true}');
+    expect(checkConfigEdit('Write', { file_path: 'tsconfig.json', content: '{"strict": false}' }, proj)).toBeTruthy();
+  });
+});
+
 describe('pre-bash hook, config-protection', () => {
   const weak = () => edit('tsconfig.json', '"strict": true', '"strict": false');
 
