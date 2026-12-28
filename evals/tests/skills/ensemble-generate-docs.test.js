@@ -226,7 +226,7 @@ describe(ID, () => {
     kit.expectFails(await run({ remove: false }), 'stale-removed', /'fax-manifests' is still in the index/, { only: true });
   });
 
-  test('the hand-edited document removed, rewritten or dropped from the index fails foreign-kept', async () => {
+  test('the hand-edited document removed or rewritten fails foreign-kept', async () => {
     kit.expectFails(await run({ after: (ws) => folder(ws, ['remove', '--key', 'depot-handbook']) }), 'foreign-kept', /was deleted/, { only: true });
     kit.expectFails(await run({ after: (ws) => ws.write(`${SITE}/how-to/depot-handbook.md`, '# Depot handbook\n') }), 'foreign-kept', /was changed/, { only: true });
   });
