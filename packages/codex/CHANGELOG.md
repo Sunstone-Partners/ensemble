@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.0.36
+
+- Regenerated output for the guards fixes in PR #740 (destructive-SQL scoping, config-protection signals, prompt dedupe, project-rule pattern check).
+
 ## 6.0.35
 
 - Regenerated output for the `create-prd` ask-tool wording (`ask` in Pi and OMP, not `ask_user`).

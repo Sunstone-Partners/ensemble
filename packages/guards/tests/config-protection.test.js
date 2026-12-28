@@ -52,6 +52,41 @@ describe('checkConfigEdit (weakening detection)', () => {
     ['README.md', 'a', 'b'],
   ])('allows %s', (file, o, n) => { expect(blocked(file, o, n)).toBeNull(); });
 
+  describe('review fixes (#741)', () => {
+    const write = (file, before, after) => {
+      const f = path.join(proj, file);
+      fs.writeFileSync(f, before);
+      return checkConfigEdit('Write', { file_path: f, content: after });
+    };
+    test('a bundler exclude in vite.config is not a test weakening, a test-runner ignore still is', () => {
+      expect(write('vite.config.ts', 'export default {}\n', "export default { optimizeDeps: { exclude: ['fsevents'] } }\n")).toBeNull();
+      expect(write('vite.config.ts', 'export default { test: { testPathIgnorePatterns: [] } }\n', 'export default { test: { testPathIgnorePatterns: ["/tests/"] } }\n')).toBeTruthy();
+      expect(write('vite.config.ts', 'export default { test: { coverage: { lines: 80 } } }\n', 'export default { test: { coverage: { lines: 10 } } }\n')).toBeTruthy();
+      // vitest.config keeps the broad signal
+      expect(write('vitest.config.ts', 'export default {}\n', "export default { test: { exclude: ['a'] } }\n")).toBeTruthy();
+    });
+    test('an error turned into a warn is caught in a file with many more errors than warns', () => {
+      const rules = (sev) => `export default [{ rules: {\n  'a': '${sev[0]}',\n  'b': 'error',\n  'c': 'error',\n  'd': 'error',\n  'e': 'error',\n} }];\n`;
+      expect(write('eslint.config.js', rules(['error']), rules(['warn']))).toBeTruthy();
+      expect(write('eslint.config.js', rules(['warn']), rules(['error']))).toBeNull(); // strengthening passes
+      expect(write('eslint.config.js', rules(['error']), rules(['error']))).toBeNull();
+    });
+    test.each([
+      ['eslint.config.js', 'export default [{ rules: { eqeqeq: 2, semi: 2 } }];\n', 'export default [{ rules: { eqeqeq: 0, semi: 2 } }];\n'],
+      ['eslint.config.js', 'export default [{ rules: { semi: 2 } }];\n', 'export default [{ rules: { semi: 0 } }];\n'],
+      ['eslint.config.js', 'export default [{ rules: { "no-console": 2 } }];\n', 'export default [{ rules: { "no-console": 0 } }];\n'],
+      ['.eslintrc.yml', 'rules:\n  no-console: error\n', 'rules:\n  no-console: off\n'],
+      ['.eslintrc.yml', 'rules:\n  no-console: error\n', 'rules:\n  no-console: warn\n'],
+      ['.eslintrc.yml', 'rules:\n  no-console: error\n', 'rules:\n  no-console: 0\n'],
+    ])('turning a rule off is caught when the key is not quoted: %s', (file, before, after) => {
+      expect(write(file, before, after)).toBeTruthy();
+    });
+    test('unrelated numeric keys and strengthening edits in an unquoted config pass', () => {
+      expect(write('eslint.config.js', 'export default [{ rules: { semi: 2 } }];\n', 'export default [{ rules: { semi: 2, eqeqeq: 2 } }];\n')).toBeNull();
+      expect(write('.eslintrc.yml', 'rules:\n  no-console: off\n', 'rules:\n  no-console: error\n')).toBeNull();
+    });
+  });
+
   test('MultiEdit is checked across all edits', () => {
     const r = checkConfigEdit('MultiEdit', { file_path: path.join(proj, 'tsconfig.json'), edits: [
       { old_string: 'a', new_string: 'b' }, { old_string: '"strict": true', new_string: '"strict": false' }] });

@@ -3,7 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { unsafePattern, safeTest, loadRules, checkProjectRules } = require('../lib/project-rules');
+const { unsafePattern, safeTest, testPattern, loadRules, checkProjectRules } = require('../lib/project-rules');
 
 const PRE = path.join(__dirname, '..', 'hooks', 'pre-bash.js');
 const PROMPT = path.join(__dirname, '..', 'hooks', 'user-prompt.js');
@@ -72,6 +72,20 @@ describe('pattern rules (no command, no trust step)', () => {
     expect(r.stderr).toMatch(/project-rule:no-prod/);
     expect(spawnHook(PROMPT, { hook_event_name: 'UserPromptSubmit', prompt: 'hello' }).status).toBe(0);
   });
+  test('a retried blocked prompt is refused with the same message, even when the dedupe lock is held', () => {
+    cfgFile({ rules: [{ id: 'no-prod', event: 'UserPromptSubmit', match: { prompt: 'deploy to prod' }, action: 'block', message: 'Prod deploys go through CI.' }] });
+    const transcript = path.join(proj, 't.jsonl');
+    fs.writeFileSync(transcript, 'x');
+    const input = { hook_event_name: 'UserPromptSubmit', prompt: 'please deploy to prod now', session_id: 's1', transcript_path: transcript };
+    const first = spawnHook(PROMPT, input);
+    const retry = spawnHook(PROMPT, input); // same session, transcript size and prompt: the lock is held
+    for (const r of [first, retry]) {
+      expect(r.status).toBe(2);
+      expect(r.stderr).toMatch(/project-rule:no-prod/);
+    }
+    // a different prompt under the same session and transcript size is not mistaken for the first
+    expect(spawnHook(PROMPT, { ...input, prompt: 'hello' }).status).toBe(0);
+  });
 });
 
 describe('fail open', () => {
@@ -104,11 +118,18 @@ describe('fail open', () => {
 });
 
 describe('ReDoS safety', () => {
-  test.each(['(a+)+$', '(a*)*b', '(a|a)*$', '(a|aa)+$', '(.*a){1,}x', '(\\w+\\s?)*$', '(a+){2,}', '(a)\\1', 'x'.repeat(201), '.*.*.*.*.*y'])('rejects %s', (p) => {
+  test.each(['(a+)+$', '(a*)*b', '(a|a)*$', '(a|aa)+$', '(.*a){1,}x', '(\\w+\\s?)*$', '(a+){2,}', '(a)\\1', '((a|aa))+b', '(?:(?:a|aa))+b', '((?:a|aa))+b', '(((a|aa)))+b', 'x'.repeat(201), '.*.*.*.*.*y'])('rejects %s', (p) => {
     expect(unsafePattern(p)).toBeTruthy();
   });
   test.each(['^src/generated/', 'curl .*\\| *sh', '\\.(env|pem)$', '^(dist|build)/', 'a{1,3}b', '(?:foo|bar)?baz', '[a-z]+\\.ts$', '(ab)?c'])('accepts %s', (p) => {
     expect(unsafePattern(p)).toBeNull();
+  });
+  test('a nested alternation under a repeated group is rejected, so the rule never blocks every call by timing out', () => {
+    for (const p of ['((a|aa))+b', '(?:(?:a|aa))+b']) {
+      expect(unsafePattern(p)).toBeTruthy();
+      expect(testPattern(p, 'a'.repeat(40) + 'c')).toBe('unknown'); // refused outright, not run to a time-out
+    }
+    expect(unsafePattern('((a|b))c')).toBeNull(); // the group is not repeated
   });
   test('catastrophic input does not hang: unsafe pattern never matches', () => {
     const t0 = Date.now();

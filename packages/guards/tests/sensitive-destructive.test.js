@@ -79,7 +79,7 @@ describe('destructive-commands', () => {
     'git clean -fdx', 'git clean -fd', 'git clean --force -d',
     'git checkout -- .', 'git checkout .', 'git checkout HEAD -- .', 'git restore .',
     'psql -c "DROP TABLE users"', 'mysql -e "drop database app"', 'sqlite3 a.db "TRUNCATE TABLE t"', 'echo "DROP SCHEMA x;" | psql',
-    'docker exec db psql -U u -c "DROP TABLE t"', 'bash -c "git reset --hard"',
+    'docker exec db psql -U u -c "DROP TABLE t"', 'bash -c "git reset --hard"', 'cd /x && echo "TRUNCATE TABLE t" | psql', 'psql <<EOF\nDROP TABLE t;\nEOF',
   ])('blocks %s', (cmd) => {
     const r = b(cmd);
     expect(r && r.rule).toBe('destructive-commands');
@@ -90,7 +90,7 @@ describe('destructive-commands', () => {
     'rm -rf node_modules', 'rm -rf ./dist build', 'rm -r sub/dir', 'rm file.txt', 'rm -f /etc/x', 'rm -rf /tmp/scratch', `rm -rf ${'$'}TMPDIR/x`,
     'rm -rf "$UNKNOWN"/x', 'git reset', 'git reset --soft HEAD~1', 'git reset HEAD file', 'git clean -n', 'git clean -nfd', 'git clean --dry-run -fd',
     'git checkout main', 'git checkout -b feat/x', 'git checkout -- src/a.js', 'git restore src/a.js', 'git restore --staged .', 'git restore -S .',
-    'psql -c "SELECT 1"', 'echo "drop table" > notes.txt', 'git commit -m "drop table users"', 'grep -r "DROP TABLE" docs/',
+    'psql -c "SELECT 1"', 'grep psql x; echo \'drop table y\'', "psql -c 'select 1' && git commit -m 'drop table notes'", 'echo "drop table y" && psql -c "select 1"', 'echo "drop table" > notes.txt', 'git commit -m "drop table users"', 'grep -r "DROP TABLE" docs/',
   ])('allows %s', (cmd) => { expect(b(cmd)).toBeNull(); });
   test('rm target inside the worktree via absolute path is allowed', () => {
     expect(b(`rm -rf ${path.join(proj, 'build')}`)).toBeNull();

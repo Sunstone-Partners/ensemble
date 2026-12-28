@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (review of PR #740)
+- `destructive-commands`: the destructive-SQL pattern is tested against the pipeline that names the SQL client, not the whole command, so `grep psql x; echo 'drop table y'` and `psql -c 'select 1' && git commit -m 'drop table notes'` are no longer blocked. SQL piped into the client, or in a heredoc, still is.
+- `config-protection`: `optimizeDeps.exclude` and other bundler keys in `vite.config.*` no longer count as weakening test config (only the test runner's own ignore keys and coverage settings do there; `vitest.config.*` keeps the broad signal). Turning an `error` into a `warn` is caught however many more errors than warns the file holds. An unquoted `off`/`0` (`eqeqeq: 0`, `semi: 0`, YAML `no-console: off`) is caught like the quoted form.
+- `UserPromptSubmit`: a blocked prompt is always refused with its message; a retry that finds the dedupe lock held no longer exits 2 silently. The dedupe key includes the prompt.
+- Project rules: a repeated group that nests an alternation (`((a|aa))+b`, `(?:(?:a|aa))+b`) is rejected as a catastrophic-backtracking risk instead of timing out into a match.
+
 ### Added
 - `config-protection` rule on `PreToolUse` `Edit|Write|MultiEdit` (the existing hook registration already matches these tools). It blocks edits that weaken quality configuration and steers the agent to fix the code instead. Newly blocked:
   - ESLint (`.eslintrc*`, `eslint.config.*`) and Biome (`biome.json`): turning a rule `off`/`0`, downgrading to `warn`, adding `ignores`/`ignorePatterns`/`eslint-disable`, Biome `"enabled": false`.

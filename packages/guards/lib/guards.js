@@ -157,7 +157,7 @@ function checkBash(command, cfg, cwd, root) {
 
     // destructive-commands (non-git): rm -r outside the worktree, destructive SQL.
     if (ruleOn(cfg, 'destructive-commands')) {
-      const why = checkDestructiveWords(w, dir, root || cwd, command);
+      const why = checkDestructiveWords(w, dir, root || cwd, command, cmds);
       if (why) return block('destructive-commands', why);
     }
 

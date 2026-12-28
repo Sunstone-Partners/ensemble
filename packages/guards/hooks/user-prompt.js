@@ -11,12 +11,13 @@ try {
       try { first = require('../lib/dedupe').claim(input); } catch { /* evaluate normally */ }
       const root = g.projectDir(input);
       const res = g.checkProject('UserPromptSubmit', input, g.loadConfig(root), root);
-      if (first && res.block) { process.stderr.write(res.block.message + '\n'); process.exit(2); }
+      // A block is always explained: if a retry finds the lock held (`first` false) the prompt is still refused, and a refusal with no
+      // message would leave the user with nothing to act on.
+      if (res.block) { process.stderr.write(res.block.message + '\n'); process.exit(2); }
       if (!res.block && first && res.notes.length) {
         const text = res.notes.join('\n');
         process.stdout.write(JSON.stringify({ systemMessage: text, hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: text } }) + '\n');
       }
-      if (res.block) process.exit(2);
     }
   }
 } catch { /* fail open */ }

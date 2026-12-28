@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- 1.8.10: regenerated output for the guards fixes in PR #740 (destructive-SQL scoping, config-protection signals, prompt dedupe, project-rule pattern check).
 - 1.8.9: command skills keep the words "AskUserQuestion in Claude Code" when they name Claude Code's own tool for the reader; every other `AskUserQuestion` still becomes `ask`. Regenerated the `create-prd` skill, whose Pi copy no longer says `ask_user`.
 - 1.8.8: regenerated the `create-prd` skill and prompt for the grill-me session.
 - 1.8.6: regenerated the vendor mirror and skills for the session handoff note verb and the `SessionStart` restore with its dedupe (inline enforcement and handoff, PR 4).

@@ -61,7 +61,7 @@ function unsafePattern(src) {
       const anyQuant = /^(?:[*+?]|\{)/.test(rest);
       if (quant && (g.unb || g.alt)) return 'a repeated group contains an unbounded quantifier or alternation (catastrophic backtracking risk)';
       if (anyQuant && g.unb) return 'a quantified group contains an unbounded quantifier (catastrophic backtracking risk)';
-      if (g.unb && stack.length) stack[stack.length - 1].unb = true;
+      if (stack.length) { if (g.unb) stack[stack.length - 1].unb = true; if (g.alt) stack[stack.length - 1].alt = true; }
     }
   }
   if (unbounded > 4) return 'more than 4 unbounded quantifiers';
