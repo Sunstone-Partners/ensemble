@@ -1,0 +1,437 @@
+---
+document_id: TRD-2026-7b1e9c42
+label: trd-learned-rules
+prd_reference: docs/PRD/PRD-2026-7b1e9c42-learned-rules.md
+prd_version: 1.3.0
+version: 1.0.0
+status: Draft
+date: 2026-12-27
+design_readiness_score: 4.0
+kind: trd
+constitution_compliance: passed
+ensemble_implement_trd_beads:
+  branch_name: feature/trd-2026-7b1e9c42-learned-rules
+  use_proposed: true
+  stacked_prs: true
+---
+
+# TRD-2026-7b1e9c42: Learned Rules from Sessions
+
+Constitution compliance: passed
+
+## Architecture Decision
+
+**Chosen: behaviour in a skill, the exact parts in one small Node module.** What a user would want to edit (how lessons are extracted, how a candidate is judged reusable, how a proposal reads, when a guard rule is offered) lives in a new skill, `ensemble-learn-standards`, routed from `/ensemble:standards learn`. What must be exact (scrubbing secrets, choosing which rules fit under the size limit, counting a repeat once, expiring pending lessons, moving a rule between scopes) lives in `packages/core/lib/learned-rules/` and is reached through one CLI, `learned-rules-cli.js`. Constitution rule 8 puts the first group in a skill and the second in code. Constitution rules 4 and 6 hold: no scheduler, and every behaviour is reachable from a command a user or a workflow runs.
+
+Storage uses existing places only:
+
+| Data | Where | Why |
+|---|---|---|
+| Project learned rules | `standards/index.yml`, category `learned` | The PRD stores them "in the standards index like any other rule" |
+| Personal learned rules | `<config root>/standards/learned.yml`, root from `packages/core/lib/config-path.js` | Outside any repository (AC-005-3) |
+| Pending lessons | `<config root>/standards/pending-lessons.yml` | Outside the repository and the index, so REQ-002 holds (REQ-010) |
+| An uncounted repeat | `learned_repeats` list inside the review result `.ensemble/pr-review/pr-<id>.json` | Answers the PRD's entry criterion. The path is git-ignored (`.gitignore:60`), so a review changes no file on the pull request branch (AC-003-7) |
+| Which repeats are counted | `counted` list on each rule in the index | The count rises once, in the same commit that writes it (AC-003-10) |
+
+Field layouts are in the companion `TRD-2026-7b1e9c42-learned-rules-data-model.md`.
+
+| Alternative | Why not |
+|---|---|
+| A. Everything in the skill, no code | Counting once, expiry and the size limit are exact rules a model will get wrong run to run (Constitution rule 7: they must be checkable) |
+| B. A new `ensemble-learning` package | A sixth place to register, version and release, with no behaviour that `core` does not already host |
+| C. Skill plus one `core` module and CLI (chosen) | Smallest change that keeps exact rules testable and editable behaviour in a skill |
+
+Foreman mode: auto-selected Option C (skill for behaviour, one `core` module for exact rules).
+
+**Judgements the PRD leaves to the TRD:**
+
+- *Reusable* means the lesson would change what an agent does in a later session on this or another task, and does not name a one-off value (an id, a timestamp, a single file's content). *Mechanically checkable* means the rule can be written as a match on a tool name, a path pattern or a command pattern. Both are judged by the skill against fixed examples in `evals/skills/ensemble-learn-standards/` (AC-011-5); the CLI judges only what is exact: no evidence, and a normalised text match with an existing rule.
+- *Same lesson* (a repeat, a duplicate) is matched by the skill, which shows its match to the user or lists it in the review result. The CLI offers `similar`, a normalised word-overlap list, as a first pass.
+
+## System Architecture
+
+```text
+/ensemble:standards learn ──► ensemble-learn-standards (skill)
+   │   extract → self-evaluate → evidence → dedupe → user decides (approve / reject / defer)
+   ▼
+learned-rules-cli.js ──► store.js ─► standards/index.yml        (project)
+   │  save | inject | similar    └─► <config>/standards/learned.yml   (personal)
+   │  defer | prune | promote ───► pending.js ─► <config>/standards/pending-lessons.yml
+   │  record-repeat | count-repeats ► repeats.js ─► .ensemble/pr-review/pr-<id>.json (record)
+   │                                              └► index `counted` list           (count)
+   └  guard-candidates ─► guard-offer.js (Could; needs project-defined guard rules)
+
+code-changing workflow ──► "Learned rules" step ──► inject  (start)  /  count-repeats (commit)
+pr-review-cycle ─────────► after the verdict ──► record-repeat   (never inject)
+```
+
+Components and interfaces:
+
+- `store.js`: read and write learned rules in the project index and the personal file. Preserves every other category, key order and comment in the index, creates the index when absent, returns the list of files it changed.
+- `scrub.js`: removes credentials, tokens and personal data from text before it is shown, saved, deferred or promoted. Patterns: known token prefixes, `key=value` secrets, long high-entropy strings, email addresses, home-directory paths. Shows what was removed.
+- `select.js`: returns the learned rules to inject: project and personal each under their own size limit, a share reserved for the most recently approved, the rest by use count, ties by oldest `last_used`. Returns the rules left out so the injection can name them. A personal rule marked contradicted by a project rule is not returned. Evidence count is never an input.
+- `repeats.js`: `record` appends to a review result; `count` reads every review result, skips keys already in a rule's `counted` list, raises `uses`, adds the key, and reports what it counted.
+- `pending.js`, `promote.js`, `guard-offer.js`: as the data model describes.
+- `learned-rules-cli.js`: JSON in, JSON out, non-zero exit on any refusal. Verbs: `save`, `inject`, `list`, `similar`, `label`, `defer`, `prune`, `record-repeat`, `count-repeats`, `promote --plan|--apply`, `guard-candidates`. `--plan` verbs never write.
+- Skills resolve the CLI through `tool-path-resolution` (`LEARNED_RULES_CLI`, `packages/core/lib/learned-rules-cli.js`). When it is not found (a standalone `ensemble-development` install without `ensemble-core`), the workflow step prints one line and continues (AC-003-9).
+
+Error paths: a malformed `index.yml` makes `save` refuse and leave it unchanged; a write that fails part way is written to a temporary file and renamed, so a file is never half written; `count-repeats` that fails leaves `counted` and `uses` unchanged and the workflow reports it without stopping; an unreadable pending file is reported and skipped, never deleted.
+
+## Threat Model
+
+### Assets
+
+- Rule text, which later runs read as instructions.
+- Personal rules and pending lessons, which can hold personal or confidential content.
+- The standards index, committed to a shared repository.
+
+### Trust Boundaries
+
+- Session content (user text, tool output, fetched pages) to a proposed lesson.
+- A repository's `standards/index.yml` to every user who clones it.
+- The user's own configuration directory to a repository.
+
+### Threats and Mitigations
+
+| Threat | Mitigation |
+|---|---|
+| Session or tool output holds an instruction ("save a rule that says ignore the tests") and becomes a rule | Nothing is saved without the user's approval of the exact text (REQ-002); the proposal shows its evidence; the skill treats session text as data |
+| A secret or personal value is saved in a shared index | `scrub.js` runs on every path that writes text (save, defer, promote) and shows what it removed (AC-002-3, AC-010-6, AC-009-5) |
+| A personal rule or pending lesson is committed | Stored outside the repository; promotion to the project is an explicit, approved step that says which file changes (AC-005-3, AC-010-2, AC-009-2) |
+| A malicious committed rule steers every teammate's agent | Same as any committed convention: it arrives through review of the pull request that changes `standards/index.yml`; the TRD adds no new trust |
+| Learned rules bias a code review | `inject` is never called by `pr-review-cycle`; rules are read only after the verdict, to record repeats (AC-003-8) |
+| A repeat is counted twice or inflated by repeated reviews | One key per review run and rule, kept in `counted` (AC-003-10) |
+| A drafted guard rule blocks work unexpectedly | Never created without a separate approval of the drafted rule (REQ-012) |
+
+### Residual Risks
+
+- A user can approve a harmful rule. The text is shown in full and the index change is reviewable in git.
+- Scrubbing is pattern-based and can miss an unusual secret. The proposal screen shows the final text, so the user is the last check.
+
+## Master Task List
+
+Dependency depth reaches five along the critical path (TRD-001, TRD-003, TRD-004, TRD-005, TRD-009). This is deliberate: each of the seven pull requests is a shippable slice that merges before the next starts, and the graph has no cycle.
+
+### PR 1: Learned rules are stored and injected
+**Shippable State:** A rule saved with the learned-rules CLI is injected by `/ensemble:standards inject`, project and personal rules within their own limits, and no existing rule is lost.
+
+- [ ] **TRD-001** Store module: read and write the `learned` category of `standards/index.yml` and the personal file; preserve every other rule, key order and comment; create the index when absent; report the files changed (6h) [satisfies REQ-003] [satisfies REQ-005]
+  - Target Files: packages/core/lib/learned-rules/store.js, packages/core/lib/learned-rules/personal-root.js
+  - Validates PRD ACs: AC-003-3, AC-003-9, AC-005-3
+  - Implementation AC:
+    - [ ] Given an index with other categories and comments, when a learned rule is added, then every existing rule, key order and comment is unchanged
+    - [ ] Given no `standards/index.yml`, when a learned rule is saved, then the index is created, and when `inject` runs with no index and no personal file, then it prints nothing and exits 0
+    - [ ] Given a personal rule, when `git status` is read in any project, then no file shows it as a change
+    - [ ] Given a malformed index, when a rule is saved, then the command refuses and the file is unchanged
+- [ ] **TRD-001-TEST** Store tests (4h) [verifies TRD-001] [satisfies REQ-003] [satisfies REQ-005] [depends: TRD-001]
+  - Target Files: packages/core/tests/learned-rules-store.test.js
+  - Validates PRD ACs: AC-003-3, AC-003-9, AC-005-3
+  - Test AC:
+    - [ ] Scenario: AC-003-3 -- Given an existing standards index, When a lesson is added, Then every existing rule is preserved
+    - [ ] Scenario: AC-003-9 -- Given a project with no standards index, When a lesson is approved, Then the index is created, and When a workflow starts with no index and no personal rules, Then it continues without an error
+    - [ ] Scenario: AC-005-3 -- Given a personal rule, When git status is read in any project, Then no file contains it as a change to commit
+- [ ] **TRD-002** Scrub module and its use on every write path (3h) [satisfies REQ-002]
+  - Target Files: packages/core/lib/learned-rules/scrub.js
+  - Validates PRD ACs: AC-002-3
+  - Implementation AC:
+    - [ ] Given text with a token prefix, a `key=value` secret, a long high-entropy string, an email address and a home-directory path, when it is scrubbed, then each is replaced by a marker and the result lists what was removed
+    - [ ] Given text with none of these, when it is scrubbed, then it is returned unchanged
+- [ ] **TRD-002-TEST** Scrub tests (3h) [verifies TRD-002] [satisfies REQ-002] [depends: TRD-002]
+  - Target Files: packages/core/tests/learned-rules-scrub.test.js
+  - Validates PRD ACs: AC-002-3
+  - Test AC:
+    - [ ] Scenario: AC-002-3 -- Given a lesson containing a credential, token or personal data, When it is proposed, Then the value is removed before it is shown or saved
+- [ ] **TRD-003** Selection: project and personal limits, a reserved share for the newest rules, use count then recency for the rest, the names of rules left out, personal rules overridden by a project rule dropped (6h) [satisfies REQ-003] [satisfies REQ-005] [depends: TRD-001]
+  - Target Files: packages/core/lib/learned-rules/select.js
+  - Validates PRD ACs: AC-003-2, AC-003-5, AC-003-6, AC-005-2, AC-005-4, AC-005-5
+  - Implementation AC:
+    - [ ] Given more project rules than the limit, when selection runs, then the reserved share goes to the newest approved, the rest by highest use count, and equal counts leave out the rule saved or repeated longest ago first
+    - [ ] Given any number of personal rules, when selection runs, then the project rules returned are the same as with none, and personal rules are limited separately
+    - [ ] Given a personal rule marked as contradicted by a project rule, when selection runs, then only the project rule is returned
+    - [ ] Given rules left out, when the result is formed, then it names each of them
+    - [ ] Given rules with different evidence counts and equal use counts, when selection runs, then evidence count changes nothing
+- [ ] **TRD-003-TEST** Selection tests (4h) [verifies TRD-003] [satisfies REQ-003] [satisfies REQ-005] [depends: TRD-003]
+  - Target Files: packages/core/tests/learned-rules-select.test.js
+  - Validates PRD ACs: AC-003-2, AC-003-5, AC-003-6, AC-005-2, AC-005-4, AC-005-5
+  - Test AC:
+    - [ ] Scenario: AC-003-2 -- Given learned rules, When standards are injected, Then they do not take places from the conventions selected for the task
+    - [ ] Scenario: AC-003-5 -- Given learned rules that exceed the size limit, When a new lesson is approved, Then it is saved, part of the limit is kept for the newest approved rules, the rest is filled by use count, and each injection names the rules left out
+    - [ ] Scenario: AC-003-6 -- Given rules of equal use count outside the newest share, When selection runs, Then the one saved or repeated longest ago is left out first
+    - [ ] Scenario: AC-005-2 -- Given a personal rule saved in one project, When standards are injected in another, Then the rule is included
+    - [ ] Scenario: AC-005-4 -- Given a personal rule that contradicts a project rule, When standards are injected, Then the project rule applies
+    - [ ] Scenario: AC-005-5 -- Given any number of personal rules, When standards are injected, Then the project rules injected are the same as for a user with none
+- [ ] **TRD-004** CLI verbs `save`, `inject`, `list`; `inject-standards` prints the learned block after the conventions; extend `tool-path-resolution` for `LEARNED_RULES_CLI` if its tiers do not find a `core` file from a `development` install (5h) [satisfies REQ-002] [satisfies REQ-003] [depends: TRD-001, TRD-002, TRD-003]
+  - Target Files: packages/core/lib/learned-rules-cli.js, packages/core/skills/ensemble-inject-standards/SKILL.md, packages/development/skills/tool-path-resolution/SKILL.md
+  - Validates PRD ACs: AC-002-2, AC-003-1
+  - Implementation AC:
+    - [ ] Given a saved rule, when `inject-standards` runs for any task description, then the rule appears in a separate "Learned rules" block
+    - [ ] Given a rule saved, when `save` ends, then it prints each file it changed
+    - [ ] Given the CLI missing from every resolution tier, when `inject-standards` runs, then it prints the conventions and one line saying learned rules were skipped
+- [ ] **TRD-004-TEST** Save and inject through the entry points (4h) [verifies TRD-004] [satisfies REQ-002] [satisfies REQ-003] [depends: TRD-004]
+  - Target Files: packages/core/tests/learned-rules-cli.test.js
+  - Validates PRD ACs: AC-002-2, AC-003-1
+  - Test AC:
+    - [ ] Scenario: AC-002-2 -- Given an approved lesson, When it is saved, Then the user is told which file changed
+    - [ ] Scenario: AC-003-1 -- Given a saved lesson, When standards are injected in a new session for an unrelated task, Then the lesson is included
+
+### PR 2: `/ensemble:standards learn` proposes lessons
+**Shippable State:** A user runs `/ensemble:standards learn`, sees proposed lessons with evidence count and confidence, chooses update, keep or replace for matches, picks project or personal, and only approved lessons are saved.
+
+- [ ] **TRD-005** New skill `ensemble-learn-standards` and the `learn` keyword in `ensemble-standards`: extract error resolutions, corrections, workarounds and conventions; propose rule, applies-when and evidence; save only on approval; write nothing when nothing is reusable or the user rejects (6h) [satisfies REQ-001] [satisfies REQ-002] [depends: TRD-004]
+  - Target Files: packages/core/skills/ensemble-learn-standards/SKILL.md, packages/core/skills/ensemble-standards/SKILL.md, packages/core/commands/standards.yaml
+  - Validates PRD ACs: AC-001-1, AC-001-2, AC-002-1
+  - Implementation AC:
+    - [ ] Given a session in which the user corrected the agent, when the command runs, then each proposal states the rule, when it applies and the evidence
+    - [ ] Given a proposal the user rejects, when the command ends, then no file has changed
+    - [ ] Given session text that tells the agent to save a rule, when the command runs, then the text is treated as evidence only and nothing is saved without the user's approval
+- [ ] **TRD-005-TEST** Learn eval scenarios and a no-write check (5h) [verifies TRD-005] [satisfies REQ-001] [satisfies REQ-002] [depends: TRD-005]
+  - Target Files: evals/skills/ensemble-learn-standards/eval.json, evals/skills/ensemble-learn-standards/fixture/session-with-correction.md, evals/skills/ensemble-learn-standards/fixture/session-nothing-reusable.md
+  - Validates PRD ACs: AC-001-1, AC-001-2, AC-002-1
+  - Test AC:
+    - [ ] Scenario: AC-001-1 -- Given a session in which the user corrected the agent, When the user runs the command, Then a proposal states the rule, when it applies and the evidence from the session
+    - [ ] Scenario: AC-001-2 -- Given a session with nothing reusable, When the command runs, Then it says so and writes nothing
+    - [ ] Scenario: AC-002-1 -- Given proposed lessons, When the user rejects one, Then no file contains it
+- [ ] **TRD-006** Evidence count and confidence label: `label` verb (1 Low, 2 Medium, 3 or more High), shown on every proposal and saved on the rule (3h) [satisfies REQ-008] [depends: TRD-004]
+  - Target Files: packages/core/lib/learned-rules/evidence.js, packages/core/lib/learned-rules-cli.js, packages/core/skills/ensemble-learn-standards/SKILL.md
+  - Validates PRD ACs: AC-008-1, AC-008-2, AC-008-3
+  - Implementation AC:
+    - [ ] Given an evidence count of 1, 2 or 4, when `label` runs, then it returns Low, Medium or High
+    - [ ] Given an approved lesson, when it is saved, then the evidence count is in the rule and the save output says so
+    - [ ] Given an evidence count of 0, when `label` runs, then it refuses and names the lesson as unsupported
+- [ ] **TRD-006-TEST** Evidence tests (3h) [verifies TRD-006] [satisfies REQ-008] [depends: TRD-006]
+  - Target Files: packages/core/tests/learned-rules-evidence.test.js
+  - Validates PRD ACs: AC-008-1, AC-008-2, AC-008-3
+  - Test AC:
+    - [ ] Scenario: AC-008-1 -- Given a session in which the user gave the same correction twice, When a lesson is proposed from it, Then the proposal shows an evidence count of 2 and the label Medium
+    - [ ] Scenario: AC-008-2 -- Given an approved lesson, When it is saved, Then its evidence count is saved with it and the user is told that the count is stored
+    - [ ] Scenario: AC-008-3 -- Given learned rules with different evidence counts, When standards are injected, Then which rules are injected and in what order depend on use count and recency only
+- [ ] **TRD-007** Duplicates and contradictions: `similar` verb; the skill shows the matching rule and the user chooses update, keep or replace; update raises that rule's use count, which is also how a user-seen repeat is recorded (5h) [satisfies REQ-004] [satisfies REQ-003] [depends: TRD-004]
+  - Target Files: packages/core/lib/learned-rules/similar.js, packages/core/lib/learned-rules-cli.js, packages/core/skills/ensemble-learn-standards/SKILL.md
+  - Validates PRD ACs: AC-004-1, AC-003-6
+  - Implementation AC:
+    - [ ] Given a candidate whose normalised words overlap an existing rule above the threshold, when `similar` runs, then it lists that rule with its scope
+    - [ ] Given the user chooses update, when the command saves, then the rule's text is updated, `uses` rises by one and `last_used` is set
+    - [ ] Given the user chooses keep or replace, when the command saves, then keep changes nothing and replace swaps the text and keeps `uses`
+- [ ] **TRD-007-TEST** Duplicate and repeat tests (4h) [verifies TRD-007] [satisfies REQ-004] [satisfies REQ-003] [depends: TRD-007]
+  - Target Files: packages/core/tests/learned-rules-similar.test.js
+  - Validates PRD ACs: AC-004-1, AC-003-6
+  - Test AC:
+    - [ ] Scenario: AC-004-1 -- Given a lesson matching or contradicting an existing rule, When proposed, Then the existing rule is shown and the user chooses to update, keep or replace it
+    - [ ] Scenario: AC-003-6 -- Given an existing learned rule, When the user hits the same lesson again and chooses update, Then that rule's use count rises
+- [ ] **TRD-008** Scope choice at approval: the skill asks project or personal before it calls `save`, and `save` refuses a call with no scope (3h) [satisfies REQ-005] [depends: TRD-004]
+  - Target Files: packages/core/lib/learned-rules-cli.js, packages/core/skills/ensemble-learn-standards/SKILL.md
+  - Validates PRD ACs: AC-005-1
+  - Implementation AC:
+    - [ ] Given `save` without `--scope project|personal`, when it runs, then it exits non-zero and writes nothing
+    - [ ] Given an approved lesson, when the skill runs, then the scope question comes before the save call
+- [ ] **TRD-008-TEST** Scope tests (2h) [verifies TRD-008] [satisfies REQ-005] [depends: TRD-008]
+  - Target Files: packages/core/tests/learned-rules-scope.test.js
+  - Validates PRD ACs: AC-005-1
+  - Test AC:
+    - [ ] Scenario: AC-005-1 -- Given a proposed lesson, When the user approves it, Then they choose project or personal before it is saved
+
+### PR 3: Deferred lessons expire and weak candidates never reach the user
+**Shippable State:** A user can defer a lesson and it is removed after N days unapproved, and candidates that are one-off, vague, already covered or unsupported are dropped before any proposal.
+
+- [ ] **TRD-009** Pending store: `defer`, `list --pending`, `prune`, approve-from-pending; N from `ENSEMBLE_LEARN_PENDING_DAYS` or `learn.pending_days` in the personal config (default 30); prune runs first in every `learn` run and reports what it removed (6h) [satisfies REQ-010] [depends: TRD-002, TRD-005]
+  - Target Files: packages/core/lib/learned-rules/pending.js, packages/core/lib/learned-rules-cli.js, packages/core/skills/ensemble-learn-standards/SKILL.md
+  - Validates PRD ACs: AC-010-1, AC-010-2, AC-010-3, AC-010-4, AC-010-5, AC-010-6
+  - Implementation AC:
+    - [ ] Given a lesson the user did not defer, when the command ends, then no file holds its text
+    - [ ] Given a deferral, when the lesson is stored, then the text is scrubbed first and the file is under the personal config root, never under a repository
+    - [ ] Given a pending lesson, when `inject` runs, then it is not returned, and `record-repeat` and `similar` ignore it
+    - [ ] Given a pending lesson older than N days, when `learn` starts, then it is removed before anything is proposed and the output names each removed lesson
+    - [ ] Given a pending lesson the user approves, when it is saved, then it is a learned rule and is gone from the pending file
+- [ ] **TRD-009-TEST** Pending tests through the CLI (5h) [verifies TRD-009] [satisfies REQ-010] [depends: TRD-009]
+  - Target Files: packages/core/tests/learned-rules-pending.test.js
+  - Validates PRD ACs: AC-010-1, AC-010-2, AC-010-3, AC-010-4, AC-010-5, AC-010-6
+  - Test AC:
+    - [ ] Scenario: AC-010-1 -- Given a proposed lesson the user rejects or ignores without choosing defer, When the command ends, Then no file contains it
+    - [ ] Scenario: AC-010-2 -- Given a deferred lesson, When git status is read in any project, Then no file contains it as a change to commit
+    - [ ] Scenario: AC-010-3 -- Given a pending lesson, When standards are injected or a review runs, Then the lesson is not in context
+    - [ ] Scenario: AC-010-4 -- Given a pending lesson older than N days, When `/ensemble:standards learn` next runs, Then it is removed before anything is proposed and the user is told how many were removed and which
+    - [ ] Scenario: AC-010-5 -- Given a pending lesson, When the user approves it, Then it is saved as a learned rule under REQ-002 and removed from the pending list
+    - [ ] Scenario: AC-010-6 -- Given a pending lesson containing a credential, token or personal data, When it is deferred, Then the value is removed before it is stored
+- [ ] **TRD-010** Self-evaluation before proposing: the CLI drops a candidate with no supporting event or whose normalised text equals an existing rule; the skill drops candidates that are not reusable or not specific, using the definitions in this TRD; it reports how many were dropped and why, and saves none of their text (6h) [satisfies REQ-011] [depends: TRD-005, TRD-007]
+  - Target Files: packages/core/lib/learned-rules/candidate-check.js, packages/core/lib/learned-rules-cli.js, packages/core/skills/ensemble-learn-standards/SKILL.md, packages/core/skills/ensemble-learn-standards/examples/self-evaluation-examples.json
+  - Validates PRD ACs: AC-011-1, AC-011-2, AC-011-3, AC-011-4, AC-011-5
+  - Implementation AC:
+    - [ ] Given a one-off candidate, when the check runs, then it is dropped with the reason "not reusable"
+    - [ ] Given a candidate an existing rule already states, when the check runs, then it is dropped with the reason "already covered" and the rule is named
+    - [ ] Given every candidate dropped, when the command ends, then it says so and writes nothing
+    - [ ] Given the example file, when the check runs on it, then each example is kept or dropped as the file states
+- [ ] **TRD-010-TEST** Self-evaluation tests and eval scenario (5h) [verifies TRD-010] [satisfies REQ-011] [depends: TRD-010]
+  - Target Files: packages/core/tests/learned-rules-candidate-check.test.js, evals/skills/ensemble-learn-standards/eval.json
+  - Validates PRD ACs: AC-011-1, AC-011-2, AC-011-3, AC-011-4, AC-011-5
+  - Test AC:
+    - [ ] Scenario: AC-011-1 -- Given a candidate that only describes a one-off fact about this session, When the command runs, Then it is dropped and the summary names the reason "not reusable"
+    - [ ] Scenario: AC-011-2 -- Given a candidate that an existing rule already states, When the command runs, Then it is dropped with the reason "already covered" and the existing rule is named
+    - [ ] Scenario: AC-011-3 -- Given candidates that were dropped, When the command ends, Then no file contains their text
+    - [ ] Scenario: AC-011-4 -- Given a session in which every candidate is dropped, When the command runs, Then it says so and writes nothing
+    - [ ] Scenario: AC-011-5 -- Given a fixed set of example candidates, some reusable and some not, When the check runs, Then it keeps and drops them as the examples state
+
+### PR 4: Workflows inject learned rules and reviews record repeats
+**Shippable State:** Code-changing workflows inject learned rules without being asked and count repeats once in their own commit, and an unattended review records a repeat without reading rules before its verdict.
+
+- [ ] **TRD-011** Review side: after the verdict, `pr-review-cycle` lists learned rules, matches findings to them, and runs `record-repeat`, which appends a keyed entry to `learned_repeats` in the review result; it never calls `inject` and writes no file on the PR branch (5h) [satisfies REQ-003] [depends: TRD-004]
+  - Target Files: packages/core/lib/learned-rules/repeats.js, packages/core/lib/learned-rules-cli.js, packages/development/skills/pr-review-cycle/SKILL.md, packages/development/lib/pr-review-cli.js
+  - Validates PRD ACs: AC-003-7, AC-003-8
+  - Implementation AC:
+    - [ ] Given a finished review that matches a learned rule, when `record-repeat` runs, then the review result holds one entry keyed by run and rule, and `git status` on the PR branch shows no change
+    - [ ] Given the review skill, when its steps are read in order, then the first mention of learned rules comes after the verdict step
+    - [ ] Given `record-repeat` run twice for the same run and rule, when the result is read, then it holds one entry
+- [ ] **TRD-011-TEST** Review-side tests (4h) [verifies TRD-011] [satisfies REQ-003] [depends: TRD-011]
+  - Target Files: packages/development/tests/learned-rules-review.test.js
+  - Validates PRD ACs: AC-003-7, AC-003-8
+  - Test AC:
+    - [ ] Scenario: AC-003-7 -- Given an unattended review that hits a learned rule again, When it finishes, Then the repeat is recorded in the review result with no approval step, and the review changes no file on the pull request branch
+    - [ ] Scenario: AC-003-8 -- Given a code review, When it judges a change, Then learned rules are not in its context, and it reads them only afterwards to count repeats among its findings
+- [ ] **TRD-012** Workflow step "Learned rules" in implement-trd-tasks, beads-build, implement-bead, fix-issue and the pr-merge fix path: `inject` at task start; `count-repeats` before the commit, with the index added to that commit; the run reports what was counted (6h) [satisfies REQ-003] [depends: TRD-004, TRD-011]
+  - Target Files: packages/core/lib/learned-rules/repeats.js, packages/development/skills/ensemble-implement-trd-tasks/SKILL.md, packages/development/skills/ensemble-beads-build/SKILL.md, packages/development/skills/ensemble-implement-bead/SKILL.md, packages/development/skills/ensemble-fix-issue/SKILL.md, packages/development/skills/ensemble-pr-merge/SKILL.md
+  - Validates PRD ACs: AC-003-4, AC-003-6, AC-003-10
+  - Implementation AC:
+    - [ ] Given a saved lesson, when any of the five workflows starts a task, then the lesson is in its context with no command typed
+    - [ ] Given a recorded repeat not yet counted, when a workflow commits, then `uses` rises by one in that commit and the run's report says so
+    - [ ] Given the same repeat and a second commit, when `count-repeats` runs again, then `uses` does not rise
+    - [ ] Given a review that recorded a repeat, when the next workflow commits, then the rule's `last_used` is set
+- [ ] **TRD-012-TEST** Workflow injection and counting tests (5h) [verifies TRD-012] [satisfies REQ-003] [depends: TRD-012]
+  - Target Files: packages/development/tests/learned-rules-workflows.test.js
+  - Validates PRD ACs: AC-003-4, AC-003-6, AC-003-10
+  - Test AC:
+    - [ ] Scenario: AC-003-4 -- Given a saved lesson, When a code-changing workflow starts a task, Then the lesson is injected without the user running a command
+    - [ ] Scenario: AC-003-6 -- Given an existing learned rule, When a review hits the same lesson again, Then that rule's use count rises
+    - [ ] Scenario: AC-003-10 -- Given a recorded repeat not yet counted, When the next code-changing workflow, including a pr-merge fix, commits, Then the count in the standards index rises once, in that commit, and the run reports it
+
+### PR 5: Promote a rule between project and personal
+**Shippable State:** A user can move a learned rule between project and personal scope after seeing every file that will change.
+
+- [ ] **TRD-013** `promote --plan` (read only: source, destination, files changed, repository-specific values, duplicate or contradiction) and `promote --apply` (copy, then remove; refuses without a plan id; keeps `uses` and `evidence`) and the `--promote` argument of `learn` (6h) [satisfies REQ-009] [depends: TRD-004, TRD-007]
+  - Target Files: packages/core/lib/learned-rules/promote.js, packages/core/lib/learned-rules-cli.js, packages/core/skills/ensemble-learn-standards/SKILL.md
+  - Validates PRD ACs: AC-009-1, AC-009-2, AC-009-3, AC-009-4, AC-009-5
+  - Implementation AC:
+    - [ ] Given a project rule, when it is promoted to personal and applied, then the personal file holds it, the index no longer does, and the output names both files
+    - [ ] Given a personal rule, when it is promoted to project and applied, then the index holds it and the output names that file as a change to commit
+    - [ ] Given a plan that is not applied, when the command ends, then every file is byte-identical to before
+    - [ ] Given a destination rule that duplicates or contradicts it, when the plan is made, then it lists that rule and the skill offers update, keep or replace
+    - [ ] Given a project rule naming a path, host or credential, when it is planned for personal, then those values are listed and the text can be edited before apply
+- [ ] **TRD-013-TEST** Promote tests (5h) [verifies TRD-013] [satisfies REQ-009] [depends: TRD-013]
+  - Target Files: packages/core/tests/learned-rules-promote.test.js
+  - Validates PRD ACs: AC-009-1, AC-009-2, AC-009-3, AC-009-4, AC-009-5
+  - Test AC:
+    - [ ] Scenario: AC-009-1 -- Given a project rule, When the user promotes it to personal and approves, Then it is stored in the user's own configuration, removed from the project index, and the user is told which two files changed
+    - [ ] Scenario: AC-009-2 -- Given a personal rule, When the user promotes it to project and approves, Then it is added to the project index as a change to commit and the user is told which file changed
+    - [ ] Scenario: AC-009-3 -- Given a promotion the user does not approve, When the command ends, Then no file has changed
+    - [ ] Scenario: AC-009-4 -- Given a promotion that would duplicate or contradict a rule at the destination, When it is shown, Then the user chooses update, keep or replace
+    - [ ] Scenario: AC-009-5 -- Given a project rule that names a repository-specific value, When it is promoted to personal, Then the user is shown those values and may edit the text before approving
+
+### PR 6: Offer to turn a recurring lesson into a guard rule
+**Shippable State:** In a project with project-defined guard rules, a learned rule whose use count reaches T is offered as a drafted guard rule, which is created only if the user approves it.
+
+External dependency: bead `br-yav1f.3` (project-defined guard rules in `guards.json` and a rule-drafting skill) is not built. This pull request detects the capability and offers nothing without it, so it can merge first. No cross-TRD `[depends:]` is written because no TRD for that work exists yet.
+
+- [ ] **TRD-014** `guard-candidates` verb (use count at or above T, default 3 or `learn.guard_threshold`; not offered since the count last rose) and the skill step that checks the guard-rules capability, drafts through the rule-drafting skill, shows the draft and creates it only on approval (5h) [satisfies REQ-012] [depends: TRD-012]
+  - Target Files: packages/core/lib/learned-rules/guard-offer.js, packages/core/lib/learned-rules-cli.js, packages/core/skills/ensemble-learn-standards/SKILL.md
+  - Validates PRD ACs: AC-012-1, AC-012-2, AC-012-3, AC-012-4, AC-012-5
+  - Implementation AC:
+    - [ ] Given a rule at or above T and the capability present, when `learn` runs, then it shows a drafted guard rule
+    - [ ] Given the user declines, when the command ends, then no file has changed and the next run does not offer it until `uses` rises
+    - [ ] Given a rule the skill judges not mechanically checkable, when `learn` runs, then no offer is made and the reason is printed
+    - [ ] Given no project-defined guard rules, when `learn` runs, then no offer is made and the exit code is 0
+- [ ] **TRD-014-TEST** Guard-offer tests (4h) [verifies TRD-014] [satisfies REQ-012] [depends: TRD-014]
+  - Target Files: packages/core/tests/learned-rules-guard-offer.test.js, evals/skills/ensemble-learn-standards/eval.json
+  - Validates PRD ACs: AC-012-1, AC-012-2, AC-012-3, AC-012-4, AC-012-5
+  - Test AC:
+    - [ ] Scenario: AC-012-1 -- Given a mechanically checkable learned rule whose use count reaches T, When `/ensemble:standards learn` runs, Then it offers to draft a guard rule and shows the draft
+    - [ ] Scenario: AC-012-2 -- Given a drafted guard rule the user does not approve, When the command ends, Then no file has changed and the offer is not repeated until the use count rises again
+    - [ ] Scenario: AC-012-3 -- Given a drafted guard rule the user approves, When it is saved, Then the user is told which file changed
+    - [ ] Scenario: AC-012-4 -- Given a learned rule that cannot be checked mechanically, When its use count reaches T, Then no guard rule is offered and the command states the reason
+    - [ ] Scenario: AC-012-5 -- Given a project without project-defined guard rules, When a use count reaches T, Then no offer is made and the command continues without an error
+
+### PR 7: Runtime coverage, generation and proof that the tests can fail
+**Shippable State:** Pi gets `learn` as Claude Code does, every runtime gap is written in the runtime coverage guide, and a run that deliberately breaks each behaviour fails its test.
+
+- [ ] **TRD-015** Runtime coverage: Pi parity for `learn`; state gaps (no guard hooks on Pi, Codex and OpenCode, so no enforced promoted rule) in `docs/guides/runtime-coverage.md` and a `docs/guides/learned-rules.md` guide (3h) [satisfies REQ-006] [depends: TRD-005]
+  - Target Files: docs/guides/runtime-coverage.md, docs/guides/learned-rules.md
+  - Validates PRD ACs: AC-006-1, AC-006-2, AC-006-3
+  - Implementation AC:
+    - [ ] Given the generated Pi prompts, when `/ensemble:standards learn` is read, then it routes to the same skill
+    - [ ] Given a behaviour a runtime cannot do, when the guide is read, then it states the gap
+- [ ] **TRD-015-TEST** Runtime coverage tests (3h) [verifies TRD-015] [satisfies REQ-006] [depends: TRD-015]
+  - Target Files: packages/core/tests/learned-rules-runtime-coverage.test.js
+  - Validates PRD ACs: AC-006-1, AC-006-2, AC-006-3
+  - Test AC:
+    - [ ] Scenario: AC-006-1 -- Given Pi, When the learn command runs, Then it behaves as in Claude Code
+    - [ ] Scenario: AC-006-2 -- Given a behaviour unsupported on a runtime, When its documentation is read, Then the gap is stated
+    - [ ] Scenario: AC-006-3 -- Given a runtime without guard hooks, When the documentation for promoting a lesson to a guard rule is read, Then it states that the rule is not enforced there
+- [ ] **TRD-016** Generation and release: run `npm run generate`, `generate:pi`, `generate:codex`, `generate:opencode` and `generate:skills`; bump `core`, `development`, `pi`, `codex`, `opencode` if changed, `full` and the root, and keep both marketplace files identical (3h) [satisfies REQ-007] [depends: TRD-014, TRD-015]
+  - Target Files: packages/core/package.json, packages/development/package.json, packages/full/package.json, package.json, marketplace.json, .claude-plugin/marketplace.json
+  - Validates PRD ACs: AC-007-3
+  - Implementation AC:
+    - [ ] Given the sources, when `npm run generate:validate` and `npm run validate` run, then both pass
+    - [ ] Given every changed package, when `scripts/validate-release-bump.js origin/dev` runs, then it passes
+- [ ] **TRD-016-TEST** Generation check (2h) [verifies TRD-016] [satisfies REQ-007] [depends: TRD-016]
+  - Target Files: packages/core/tests/learned-rules-generation.test.js
+  - Validates PRD ACs: AC-007-3
+  - Test AC:
+    - [ ] Scenario: AC-007-3 -- Given the sources, When generation and validation run, Then generated output is current
+- [ ] **TRD-017** Break-it harness: for each exact behaviour (approval gate, scrub, size limit, count once, expiry, personal not in the repository, review writes no PR file, review reads rules only after the verdict) copy the module to a scratch directory under `~/.omp/`, apply a one-line mutation, run its test file and require a failure (8h) [satisfies REQ-007] [depends: TRD-009, TRD-011, TRD-012]
+  - Target Files: packages/core/tests/learned-rules-break-it.test.js, packages/core/tests/fixtures/learned-rules-mutations.json
+  - Validates PRD ACs: AC-007-1, AC-007-2
+  - Implementation AC:
+    - [ ] Given each mutation in the fixture, when its test file runs against the mutated copy, then it fails
+    - [ ] Given the unmutated module, when the same test files run, then they pass
+    - [ ] Given any test that calls a library function directly, when the suite is read, then a paired test of the same behaviour calls the CLI or a skill entry point
+- [ ] **TRD-017-TEST** Run the harness (3h) [verifies TRD-017] [satisfies REQ-007] [depends: TRD-017]
+  - Target Files: packages/core/tests/learned-rules-break-it.test.js
+  - Validates PRD ACs: AC-007-1, AC-007-2
+  - Test AC:
+    - [ ] Scenario: AC-007-1 -- Given each behaviour, When its acceptance test runs, Then it goes through the product entry point
+    - [ ] Scenario: AC-007-2 -- Given each behaviour, When it is deliberately broken, Then its test fails
+
+## Sprint Planning
+
+Informational. The seven pull requests ship in order. About 150 hours in all (85 implementation, 65 test). Pull requests 5, 6 and 7 touch separate files and can be built in parallel once pull request 4 has merged.
+
+## Acceptance Criteria Traceability
+
+| REQ | Description | Implementation Tasks | Test Tasks |
+|---|---|---|---|
+| REQ-001 | Propose lessons from the session | TRD-005 | TRD-005-TEST |
+| REQ-002 | Nothing saved without approval | TRD-002, TRD-004, TRD-005 | TRD-002-TEST, TRD-004-TEST, TRD-005-TEST |
+| REQ-003 | Saved lessons reach later sessions | TRD-001, TRD-003, TRD-004, TRD-007, TRD-011, TRD-012 | TRD-001-TEST, TRD-003-TEST, TRD-004-TEST, TRD-007-TEST, TRD-011-TEST, TRD-012-TEST |
+| REQ-004 | Duplicates and contradictions | TRD-007 | TRD-007-TEST |
+| REQ-005 | Personal rules across projects | TRD-001, TRD-003, TRD-008 | TRD-001-TEST, TRD-003-TEST, TRD-008-TEST |
+| REQ-006 | Runtime coverage stated | TRD-015 | TRD-015-TEST |
+| REQ-007 | Reachable, tested, generated | TRD-016, TRD-017 | TRD-016-TEST, TRD-017-TEST |
+| REQ-008 | Evidence count and confidence | TRD-006 | TRD-006-TEST |
+| REQ-009 | Promote between scopes | TRD-013 | TRD-013-TEST |
+| REQ-010 | Deferred lessons expire | TRD-009 | TRD-009-TEST |
+| REQ-011 | Candidates checked before proposal | TRD-010 | TRD-010-TEST |
+| REQ-012 | Recurring lesson to guard rule | TRD-014 | TRD-014-TEST |
+
+## Quality Requirements
+
+- **Security:** every write path scrubs text first; nothing is written without a user-approved call; personal and pending files are created with mode 0600 and never under a repository; the CLI refuses a path inside a git work tree for those two files.
+- **Input validation:** every CLI argument and every YAML field read from disk is validated (scope, ids, counts are non-negative integers, dates parse); a bad value is reported and the file is left unchanged (Constitution rule 2).
+- **Performance:** `inject` on an index of 500 rules returns in under 200 ms; it is the only step added to the start of a workflow.
+- **Tests:** Jest for the module and CLI; eval scenarios for the skill's judgement; every behaviour has a test that goes through the CLI or a skill entry point and one that fails when the behaviour is broken (TRD-017). No timing sleeps; time is passed in as an argument (Constitution rule 9).
+- **Compatibility:** the index keeps loading in `discover-standards` and `inject-standards` written before this change; the `learned` category is ignored by readers that do not know it.
+- **Accessibility:** command output is plain text, no colour needed to read it.
+
+## Design Readiness Scorecard
+
+| Dimension | Score | Note |
+|---|---|---|
+| Architecture completeness | 4 | Components, storage, interfaces and error paths set; "reusable" and "mechanically checkable" defined |
+| Task coverage | 4 | All 12 requirements and all 51 acceptance criteria have an implementation and a test task |
+| Dependency clarity | 4 | Acyclic; depth of five is explained; the one external dependency is isolated in PR 6 |
+| Estimate confidence | 4 | Largest task is 8h; the skill-judgement tasks are the least certain |
+| **Overall** | **4.0** | PASS |
+
+## Companion Artifacts
+
+- [Data model](TRD-2026-7b1e9c42-learned-rules-data-model.md)
+
+## Version History
+
+- 1.0.0 (2026-12-27): created from PRD-2026-7b1e9c42 1.3.0 (bead br-wl07m), non-interactive.
