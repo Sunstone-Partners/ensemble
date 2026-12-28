@@ -41,7 +41,7 @@ tracker: jira
 host: azure-devops
 ```
 
-Keys are the 14 category names, values are manifest `adapter:` ids. Categories you do not set fall back to detection signals and then to the shipped defaults in `packages/development/toolchain/toolchain.default.yaml`.
+Keys are the 15 category names, values are manifest `adapter:` ids. Categories you do not set fall back to detection signals and then to the shipped defaults in `packages/development/toolchain/toolchain.default.yaml`.
 
 ## Manifest fields
 
@@ -157,3 +157,75 @@ The command is `toolchain-cli validate <adapter-dir> [--json]`. It prints `ok` a
 4. Credential scan: no secret-shaped literal in `adapter.yaml`, `SKILL.md` or any other file in the directory, so use `env:` names such as `GH_TOKEN` and never values.
 
 Validation is static: it never runs the tool. After it passes, run `toolchain-cli preflight` against a real project to exercise the health checks, and `toolchain-cli explain` to confirm your adapter is the one resolved and why.
+
+## Documentation targets (`docs-site`)
+
+The `docs-site` category is where `/ensemble:generate-docs` publishes. An adapter for it connects one documentation target: a folder, a static site's source tree, a wiki, or a site with an HTTP API. The [contract](../toolchain/contracts/docs-site.md) requires two capabilities, `list` and `upsert`. Everything else is optional, and the command has a fallback for each one that is missing.
+
+Without any adapter of your own, the shipped `folder` adapter writes the documents as Markdown files under `docs/generated/`.
+
+### The document file
+
+`upsert` is handed one file per document: Markdown with YAML front matter. The file is the same for every target, so the adapter does any translation the target needs. The fields are listed in the [document format](../../packages/development/skills/ensemble-generate-docs/references/document-format.md). The ones an adapter can rely on are `schemaVersion`, `key`, `kind`, `audience` and `title`; `key`, `kind` and the content hash are also passed as arguments, so a simple target never has to parse the file.
+
+A target with rules of its own (a maximum key length, a required summary, a fixed set of kinds) enforces them itself: implement `validate`, or fail `upsert` with a message that says what is wrong. The message is reported against that document and the rest of the run continues. Kinds and audiences are the project's to choose in `.ensemble/docs.yaml`, so map the ones you are given and reject the ones you cannot place.
+
+To check a document or see its hash while writing an adapter:
+
+```bash
+node packages/development/lib/docs-document.js validate path/to/document.md
+node packages/development/lib/docs-document.js hash path/to/document.md
+```
+
+### The content hash
+
+Publishing is repeatable because each document carries a content hash. The caller computes it; to the target it is an opaque string (64 lowercase hexadecimal characters).
+
+- `upsert` receives it as `contentHash` and stores it beside the document.
+- `list` returns it for each key, exactly as it was stored.
+
+Do not compute a hash of your own from the stored page: it will never match, and every document will be published again on every run. A target that has nowhere to store the hash returns an empty string. That is allowed, with two consequences: every document is published on every run, and nothing is ever removed, because a stored hash is also how the command knows a document is one it published and not one a person wrote.
+
+### Variants
+
+A document can contain sections that apply only under certain settings, marked with `<!-- variant:ID -->` and `<!-- /variant:ID -->` lines and declared in the front matter's `variants` list. A target that can show or hide those sections implements `describe` and returns `variants: true`; it then receives the document as written and reads the markers itself.
+
+A target that does not implement `describe`, or returns anything else for `variants`, receives a flattened copy: the markers are still there, and each section starts with a line such as "**Applies when** tenant setting `auth-mode` is `sso`." Nothing needs to be done with it.
+
+`describe` can also return `kinds` and `audiences` lists. Documents outside them are left out of the run and reported, instead of being sent and refused.
+
+### Wrapping an HTTP API
+
+The runner executes argv templates and cannot make an HTTP request. An adapter for a site with an API therefore ships a small script, runs it with `node`, and lists it in the allowlist by its `${ADAPTER_DIR}` path. A complete example is in [`examples/adapter-docs-site-http/`](examples/adapter-docs-site-http/):
+
+```yaml
+binaries:
+  - node
+
+allowlist:
+  - bin: node
+    sub:
+      - "${ADAPTER_DIR}/docs-api.js"
+      - "--version"
+
+env:
+  - DOCS_API_URL
+  - DOCS_API_TOKEN
+
+capabilities:
+  docs-site.upsert:
+    run: ["node", "${ADAPTER_DIR}/docs-api.js", "upsert", "${project}", "${key}", "${kind}", "${contentHash}", "${file}"]
+    parse:
+      format: json
+      map:
+        status: "$.status"
+        key: "$.key"
+        action: "$.action"
+        url: "$.url"
+```
+
+- The script prints one JSON object on stdout and `parse.map` picks the contract's outputs from it. On failure it writes the site's message to stderr and exits non-zero.
+- The child process receives only the environment variables named under `env`, so the address and the token must be listed there. Never write a value into the manifest or the script.
+- `upsert` is side-effecting, so the first use in a project asks for confirmation, and a project-local adapter runs unattended only when the user's own `toolchain.yaml` lists it under `trustedRepoAdapters`.
+
+Copy the example directory to `.ensemble/adapters/docs-http/`, change the paths and field names in `docs-api.js` to your site's, set `docs-site: docs-http` in `.ensemble/toolchain.yaml`, and validate it as described above.

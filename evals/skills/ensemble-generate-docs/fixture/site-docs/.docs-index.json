@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "documents": {
+    "depot-handbook": {
+      "kind": "how-to",
+      "path": "how-to/depot-handbook.md",
+      "contentHash": "eeaa6f8e819088692d97e5b01cfaf2274c23578338d01dff633e1fdb75560c23",
+      "fileSha": "72573ba86cb42f86186ce46ef8a708b16d95448bb793bf0119fe50ffd252321a",
+      "updatedAt": "2026-02-11T09:30:00.000Z"
+    },
+    "fax-manifests": {
+      "kind": "how-to",
+      "path": "how-to/fax-manifests.md",
+      "contentHash": "06751f9a499552aab07029b25f823fb7be0c4b43c625fb0a6fd5b8d6e5a95d29",
+      "fileSha": "a6ac396fdfca36e5cea1bfa74bd0a68f323fdbde6c3e90292d2e5e5bb667577c",
+      "updatedAt": "2026-02-11T09:30:00.000Z"
+    }
+  }
+}
