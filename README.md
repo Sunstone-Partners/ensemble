@@ -640,7 +640,7 @@ npm run validate   # schemas, version sync, model-id lint
 npm test           # workspace tests
 ```
 
-Command and agent sources are YAML under `packages/<pkg>/commands/` and `packages/<pkg>/agents/`. After editing them run `npm run generate` (Markdown), and `npm run generate:pi`, `npm run generate:opencode` or `npm run generate:codex` for the runtime layers. Generated Markdown under `packages/<pkg>/commands/ensemble/` is not edited by hand. See [CLAUDE.md](CLAUDE.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for conventions.
+Command and agent sources are YAML under `packages/<pkg>/commands/` and `packages/<pkg>/agents/`. After editing them run `npm run generate` (Markdown), and `npm run generate:pi`, `npm run generate:opencode`, `npm run generate:codex` or `npm run generate:skills` for the runtime layers. Generated Markdown under `packages/<pkg>/commands/ensemble/` is not edited by hand. See [CLAUDE.md](CLAUDE.md) and [CONTRIBUTING.md](CONTRIBUTING.md) for conventions.
 
 ### Creating a new plugin
 
