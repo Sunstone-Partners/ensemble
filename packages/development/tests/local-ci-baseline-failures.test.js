@@ -11,7 +11,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { validateConfig } = require('../lib/local-ci-config');
-const { runGate, failingTestIds, worstCaseMs } = require('../lib/local-ci-runner');
+const { runGate, failingTestIds, residualSignals, worstCaseMs } = require('../lib/local-ci-runner');
 const { postStatus } = require('../lib/local-ci-status');
 
 const CONFIG = (tolerate) => `
@@ -132,6 +132,27 @@ describe('failingTestIds', () => {
     expect(failingTestIds(jestOutput([B, A]))).toEqual(['tests/a.test.js :: a › old failure', 'tests/b.test.js :: b › another old failure']);
   });
 
+  test('a slow-suite timing suffix on the FAIL line is not part of the file name', () => {
+    const slow = 'FAIL tests/a.test.js (5.2 s)\n  ● a › old failure\n\nTests:       1 failed, 3 passed, 4 total\n';
+    const fast = 'FAIL tests/a.test.js\n  ● a › old failure\n\nTests:       1 failed, 3 passed, 4 total\n';
+    const ms = 'FAIL  tests/a.test.js (312 ms)\n  ● a › old failure\n\nTests:       1 failed, 3 passed, 4 total\n';
+    expect(failingTestIds(slow)).toEqual(['tests/a.test.js :: a › old failure']);
+    expect(failingTestIds(slow)).toEqual(failingTestIds(fast));
+    expect(failingTestIds(ms)).toEqual(failingTestIds(fast));
+  });
+
+  test('the ids must add up to the failed-test count jest reports in every run (workspaces included)', () => {
+    const one = jestOutput([A]);
+    // a second workspace whose jest run failed tests we cannot see blocks for
+    expect(failingTestIds(`${one}\nTests:       2 failed, 1 passed, 3 total\n`)).toBeNull();
+    // two workspaces that each fail the same file and title: one id, two failures
+    expect(failingTestIds(`${one}\n${one}`)).toBeNull();
+    // no summary line at all
+    expect(failingTestIds('FAIL tests/a.test.js\n  ● a › old\n')).toBeNull();
+    // two workspaces with distinct failures add up
+    expect(failingTestIds(`${jestOutput([A])}\n${jestOutput([B])}`)).toHaveLength(2);
+  });
+
   test.each([
     ['no jest output', 'npm ERR! lint failed'],
     ['a suite that failed to run', 'FAIL tests/a.test.js\n  ● Test suite failed to run\n'],
@@ -143,7 +164,44 @@ describe('failingTestIds', () => {
   });
 });
 
+describe('residualSignals', () => {
+  test('keeps npm error lines, jest: lines and a linter summary, and normalises a clone path', () => {
+    const sha = 'a'.repeat(40);
+    expect(residualSignals(`ok line\nnpm error path /runs/${sha}/packages/x\nJest: "global" coverage threshold for lines (90%) not met\n✖ 3 problems (3 errors, 0 warnings)\n`)).toEqual([
+      'Jest: "global" coverage threshold for lines (90%) not met',
+      'npm error path /runs/<sha>/packages/x',
+      '✖ 3 problems (3 errors, 0 warnings)',
+    ]);
+  });
+});
+
 describe('runGate with tolerate_baseline_failures', () => {
+  test('a slow-suite timing suffix at one commit and not at the other still matches', () => {
+    const slow = { status: 1, stdout: `${jestOutput([A]).replace('FAIL tests/a.test.js', 'FAIL tests/a.test.js (5.2 s)')}`, stderr: '' };
+    const { result } = gate({ tolerate: true, at: { head: slow, base: red([A]) } });
+    expect(result.ok).toBe(true);
+  });
+
+  test('a non-jest failure in the same step blocks even when every jest failure is baseline (the red head cannot pass)', () => {
+    const lint = (extra) => ({ status: 1, stdout: `${jestOutput([A])}\n${extra}\n`, stderr: '' });
+    const { result } = gate({ tolerate: true, at: { head: lint('✖ 2 problems (2 errors, 0 warnings)'), base: red([A]) } });
+    expect(result.ok).toBe(false);
+    expect(result.baseline.steps[0].introduced).toEqual(['(not a jest test) ✖ 2 problems (2 errors, 0 warnings)']);
+  });
+
+  test('the same non-jest line at the base is baseline too', () => {
+    const lint = (extra) => ({ status: 1, stdout: `${jestOutput([A])}\n${extra}\n`, stderr: '' });
+    const { result } = gate({ tolerate: true, at: { head: lint('npm error code 1'), base: lint('npm error code 1') } });
+    expect(result.ok).toBe(true);
+  });
+
+  test('failures jest reports but prints no block for (a second workspace) block', () => {
+    const extra = { status: 1, stdout: `${jestOutput([A])}\nTests:       2 failed, 1 passed, 3 total\n`, stderr: '' };
+    const { result, deps } = gate({ tolerate: true, at: { head: extra, base: extra } });
+    expect(result.ok).toBe(false);
+    expect(deps.ran.filter((c) => c.sha === 'base')).toEqual([]);
+  });
+
   test('off (the default): a red step blocks and the base commit is never run', () => {
     const { result, deps } = gate({ tolerate: undefined, at: { head: red([A]), base: red([A]) } });
     expect(result.ok).toBe(false);

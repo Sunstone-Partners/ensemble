@@ -488,7 +488,7 @@ function runMerge(payload, deps) {
         problems.push(`status on ${s.sha} is ${s.state}`);
         continue;
       }
-      const v = verifyRecord({ description: s.description, statusCommitSha: s.sha, headSha, workflowSet, runnerBlobSha: cfg.configBlobSha });
+      const v = verifyRecord({ description: s.description, statusCommitSha: s.sha, headSha, workflowSet, runnerBlobSha: cfg.configBlobSha, allowBaseline: cfg.approvalSet.tolerateBaselineFailures === true });
       if (v.ok) {
         // A verified success in the payload is not enough: GitHub's newest status in this context decides. A newer failure,
         // pending or unverifiable success beats it (round 4, S1). GitHub listing nothing in the context leaves the payload
@@ -500,7 +500,7 @@ function runMerge(payload, deps) {
         if (adverse) return refuse(`${adverse}; re-run the gate with forceLocal:true`, { localFailure: true });
         return { ok: true, mergeReady: true, headSha, context: cfg.approvalSet.statusContext, record: v.fields, hostedCiWaitRequired: false };
       }
-      problems.push(v.headMismatch || v.setMismatch || v.runnerMismatch || v.error || 'record did not verify');
+      problems.push(v.headMismatch || v.setMismatch || v.runnerMismatch || v.baselineMismatch || v.error || 'record did not verify');
     }
     const moved = ours.find((s) => s.state === 'success' && isText(s.sha) && s.sha.toLowerCase() !== headSha.toLowerCase());
     localRefusal = refuse(problems.join('; '), {
@@ -609,9 +609,10 @@ function localRunVerdict(deps, { repo, headSha, cfg }) {
       headSha,
       workflowSet: cfg.approvalSet.workflows.map((w) => w.file),
       runnerBlobSha: cfg.configBlobSha,
+      allowBaseline: cfg.approvalSet.tolerateBaselineFailures === true,
     });
     if (v.ok) return { kind: 'verified', status: latest };
-    const why = v.headMismatch || v.setMismatch || v.runnerMismatch || v.error || 'record did not verify';
+    const why = v.headMismatch || v.setMismatch || v.runnerMismatch || v.baselineMismatch || v.error || 'record did not verify';
     return veto(`the latest ${context} status on ${headSha} is a success whose record does not verify (${why}), so it cannot clear anything`, true);
   }
   // 6. A pending status is a local run that is still going, or died.
@@ -849,6 +850,7 @@ async function runGateFlow(payload, deps) {
     runnerBlobSha: cfg.configBlobSha,
     workflowSet: cfg.approvalSet.workflows.map((w) => w.file),
     log: JSON.stringify({ sha: headSha, nodes: result.nodes, ...(report.baselineFailures ? { baseline: result.baseline } : {}) }),
+    ...(report.baselineFailures ? { baseline: Math.min(report.baselineFailures.length, 999) } : {}),
   });
   if (!record.ok) {
     // The pending stays: no record was written, so the run is not attested and hosted acceptance stays vetoed.

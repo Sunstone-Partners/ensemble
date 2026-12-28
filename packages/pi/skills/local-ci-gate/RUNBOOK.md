@@ -170,17 +170,23 @@ edit another author's branch. A refusal like this is not evidence the gate is br
 red on its base branch. With `tolerate_baseline_failures: true` in the base-ref
 config, when a step fails at the head the gate runs the same trusted steps once more
 in a clean clone of the base commit (under the same lock) and compares the failing
-jest tests (`<file> :: <test title>`). A step counts as `baseline`, and does not
-block, only when it also fails at the base with the same exit status and EVERY
-failing test at the head is failing there too. A test the head adds (even in a file
+jest tests (`<file> :: <test title>`; the slow-suite ` (5.2 s)` suffix is ignored). A
+step counts as `baseline`, and does not block, only when it also fails at the base
+with the same exit status, EVERY failing test at the head is failing there too, the
+failure blocks add up to the `Tests: N failed` total jest printed (summed over every
+workspace's run, so a title two workspaces share is not classifiable), and every
+non-jest failure signal in the output (`npm error` lines, `Jest:` coverage lines, a
+linter's `✖` summary) also appears at the base. A test the head adds (even in a file
 that is already red), a step that passes at the base, a timeout, output that is not
 jest's, a suite that failed to run, or any other failure kind in the same run (a
 tampered clone, an unexpected output file, an unmirrored step) blocks as before. The
 report lists `baselineFailures` and `baseline` (including what was `introduced`).
-The success status text keeps the verified record format, so it cannot say that
-baseline failures were tolerated; the baseline is bound into the record's `log:` hash
-instead, and the full detail is in the gate report and the kept logs. Absent or
-`false`: every red step blocks.
+A run that passes only because of tolerated failures posts a success whose text ends
+in ` | baseline:<n>` (n = tolerated steps); a fully green run has no marker. Merge
+verification refuses the marker unless the base-ref config sets
+`tolerate_baseline_failures`. The detail is in the gate report and the kept logs, and
+the baseline is also bound into the record's `log:` hash. Absent or `false`: every
+red step blocks.
 
 **Logs and link.** Every failing step's full output (redacted, capped) is kept in
 one directory outside every worktree: `$ENSEMBLE_LOCAL_CI_LOG_DIR`, else

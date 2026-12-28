@@ -78,11 +78,33 @@ describe('gate: baseline-aware run (tolerate_baseline_failures)', () => {
     // pending then success, each with a link
     expect(post.calls.map((c) => c.state)).toEqual(['pending', 'success']);
     expect(post.calls.every((c) => c.targetUrl === `https://github.com/${REPO}/pull/${PR}`)).toBe(true);
-    // the success text stays the verified record format (merge parses it), so the baseline is bound in through its log hash
-    expect(post.calls[1].description).toMatch(/^ci-local [0-9a-f]{12} \| set:[0-9a-f]{8} \| log:[0-9a-f]{12}$/);
+    // the success text says so: the verified record format plus a baseline marker, and it verifies only under this config
+    expect(post.calls[1].description).toMatch(/^ci-local [0-9a-f]{12} \| set:[0-9a-f]{8} \| log:[0-9a-f]{12} \| baseline:1$/);
+    expect(out.record.baseline).toBe(1);
     const plain = makeDeps((o) => ({ ...tolerated(o.headSha), baselineFailures: undefined }), repo);
     await cli.runGateFlow(payloadOf(repo), plain.deps);
-    expect(plain.post.calls[1].description).not.toBe(post.calls[1].description);
+    expect(plain.post.calls[1].description).toMatch(/^ci-local [0-9a-f]{12} \| set:[0-9a-f]{8} \| log:[0-9a-f]{12}$/);
+  });
+
+  it('merge refuses a baseline-marked success when the base-ref config does not allow tolerating baseline failures', async () => {
+    const allowed = maintainer(`${TRUSTED_TEXT}\ntolerate_baseline_failures: true\n`);
+    const { deps, post } = makeDeps((o) => tolerated(o.headSha), allowed);
+    await cli.runGateFlow(payloadOf(allowed), deps);
+    const marked = post.calls[1].description;
+    const mergePayload = (repo, description) => ({
+      headSha: repo.sha,
+      baseRef: repo.baseRef,
+      repoRoot: repo.dir,
+      repo: REPO,
+      pr: PR,
+      statuses: [{ sha: repo.sha, state: 'success', context: CONTEXT, description }],
+    });
+    // the same description under a config without the key: refused
+    const off = maintainer();
+    const offRun = makeDeps(undefined, off);
+    const refused = await cli.runMerge(mergePayload(off, marked.replace(/ci-local [0-9a-f]{12}/, `ci-local ${off.short}`)), offRun.deps);
+    expect(refused).toMatchObject({ ok: false, mergeReady: false });
+    expect(JSON.stringify(refused)).toMatch(/tolerate_baseline_failures/);
   });
 });
 

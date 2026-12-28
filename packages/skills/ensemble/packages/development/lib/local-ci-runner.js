@@ -544,10 +544,15 @@ function failureEvidence(text) {
 
 /**
  * The identities of the failing tests in a jest step's output, for the baseline comparison, or null when they cannot be
- * told apart (no `FAIL <file>` line, a suite that failed to run, a failing file with no `●` block, or no blocks at all).
- * An id is `<file> :: <test title>` taken from jest's `●` blocks under the `FAIL <file>` header they follow; the summary
- * jest repeats at the end yields the same ids and the Set drops them. The input must already be redacted. Never throws.
- * Fail closed: null means "cannot classify", and the caller then treats the failure as the head's own.
+ * told apart (no `FAIL <file>` line, a suite that failed to run, a failing file with no `●` block, no blocks at all, or
+ * failure blocks that do not account for jest's own failed-test count). An id is `<file> :: <test title>` taken from jest's
+ * `●` blocks under the `FAIL <file>` header they follow; the summary jest repeats at the end yields the same ids and the
+ * Set drops them. The slow-suite suffix jest appends to a FAIL line (` (5.2 s)`) is not part of the file name, so the same
+ * red test has the same id on every run. The ids must add up: the `Tests: N failed` lines (one per jest run, so one per
+ * workspace of an `npm test` that spans several) must total exactly the number of distinct ids. A test title that two
+ * workspaces share, a block that was cut off, or a jest run that printed no summary therefore make the output unclassifiable.
+ * The input must already be redacted. Never throws. Fail closed: null means "cannot classify", and the caller then treats
+ * the failure as the head's own.
  */
 function failingTestIds(text) {
   try {
@@ -556,11 +561,17 @@ function failingTestIds(text) {
     const filesWithBlocks = new Set();
     const failFiles = new Set();
     let current = null;
+    let reportedFailed = 0;
     for (const line of src.split('\n')) {
-      const f = /^[ \t]*FAIL[ \t]+(\S.*?)[ \t]*$/.exec(line);
+      const f = /^[ \t]*FAIL[ \t]+(\S.*?)(?:[ \t]+\(\d+(?:\.\d+)?[ \t]*m?s\))?[ \t]*$/.exec(line);
       if (f) {
         current = f[1];
         failFiles.add(current);
+        continue;
+      }
+      const t = /^[ \t]*Tests:[ \t].*?\b(\d+) failed\b/.exec(line);
+      if (t) {
+        reportedFailed += Number(t[1]);
         continue;
       }
       const b = /^[ \t]*●[ \t]+(\S.*?)[ \t]*$/.exec(line);
@@ -571,9 +582,30 @@ function failingTestIds(text) {
     }
     if (ids.size === 0 || failFiles.size === 0) return null;
     for (const file of failFiles) if (!filesWithBlocks.has(file)) return null;
+    if (reportedFailed !== ids.size) return null;
     return [...ids].sort();
   } catch {
     return null;
+  }
+}
+
+/**
+ * Lines of a failed step's output that are not jest's own test report but still say something failed: npm's error lines,
+ * jest's `Jest:` lines (coverage thresholds) and a linter's `✖` summary. Jest failure blocks cannot account for these, so
+ * the baseline comparison requires every one at the head to be present at the base too. A clone path (the commit SHA is in
+ * it) is normalised away. Input must already be redacted; never throws.
+ */
+function residualSignals(text) {
+  try {
+    const src = String(text || '').replace(/\u001b\[[0-9;]*m/g, '');
+    const out = new Set();
+    for (const line of src.split('\n')) {
+      const t = line.trim();
+      if (/^npm (?:ERR!|error)\b/.test(t) || /^Jest:/.test(t) || /^✖/.test(t)) out.add(t.replace(/[0-9a-f]{40}/gi, '<sha>').replace(/\s+/g, ' '));
+    }
+    return [...out].sort();
+  } catch {
+    return ['<unreadable>'];
   }
 }
 
@@ -914,7 +946,11 @@ function classifyBaseline({ result, steps, opts, sha, stepInfo, injected, stepKe
     const h = headInfo(f);
     const b = baseInfo.get(keyOf(f.node, f.step));
     const baseIds = new Set(b && b.ids ? b.ids : []);
-    const introduced = b && b.ids && b.exit === h.exit ? h.ids.filter((id) => !baseIds.has(id)) : h.ids;
+    const baseResidual = new Set(b && b.residual ? b.residual : []);
+    const newResidual = (h.residual || []).filter((l) => !baseResidual.has(l));
+    // A failing test the base does not share, and any failure signal that is not a jest test block (a lint error, a coverage
+    // threshold, a workspace whose script died) that the base does not show, is the head's own.
+    const introduced = b && b.ids && b.exit === h.exit ? [...h.ids.filter((id) => !baseIds.has(id)), ...newResidual.map((l) => `(not a jest test) ${l}`)] : h.ids;
     report.push({ step: f.step, node: f.node, failing: h.ids.length, introduced: introduced.slice(0, 20), baselineLog: b ? b.log : null });
     if (introduced.length === 0) baselineFailures.push({ ...f, kind: 'baseline-failure', failing: h.ids, baselineLog: b.log, log: h.log });
     else remaining.push(f);
@@ -1122,6 +1158,7 @@ function runGate(options, injected) {
               exit: r.status,
               log: logFile,
               ids: r.timedOut ? null : failingTestIds(redact(`${r.stdout}\n${r.stderr}`, secretValues)),
+              residual: residualSignals(redact(`${r.stdout}\n${r.stderr}`, secretValues)),
             });
           }
           // After EVERY step, whether it passed or not: a step may only leave untracked files under the base config's
@@ -1215,6 +1252,7 @@ function executedMatches(executed, steps) {
 
 module.exports = {
   failingTestIds,
+  residualSignals,
   defaultDeps,
   runGate,
   cloneAtSha,
