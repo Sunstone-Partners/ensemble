@@ -30,10 +30,11 @@ function listPackages(root) {
 
 /**
  * Files changed between baseRef and HEAD (merge-base diff). Throws if git cannot diff. --no-renames lists both the old
- * and the new path of a moved file, so the package a file moved out of is seen as touched.
+ * and the new path of a moved file, so the package a file moved out of is seen as touched. core.quotePath=false keeps
+ * non-ASCII paths unquoted so they still match the packages/ prefix.
  */
 function changedFiles(root, baseRef) {
-  return git(root, ['diff', '--name-only', '--no-renames', `${baseRef}...HEAD`]).split('\n').filter(Boolean);
+  return git(root, ['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', `${baseRef}...HEAD`]).split('\n').filter(Boolean);
 }
 
 // A package's own version files only: nested files such as packages/<name>/tests/fixtures/package.json or

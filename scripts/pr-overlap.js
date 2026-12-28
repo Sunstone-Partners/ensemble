@@ -24,7 +24,7 @@ const NEXT_STEP = {
   marketplace:
     'Do not bump marketplace versions in your PR; release:prep owns them. Drop your edit, or rebase after the other PR merges.',
   bundle:
-    'Do not rebuild the bundle in two PRs. Let one PR merge first, then rebase and rebuild (npm run build in packages/lifecycle-claude), or leave the rebuild to release:prep.',
+    'Do not rebuild the bundle in two PRs. Let one PR merge first, then rebase and rebuild (build agent-core first, then npm run build in packages/lifecycle-claude), or leave the rebuild to release:prep.',
   mirror:
     'Generated output: resolve by rebasing and re-running the generator (npm run generate:pi / generate:codex / generate:opencode), never by hand-merging.',
   content:

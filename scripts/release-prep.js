@@ -159,7 +159,8 @@ function bundleNeedsRebuild(files) {
  *
  * @returns {{
  *   changed: string[], bumps: Array<{dir, from, to}>, release: null|{from, to},
- *   warnings: string[], rebuildBundle: boolean, pi: null|{from, to}
+ *   warnings: string[], rebuildBundle: boolean, pi: null|{from, to},
+ *   syncs: Array<object>, releaseSync: null|object, status: string[]
  * }}
  */
 function plan({ root, baseRef, level, files, extraChanged = [] }) {

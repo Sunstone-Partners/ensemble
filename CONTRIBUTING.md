@@ -243,8 +243,10 @@ Before you open a PR, `npm run pr:overlap` lists open PRs into `dev` that touch 
 same files as your branch. It is informational and never fails.
 
 A PR into `main` (a release) must carry the bumps, because the release-bump gate
-checks them there. That is the release PR the maintainer builds with
-`release:prep`; contributors do not prepare it. A PR that already carries a bump from
+checks them there. The release gate only accepts a PR into `main` whose head branch is
+`dev` itself, so the maintainer runs `release:prep` on a branch from `dev`, merges that
+branch into `dev` with a PR, and then opens the `dev` to `main` release PR. Contributors
+do not prepare it. A PR that already carries a bump from
 the old flow still passes.
 
 `plugin.json` is the version that matters most: `claude plugin

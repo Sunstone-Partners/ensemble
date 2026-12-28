@@ -87,9 +87,10 @@ The `lifecycle-claude` test that compares the committed bundle with a fresh buil
 governed by a policy:
 
 - `always`: compare on every run. This is the **default** and today's behavior.
-- `release`: skip the comparison only on a pull request whose base is `dev`, so such a
-  PR is not forced to rebuild the bundle when another PR merged first. Every other
-  event (merges to `dev` or `main`, PRs into `main`, a PR onto any other base) still compares.
+- `release`: compare only where the bundle ships: on a push to `dev` or `main`, and on a
+  pull request whose base is not `dev` (a PR into `main`, or onto any other base). It
+  skips the comparison on a PR into `dev`, and on a push to any other branch, so such a
+  PR is not forced to rebuild the bundle when another PR merged first.
 
 The policy is decided by
 `packages/lifecycle-claude/tests/helpers/bundle-freshness-policy.js` (TRD-004). Set it

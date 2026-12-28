@@ -127,6 +127,14 @@ describe('against a real git repo', () => {
     expect(lib.contentChangedPackages({ root, baseRef: 'main' })).toEqual(['core', 'full']);
   });
 
+  test('a package whose only change is a non-ASCII file name is still detected', () => {
+    const root = repo();
+    write(root, 'packages/core/skills/caf\u00e9/SKILL.md', 's\n');
+    commitAll(root);
+    expect(lib.changedFiles(root, 'main')).toEqual(['packages/core/skills/caf\u00e9/SKILL.md']);
+    expect(lib.contentChangedPackages({ root, baseRef: 'main' })).toEqual(['core']);
+  });
+
   test('changedFiles throws for an unknown base ref', () => {
     expect(() => lib.changedFiles(repo(), 'no-such-ref')).toThrow();
   });
