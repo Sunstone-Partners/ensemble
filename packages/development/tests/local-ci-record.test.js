@@ -179,3 +179,33 @@ describe('local-ci-record', () => {
     });
   });
 });
+
+
+describe('baseline marker (br-eup8v)', () => {
+  const base = { runnerBlobSha: 'a'.repeat(40), workflowSet: ['.github/workflows/test.yml'], log: 'run' };
+  const sha = 'b'.repeat(40);
+
+  test('absent on a green run; present, parsed and verified only when the caller allows it', () => {
+    const green = buildRecord(base);
+    expect(green.description).not.toMatch(/baseline/);
+    const marked = buildRecord({ ...base, baseline: 2 });
+    expect(marked.description).toBe(`${green.description} | baseline:2`);
+    expect(marked.description.length).toBeLessThanOrEqual(100);
+    expect(parseRecord(marked.description).fields.baseline).toBe(2);
+    const input = { description: marked.description, statusCommitSha: sha, headSha: sha, workflowSet: base.workflowSet, runnerBlobSha: base.runnerBlobSha };
+    expect(verifyRecord(input)).toMatchObject({ ok: false });
+    expect(verifyRecord(input).baselineMismatch).toMatch(/does not set tolerate_baseline_failures/);
+    expect(verifyRecord({ ...input, allowBaseline: true }).ok).toBe(true);
+    // a green record verifies either way
+    expect(verifyRecord({ ...input, description: green.description }).ok).toBe(true);
+  });
+
+  test.each([0, -1, 1000, 1.5, '2', null])('refuses baseline %p when building', (n) => {
+    expect(buildRecord({ ...base, baseline: n }).ok).toBe(false);
+  });
+
+  test.each(['baseline:0', 'baseline:01', 'baseline:1000', 'baseline:x', 'baseline:1 | baseline:1'])('does not parse a record ending in %s', (tail) => {
+    const green = buildRecord(base).description;
+    expect(parseRecord(`${green} | ${tail}`).ok).toBe(false);
+  });
+});

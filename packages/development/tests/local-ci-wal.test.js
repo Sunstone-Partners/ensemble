@@ -25,7 +25,7 @@ const { cleanupBaseRepos, statusesApi } = require('./helpers/local-ci-base-repo'
 const H = require('./helpers/local-ci-hosted');
 const W = require('./helpers/local-ci-wal');
 
-const { REPO, CONTEXT } = H;
+const { REPO, PR, CONTEXT } = H;
 const { status, verified, asGithub, passingRun, refusedRun, makeWorld, statusReads, walGhDir, walStates, walStatuses, setNpxMode, npxCalls, runCli, payloadFor } = W;
 
 afterAll(() => {
@@ -55,7 +55,7 @@ describe('W1. the gate writes ahead: pending first, then the final status', () =
     const r = await gate(w, { forceLocal: true });
     expect(r.body).toMatchObject({ ok: true, stage: 'attest', posted: true, mergeReady: true });
     expect(sent(w)).toEqual(['pending', 'success']);
-    expect(w.posts[0]).toEqual({ repo: REPO, sha: HEAD, state: 'pending', context: CONTEXT, description: `ci-local running @ ${SHA8}` });
+    expect(w.posts[0]).toEqual({ repo: REPO, sha: HEAD, state: 'pending', context: CONTEXT, description: `ci-local running @ ${SHA8}`, targetUrl: `https://github.com/${REPO}/pull/${PR}` });
     expect(r.body.pending).toMatchObject({ published: true });
     const ev = w.events;
     expect(ev.indexOf('lock')).toBeGreaterThanOrEqual(0);

@@ -164,6 +164,42 @@ What to do: have the PR author update the branch from the base (merge or rebase)
 edit another author's branch. A refusal like this is not evidence the gate is broken, and it is not a reason to loosen
 `.ensemble/local-ci.yaml`.
 
+## Baseline failures, logs and the status link
+
+**Baseline failures (opt-in).** A PR must not be blocked by tests that are already
+red on its base branch. With `tolerate_baseline_failures: true` in the base-ref
+config, when a step fails at the head the gate runs the same trusted steps once more
+in a clean clone of the base commit (under the same lock) and compares the failing
+jest tests (`<file> :: <test title>`; the slow-suite ` (5.2 s)` suffix is ignored). A
+step counts as `baseline`, and does not block, only when it also fails at the base
+with the same exit status, EVERY failing test at the head is failing there too, the
+failure blocks add up to the `Tests: N failed` total jest printed (summed over every
+workspace's run, so a title two workspaces share is not classifiable), and every
+output line that jest's own report does not account for also appears at the base. Jest's
+report is exactly: `PASS|FAIL|RUNS <path>` headers (case-sensitive, with a path token),
+the end summary, npm's `> ` echo and warn/notice lines, and the indented lines inside a
+jest block; so `FAIL: schema drift`, `Pass 0 of 4 gates`, `npm error` lines, `Jest:`
+coverage lines, a linter's `✖` summary, and an indented line outside a jest block are
+all compared, with run
+timestamps, clone paths and, outside the `npm error`/`Jest:`/`✖` lines, numbers
+normalised. A test the head adds (even in a file
+that is already red), a step that passes at the base, a timeout, output that is not
+jest's, a suite that failed to run, or any other failure kind in the same run (a
+tampered clone, an unexpected output file, an unmirrored step) blocks as before. The
+report lists `baselineFailures` and `baseline` (including what was `introduced`).
+A run that passes only because of tolerated failures posts a success whose text ends
+in ` | baseline:<n>` (n = tolerated steps); a fully green run has no marker. Merge
+verification refuses the marker unless the base-ref config sets
+`tolerate_baseline_failures`. The detail is in the gate report and the kept logs, and
+the baseline is also bound into the record's `log:` hash. Absent or `false`: every
+red step blocks.
+
+**Logs and link.** Every failing step's full output (redacted, capped) is kept in
+one directory outside every worktree: `$ENSEMBLE_LOCAL_CI_LOG_DIR`, else
+`~/.ensemble/local-ci/logs`, named `<sha12>-node<N>-<step>.log` (the base commit's
+baseline logs sit beside them under the base SHA); the report names it as `logDir`.
+Every status the gate posts carries a `target_url` pointing at the pull request.
+
 ## Rollback
 
 1. `planRollback({snapshot})` using the stored snapshot returns one
