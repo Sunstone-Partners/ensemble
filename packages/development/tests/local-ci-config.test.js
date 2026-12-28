@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { validateConfig } = require('../lib/local-ci-config');
+const { isAllowedOutput } = require('../lib/local-ci-runner');
 
 const REPO_CONFIG = path.resolve(__dirname, '../../../.ensemble/local-ci.yaml');
 const repoYaml = () => fs.readFileSync(REPO_CONFIG, 'utf8');
@@ -252,6 +253,7 @@ describe('validateConfig', () => {
 
   describe('output_paths: where a step may leave untracked files', () => {
     const withOutput = (output_paths) => validateConfig({ ...base(), steps: [{ name: 's', cmd: 'true' }], output_paths });
+    const withOutputFiles = (output_files, output_paths) => validateConfig({ ...base(), steps: [{ name: 's', cmd: 'true' }], output_files, output_paths });
 
     test('defaults to the usual install and build output, never to "anywhere"', () => {
       const r = validateConfig({ ...base(), steps: [{ name: 's', cmd: 'true' }] });
@@ -262,6 +264,119 @@ describe('validateConfig', () => {
       const r = withOutput(['build/', 'out/gen', 'run.log']);
       expect(r.problems).toEqual([]);
       expect(r.approvalSet.outputPaths).toEqual(['build', 'out/gen', 'run.log']);
+    });
+
+    test("this repository's config exempts only the named beads runtime files, so a step that opens the tracker is not failed", () => {
+      // beads_rust writes the SQLite database and its wal/shm files, lock files and sync-state.json on first open, plus
+      // three lock files whose names carry a per-checkout hash (.br-db-openers-<hash>.lock and its two siblings). None of
+      // those is a build product, so without these entries a run whose steps touched the tracker died on
+      // unexpected-output even though every step passed. They live under output_files, matched exactly (or by one *
+      // pattern), never as directory prefixes.
+      const { outputPaths, outputFiles } = validateConfig(repoYaml()).approvalSet;
+      expect(outputPaths).not.toContain('.beads');
+      const files = ['beads.db', 'beads.db-wal', 'beads.db-shm', 'daemon.lock', '.write.lock', '.sync.lock', 'sync-state.json',
+        '.br-db-openers-068aa75c9bbfb191b16260f5.lock', '.br-db-write-3ccfd706b756d701286a7312.lock', '.br-jsonl-write-356c88841f7b91f5eaaf34c1.lock',
+        'beads.db-fsqlite-ns-gate', 'beads.db-fsqlite-ns-use', 'beads.db-wal-cert', 'beads.db-wal-cert-head', 'beads.db.fsqlite-migration-state'];
+      for (const f of files) expect(isAllowedOutput(`.beads/${f}`, outputPaths, outputFiles)).toBe(true);
+    });
+
+    test('a file planted under .beads/ is still unexpected output (a redirect or config is never exempt)', () => {
+      const { outputPaths, outputFiles } = validateConfig(repoYaml()).approvalSet;
+      const planted = ['redirect', 'config.yaml', 'metadata.json', '.local_version', 'planted', 'sub/beads.db-wal', 'beads.db-wal.evil',
+        '.br-db-openers-abc.lock.evil', '.br-db-openers-/x.lock', '.br-db-write-.lock/redirect', '.br-other-abc.lock', 'br-db-openers-abc.lock',
+        'beads.db-wal/redirect', 'beads.db/planted', 'beads.db-wal/x'];
+      for (const f of planted) expect(isAllowedOutput(`.beads/${f}`, outputPaths, outputFiles)).toBe(false);
+      expect(isAllowedOutput('.beads', outputPaths, outputFiles)).toBe(false);
+      expect(isAllowedOutput('other/.br-db-openers-abc.lock', outputPaths, outputFiles)).toBe(false);
+    });
+
+    describe('a pattern in output_paths (one * in the last segment of a file entry)', () => {
+      test('is accepted with a literal directory and a literal part around the star', () => {
+        const r = withOutput(['.beads/.br-db-*.lock']);
+        expect(r.problems).toEqual([]);
+        expect(r.approvalSet.outputPaths).toEqual(['.beads/.br-db-*.lock']);
+      });
+
+      test('matches one file name in that directory, never a path with a slash, a longer suffix or another directory', () => {
+        const paths = ['.beads/.br-db-*.lock'];
+        expect(isAllowedOutput('.beads/.br-db-abc123.lock', paths)).toBe(true);
+        expect(isAllowedOutput('.beads/.br-db-.lock', paths)).toBe(true);
+        for (const f of ['.beads/.br-db-abc.lock.x', '.beads/.br-db-a/b.lock', '.beads/x/.br-db-abc.lock', '.beads/.br-db-abc.lockx', '.br-db-abc.lock', 'x.beads/.br-db-abc.lock']) {
+          expect(isAllowedOutput(f, paths)).toBe(false);
+        }
+      });
+
+      test('output_files accepts a plain file and a one-* pattern, rejects duplicates and output_paths overlap', () => {
+        const good = withOutputFiles(['.beads/beads.db', '.beads/.br-db-*.lock'], ['node_modules']);
+        expect(good.problems).toEqual([]);
+        expect(good.approvalSet.outputFiles).toEqual(['.beads/beads.db', '.beads/.br-db-*.lock']);
+        const overlap = withOutputFiles(['.beads/beads.db'], ['.beads/beads.db']);
+        expect(overlap.problems).toEqual([
+          'output_files[0]: duplicate or already covered by output_paths: ".beads/beads.db"',
+        ]);
+      });
+
+      test.each([
+        ['an absolute path', ['/etc/passwd']],
+        ['a parent traversal', ['../x']],
+        ['a traversal in the middle', ['a/../b']],
+        ['a dot segment', ['a/./b']],
+        ['the git directory', ['.git']],
+        ['inside the git directory', ['a/.git/config']],
+        ['a bare star', ['*']],
+        ['a star as a whole segment', ['.beads/*']],
+        ['a star in a directory', ['*/x.lock']],
+        ['two stars', ['a/*x*']],
+        ['a double star', ['a/**']],
+        ['a question mark', ['a/x?']],
+        ['a bracket', ['a/x[ab]']],
+        ['a backslash', ['a\\b']],
+        ['an empty entry', ['']],
+        ['a doubled slash', ['a//b']],
+        ['a variable', ['$HOME']],
+        ['a space', ['a b']],
+        ['a non-string', [5]],
+        ['a duplicate once a trailing slash is normalised', ['a/x', 'a/x/']],
+      ])('output_files refuses %s', (_n, list) => {
+        const r = withOutputFiles(list, ['node_modules']);
+        expect(r.ok).toBe(false);
+        expect(r.approvalSet).toBeUndefined();
+        expect(r.problems.join(' ')).toMatch(/output_files\[\d+\]/);
+      });
+
+      test.each([
+        ['a string', '.beads/beads.db'],
+        ['a map', { a: 1 }],
+        ['a number', 5],
+      ])('output_files refuses a value that is %s instead of a list', (_n, value) => {
+        const r = withOutputFiles(value, ['node_modules']);
+        expect(r.ok).toBe(false);
+        expect(r.approvalSet).toBeUndefined();
+        expect(r.problems).toContain('output_files: must be a list of repo-relative files');
+      });
+
+      test('output_files entries are matched exactly or by pattern, never as a directory prefix', () => {
+        const paths = ['node_modules'];
+        const files = ['.beads/beads.db', '.beads/.br-db-*.lock'];
+        expect(isAllowedOutput('.beads/beads.db', paths, files)).toBe(true);
+        expect(isAllowedOutput('.beads/.br-db-abc123.lock', paths, files)).toBe(true);
+        expect(isAllowedOutput('.beads/beads.db/redirect', paths, files)).toBe(false);
+        expect(isAllowedOutput('.beads/beads.db-wal/redirect', paths, files)).toBe(false);
+        expect(isAllowedOutput('.beads/.br-db-abc.lock.evil', paths, files)).toBe(false);
+      });
+
+      test.each([
+        ['a bare star', ['*']],
+        ['a star as a whole segment', ['.beads/*']],
+        ['a star in a directory', ['*/x.lock']],
+        ['a star in a directory in the middle', ['a/*/x.lock']],
+        ['two stars', ['a/*x*']],
+        ['a double star', ['a/**']],
+        ['a question mark', ['a/x?']],
+        ['a bracket', ['a/x[ab]']],
+      ])('is refused for %s', (_n, list) => {
+        expect(withOutput(list).problems.length).toBeGreaterThan(0);
+      });
     });
 
     test.each([

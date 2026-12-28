@@ -11,6 +11,7 @@ const path = require('path');
 
 const { buildTranscriptDir, CHUNK_BYTES } = require('./helpers/lifecycle-transcripts');
 const { readUsage } = require('../lib/lifecycle-usage-sources');
+const { unnestedTemp, withDirs } = require('./helpers/unnested-temp');
 
 const ROOT = path.join(os.homedir(), '.omp', 'lifecycle-transcripts-test');
 const made = [];
@@ -111,7 +112,24 @@ describe('buildTranscriptDir', () => {
   });
 
   test('refuses a path under the OS temp directory and a symlinked directory', () => {
-    expect(() => buildTranscriptDir({ dir: path.join(os.tmpdir(), 'lifecycle-transcripts-refused'), bytesPerFile: 1024 })).toThrow(/temp/);
+    // Home and temp directory are chosen here, not nested: the local CI gate puts TMPDIR inside HOME, where every temp path is allowed.
+    const dirs = unnestedTemp();
+    withDirs(dirs, path.join(__dirname, 'helpers', 'lifecycle-transcripts'), (sandboxed) => {
+      const refused = path.join(dirs.tmp, 'lifecycle-transcripts-refused');
+      expect(() => sandboxed.buildTranscriptDir({ dir: refused, bytesPerFile: 1024 })).toThrow(/temp/);
+      expect(fs.existsSync(refused)).toBe(false);
+      // A home that is itself under the temp directory stays allowed (#634).
+      const homeUnderTmp = { home: path.join(dirs.tmp, 'sandbox-home'), tmp: dirs.tmp };
+      withDirs(homeUnderTmp, path.join(__dirname, 'helpers', 'lifecycle-transcripts'), (inHome) => {
+        const allowed = path.join(homeUnderTmp.home, '.omp', 'lifecycle-transcripts-test', `${process.pid}-allowed`);
+        try {
+          expect(() => inHome.buildTranscriptDir({ dir: allowed, bytesPerFile: 1024 })).not.toThrow();
+        } finally {
+          fs.rmSync(path.join(dirs.tmp, 'sandbox-home'), { recursive: true, force: true });
+          fs.rmSync(dirs.root, { recursive: true, force: true });
+        }
+      });
+    });
     const real = scratch('link-real');
     fs.mkdirSync(real, { recursive: true });
     const link = scratch('link');

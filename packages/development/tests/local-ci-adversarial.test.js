@@ -465,6 +465,37 @@ describe('the steps cannot rewrite what they claim to have tested', () => {
     expect(gate(head, allowed.approvalSet)).toMatchObject({ ok: true, failures: [] });
   });
 
+  it('a step that plants a file UNDER a listed output_files entry voids the run', () => {
+    // output_files entries are matched exactly (or by one-* pattern), never as a directory prefix: a step that turns a
+    // listed runtime file into a directory (a redirect, a planted payload) must still void the run.
+    const cmd = 'mkdir -p .beads/beads.db-wal && echo payload > .beads/beads.db-wal/redirect';
+    const head = makeHead({ workflowCmds: [cmd], files: { '.beads/.gitignore': '*.lock\n*.db\n' } });
+    const allowed = validateConfig({
+      workflows: [{ file: WORKFLOW, jobs: [{ id: 'ci', matrix: { 'node-version': [MAJOR] } }] }],
+      steps: [{ name: 'step', cmd }],
+      output_files: ['.beads/beads.db-wal'],
+      status_context: 'x/local-ci',
+    });
+    expect(allowed.ok).toBe(true);
+    const r = gate(head, allowed.approvalSet);
+    expect(r.ok).toBe(false);
+    expect(kinds(r)).toContain('unexpected-output');
+    expect(r.failures.find((f) => f.kind === 'unexpected-output').message).toContain('.beads/beads.db-wal/redirect');
+  });
+
+  it('the same step passes when the BASE config lists that exact file in output_files', () => {
+    const cmd = 'echo ok > .beads/beads.db-wal';
+    const head = makeHead({ workflowCmds: [cmd], files: { '.beads/.gitignore': '*.lock\n*.db\n' } });
+    const allowed = validateConfig({
+      workflows: [{ file: WORKFLOW, jobs: [{ id: 'ci', matrix: { 'node-version': [MAJOR] } }] }],
+      steps: [{ name: 'step', cmd }],
+      output_files: ['.beads/beads.db-wal'],
+      status_context: 'x/local-ci',
+    });
+    expect(allowed.ok).toBe(true);
+    expect(gate(head, allowed.approvalSet)).toMatchObject({ ok: true, failures: [] });
+  });
+
   it("the head's own .gitignore cannot hide a planted file from the check", () => {
     const cmd = 'echo yes > grant.txt';
     const head = makeHead({ workflowCmds: [cmd], files: { '.gitignore': 'grant.txt\n.ensemble/local-ci-runs/\n' } });

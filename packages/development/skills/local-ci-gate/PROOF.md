@@ -114,7 +114,8 @@ behaviour:
   check (or a later step) read as permission to pass. Every step is now followed by
   an inventory (`git ls-files --others`, which the head's `.gitignore` cannot
   influence); a new untracked file outside the base config's `output_paths`
-  (default `node_modules`, `coverage`, `.cache`, `dist`) voids the run.
+  (default `node_modules`, `coverage`, `.cache`, `dist`) or `output_files`
+  (exact files and one-`*` patterns, never directory prefixes) voids the run.
 - Steps inherited the maintainer's real `HOME`, so a step could edit `~/.gitconfig`
   or `~/.npmrc` for every later run, or read `~/.ssh`. Each run now gets a throwaway
   `HOME`; the npm cache still points at the maintainer's so installs stay warm.

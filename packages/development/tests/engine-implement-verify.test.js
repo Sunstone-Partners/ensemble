@@ -60,6 +60,8 @@ const REPORT = `docs/reports/${SLUG}-completion-${DATE}.md`;
 
 jest.setTimeout(180000);
 
+const SUITE_RAN_MARKER = 'widget-suite-ran';
+
 function verifySpec() {
   return buildRegistry().get('implement', 'verify');
 }
@@ -83,7 +85,9 @@ function verifyRepo(options = {}) {
     'package.json': `${JSON.stringify({
       name: SLUG,
       version: '1.0.0',
-      scripts: { test: 'node -e "process.exit(0)"' },
+      // The script prints its own marker: npm's `> name@version test` banner goes to stdout on npm 10 and 11 but to
+      // stderr on npm 12, so a test that waits for the banner proves nothing about whether the script ran.
+      scripts: { test: `node -e "console.log('${SUITE_RAN_MARKER}')"` },
     })}\n`,
     [trdPath]: trd,
     [BEADS_EXPORT]: '',
@@ -578,7 +582,8 @@ describe('the full suite is run, and a failing suite is a gap', () => {
     expect(exitCode).toBe(0);
     expect(envelope.data.verdict).toBe('COMPLETE');
     expect(envelope.data.gaps).toEqual([]);
-    expect(envelope.data.SUITE_OUTPUT).toContain('test');
+    // The project's own script printed it, so the adapter ran that script and captured its stdout.
+    expect(envelope.data.SUITE_OUTPUT).toContain(SUITE_RAN_MARKER);
     expect(reportText(fx)).toContain('PASS — `package-runner.run-script script=test`');
   });
 });
