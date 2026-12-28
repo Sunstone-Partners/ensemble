@@ -38,7 +38,8 @@
           "iac",
           "platform-cloud",
           "package-runner",
-          "docs-site"
+          "docs-site",
+          "interaction"
         ]
       },
       "description": "The toolchain categories this adapter implements; one manifest may implement several (TRD interpretation I7)."

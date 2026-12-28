@@ -12,7 +12,8 @@ const { checkCoverage, extractCommandTokens } = require('../lib/taxonomy-coverag
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const CLI = path.join(REPO_ROOT, 'scripts', 'check-taxonomy-coverage.js');
 const CATEGORIES = ['host', 'workflow', 'worktree', 'tracker', 'work-graph', 'ci-local', 'review',
-  'lint', 'test-runner', 'e2e-quality', 'container-deploy', 'iac', 'platform-cloud', 'package-runner', 'docs-site'];
+  'lint', 'test-runner', 'e2e-quality', 'container-deploy', 'iac', 'platform-cloud', 'package-runner', 'docs-site',
+  'interaction'];
 
 let roots = [];
 afterEach(() => {

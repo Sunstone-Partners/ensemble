@@ -36,6 +36,7 @@
     "trd-task-check-families": "skills/trd-task-check-families/SKILL.md",
     "adapter-docs-site-folder": "skills/adapter-docs-site-folder/SKILL.md",
     "adapter-dotnet": "skills/adapter-dotnet/SKILL.md",
+    "adapter-interaction-openrig-queue": "skills/adapter-interaction-openrig-queue/SKILL.md",
     "adapter-lint-reviewdog": "skills/adapter-lint-reviewdog/SKILL.md",
     "adapter-test-runner-default": "skills/adapter-test-runner-default/SKILL.md",
     "adapter-tracker-beads": "skills/adapter-tracker-beads/SKILL.md",
@@ -1266,6 +1267,10 @@
       "optional": []
     },
     "adapter-dotnet": {
+      "required": [],
+      "optional": []
+    },
+    "adapter-interaction-openrig-queue": {
       "required": [],
       "optional": []
     },

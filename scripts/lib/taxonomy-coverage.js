@@ -130,6 +130,11 @@ function checkDefaults(root, categories) {
 
   for (const category of categories) {
     const value = defaults[category];
+    // `interaction` ships no default transport on purpose: a planning command with none selected
+    // must halt on its `[NEEDS CLARIFICATION]` marker rather than post to a queue nobody reads.
+    // An explicit null on that one category is therefore a resolved state; a category absent from
+    // the file at all still errors.
+    if (Object.prototype.hasOwnProperty.call(defaults, category) && value === null && category === 'interaction') continue;
     if (typeof value !== 'string' || !value) {
       errors.push({
         class: 'MISSING_DEFAULT_ADAPTER', category,

@@ -1,0 +1,58 @@
+category: interaction
+version: "1.0"
+# Operator feedback channel.
+#
+# A planning command reaches a point where it needs a decision only a human can
+# make: which architecture, whether a requirement is real, what to do about a
+# conflict. Today that decision is signalled by writing an inline
+# `[NEEDS CLARIFICATION: ...]` marker into the document and HALTING. That works
+# when a person is watching the terminal. It does not reach a person who is not.
+#
+# This category gives that signal a transport. An adapter posts the question where
+# the operator actually reads, and records that it was asked. It never answers the
+# question, never waits for one, and never changes what the document says.
+#
+# The contract is deliberately narrow, for three reasons:
+#
+#   1. The marker stays authoritative. An adapter may announce a clarification; it
+#      may not resolve or remove one. Resolving is a human act on the document.
+#   2. Asking is asynchronous by nature. `ask` is required:false because a command
+#      that blocks on a human answer holds a session open for an unbounded time.
+#      The command writes the marker and halts either way; the adapter's job is
+#      only to make the halt visible.
+#   3. sideEffect is true on every mutating capability. A question posted to a
+#      queue is durable state outside the repo and cannot be rolled back by
+#      reverting a commit.
+
+capabilities:
+  interaction.ask:
+    description: >-
+      Announce a decision the command needs from the operator, and record that it
+      was asked. Must not block for an answer, and must not alter the document
+      under construction.
+    # `destination` is the operator's session id. It is an input rather than
+    # something the adapter infers, because guessing a recipient is how a
+    # question meant for one person reaches a seat that cannot answer it.
+    inputs: [destination, tags, summary, bodyFile]
+    outputs: [id, delivered, destination, summary, humanIntent]
+    required: true
+    sideEffect: true
+
+  interaction.status:
+    description: >-
+      Report whether a previously asked question has been answered, without
+      waiting. Used by a resuming command to decide whether to re-ask.
+    inputs: [id]
+    outputs: [answered, answer, state, humanIntent, humanAnswers]
+    required: false
+    sideEffect: false
+
+  interaction.list-open:
+    description: >-
+      List questions currently awaiting an operator decision, newest first. Lets a
+      person see every open decision in one place instead of reading each document
+      for markers.
+    inputs: [filter]
+    outputs: [items]
+    required: false
+    sideEffect: false

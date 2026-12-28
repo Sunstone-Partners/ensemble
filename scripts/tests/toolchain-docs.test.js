@@ -116,7 +116,7 @@ function tableCells(row) {
 describe('contract docs', () => {
   test('docs/toolchain/contracts holds one non-empty file per category plus a README', () => {
     const names = categoryNames();
-    expect(names).toHaveLength(15);
+    expect(names).toHaveLength(16);
     const expected = [...names.map((n) => `${n}.md`), 'README.md'].sort();
     expect(fs.readdirSync(CONTRACTS_DIR).sort()).toEqual(expected);
     for (const file of expected) {

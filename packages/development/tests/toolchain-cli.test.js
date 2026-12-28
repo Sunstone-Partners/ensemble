@@ -50,6 +50,7 @@ const CATEGORIES = [
   'platform-cloud',
   'package-runner',
   'docs-site',
+  'interaction',
 ];
 
 /** Read the real shipped default adapter map (not a hardcoded guess). */

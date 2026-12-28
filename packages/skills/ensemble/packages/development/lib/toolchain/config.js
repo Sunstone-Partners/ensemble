@@ -3,7 +3,7 @@
 /**
  * Toolchain configuration resolution (TRD-2026-8d825f54 TRD-003, PRD REQ-009).
  *
- * Each of the 15 tool categories defined by the contracts in
+ * Each of the 16 tool categories defined by the contracts in
  * `packages/development/toolchain/categories/` selects exactly one adapter. `resolveCategory()`
  * applies a fixed precedence: project configuration (`.ensemble/toolchain.yaml`), then user
  * configuration (`$XDG_CONFIG_HOME/ensemble/toolchain.yaml`, see `./config-path.js`), then a
@@ -123,7 +123,7 @@ function loadToolchainConfigFile(filePath) {
  * Resolve the adapter selected for one tool category, applying the fixed precedence:
  * project config > user config > env-compat (host/workflow only) > detection > shipped default.
  *
- * @param {string} category one of the 15 toolchain categories
+ * @param {string} category one of the 16 toolchain categories
  * @param {object} [ctx]
  * @param {string} [ctx.projectRoot] defaults to `process.cwd()`
  * @param {NodeJS.ProcessEnv} [ctx.env] defaults to `process.env`
@@ -136,9 +136,11 @@ function loadToolchainConfigFile(filePath) {
  *   caller that must not let a working tree choose its own adapter (the PR-review bead recorder
  *   reads the config as committed at the PR's base) supplies the config itself. Absent (the
  *   default), the file under `projectRoot` is read exactly as before.
- * @returns {{value: string, source: 'project'|'user'|'env-compat'|'detection'|'default'|string}}
- * @throws {Error} if `category` is unknown to the shipped default config (and no earlier
- *   precedence step resolved it), or if a config file fails schema validation
+ * @returns {{value: string|null, source: 'project'|'user'|'env-compat'|'detection'|'default'|string}}
+ *   `value` is `null` for a category the shipped default file declares but leaves unset (no
+ *   transport selected), which is a resolved state, not an error: see below.
+ * @throws {Error} if `category` is not a key of the shipped default config at all (a genuinely
+ *   unknown category), or if a config file fails schema validation
  */
 function resolveCategory(category, ctx = {}) {
   const { projectRoot = process.cwd(), env = process.env, detect } = ctx;
@@ -169,8 +171,12 @@ function resolveCategory(category, ctx = {}) {
   }
 
   const defaults = loadDefaultToolchainConfig();
-  if (defaults && defaults[category] != null) {
-    return { value: defaults[category], source: 'default' };
+  if (defaults && Object.prototype.hasOwnProperty.call(defaults, category)) {
+    // A declared-but-unset category is resolved with a null value rather than an error. Every
+    // other category ships an adapter id; `interaction` deliberately ships none, because a
+    // planning command with no transport selected must halt on its `[NEEDS CLARIFICATION]`
+    // marker instead of announcing the question to a queue nobody reads.
+    return { value: defaults[category] ?? null, source: 'default' };
   }
 
   throw new Error(`resolveCategory: unknown category '${category}' (not found in ${DEFAULT_TOOLCHAIN_PATH})`);

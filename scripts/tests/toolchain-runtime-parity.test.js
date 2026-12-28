@@ -318,7 +318,7 @@ describe('toolchain-runtime-parity', () => {
       const baselineRuntime = 'claude';
       const baseline = results[baselineRuntime].data;
       const categories = Object.keys(baseline);
-      expect(categories).toHaveLength(15);
+      expect(categories).toHaveLength(16);
 
       // Compare category-by-category (rather than one bulk deep-equal) so a mismatch's
       // failure message names both the offending runtime and category directly
@@ -508,7 +508,7 @@ describe('toolchain-runtime-parity', () => {
 
       const baseline = results.claude.data;
       const categories = Object.keys(baseline);
-      expect(categories).toHaveLength(15);
+      expect(categories).toHaveLength(16);
 
       const mismatches = [];
       for (const [runtime, result] of Object.entries(results)) {
