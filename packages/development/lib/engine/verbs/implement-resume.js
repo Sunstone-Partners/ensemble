@@ -260,6 +260,48 @@ function readEpic(call, slug) {
 }
 
 /**
+ * The clarification gate: `trd-cli clarifications` over the TRD and the PRD it names. An unresolved
+ * `[NEEDS CLARIFICATION ...]` is reported as a warning on a fresh run and never refuses it; a
+ * resume skips it, as it skips the staleness gate, because the first run already reported it.
+ * @param {{call: object, isResume: boolean, trdPath: string}} input
+ * @returns {{allowed: boolean, checked: boolean, markers: object[], message: string}|object}
+ */
+function readClarifications({ call, isResume, trdPath }) {
+  if (isResume) {
+    return {
+      allowed: false,
+      checked: false,
+      markers: [],
+      message: 'Clarification check: skipped (resume detected)',
+    };
+  }
+  const argv = ['clarifications', trdPath];
+  const result = runTrd(call, argv);
+  if (!result.json) {
+    return unavailable(
+      'TRD_CLARIFICATIONS_UNREADABLE',
+      `trd-cli clarifications produced no JSON result (exit ${result.exitCode})${
+        result.stderr ? `: ${result.stderr.trim()}` : ''
+      }`
+    );
+  }
+  if (typeof result.json.error === 'string') {
+    return refused('TRD_VALIDATION_FAILED', result.json.error);
+  }
+  const markers = (Array.isArray(result.json.markers) ? result.json.markers : []).map(m => ({
+    file: String(m.file),
+    line: m.line,
+    question: m.question == null ? null : String(m.question),
+  }));
+  return {
+    allowed: result.json.warned === true,
+    checked: true,
+    markers,
+    message: String(result.json.message),
+  };
+}
+
+/**
  * The commit time of the commit that last touched each CLEAN tracked path.
  *
  * One `git log` walk for the whole tree rather than one `git log -1` per file: the tree that
@@ -522,6 +564,14 @@ function handler(call) {
     });
   }
 
+  const clarifications = readClarifications({
+    call,
+    isResume,
+    trdPath,
+  });
+  if (isResult(clarifications)) return clarifications;
+  if (clarifications.allowed) warnings.push(clarifications.message);
+
   const strategy = resolveStrategy({
     frontmatter,
     parsed,
@@ -533,6 +583,7 @@ function handler(call) {
 
   return {
     BDD_MODE: { enabled: bdd.enabled, message: bdd.message, source: bdd.source },
+    CLARIFICATIONS: clarifications,
     CLOSED_TASKS: epic.closed,
     DESIGN_READINESS: readiness,
     IN_PROGRESS_TASKS: epic.inProgress,
@@ -561,6 +612,7 @@ const spec = {
   inputSchema: {
     additionalProperties: false,
     properties: {
+      'allow-open-clarifications': { type: 'boolean' },
       execute: { type: 'boolean' },
       strategy: { enum: [...STRATEGIES], type: 'string' },
       trd: { type: 'string', 'x-operand': true },
@@ -602,6 +654,29 @@ const spec = {
           question: { type: 'string' },
         },
         required: ['flag', 'id', 'options', 'question'],
+        type: 'object',
+      },
+      CLARIFICATIONS: {
+        additionalProperties: false,
+        properties: {
+          allowed: { type: 'boolean' },
+          checked: { type: 'boolean' },
+          markers: {
+            items: {
+              additionalProperties: false,
+              properties: {
+                file: { type: 'string' },
+                line: { minimum: 1, type: 'integer' },
+                question: { type: ['string', 'null'] },
+              },
+              required: ['file', 'line', 'question'],
+              type: 'object',
+            },
+            type: 'array',
+          },
+          message: { type: 'string' },
+        },
+        required: ['allowed', 'checked', 'markers', 'message'],
         type: 'object',
       },
       CLOSED_TASKS: { minimum: 0, type: 'integer' },
