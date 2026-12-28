@@ -36,11 +36,18 @@ const LEVELS = ['patch', 'minor', 'major'];
 const FULL = 'full';
 const PI = 'pi';
 
-/** Paths the lifecycle-claude bundle (packages/lifecycle-claude/bundle) is built from. */
+/**
+ * Paths the lifecycle-claude bundle (packages/lifecycle-claude/bundle) is built from: src/main.ts imports
+ * @sunstone-partners/ensemble-agent-core, whose index.ts re-exports lifecycle-hooks, new-feature/types and
+ * type-guards (isRecord), plus the Pi gate logic under packages/pi-extension/src/lifecycle/.
+ */
 const BUNDLE_INPUTS = [
   'packages/lifecycle-claude/src/',
   'packages/lifecycle-claude/scripts/build.mjs',
   'packages/lifecycle-claude/bundle/BUN_VERSION',
+  'packages/agent-core/src/index.ts',
+  'packages/agent-core/src/type-guards.ts',
+  'packages/agent-core/src/new-feature/types.ts',
   'packages/agent-core/src/lifecycle-hooks/',
   'packages/pi-extension/src/lifecycle/',
 ];
@@ -293,8 +300,17 @@ function runPiBump(root, baseRef) {
   });
 }
 
+/** The package's own build script, run through its workspace name. */
+const BUNDLE_BUILD = ['run', 'build', '--workspace', '@sunstone-partners/ensemble-lifecycle'];
+/**
+ * main.ts imports @sunstone-partners/ensemble-agent-core through its gitignored dist/index.js, and the lifecycle
+ * build only runs tsc when that dist is missing. Build agent-core first so a stale dist can never reach the bundle.
+ */
+const AGENT_CORE_BUILD = ['run', 'build', '--workspace', '@sunstone-partners/ensemble-agent-core'];
+
 function rebuildBundle(root) {
-  execFileSync('npm', ['run', 'build', '--workspace=packages/lifecycle-claude'], { cwd: root, stdio: 'inherit' });
+  execFileSync('npm', AGENT_CORE_BUILD, { cwd: root, stdio: 'inherit' });
+  execFileSync('npm', BUNDLE_BUILD, { cwd: root, stdio: 'inherit' });
 }
 
 function report(p, baseRef, log) {
@@ -396,4 +412,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { parseArgs, bumpVersion, plan, bundleNeedsRebuild, dirtyVersionFiles, main, BUNDLE_INPUTS };
+module.exports = { parseArgs, bumpVersion, plan, bundleNeedsRebuild, dirtyVersionFiles, main, BUNDLE_INPUTS, BUNDLE_BUILD, AGENT_CORE_BUILD };
