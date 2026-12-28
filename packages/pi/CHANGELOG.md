@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- 1.8.11: regenerated the `docs-site` folder adapter (a `constructor` key, symlinked folders, `.` and `.git`; see the ensemble-development 7.12.5 entry).
+- 1.8.11: regenerated the vendor mirror for the commit-time staleness gate (development 7.12.5).
 ||||||| 25b512e4
 - 1.8.11: regenerated the vendor mirror and skills for the TRD open-marker gate (development 7.12.5).
 ======

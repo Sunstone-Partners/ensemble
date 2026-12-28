@@ -15,8 +15,9 @@
  * The content hash is the caller's and is never computed here. `list` returns it as recorded, or empty when
  * the file no longer has the bytes that were written, so a document edited by hand is published again.
  *
- * Nothing is read, written or deleted outside the project: a folder, kind folder or document that is a link
- * leading out of it is refused, and an index entry that leads out of it is ignored.
+ * Nothing is read, written or deleted outside the project: a folder, kind folder, document, index file or
+ * `--file` that leads out of it, directly or through a link, is refused, and an index entry that leads out
+ * of it is ignored. The project root itself and `.git` are not accepted as the folder.
  *
  * Every command prints one JSON object. A refused argument exits 2 with the reason on stderr.
  */
@@ -69,6 +70,66 @@ function resolvesInside(root, target) {
   return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
+/** The real path of `p`, or of its deepest existing ancestor with the missing remainder appended. */
+function realOrAncestor(p) {
+  let current = path.resolve(p);
+  const rest = [];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(current), ...rest.reverse());
+    } catch {
+      const up = path.dirname(current);
+      if (up === current) return path.resolve(p);
+      rest.push(path.basename(current));
+      current = up;
+    }
+  }
+}
+
+function isWithin(root, target) {
+  const relative = path.relative(root, target);
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+}
+
+/**
+ * Refuses a path that leaves `root` once symbolic links are followed, or that is itself a symbolic link
+ * (a dangling one would be written through). The lexical check in isContained cannot see either.
+ */
+function assertInside(root, target, what) {
+  let link = false;
+  try {
+    link = fs.lstatSync(target).isSymbolicLink();
+  } catch { /* absent: the real-path check below covers its ancestors */ }
+  if (link || !isWithin(realOrAncestor(root), realOrAncestor(target))) {
+    throw new Refusal(`${what} '${toPosix(path.relative(root, target) || '.')}' resolves outside the project through a link`);
+  }
+}
+
+/**
+ * Refuses a document reached through a symbolic link anywhere below the folder: assertInside sees only the final path
+ * (and real-path containment), so a kind directory that links to a sibling inside the folder would be followed.
+ */
+function assertNoLinkBelow(root, target, what) {
+  const parts = path.relative(root, target).split(path.sep).filter(Boolean);
+  let current = root;
+  for (const part of parts) {
+    current = path.join(current, part);
+    let link = false;
+    try {
+      link = fs.lstatSync(current).isSymbolicLink();
+    } catch { /* absent: nothing below it can be a link */ break; }
+    if (link) {
+      throw new Refusal(`${what} '${toPosix(path.relative(root, target))}' is reached through a symbolic link ('${toPosix(path.relative(root, current))}')`);
+    }
+  }
+}
+
+/** The document a path names must stay inside the folder and cross no symbolic link on the way. */
+function assertDocument(folderDir, target) {
+  assertInside(folderDir, target, 'document');
+  assertNoLinkBelow(folderDir, target, 'document');
+}
+
 /** The value of a one-line YAML scalar: quotes removed, and a trailing `# comment` dropped. */
 function scalarValue(raw) {
   const quoted = /^(['"])(.*?)\1[ \t]*(?:#.*)?$/.exec(raw);
@@ -91,31 +152,53 @@ function configuredFolder(projectRoot) {
   if (!isContained(value)) {
     throw new Refusal(`.ensemble/docs.yaml: folder '${value}' must be a relative path inside the project`);
   }
-  const first = path.posix.normalize(toPosix(value)).split('/')[0];
-  if (first === '.' || first.toLowerCase() === '.git') {
+  const segments = path.normalize(value).split(path.sep).filter((segment) => segment !== '' && segment !== '.');
+  if (segments.length === 0 || segments[0].toLowerCase() === '.git') {
     throw new Refusal(`.ensemble/docs.yaml: folder '${value}' must be a folder of its own, not the project root or .git`);
   }
   return value;
 }
 
-function readIndex(folderDir) {
+/**
+ * The index, keyed by document key. It has no prototype, so a key such as `constructor` is absent
+ * unless it was stored.
+ */
+function readIndex(folderDir, projectRoot) {
+  const file = path.join(folderDir, INDEX_NAME);
+  const index = Object.create(null);
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })) return index;
+  if (fs.lstatSync(file).isSymbolicLink() || !resolvesInside(projectRoot, file)) {
+    throw new Refusal(`${INDEX_NAME} resolves outside the project through a link`);
+  }
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    throw new Refusal(`${INDEX_NAME} is unreadable (${err.code || 'read error'})`);
+  }
   let parsed;
   try {
-    parsed = JSON.parse(fs.readFileSync(path.join(folderDir, INDEX_NAME), 'utf8'));
-  } catch (err) {
-    if (err.code === 'ENOENT') return {};
-    throw new Refusal(`${INDEX_NAME} is unreadable: ${err.message}`);
+    parsed = JSON.parse(text);
+  } catch {
+    // The parser's message quotes the content, so it is not passed on.
+    throw new Refusal(`${INDEX_NAME} is not valid JSON`);
   }
   const documents = parsed && parsed.documents;
-  return documents && typeof documents === 'object' && !Array.isArray(documents) ? documents : {};
+  if (documents && typeof documents === 'object' && !Array.isArray(documents)) {
+    for (const key of Object.keys(documents)) index[key] = documents[key];
+  }
+  return index;
 }
 
 function writeIndex(folderDir, documents) {
-  const sorted = {};
+  const sorted = Object.create(null);
   for (const key of Object.keys(documents).sort()) sorted[key] = documents[key];
   const target = path.join(folderDir, INDEX_NAME);
-  const temporary = `${target}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify({ version: 1, documents: sorted }, null, 2)}\n`);
+  // An unpredictable name, created exclusively: an existing file or link at it is never written through.
+  const temporary = `${target}.${crypto.randomBytes(8).toString('hex')}.tmp`;
+  fs.mkdirSync(folderDir, { recursive: true });
+  fs.writeFileSync(temporary, `${JSON.stringify({ version: 1, documents: sorted }, null, 2)}\n`, { flag: 'wx' });
+  // The rename replaces a link at the index path; it does not follow it.
   fs.renameSync(temporary, target);
 }
 
@@ -127,12 +210,13 @@ function requireName(label, value) {
 }
 
 function list(folderDir, _args, projectRoot) {
-  const index = readIndex(folderDir);
+  const index = readIndex(folderDir, projectRoot);
   const documents = [];
   for (const key of Object.keys(index).sort()) {
     const entry = index[key];
     if (!entry || !isContained(entry.path)) continue;
     if (!resolvesInside(projectRoot, path.join(folderDir, entry.path))) continue;
+    assertDocument(folderDir, path.join(folderDir, entry.path));
     let bytes;
     try {
       bytes = fs.readFileSync(path.join(folderDir, entry.path));
@@ -157,14 +241,16 @@ function upsert(folderDir, args, projectRoot) {
     throw new Refusal('hash must be 1 to 128 lowercase hexadecimal characters');
   }
   if (typeof args.file !== 'string' || args.file === '') throw new Refusal('file is required');
+  const source = path.resolve(projectRoot, args.file);
+  if (!resolvesInside(projectRoot, source)) throw new Refusal('file must be inside the project');
   let bytes;
   try {
-    bytes = fs.readFileSync(args.file);
+    bytes = fs.readFileSync(source);
   } catch (err) {
     throw new Refusal(`file cannot be read: ${err.message}`);
   }
 
-  const index = readIndex(folderDir);
+  const index = readIndex(folderDir, projectRoot);
   const previous = index[key];
   const relative = `${kind}/${key}.md`;
   const fileSha = sha256(bytes);
@@ -172,6 +258,9 @@ function upsert(folderDir, args, projectRoot) {
   if (!resolvesInside(projectRoot, target)) {
     throw new Refusal(`'${relative}' resolves outside the project through a link`);
   }
+  assertInside(folderDir, path.dirname(target), 'kind folder');
+  assertNoLinkBelow(folderDir, path.dirname(target), 'kind folder');
+  assertDocument(folderDir, target);
 
   let action = previous ? 'updated' : 'created';
   if (previous && previous.path === relative && previous.fileSha === fileSha && previous.contentHash === args.hash) {
@@ -198,12 +287,14 @@ function upsert(folderDir, args, projectRoot) {
 function removeFile(folderDir, relative, projectRoot) {
   if (!isContained(relative)) return;
   const target = path.join(folderDir, relative);
-  if (resolvesInside(projectRoot, target)) fs.rmSync(target, { force: true });
+  if (!resolvesInside(projectRoot, target)) return;
+  assertDocument(folderDir, target);
+  fs.rmSync(target, { force: true });
 }
 
 function remove(folderDir, args, projectRoot) {
   const key = requireName('key', args.key);
-  const index = readIndex(folderDir);
+  const index = readIndex(folderDir, projectRoot);
   const entry = index[key];
   if (!entry) return { status: 'absent', key };
   removeFile(folderDir, entry.path, projectRoot);

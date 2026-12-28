@@ -7,10 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [7.12.5]
+### Changed
 
-### Fixed
-- The `docs-site` folder adapter (`docs-folder.js`): `list` and `remove` refuse a symlinked document or kind directory (including one that links to a sibling inside the folder), or a symlinked index, with exit 2 instead of following the link or leaving the document out; a key such as `constructor` is an ordinary key, so `remove` reports `absent` and `upsert` reports `created`; a folder, kind directory or document that is a symbolic link leaving the project is refused instead of followed; `.` and `.git` are refused as the configured folder (br-8oh7b).
+- 7.12.5: the staleness gate measures drift from git commit time instead of file mtime (br-dh5g3, ported from the FortiumPartners fork's fix for its #168). A fresh clone, checkout or worktree stamps every file with checkout time, so a TRD that was current reported every source file as newer and asked for a needless `/ensemble:refine-trd`. `implement resume` now takes one `git log` walk for the last-touching commit time of each clean tracked path (all parents, root commit included, paths relative to the project root); the TRD is read from the same walk, so a TRD committed with its source ties and is current. An untracked or dirty TRD falls back to its mtime, and an uncommitted source edit is still refused as `WORKTREE_DIRTY` before the gate runs. A shallow clone is reported as `SHALLOW_HISTORY` (fetch the full history) instead of guessed. The age half of the gate still reads the TRD's mtime. `staleness-gate/SKILL.md` drops its Known Limitation section.
 
 ### Fixed
 

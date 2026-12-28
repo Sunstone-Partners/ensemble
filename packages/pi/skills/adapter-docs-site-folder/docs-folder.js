@@ -70,6 +70,66 @@ function resolvesInside(root, target) {
   return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
 }
 
+/** The real path of `p`, or of its deepest existing ancestor with the missing remainder appended. */
+function realOrAncestor(p) {
+  let current = path.resolve(p);
+  const rest = [];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(current), ...rest.reverse());
+    } catch {
+      const up = path.dirname(current);
+      if (up === current) return path.resolve(p);
+      rest.push(path.basename(current));
+      current = up;
+    }
+  }
+}
+
+function isWithin(root, target) {
+  const relative = path.relative(root, target);
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+}
+
+/**
+ * Refuses a path that leaves `root` once symbolic links are followed, or that is itself a symbolic link
+ * (a dangling one would be written through). The lexical check in isContained cannot see either.
+ */
+function assertInside(root, target, what) {
+  let link = false;
+  try {
+    link = fs.lstatSync(target).isSymbolicLink();
+  } catch { /* absent: the real-path check below covers its ancestors */ }
+  if (link || !isWithin(realOrAncestor(root), realOrAncestor(target))) {
+    throw new Refusal(`${what} '${toPosix(path.relative(root, target) || '.')}' resolves outside the project through a link`);
+  }
+}
+
+/**
+ * Refuses a document reached through a symbolic link anywhere below the folder: assertInside sees only the final path
+ * (and real-path containment), so a kind directory that links to a sibling inside the folder would be followed.
+ */
+function assertNoLinkBelow(root, target, what) {
+  const parts = path.relative(root, target).split(path.sep).filter(Boolean);
+  let current = root;
+  for (const part of parts) {
+    current = path.join(current, part);
+    let link = false;
+    try {
+      link = fs.lstatSync(current).isSymbolicLink();
+    } catch { /* absent: nothing below it can be a link */ break; }
+    if (link) {
+      throw new Refusal(`${what} '${toPosix(path.relative(root, target))}' is reached through a symbolic link ('${toPosix(path.relative(root, current))}')`);
+    }
+  }
+}
+
+/** The document a path names must stay inside the folder and cross no symbolic link on the way. */
+function assertDocument(folderDir, target) {
+  assertInside(folderDir, target, 'document');
+  assertNoLinkBelow(folderDir, target, 'document');
+}
+
 /** The value of a one-line YAML scalar: quotes removed, and a trailing `# comment` dropped. */
 function scalarValue(raw) {
   const quoted = /^(['"])(.*?)\1[ \t]*(?:#.*)?$/.exec(raw);
@@ -107,7 +167,9 @@ function readIndex(folderDir, projectRoot) {
   const file = path.join(folderDir, INDEX_NAME);
   const index = Object.create(null);
   if (!fs.lstatSync(file, { throwIfNoEntry: false })) return index;
-  if (!resolvesInside(projectRoot, file)) throw new Refusal(`${INDEX_NAME} resolves outside the project through a link`);
+  if (fs.lstatSync(file).isSymbolicLink() || !resolvesInside(projectRoot, file)) {
+    throw new Refusal(`${INDEX_NAME} resolves outside the project through a link`);
+  }
   let text;
   try {
     text = fs.readFileSync(file, 'utf8');
@@ -154,6 +216,7 @@ function list(folderDir, _args, projectRoot) {
     const entry = index[key];
     if (!entry || !isContained(entry.path)) continue;
     if (!resolvesInside(projectRoot, path.join(folderDir, entry.path))) continue;
+    assertDocument(folderDir, path.join(folderDir, entry.path));
     let bytes;
     try {
       bytes = fs.readFileSync(path.join(folderDir, entry.path));
@@ -195,6 +258,9 @@ function upsert(folderDir, args, projectRoot) {
   if (!resolvesInside(projectRoot, target)) {
     throw new Refusal(`'${relative}' resolves outside the project through a link`);
   }
+  assertInside(folderDir, path.dirname(target), 'kind folder');
+  assertNoLinkBelow(folderDir, path.dirname(target), 'kind folder');
+  assertDocument(folderDir, target);
 
   let action = previous ? 'updated' : 'created';
   if (previous && previous.path === relative && previous.fileSha === fileSha && previous.contentHash === args.hash) {
@@ -221,7 +287,9 @@ function upsert(folderDir, args, projectRoot) {
 function removeFile(folderDir, relative, projectRoot) {
   if (!isContained(relative)) return;
   const target = path.join(folderDir, relative);
-  if (resolvesInside(projectRoot, target)) fs.rmSync(target, { force: true });
+  if (!resolvesInside(projectRoot, target)) return;
+  assertDocument(folderDir, target);
+  fs.rmSync(target, { force: true });
 }
 
 function remove(folderDir, args, projectRoot) {
