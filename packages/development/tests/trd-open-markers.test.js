@@ -69,6 +69,51 @@ describe('findOpenMarkers', () => {
     expect(findOpenMarkers(md, 'a.md').map((m) => m.line)).toEqual([3]);
   });
 
+  test('ignores a fenced block nested in a list item, at 4 and 8 spaces and with tilde fences', () => {
+    const md = [
+      '- item',
+      '    ```',
+      '    TODO in a 4-space fence',
+      '    ```',
+      '  - nested',
+      '        ```sh',
+      '        TBD in an 8-space fence ???',
+      '        ```',
+      '1. step',
+      '    ~~~',
+      '    TODO in a tilde fence',
+      '    ~~~',
+      '- same block at 3 spaces',
+      '   ```',
+      '   TODO',
+      '   ```',
+      'Real: TODO',
+    ].join('\n');
+    expect(findOpenMarkers(md, 'a.md').map((m) => m.line)).toEqual([17]);
+  });
+
+  test('an indented fence closes only on a matching fence, and a longer outer fence is not closed by a shorter one', () => {
+    const md = ['- item', '    ````', '    ```', '    TODO still inside', '    ````', 'Real: TBD'].join('\n');
+    expect(findOpenMarkers(md, 'a.md').map((m) => m.line)).toEqual([6]);
+  });
+
+  test('ignores code spans by the CommonMark rule: a run of N backticks closed by a run of exactly N', () => {
+    const md = [
+      'Double ``TODO`` and ``TBD ???`` are code.',
+      'Triple ```TBD``` is code too.',
+      'A span holding a single backtick: ``a ` TODO`` is code.',
+      'Unequal runs do not close: ``TODO` is prose.',
+      'Single `TBD` still works.',
+      'After a span: ``x`` TODO',
+    ].join('\n');
+    expect(findOpenMarkers(md, 'a.md').map((m) => [m.line, m.marker])).toEqual([[4, 'TODO'], [6, 'TODO']]);
+  });
+
+  test('an inline triple-backtick span on one line is not a fence', () => {
+    const md = ['```TODO``` and more', 'Real: TBD'].join('\n');
+    expect(findOpenMarkers(md, 'a.md').map((m) => m.line)).toEqual([2]);
+  });
+
   test('a fence line with an info string inside a fence does not close it', () => {
     const md = ['````', '```js', 'TBD still in the outer fence', '````', 'Real: TBD'].join('\n');
     expect(findOpenMarkers(md, 'a.md').map((m) => m.line)).toEqual([5]);

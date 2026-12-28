@@ -365,6 +365,46 @@ function prdStructure(prdMarkdown, prdContext) {
 const OPEN_MARKER_RE = /\[NEEDS CLARIFICATION\b[^\]]*\]?|(?<![\w-])TODO(?![\w-])|(?<![\w-])TBD(?![\w-])|\?\?\?/g;
 
 /**
+ * Remove inline code spans from one line by the CommonMark rule: a run of N backticks opens a span that a later run of
+ * exactly N backticks closes. A run with no matching closer stays literal text. Spans that continue onto the next line
+ * are not joined (the scan is per line).
+ */
+function stripCodeSpans(line) {
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== '`') {
+      out += line[i++];
+      continue;
+    }
+    let n = 0;
+    while (line[i + n] === '`') n++;
+    let j = i + n;
+    let close = -1;
+    while (j < line.length) {
+      if (line[j] !== '`') {
+        j++;
+        continue;
+      }
+      let m = 0;
+      while (line[j + m] === '`') m++;
+      if (m === n) {
+        close = j;
+        break;
+      }
+      j += m;
+    }
+    if (close === -1) {
+      out += line.slice(i, i + n);
+      i += n;
+    } else {
+      i = close + n;
+    }
+  }
+  return out;
+}
+
+/**
  * Unresolved-question markers left in a PRD or TRD: `[NEEDS CLARIFICATION ...]`, TODO, TBD and `???`
  * (case-sensitive, so prose like "to do" never matches). Deterministic text scan only. Ignored:
  * fenced code blocks, inline code spans, HTML comments, and the create-prd template placeholder form
@@ -379,18 +419,22 @@ function findOpenMarkers(markdown, file) {
   let fence = null;
   let inComment = false;
   String(markdown || '').split(/\r?\n/).forEach((raw, i) => {
-    const f = raw.match(/^\s{0,3}(`{3,}|~{3,})/);
+    // A fence may sit at any indentation: inside a list item it is indented relative to the item content (4, 8, ... spaces).
+    // A backtick fence's info string cannot hold a backtick, so "```TODO``` text" is an inline span, not a fence.
+    const f = raw.match(/^\s*(`{3,}|~{3,})(.*)$/);
+    const opensFence = f && !(f[1][0] === '`' && f[2].includes('`'));
     if (fence) {
-      // A closing fence is the fence characters alone (CommonMark): a line like ```js inside the block does not close it.
-      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && /^\s{0,3}[`~]+\s*$/.test(raw)) fence = null;
+      // A closing fence is the same character, at least as long, with nothing after it (CommonMark): a line like ```js
+      // inside the block does not close it.
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && f[2].trim() === '') fence = null;
       return;
     }
-    if (f) {
+    if (opensFence) {
       fence = f[1];
       return;
     }
     // Code spans and URLs are not prose: `TODO` in code, or `???` in a query string, is not an open question.
-    let line = raw.replace(/`[^`]*`/g, '').replace(/https?:\/\/\S+/g, '');
+    let line = stripCodeSpans(raw).replace(/https?:\/\/\S+/g, '');
     if (inComment) {
       const end = line.indexOf('-->');
       if (end === -1) return;
