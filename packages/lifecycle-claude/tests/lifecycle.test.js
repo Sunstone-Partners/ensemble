@@ -3,6 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { shouldCompareBundle } = require('./helpers/bundle-freshness-policy');
 
 const PKG = path.join(__dirname, '..');
 const BUNDLE = path.join(PKG, 'bundle', 'lifecycle.cjs');
@@ -347,12 +348,16 @@ describe('plugin package', () => {
     return out.filter((exe) => fs.existsSync(exe));
   };
   const bunExe = bunCandidates().find((exe) => bunVersionOf(exe) === recordedBun);
-  if (!bunExe && process.env.CI) {
+  // ENSEMBLE_BUNDLE_FRESHNESS (default `always`) can relax the comparison; see helpers/bundle-freshness-policy.js.
+  const compareBundle = shouldCompareBundle();
+  if (!compareBundle) {
+    test.skip('the committed bundle freshness check is skipped by ENSEMBLE_BUNDLE_FRESHNESS=release on this event', () => {});
+  } else if (!bunExe && process.env.CI) {
     test('the recorded bun is installed, so the bundle freshness check cannot be skipped', () => {
       throw new Error(`bun ${recordedBun} (bundle/BUN_VERSION) is not installed: run npm ci, or install that exact version`);
     });
   }
-  (bunExe ? test : test.skip)('the committed bundle matches a fresh build of agent-core and the gate (rebuild with npm run build)', () => {
+  (bunExe && compareBundle ? test : test.skip)('the committed bundle matches a fresh build of agent-core and the gate (rebuild with npm run build)', () => {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-build-'));
     try {
       const r = spawnSync(bunExe, ['build', 'src/main.ts', '--target=node', '--format=cjs', `--outfile=${path.join(out, 'lifecycle.cjs')}`], { cwd: PKG, encoding: 'utf8' });

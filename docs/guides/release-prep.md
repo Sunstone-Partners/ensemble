@@ -88,9 +88,14 @@ governed by a policy:
   PR into `dev` is not forced to rebuild the bundle when another PR merged first.
 
 The policy is decided by
-`packages/lifecycle-claude/tests/helpers/bundle-freshness-policy.js` (TRD-004).
-That helper is not in the tree yet, so this guide does not name the setting. Check
-the helper's header for how to switch. Until the maintainer records a decision in the
+`packages/lifecycle-claude/tests/helpers/bundle-freshness-policy.js` (TRD-004). Set it
+with the environment variable `ENSEMBLE_BUNDLE_FRESHNESS`, whose values are `always`
+and `release`. For example, set `ENSEMBLE_BUNDLE_FRESHNESS=release` in the workflow
+`env:` block of the test job.
+
+Unset or empty means `always`. An unrecognised value also means `always`, so a typo
+never relaxes the guard. Under `release`, a run outside CI, or on any event the helper
+does not recognise, still compares. Until the maintainer records a decision in the
 PRD (REQ-003), keep the default `always`.
 
 ## `pr:overlap`
