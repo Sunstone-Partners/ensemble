@@ -1,4 +1,4 @@
-# Shipped default adapter for each of the 14 toolchain categories
+# Shipped default adapter for each of the 15 toolchain categories
 # (TRD-2026-8d825f54 TRD-003, PRD REQ-009).
 #
 # `resolveCategory()` in packages/development/lib/toolchain/config.js falls back to this file

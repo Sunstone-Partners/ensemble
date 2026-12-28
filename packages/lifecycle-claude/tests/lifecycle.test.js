@@ -315,14 +315,47 @@ describe('plugin package', () => {
   });
 
   // bun's bundle output differs between versions (runtime helpers change), so a byte comparison is only meaningful
-  // against the bun that built the committed bundle (bundle/BUN_VERSION, written by scripts/build.mjs). Any other bun,
-  // or none, skips the comparison; a stale bundle is still caught by whoever rebuilds with the recorded version.
-  const bun = spawnSync('bun', ['--version'], { encoding: 'utf8' });
+  // against the bun that built the committed bundle (bundle/BUN_VERSION, written by scripts/build.mjs). That exact bun is
+  // a devDependency of this package, so the comparison runs wherever dependencies are installed. It is found without
+  // `node_modules/.bin/bun`: npm 12 does not run bun's postinstall, which leaves that file a stub that exits 1, and `npm
+  // run` / `npx` put it first on PATH, ahead of a good bun. So the candidates are the PATH entries that are not a
+  // `node_modules/.bin`, then the platform binaries npm installs as bun's optional dependencies (node_modules/@oven/*,
+  // or node_modules/bun/bin/bun.exe once a postinstall has moved one there), which are the real executables and need
+  // no script. Without a matching bun the comparison is skipped on a developer
+  // machine, but never when CI is set: a skipped freshness check is how a stale bundle once reached dev.
   const recordedBun = fs.readFileSync(path.join(PKG, 'bundle', 'BUN_VERSION'), 'utf8').trim();
-  (bun.status === 0 && bun.stdout.trim() === recordedBun ? test : test.skip)('the committed bundle matches a fresh build of agent-core and the gate (rebuild with npm run build)', () => {
+  const bunVersionOf = (exe) => {
+    const r = spawnSync(exe, ['--version'], { encoding: 'utf8' });
+    return r.status === 0 ? r.stdout.trim() : null;
+  };
+  const exeName = process.platform === 'win32' ? 'bun.exe' : 'bun';
+  const bunCandidates = () => {
+    const out = [];
+    for (const dir of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+      if (!dir.split(path.sep).join('/').endsWith('node_modules/.bin')) out.push(path.join(dir, exeName));
+    }
+    for (const modules of [path.join(PKG, 'node_modules'), path.join(PKG, '..', '..', 'node_modules')]) {
+      const scope = path.join(modules, '@oven');
+      if (!fs.existsSync(scope)) continue;
+      for (const pkg of fs.readdirSync(scope)) out.push(path.join(scope, pkg, 'bin', exeName));
+    }
+    // npm 10/11 run bun's postinstall, which moves the platform binary to node_modules/bun/bin/bun.exe (the target of
+    // node_modules/.bin/bun) and leaves the @oven/* package empty.
+    for (const modules of [path.join(PKG, 'node_modules'), path.join(PKG, '..', '..', 'node_modules')]) {
+      out.push(path.join(modules, 'bun', 'bin', 'bun.exe'));
+    }
+    return out.filter((exe) => fs.existsSync(exe));
+  };
+  const bunExe = bunCandidates().find((exe) => bunVersionOf(exe) === recordedBun);
+  if (!bunExe && process.env.CI) {
+    test('the recorded bun is installed, so the bundle freshness check cannot be skipped', () => {
+      throw new Error(`bun ${recordedBun} (bundle/BUN_VERSION) is not installed: run npm ci, or install that exact version`);
+    });
+  }
+  (bunExe ? test : test.skip)('the committed bundle matches a fresh build of agent-core and the gate (rebuild with npm run build)', () => {
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-build-'));
     try {
-      const r = spawnSync('bun', ['build', 'src/main.ts', '--target=node', '--format=cjs', `--outfile=${path.join(out, 'lifecycle.cjs')}`], { cwd: PKG, encoding: 'utf8' });
+      const r = spawnSync(bunExe, ['build', 'src/main.ts', '--target=node', '--format=cjs', `--outfile=${path.join(out, 'lifecycle.cjs')}`], { cwd: PKG, encoding: 'utf8' });
       expect(r.status).toBe(0);
       expect(fs.readFileSync(path.join(out, 'lifecycle.cjs'), 'utf8')).toBe(fs.readFileSync(BUNDLE, 'utf8'));
     } finally {

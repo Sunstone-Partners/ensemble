@@ -59,6 +59,28 @@ const HARNESS_SCRATCH_ROOT = path.join(
   'jest-scratch',
 );
 
+/**
+ * kata's daemon listens on `$TMPDIR/kata-<uid>/<12 hex>/daemon.sock`, and a unix socket path may be at most 103 characters
+ * on macOS: 35 of them are fixed, so TMPDIR may be at most 68. The harness root is 50 characters below HOME, which is
+ * already too long for a HOME of 19 or more (the local CI gate's scratch HOME is under /var/folders and is 58). The child's
+ * TMPDIR is the harness root when that fits; otherwise the first of a short directory beside it, then the OS temp
+ * directory, that does. Only the socket directory lives there, and it is removed with the rest.
+ */
+const SOCKET_TAIL_CHARS = 35;
+const SOCKET_PATH_MAX = 103;
+const CHILD_TMPDIR = (() => {
+  const candidates = [
+    HARNESS_SCRATCH_ROOT,
+    path.join(os.homedir(), '.omp', 'kh'),
+    path.join(os.tmpdir(), `kh-${process.pid}`),
+  ];
+  const fits = candidates.find((c) => c.length + SOCKET_TAIL_CHARS <= SOCKET_PATH_MAX);
+  if (!fits) {
+    throw new Error(`no scratch TMPDIR short enough for kata's socket (${SOCKET_PATH_MAX - SOCKET_TAIL_CHARS} characters at most); tried ${candidates.join(', ')}`);
+  }
+  return fits;
+})();
+
 /** Directory holding the generated child programs; deleted before and after the run. */
 const SCRIBE_DIR = path.join(HARNESS_SCRATCH_ROOT, 'programs');
 
@@ -265,9 +287,10 @@ function runChild(id, { kata, vars = {} }) {
       HOME: HARNESS_SCRATCH_ROOT,
       PATH: dirs.join(path.delimiter),
       LANG: 'en_US.UTF-8',
-      // Nothing outside the scratch tree: kata's daemon home, git state and temp files all
-      // land under HARNESS_SCRATCH_ROOT.
-      TMPDIR: HARNESS_SCRATCH_ROOT,
+      // kata's daemon home and git state land under HARNESS_SCRATCH_ROOT (HOME). Its temp files, including
+      // the daemon socket, land under TMPDIR, which is CHILD_TMPDIR: that is HARNESS_SCRATCH_ROOT only when
+      // the path is short enough, and otherwise a fallback directory outside it (see CHILD_TMPDIR above).
+      TMPDIR: CHILD_TMPDIR,
       ...vars,
     },
     cwd: SCRIBE_DIR,
@@ -293,11 +316,14 @@ function reportOf(child) {
 describe('kata harness skip guard and scratch isolation (TRD-001-TEST)', () => {
   beforeAll(() => {
     fs.rmSync(HARNESS_SCRATCH_ROOT, { recursive: true, force: true });
+    fs.rmSync(CHILD_TMPDIR, { recursive: true, force: true });
     fs.mkdirSync(SCRIBE_DIR, { recursive: true });
+    fs.mkdirSync(CHILD_TMPDIR, { recursive: true });
   });
 
   afterAll(() => {
     fs.rmSync(HARNESS_SCRATCH_ROOT, { recursive: true, force: true });
+    fs.rmSync(CHILD_TMPDIR, { recursive: true, force: true });
   });
 
   describe('with kata absent from PATH (AC-016-1, AC-012-1)', () => {

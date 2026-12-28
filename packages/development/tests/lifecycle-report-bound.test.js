@@ -11,9 +11,10 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const { boundOf, expectationMet, underTmp } = require('../scripts/lifecycle-report-bound');
+const { boundOf, expectationMet } = require('../scripts/lifecycle-report-bound');
 const { buildTranscriptDir } = require('./helpers/lifecycle-transcripts');
 const { fullSizeDecision } = require('./helpers/lifecycle-bound-gate');
+const { unnestedTemp, withDirs } = require('./helpers/unnested-temp');
 const usageSources = require('../lib/lifecycle-usage-sources');
 const { generate } = require('../lib/lifecycle-report-cli');
 
@@ -86,13 +87,17 @@ describe('lifecycle report bound script', () => {
   });
 
   test('refuses a scratch path under the OS temp directory and leaves no directory behind', () => {
-    const bad = path.join(os.tmpdir(), 'lifecycle-bound-refused');
-    const r = spawnSync(process.execPath, [SCRIPT, '--scratch', bad, '--size-mb', '1'], { encoding: 'utf8' });
+    // Pick home and temp directory here, not nested: the local CI gate puts TMPDIR inside HOME, where every temp path is allowed.
+    const dirs = unnestedTemp();
+    const bad = path.join(dirs.tmp, 'lifecycle-bound-refused');
+    const r = spawnSync(process.execPath, [SCRIPT, '--scratch', bad, '--size-mb', '1'], { encoding: 'utf8', env: { ...process.env, ...dirs.env } });
     expect(r.status).toBe(2);
     expect(r.stderr).toMatch(/refusing a scratch path under the OS temp directory/);
     expect(fs.existsSync(bad)).toBe(false);
-    expect(underTmp(bad)).toBe(true);
-    expect(underTmp(SCRATCH)).toBe(false);
+    withDirs(dirs, path.join(__dirname, '..', 'scripts', 'lifecycle-report-bound'), ({ underTmp: inSandbox }) => {
+      expect(inSandbox(bad)).toBe(true);
+      expect(inSandbox(path.join(dirs.home, '.omp', 'lifecycle-bound'))).toBe(false);
+    });
   });
 
   test('removes the generated directory when it finishes', () => {
