@@ -19,6 +19,7 @@ const FIXTURE_PARENT = path.join(os.homedir(), '.omp', 'ensemble-tests');
 const BUNDLE = 'packages/lifecycle-claude/bundle/lifecycle.cjs';
 const PKG_NAME = '@sunstone-partners/ensemble-lifecycle';
 const CORE_NAME = '@sunstone-partners/ensemble-agent-core';
+const BUILD_RAN = 'packages/lifecycle-claude/.build-ran';
 const INPUT_FILES = {
   main: 'packages/lifecycle-claude/src/main.ts',
   guards: 'packages/agent-core/src/type-guards.ts',
@@ -37,6 +38,7 @@ const fs = require('fs');
 const path = require('path');
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', '..', '..', f), 'utf8');
 fs.mkdirSync(path.join(__dirname, '..', 'bundle'), { recursive: true });
+fs.writeFileSync(path.join(__dirname, '..', '.build-ran'), 'yes');
 fs.writeFileSync(path.join(__dirname, '..', 'bundle', 'lifecycle.cjs'),
   ['${INPUT_FILES.main}', 'packages/agent-core/dist/index.js', '${INPUT_FILES.gate}'].map(read).join('\\n'));
 `;
@@ -82,7 +84,7 @@ function makeFixture({ failingBuild = false, failingCore = false } = {}) {
   put(root, 'package.json', json({ name: 'fixture-root', version: '1.0.0', private: true, workspaces: ['packages/*'] }));
   put(root, 'marketplace.json', json(market));
   put(root, '.claude-plugin/marketplace.json', json(market));
-  put(root, '.gitignore', 'dist/\n');
+  put(root, '.gitignore', 'dist/\n.build-ran\n');
   put(root, 'packages/full/package.json', json({ name: 'ensemble-full', version: '1.0.0' }));
   put(root, 'packages/full/.claude-plugin/plugin.json', json({ name: 'full', version: '1.0.0' }));
   put(root, 'packages/lifecycle-claude/package.json', json({
@@ -105,6 +107,7 @@ function makeFixture({ failingBuild = false, failingCore = false } = {}) {
   put(root, INPUT_FILES.gate, 'gate v1\n');
   sh(root, 'node', ['packages/agent-core/scripts/build.js']); // dist is gitignored: seeded at v1, goes stale
   sh(root, 'node', ['packages/lifecycle-claude/scripts/build.js']);
+  fs.rmSync(path.join(root, BUILD_RAN)); // the marker now shows only builds that release-prep itself starts
   git(root, 'add', '-A');
   git(root, 'commit', '-q', '-m', 'base');
   git(root, 'checkout', '-q', '-b', 'work');
@@ -220,6 +223,7 @@ describe('release-prep bundle rebuild', () => {
     expect(output(errSpy)).toMatch(/Bundle rebuild failed; no version file was written/);
     expect(output(errSpy)).toMatch(/Command failed/);
     expect(read(root, BUNDLE)).toBe(bundleBefore);
+    expect(fs.existsSync(path.join(root, BUILD_RAN))).toBe(false); // the lifecycle build never started
     expect(snapshot(root)).toEqual(before);
     expect(git(root, 'status', '--porcelain', '--', ...VERSION_FILES)).toBe('');
   });
@@ -255,6 +259,20 @@ describe('release-prep bundle rebuild', () => {
 
     expect(run(root)).toBe(0); // would be 1 if it built
     expect(read(root, BUNDLE)).toContain('main v1');
+  });
+
+  test.each([
+    ['package-lock.json', json({ lockfileVersion: 3, note: 'dependency update' })],
+    ['packages/agent-core/package.json', json({ name: CORE_NAME, version: '1.0.0', dependencies: { yaml: '^2.0.0' }, scripts: { build: 'node scripts/build.js' } })],
+  ])('a change to only %s still rebuilds the bundle and bumps lifecycle-claude', (file, text) => {
+    const root = fixture();
+    commit(root, { [file]: text }, 'dependency update');
+
+    expect(run(root)).toBe(0);
+
+    expect(fs.existsSync(path.join(root, BUILD_RAN))).toBe(true); // the lifecycle build ran
+    expect(read(root, 'packages/lifecycle-claude/package.json')).toContain('"version": "1.0.1"');
+    expect(read(root, 'package.json')).toContain('"version": "1.0.1"');
   });
 
   test('an idempotent second run does not rebuild', () => {

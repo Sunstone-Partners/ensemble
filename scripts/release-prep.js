@@ -165,7 +165,12 @@ function bundleNeedsRebuild(files) {
  */
 function plan({ root, baseRef, level, files, extraChanged = [] }) {
   const fileList = files || changedFiles(root, baseRef);
-  const changed = [...new Set([...contentChangedPackages({ files: fileList }), ...extraChanged])].sort();
+  // The bundle inlines agent-core's dependencies, so a change to the lockfile or to agent-core's package.json can
+  // change the bundle although no package has a content change (a package's own package.json is not content).
+  // Treat it as a lifecycle-claude change so the rebuild and the bump are not skipped; the rebuild itself decides.
+  const bundleDepsChanged = fileList.some((f) => f === 'package-lock.json' || f === 'packages/agent-core/package.json');
+  const implied = bundleDepsChanged && exists(root, 'packages/lifecycle-claude/package.json') ? ['lifecycle-claude'] : [];
+  const changed = [...new Set([...contentChangedPackages({ files: fileList }), ...extraChanged, ...implied])].sort();
   const warnings = [];
   const bumps = [];
   const syncs = [];
