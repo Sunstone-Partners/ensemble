@@ -357,11 +357,24 @@ function untrackedFiles({ dir, deps }) {
 }
 
 /**
- * Is `rel` equal to, or inside, one of the allowed output paths? An entry is a directory or exact file (a prefix test),
- * or a file pattern with one `*` in its last segment (config validation allows nothing else): that matches one file name
- * in the entry's literal directory, the `*` standing for name characters only, never `/`. A pattern never covers a directory.
+ * Is `rel` equal to, or inside, one of the allowed output paths? A directory entry matches `rel` or anything under it; a
+ * file-pattern entry (one `*` in its last segment) matches one file name in its literal directory; an entry in `outputFiles`
+ * matches `rel` by exact name or by the same one-`*` pattern, never as a directory prefix, so a planted file under a named
+ * runtime file (`.beads/beads.db-wal/redirect`) is unexpected output.
  */
-function isAllowedOutput(rel, outputPaths) {
+/** Does `p` (a literal file entry, or a file pattern with one `*` in its last segment) allow `rel`? */
+function matchesOutputFile(rel, p) {
+  if (!p.includes('*')) return rel === p;
+  const slash = p.lastIndexOf('/');
+  const dir = slash < 0 ? '' : p.slice(0, slash + 1);
+  const [head, tail] = p.slice(slash + 1).split('*');
+  if (!rel.startsWith(dir)) return false;
+  const name = rel.slice(dir.length);
+  return name.length >= head.length + tail.length && name.startsWith(head) && name.endsWith(tail) && !name.includes('/');
+}
+
+function isAllowedOutput(rel, outputPaths, outputFiles) {
+  if (Array.isArray(outputFiles) && outputFiles.some((p) => matchesOutputFile(rel, p))) return true;
   return outputPaths.some((p) => {
     if (!p.includes('*')) return rel === p || rel.startsWith(`${p}/`);
     const slash = p.lastIndexOf('/');
@@ -379,11 +392,11 @@ function isAllowedOutput(rel, outputPaths) {
  * with. So after the steps, every untracked file that was not there before must sit under a path the BASE-ref config
  * lists as build output (`output_paths`). Returns the offending paths, or null when the clone could not be inspected.
  */
-function unexpectedOutput({ dir, deps, before, outputPaths }) {
+function unexpectedOutput({ dir, deps, before, outputPaths, outputFiles }) {
   const after = untrackedFiles({ dir, deps });
   if (after === null || before === null) return null;
   const known = new Set(before);
-  return after.filter((rel) => !known.has(rel) && !isAllowedOutput(rel, outputPaths));
+  return after.filter((rel) => !known.has(rel) && !isAllowedOutput(rel, outputPaths, outputFiles));
 }
 
 /** The clone's own git configuration, so a step that sets core.fsmonitor, hooksPath, sshCommand etc. is detected. */
@@ -907,6 +920,7 @@ function runGate(options, injected) {
   // a caller that supplies none gets the defaults, never "everything is allowed".
   const untrackedBefore = untrackedFiles({ dir, deps });
   const outputPaths = Array.isArray(opts.approvalSet.outputPaths) ? opts.approvalSet.outputPaths : ['node_modules', 'coverage', '.cache', 'dist'];
+  const outputFiles = Array.isArray(opts.approvalSet.outputFiles) ? opts.approvalSet.outputFiles : [];
   // A throwaway HOME outside the clone for the steps (see ENV_ALLOWLIST); removed after the run whatever happens.
   const scratchHome = fs.mkdtempSync(path.join(os.tmpdir(), SCRATCH_HOME_PREFIX));
 
@@ -1015,7 +1029,7 @@ function runGate(options, injected) {
           }
           // After EVERY step, whether it passed or not: a step may only leave untracked files under the base config's
           // output_paths. Anything else is a file the next command (or this step's own test) could read as permission.
-          const stray = unexpectedOutput({ dir, deps, before: untrackedBefore, outputPaths });
+          const stray = unexpectedOutput({ dir, deps, before: untrackedBefore, outputPaths, outputFiles });
           if (stray === null) {
             fail('clone-tampered', s.name, major, `could not inspect the clone for files left by step "${s.name}"; not counting the run`);
           } else if (stray.length > 0) {

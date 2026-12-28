@@ -13,14 +13,14 @@
  * approvalSet = { workflows:[{file, jobs:[{id, matrix}]}],
  *   checks:[{workflow, job, matrix}], excluded:[{workflow, job, reason}],
  *   excludedSteps:[{workflow, job, step, reason}], steps:[{name, cmd}],
- *   equivalents:[{workflowStep, runs}], secretNames:[envVarName], outputPaths:[repoRelativePath],
+ *   equivalents:[{workflowStep, runs}], secretNames:[envVarName], outputPaths:[repoRelativePath], outputFiles:[repoRelativeFile],
  *   statusContext, botReview:{ skipped, logins } }
  */
 
 const yaml = require('js-yaml');
 
 const TOP_REQUIRED = ['workflows', 'steps', 'status_context'];
-const TOP_ALLOWED = ['workflows', 'steps', 'excluded', 'excluded_steps', 'equivalents', 'secret_names', 'output_paths', 'status_context', 'bot_reviewers', 'hosted_reuse'];
+const TOP_ALLOWED = ['workflows', 'steps', 'excluded', 'excluded_steps', 'equivalents', 'secret_names', 'output_paths', 'output_files', 'status_context', 'bot_reviewers', 'hosted_reuse'];
 
 function isObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -236,6 +236,30 @@ function validateOutputPaths(value, problems) {
   return out;
 }
 
+// Literal output FILES, matched exactly (never as a directory prefix): a planted file under one of these
+// (`.beads/beads.db-wal/redirect`) is unexpected output. Entries must not also appear in output_paths.
+function validateOutputFiles(value, problems, outputPaths) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) {
+    problems.push('output_files: must be a list of repo-relative files');
+    return [];
+  }
+  const out = [];
+  value.forEach((raw, i) => {
+    const p = typeof raw === 'string' ? raw.replace(/\/+$/, '') : raw;
+    const shapeOk = typeof p === 'string' && (OUTPUT_PATH_RE.test(p) || (OUTPUT_PATTERN_RE.test(p) && /[A-Za-z0-9._@+-]/.test(p.slice(p.lastIndexOf('/') + 1).replace(/\*/g, ''))));
+    const bad = !shapeOk || p.split('/').some((seg) => seg === '.' || seg === '..' || seg === '.git');
+    if (bad) {
+      problems.push(`output_files[${i}]: must be a plain repo-relative file path (letters, digits, . _ @ + - and /), or a file pattern with one * in the last segment between literal text; not absolute, not containing "..", "." or ".git", and no other glob`);
+    } else if (out.includes(p) || outputPaths.includes(p)) {
+      problems.push(`output_files[${i}]: duplicate or already covered by output_paths: "${p}"`);
+    } else {
+      out.push(p);
+    }
+  });
+  return out;
+}
+
 function validateBots(value, problems) {
   if (value === undefined || value === null) return { skipped: true, logins: [] };
   if (!Array.isArray(value) || !value.every(isText)) {
@@ -325,6 +349,7 @@ function validateConfig(source) {
   const botReview = validateBots(config.bot_reviewers, problems);
   const secretNames = validateSecretNames(config.secret_names, problems);
   const outputPaths = validateOutputPaths(config.output_paths, problems);
+  const outputFiles = validateOutputFiles(config.output_files, problems, outputPaths);
   const hostedReuseDecl = validateHostedReuse(config.hosted_reuse, steps, problems);
 
   for (const ex of excluded) {
@@ -363,6 +388,7 @@ function validateConfig(source) {
       equivalents,
       secretNames,
       outputPaths,
+      outputFiles,
       statusContext: config.status_context.trim(),
       botReview,
       hostedReuse,

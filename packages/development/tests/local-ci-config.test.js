@@ -253,6 +253,7 @@ describe('validateConfig', () => {
 
   describe('output_paths: where a step may leave untracked files', () => {
     const withOutput = (output_paths) => validateConfig({ ...base(), steps: [{ name: 's', cmd: 'true' }], output_paths });
+    const withOutputFiles = (output_files, output_paths) => validateConfig({ ...base(), steps: [{ name: 's', cmd: 'true' }], output_files, output_paths });
 
     test('defaults to the usual install and build output, never to "anywhere"', () => {
       const r = validateConfig({ ...base(), steps: [{ name: 's', cmd: 'true' }] });
@@ -269,21 +270,23 @@ describe('validateConfig', () => {
       // beads_rust writes the SQLite database and its wal/shm files, lock files and sync-state.json on first open, plus
       // three lock files whose names carry a per-checkout hash (.br-db-openers-<hash>.lock and its two siblings). None of
       // those is a build product, so without these entries a run whose steps touched the tracker died on
-      // unexpected-output even though every step passed. Plain files are listed by name; the hashed locks by a pattern.
-      const paths = validateConfig(repoYaml()).approvalSet.outputPaths;
-      expect(paths).not.toContain('.beads');
+      // unexpected-output even though every step passed. They live under output_files, matched exactly (or by one *
+      // pattern), never as directory prefixes.
+      const { outputPaths, outputFiles } = validateConfig(repoYaml()).approvalSet;
+      expect(outputPaths).not.toContain('.beads');
       const files = ['beads.db', 'beads.db-wal', 'beads.db-shm', 'daemon.lock', '.write.lock', '.sync.lock', 'sync-state.json',
         '.br-db-openers-068aa75c9bbfb191b16260f5.lock', '.br-db-write-3ccfd706b756d701286a7312.lock', '.br-jsonl-write-356c88841f7b91f5eaaf34c1.lock'];
-      for (const f of files) expect(isAllowedOutput(`.beads/${f}`, paths)).toBe(true);
+      for (const f of files) expect(isAllowedOutput(`.beads/${f}`, outputPaths, outputFiles)).toBe(true);
     });
 
     test('a file planted under .beads/ is still unexpected output (a redirect or config is never exempt)', () => {
-      const paths = validateConfig(repoYaml()).approvalSet.outputPaths;
+      const { outputPaths, outputFiles } = validateConfig(repoYaml()).approvalSet;
       const planted = ['redirect', 'config.yaml', 'metadata.json', '.local_version', 'planted', 'sub/beads.db-wal', 'beads.db-wal.evil',
-        '.br-db-openers-abc.lock.evil', '.br-db-openers-/x.lock', '.br-db-write-.lock/redirect', '.br-other-abc.lock', 'br-db-openers-abc.lock'];
-      for (const f of planted) expect(isAllowedOutput(`.beads/${f}`, paths)).toBe(false);
-      expect(isAllowedOutput('.beads', paths)).toBe(false);
-      expect(isAllowedOutput('other/.br-db-openers-abc.lock', paths)).toBe(false);
+        '.br-db-openers-abc.lock.evil', '.br-db-openers-/x.lock', '.br-db-write-.lock/redirect', '.br-other-abc.lock', 'br-db-openers-abc.lock',
+        'beads.db-wal/redirect', 'beads.db/planted', 'beads.db-wal/x'];
+      for (const f of planted) expect(isAllowedOutput(`.beads/${f}`, outputPaths, outputFiles)).toBe(false);
+      expect(isAllowedOutput('.beads', outputPaths, outputFiles)).toBe(false);
+      expect(isAllowedOutput('other/.br-db-openers-abc.lock', outputPaths, outputFiles)).toBe(false);
     });
 
     describe('a pattern in output_paths (one * in the last segment of a file entry)', () => {
@@ -300,6 +303,26 @@ describe('validateConfig', () => {
         for (const f of ['.beads/.br-db-abc.lock.x', '.beads/.br-db-a/b.lock', '.beads/x/.br-db-abc.lock', '.beads/.br-db-abc.lockx', '.br-db-abc.lock', 'x.beads/.br-db-abc.lock']) {
           expect(isAllowedOutput(f, paths)).toBe(false);
         }
+      });
+
+      test('output_files accepts a plain file and a one-* pattern, rejects duplicates and output_paths overlap', () => {
+        const good = withOutputFiles(['.beads/beads.db', '.beads/.br-db-*.lock'], ['node_modules']);
+        expect(good.problems).toEqual([]);
+        expect(good.approvalSet.outputFiles).toEqual(['.beads/beads.db', '.beads/.br-db-*.lock']);
+        const overlap = withOutputFiles(['.beads/beads.db'], ['.beads/beads.db']);
+        expect(overlap.problems).toEqual([
+          'output_files[0]: duplicate or already covered by output_paths: ".beads/beads.db"',
+        ]);
+      });
+
+      test('output_files entries are matched exactly or by pattern, never as a directory prefix', () => {
+        const paths = ['node_modules'];
+        const files = ['.beads/beads.db', '.beads/.br-db-*.lock'];
+        expect(isAllowedOutput('.beads/beads.db', paths, files)).toBe(true);
+        expect(isAllowedOutput('.beads/.br-db-abc123.lock', paths, files)).toBe(true);
+        expect(isAllowedOutput('.beads/beads.db/redirect', paths, files)).toBe(false);
+        expect(isAllowedOutput('.beads/beads.db-wal/redirect', paths, files)).toBe(false);
+        expect(isAllowedOutput('.beads/.br-db-abc.lock.evil', paths, files)).toBe(false);
       });
 
       test.each([

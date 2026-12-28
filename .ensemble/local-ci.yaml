@@ -142,9 +142,11 @@ output_paths:
   - packages/pi/dist
   - packages/agent-core/dist
   # beads_rust runtime state: a step that opens the tracker (br/bv) creates these local-only files (all listed in
-  # .beads/.gitignore, or in its lock-file family). They are named one by one, never as the .beads directory, because the
-  # check lists untracked files without consulting .gitignore: a directory entry would also pass a planted redirect or
-  # config file. Three lock files carry a per-checkout hash in their name, so they are patterns (one * in the last segment).
+  # .beads/.gitignore, or in its lock-file family). They live under output_files, matched exactly, never as directory
+  # prefixes: the check lists untracked files without consulting .gitignore, so a planted file under a named runtime file
+  # (`.beads/beads.db-wal/redirect`) must stay unexpected output. Three lock files carry a per-checkout hash in their
+  # name, so they are patterns (one * in the last segment).
+output_files:
   - .beads/beads.db
   - .beads/beads.db-wal
   - .beads/beads.db-shm
