@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [7.1.5]
+
+### Fixed
+- Rebuilt the committed bundle: it predated the trust-store `via` field, so the bundle freshness test failed and the local CI gate was red (#730). Behaviour is unchanged.
+
 ## [7.1.4]
 
 ### Changed
