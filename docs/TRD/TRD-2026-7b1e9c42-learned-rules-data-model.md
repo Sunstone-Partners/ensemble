@@ -10,14 +10,14 @@ A rule in the `learned` category of `standards/index.yml` (project) or in `<conf
 
 | Field | Type | Rule |
 |---|---|---|
-| `id` | string | `lr-` plus 8 hex characters, set at save, never reused |
+| `id` | string | `lr-` plus 8 hex characters, set at save, never reused. A promoted rule keeps its id in the other scope |
 | `rule` | string | Approved text, scrubbed |
 | `applies_when` | string | Scrubbed |
 | `evidence` | integer ≥ 1 | Events in the session that supported it at proposal (REQ-008) |
 | `uses` | integer ≥ 0 | Repeats counted (REQ-003); starts at 0 |
 | `saved_at` | date | Set at save; used for the newest-rules share |
 | `last_used` | date | Set when `uses` rises; defaults to `saved_at` |
-| `counted` | list of strings | Keys `<pr number>:<rule id>` already counted. A key is dropped only when its record's `recorded_at` is older than the count window W plus one day (default W = 60 days); `count-repeats` ignores any record older than W, so a dropped key can never be read again and the repeat cannot be counted twice (AC-003-10). There is no count cap |
+| `counted` | list of strings | Keys `<pr number>:<rule id>` already counted. A key is dropped only when its record is droppable, that is when its `recorded_at` is older than the count window W plus one day (default W = 60 days); a record between W and W plus one day (the band) is not counted and its key is kept; `count-repeats` ignores any record older than W, so a dropped key can never be read again and the repeat cannot be counted twice (AC-003-10). There is no count cap |
 | `contradicted_by` | string, optional | Id of a project rule that overrides this personal rule (AC-005-4) |
 | `guard_offered_at_uses` | integer, optional | `uses` when a guard rule was last offered (AC-012-2) |
 
@@ -29,12 +29,19 @@ In `<config root>/standards/pending-lessons.yml`, file mode 0600, never under a 
 
 ### Repeat record
 
-A hidden block `<!-- ensemble-learned-repeats {json} -->` in the review's posted result comment on the pull request. The block holds a list of records with `key` (`<pr number>:<rule id>`), `rule_id`, `scope`, `finding` (a short reference, no code) and `recorded_at`. There is one record per pull request and rule, whatever the number of heads. A record keeps every field, `recorded_at` included, for its whole life: recording the same key again changes nothing in the existing record. This is what lets a key be dropped from `counted` once `recorded_at` is past the window, because a re-review cannot move `recorded_at` forward and make the record readable again. It lives on the pull request, not in a checkout, so it survives a new head or tree and is readable from any checkout (the per-checkout `.ensemble/pr-review/pr-<id>.json` state is discarded when the head or tree changes and is not used). A review changes no file on the pull request branch. `count-repeats` accepts a block only if it is the single block that ends the comment body, the marker occurs nowhere else in the comment, the comment was written by a login in the `reviewer_logins` setting on a pull request from this repository whose author has write access, and each record's key names that pull request and a rule id that exists in the index. Text the review quotes from the pull request is neutralised (`<!--` and the marker name are rewritten) before it goes into the comment, so quoted text cannot form the marker.
+A hidden block `<!-- ensemble-learned-repeats {json} -->` in the review's posted result comment on the pull request. The block holds a list of records with `key` (`<pr number>:<rule id>`), `rule_id`, `scope` (advisory only), `finding` (a short reference, no code) and `recorded_at`.
+
+- **One record per pull request and rule**, whatever the number of heads. `record` reads the existing block from the review's own result comment, keeps every record in it with all fields (`recorded_at` included), and adds only new keys. The review edits that comment in place and posts a new one only when none exists. A re-review at a later head therefore cannot move `recorded_at` forward, which is what lets a key be dropped from `counted` once its record is droppable.
+- **Same key in more than one comment** (an edit failed and a later run posted a new comment): `count-repeats` counts it once and judges its age by the earliest `recorded_at`.
+- **Whole-comment rejection:** the comment was not written by a login in `reviewer_logins`; the pull request is from a fork or its author lacks write access; the marker is absent, occurs more than once, or is not the single block that ends the body.
+- **Per-record skip, reported, others still counted:** the key names a different pull request than the comment's; the rule id is in neither the project index nor the personal file (for example a deleted rule). Rule ids are looked up in both scopes.
+- Text the review quotes from the pull request is neutralised (`<!--` and the marker name are rewritten) before it goes into the comment, so quoted text cannot form the marker.
+- The comment lives on the pull request, not in a checkout, so it survives a new head or tree and is readable from any checkout (the per-checkout `.ensemble/pr-review/pr-<id>.json` state is discarded when the head or tree changes and is not used). A review changes no file on the pull request branch.
 
 ## Relationships
 
 - A repeat record names a rule by `rule_id`. A rule's `counted` list holds the `key` of every record already counted inside the window. A record whose key is in `counted` is skipped; a record older than the window is ignored, which is why its key can be dropped.
-- A promoted rule keeps `evidence` and `uses`, gets a new `id`, and the old entry is removed in the same apply.
+- A promoted rule keeps its `id`, `evidence`, `uses` and `counted` list, so a repeat already recorded for it is counted once on the promoted rule, and the old entry is removed in the same apply. Promotion refuses when the destination already holds that id.
 
 ## Migration and backfill
 

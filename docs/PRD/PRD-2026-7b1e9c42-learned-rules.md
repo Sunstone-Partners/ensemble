@@ -1,7 +1,7 @@
 ---
 document_id: PRD-2026-7b1e9c42
 label: prd-learned-rules
-version: 1.3.0
+version: 1.3.1
 status: Locked
 date: 2026-12-25
 scale_depth: STANDARD
@@ -93,7 +93,9 @@ Lessons are stored in the standards index. Code-changing workflows (implement-tr
 
 ### REQ-004: Duplicates and contradictions are surfaced (Should)
 
-- AC-004-1: Given a lesson matching or contradicting an existing rule, when proposed, then the existing rule is shown and the user chooses to update, keep or replace it.
+A lesson that an existing rule already states is not proposed (REQ-011). This requirement covers a lesson that partly overlaps an existing rule or contradicts it.
+
+- AC-004-1: Given a lesson that partly overlaps or contradicts an existing rule, when proposed, then the existing rule is shown and the user chooses to update, keep or replace it.
 
 ### REQ-005: A user can keep personal rules across projects (Must)
 
@@ -155,7 +157,7 @@ A user may defer a proposed lesson instead of approving or rejecting it. A defer
 Before showing any proposal, the learn command checks each candidate and drops those that fail: not reusable beyond this session, not specific enough to act on, already covered by an existing rule (REQ-004 then applies only to partial overlaps), or with no supporting event in the session (evidence count 0). The user is told how many candidates were dropped and why. The check reads the session and the existing rules; it does not read pending lessons.
 
 - AC-011-1: Given a candidate that only describes a one-off fact about this session, when the command runs, then it is dropped and the summary names the reason "not reusable".
-- AC-011-2: Given a candidate that an existing rule already states, when the command runs, then it is dropped with the reason "already covered" and the existing rule is named.
+- AC-011-2: Given a candidate that an existing rule already states, when the command runs, then it is dropped with the reason "already covered", the existing rule is named, and the user may record it as a repeat of that rule, which raises its use count (AC-003-6).
 - AC-011-3: Given candidates that were dropped, when the command ends, then no file contains their text.
 - AC-011-4: Given a session in which every candidate is dropped, when the command runs, then it says so and writes nothing (AC-001-2).
 - AC-011-5: Given a fixed set of example candidates, some reusable and some not, when the check runs, then it keeps and drops them as the examples state.
@@ -205,6 +207,7 @@ The repository maintainers approve this PRD, judged on: no rule text persists wi
 
 ## Version History
 
+- 1.3.1 (2026-12-27): fixes review findings on PR #736 (issue #739). REQ-004 and AC-004-1 now record the narrowing made by REQ-011: a lesson that an existing rule already states is dropped before it is proposed, and REQ-004 covers partial overlaps and contradictions. AC-011-2 lets the user record such a dropped candidate as a repeat of the existing rule, so a repeat the user sees is still counted (AC-003-6). No other requirement changed. Still Locked.
 - 1.3.0 (2026-12-27): refined with ideas from ECC continuous-learning v2 (bead br-wl07m), non-interactive (foreman mode, no stakeholder). Added REQ-008 evidence count and confidence, REQ-009 promote between project and personal scope, REQ-010 expiry of deferred lessons, REQ-011 self-evaluation before proposing, REQ-012 promotion to a guard rule. Existing requirements and IDs unchanged apart from AC-006-3. Locked. Decisions taken from the PRD's own constraints: (1) ECC's "global" scope is this PRD's personal scope, so no third scope was added; (2) a pending lesson exists only after an explicit defer and is kept outside the repository and the standards index, so REQ-002 holds; (3) evidence count never ranks injected rules, so use-count ranking and the review-bias rule are unchanged; (4) defaults N = 30 days and T = 3 uses; (5) guard-rule promotion is Could because project-defined guard rules are not built, and a guard rule is never created without its own approval. The cited research file docs/research/ecc-comparison-2026-12-27.md was not found in the repository; the bead's own list of five ideas was used.
 - 1.2.0 (2026-12-25): stress test: part of the limit is kept for the newest rules; project and personal rules have separate limits.
 - 1.1.0 (2026-12-25): review repeats are recorded in the review result and counted by the next code-changing workflow.
