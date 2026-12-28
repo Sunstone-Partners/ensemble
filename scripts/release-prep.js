@@ -246,7 +246,7 @@ function setJsonVersion(root, rel, version) {
   if (json.version === version) return;
   // Edit the top-level version line in place so files that are not in JSON.stringify's
   // canonical layout (inline arrays) keep their formatting and the release diff stays small.
-  const edited = text.replace(/^(  "version": )"[^"]*"/m, `$1"${version}"`);
+  const edited = text.replace(/^( {2}"version": )"[^"]*"/m, `$1"${version}"`);
   if (edited !== text && JSON.parse(edited).version === version) {
     fs.writeFileSync(file, edited, 'utf8');
   } else {
