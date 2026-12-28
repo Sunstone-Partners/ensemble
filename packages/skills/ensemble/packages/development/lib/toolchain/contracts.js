@@ -4,7 +4,7 @@
  * Category-contract loading and structural validation.
  *
  * A category contract (`packages/development/toolchain/categories/<category>.yaml`) names
- * the capabilities of one of the 14 tool categories. For each capability the contract must
+ * the capabilities of one of the 15 tool categories. For each capability the contract must
  * state its inputs, normalized outputs and whether it is required or optional (PRD REQ-002,
  * AC-002-1), matching `packages/development/toolchain/schemas/category-contract-schema.json`.
  */
