@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 10.7.6: bundles the local CI gate `output_paths` fix (ensemble-development 7.12.5).
 - Initial release extracted from ensemble v3.x monolith
 - Plugin structure created for modular installation
 

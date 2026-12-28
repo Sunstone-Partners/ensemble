@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- 7.12.5: the local CI gate's `output_paths` takes directory prefixes only, as the `local-ci-gate` skill says; a file pattern there is now refused with a message pointing to `output_files` (the validator used to accept one, and the runner matched it). The matcher no longer has a pattern branch for `output_paths`, the unused `isOutputPattern` is gone, and a test plants a file under `.beads/beads.db-fsqlite-ns-x/`. The toolchain docs and schema comments say 15 categories, as there are 15 category files.
 - 7.12.3: the local CI gate no longer fails the same seven tests on every PR. The tests that expect a scratch path under the OS temp directory to be refused now choose a home and a temp directory that are not nested (the gate puts `TMPDIR` inside its scratch `HOME`, where every temp path is allowed); a home under the temp directory is still allowed (#634). The kata harness test gives its child a TMPDIR short enough for kata's unix socket (103 characters at most on macOS), which the gate's long scratch HOME exceeded. The implement-verify test for the shipped npm adapter no longer waits for npm's `> name@version test` banner, which npm 12 prints to stderr, and asserts on a marker the project's own test script prints.
 
 ### Added
