@@ -34,7 +34,7 @@
  *   quickstart <trd-path> --out <path> [--json]
  *   resolve-sdlc --git-town-exit-code <0-4> --remote-url <url>
  *   resolve-bdd  [--bdd | --no-bdd] [--trd <path>]   (create-trd and implement-trd-tasks: is the Reqnroll/BDD path on? --trd must be a readable file, as given or under the repo root; otherwise {error}, never the default)
- *   validate     <trd-path> [--prd path]
+ *   validate     <trd-path> [--prd path] [--strict]
  *   analyze      <trd-path> [--prd path]
  *   req-status   <trd-path> [--prd path] [--issues-json file] [--verified REQ-001,...] [--comments-json file]
  *   verify       <trd-path> [--prd path] [--mode m] [--beads-evidence file] [--run-tests] [--report-path p]
@@ -59,7 +59,7 @@ const {
   isPhaseComplete,
   selectNextTasks,
 } = require('./phase-tracker');
-const { validateTrd, analyzeTrd, requirementStatus, evidenceFromComments, isChecked } = require('./trd-checks');
+const { validateTrd, analyzeTrd, findOpenMarkers, requirementStatus, evidenceFromComments, isChecked } = require('./trd-checks');
 const { buildChain } = require('./verify-requirements-evidence');
 const { buildScaffoldPlan, buildScaffoldCalls, buildDepArgs } = require('./scaffold-planner');
 const { checkPlanCoverage, formatPlanRefusal } = require('./plan-coverage');
@@ -1475,7 +1475,7 @@ function loadWithPrd(positionals, flags) {
   const prdContext = prdPath
     ? extractPrdContext(prdMarkdown)
     : { requirements: {}, acs: {} };
-  return { trdPath, slug: deriveSlug(trdPath), parsed, prdPath, prdMarkdown, prdContext };
+  return { trdPath, trdMarkdown: markdown, slug: deriveSlug(trdPath), parsed, prdPath, prdMarkdown, prdContext };
 }
 
 /**
@@ -1484,12 +1484,21 @@ function loadWithPrd(positionals, flags) {
  */
 function runValidate(argv) {
   const { positionals, flags } = parseArgs(argv, new Set(['prd']));
-  const { slug, parsed, prdPath, prdContext } = loadWithPrd(positionals, flags);
+  const { slug, parsed, prdPath, prdContext, trdPath, trdMarkdown, prdMarkdown } = loadWithPrd(positionals, flags);
   // The PRD the TRD names (or --prd gave) is passed on so that a PRD that cannot be found, or
   // that yields no requirements, is reported as an error instead of silently skipping every
   // PRD-dependent check and returning ok.
   const prdReference = flags.prd ? String(flags.prd) : parsed.prdReference || '';
-  return Object.assign({ slug, prdPath }, validateTrd(parsed, prdContext, { prdReference, prdPath }));
+  const result = Object.assign({ slug, prdPath }, validateTrd(parsed, prdContext, { prdReference, prdPath }));
+  // Default behavior is unchanged; only an explicit --strict turns unresolved markers into errors.
+  if (flags.strict) {
+    const markers = [...findOpenMarkers(trdMarkdown, trdPath), ...(prdMarkdown ? findOpenMarkers(prdMarkdown, prdPath) : [])];
+    for (const m of markers) {
+      result.errors.push({ code: 'OPEN_MARKER', message: `${m.file}:${m.line} unresolved ${m.marker}`, file: m.file, line: m.line, marker: m.marker });
+    }
+    if (markers.length) result.ok = false;
+  }
+  return result;
 }
 
 /**
@@ -1497,8 +1506,8 @@ function runValidate(argv) {
  */
 function runAnalyze(argv) {
   const { positionals, flags } = parseArgs(argv, new Set(['prd']));
-  const { slug, parsed, prdPath, prdMarkdown, prdContext } = loadWithPrd(positionals, flags);
-  return Object.assign({ ok: true, slug, prdPath }, analyzeTrd(parsed, prdContext, prdMarkdown));
+  const { slug, parsed, trdPath, trdMarkdown, prdPath, prdMarkdown, prdContext } = loadWithPrd(positionals, flags);
+  return Object.assign({ ok: true, slug, prdPath }, analyzeTrd(parsed, prdContext, prdMarkdown, { trdMarkdown, trdPath, prdPath }));
 }
 
 /** Read a `br list --json` result (bare array or {issues:[...]}) into task id -> status. */

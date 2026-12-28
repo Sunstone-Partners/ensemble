@@ -362,11 +362,58 @@ function prdStructure(prdMarkdown, prdContext) {
   };
 }
 
+const OPEN_MARKER_RE = /\[NEEDS CLARIFICATION\b[^\]]*\]?|\bTODO\b|\bTBD\b|\?\?\?/g;
+
+/**
+ * Unresolved-question markers left in a PRD or TRD: `[NEEDS CLARIFICATION ...]`, TODO, TBD and `???`
+ * (case-sensitive, so prose like "to do" never matches). Deterministic text scan only. Ignored:
+ * fenced code blocks, inline code spans, HTML comments, and the create-prd template placeholder form
+ * `[NEEDS CLARIFICATION: <specific question>]` (an angle-bracket placeholder, not a real open question).
+ *
+ * @param {string} markdown
+ * @param {string} [file] reported back on each finding
+ * @returns {Array<{file:string|null, line:number, marker:string, text:string}>}
+ */
+function findOpenMarkers(markdown, file) {
+  const found = [];
+  let fence = null;
+  let inComment = false;
+  String(markdown || '').split(/\r?\n/).forEach((raw, i) => {
+    const f = raw.match(/^\s{0,3}(`{3,}|~{3,})/);
+    if (fence) {
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      return;
+    }
+    if (f) {
+      fence = f[1];
+      return;
+    }
+    let line = raw.replace(/`[^`]*`/g, '');
+    if (inComment) {
+      const end = line.indexOf('-->');
+      if (end === -1) return;
+      line = line.slice(end + 3);
+      inComment = false;
+    }
+    line = line.replace(/<!--.*?-->/g, '');
+    const open = line.indexOf('<!--');
+    if (open !== -1) {
+      line = line.slice(0, open);
+      inComment = true;
+    }
+    for (const m of line.matchAll(OPEN_MARKER_RE)) {
+      if (/^\[NEEDS CLARIFICATION:\s*<[^>]*>\s*\]?$/i.test(m[0])) continue;
+      found.push({ file: file || null, line: i + 1, marker: m[0].replace(/^\[NEEDS CLARIFICATION\b.*$/i, '[NEEDS CLARIFICATION]'), text: raw.trim().slice(0, 200) });
+    }
+  });
+  return found;
+}
+
 /**
  * Consistency / coverage statistics. Contradiction detection (semantic) is NOT
  * computed here; callers must review PRD vs TRD prose for that.
  */
-function analyzeTrd(parsed, prdContext, prdMarkdown) {
+function analyzeTrd(parsed, prdContext, prdMarkdown, opts) {
   const validation = validateTrd(parsed, prdContext);
   const tasks = realTasks(parsed);
   const tasksById = parsed.tasksById || {};
@@ -404,8 +451,15 @@ function analyzeTrd(parsed, prdContext, prdMarkdown) {
     if (!prd.hasConstraints) prdWarnings.push('PRD has no Constraints / Assumptions / Dependencies section');
   }
 
+  const o = opts || {};
+  const openMarkers = [
+    ...(o.trdMarkdown != null ? findOpenMarkers(o.trdMarkdown, o.trdPath || 'TRD') : []),
+    ...(prdMarkdown ? findOpenMarkers(prdMarkdown, o.prdPath || 'PRD') : []),
+  ];
+  const markerWarnings = openMarkers.map((m) => `${m.file}:${m.line} unresolved ${m.marker}: ${m.text}`);
+
   const errorCount = validation.errors.length;
-  const warningCount = validation.warnings.length + prdWarnings.length;
+  const warningCount = validation.warnings.length + prdWarnings.length + markerWarnings.length;
   let verdict;
   if (errorCount > 0) verdict = 'NOT READY';
   else if (warningCount > 5) verdict = 'CAUTION';
@@ -418,6 +472,8 @@ function analyzeTrd(parsed, prdContext, prdMarkdown) {
     warningCount,
     validation,
     prdWarnings,
+    openMarkers,
+    markerWarnings,
     prd,
     phases,
     dependencies: {
@@ -599,6 +655,7 @@ function requirementStatus(parsed, opts) {
 module.exports = {
   validateTrd,
   analyzeTrd,
+  findOpenMarkers,
   requirementStatus,
   evidenceFromComments,
   traceabilityFindings,

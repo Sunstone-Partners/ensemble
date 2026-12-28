@@ -1,0 +1,124 @@
+'use strict';
+
+/**
+ * Open-marker gate (br-5r612): analyze warns on unresolved [NEEDS CLARIFICATION], TODO, TBD and ???
+ * in the PRD and TRD; validate fails on them only under --strict.
+ */
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const { runValidate, runAnalyze } = require('../lib/trd-cli');
+const { findOpenMarkers } = require('../lib/trd-checks');
+
+const FX = path.join(__dirname, 'fixtures', 'trd-checks');
+const fx = (name) => path.join(FX, name);
+
+let dir;
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'open-markers-'));
+});
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+function withPrd(transform) {
+  const prd = path.join(dir, 'prd.md');
+  fs.writeFileSync(prd, transform(fs.readFileSync(fx('valid-prd.md'), 'utf8')));
+  return prd;
+}
+function withTrd(transform) {
+  const trd = path.join(dir, 'trd.md');
+  fs.writeFileSync(trd, transform(fs.readFileSync(fx('valid.md'), 'utf8')));
+  return trd;
+}
+
+describe('findOpenMarkers', () => {
+  test('finds each marker kind with file and 1-based line', () => {
+    const md = ['# Doc', 'Limit is 10MB [NEEDS CLARIFICATION: configurable?]', 'TODO: later', 'Owner TBD', 'Really???'].join('\n');
+    expect(findOpenMarkers(md, 'a.md').map((m) => [m.file, m.line, m.marker])).toEqual([
+      ['a.md', 2, '[NEEDS CLARIFICATION]'],
+      ['a.md', 3, 'TODO'],
+      ['a.md', 4, 'TBD'],
+      ['a.md', 5, '???'],
+    ]);
+  });
+
+  test('ignores fenced code (backtick and tilde), inline code, html comments and template placeholders', () => {
+    const md = [
+      '```',
+      'TODO inside fence [NEEDS CLARIFICATION: x]',
+      '```',
+      '~~~md',
+      'TBD in tilde fence',
+      '~~~',
+      'Use `TBD` or `[NEEDS CLARIFICATION: q]` inline.',
+      '<!-- TODO hidden -->',
+      '<!--',
+      'TBD in multiline comment',
+      '-->',
+      'Mark with [NEEDS CLARIFICATION: <specific question>] like so.',
+      'a todo list and to-do are prose, not markers',
+      'Real one: TBD',
+    ].join('\n');
+    expect(findOpenMarkers(md, 'a.md').map((m) => m.line)).toEqual([14]);
+  });
+});
+
+describe('analyze open markers', () => {
+  test('clean PRD and TRD stay READY with no markers', () => {
+    const r = runAnalyze([fx('valid.md'), '--prd', fx('valid-prd.md')]);
+    expect(r.verdict).toBe('READY');
+    expect(r.openMarkers).toEqual([]);
+  });
+
+  test('marker in the PRD is a warning with file and line and moves the verdict off READY', () => {
+    const prd = withPrd((t) => t.replace('Create widgets', 'Create widgets [NEEDS CLARIFICATION: which sizes?]'));
+    const r = runAnalyze([fx('valid.md'), '--prd', prd]);
+    expect(r.verdict).not.toBe('READY');
+    expect(r.openMarkers).toEqual([expect.objectContaining({ file: prd, line: 9, marker: '[NEEDS CLARIFICATION]' })]);
+    expect(r.markerWarnings[0]).toContain(`${prd}:9`);
+    expect(r.errorCount).toBe(0);
+  });
+
+  test('TODO, TBD and ??? in the TRD are reported with the TRD path, with or without a PRD', () => {
+    const trd = withTrd((t) => `${t}\nTODO: size the cache\nOwner TBD\nWhy???\n`);
+    const r = runAnalyze([trd]);
+    expect(r.openMarkers.map((m) => [m.file, m.marker])).toEqual([[trd, 'TODO'], [trd, 'TBD'], [trd, '???']]);
+    expect(r.verdict).not.toBe('READY');
+  });
+
+  test('markers in code fences do not affect the verdict', () => {
+    const prd = withPrd((t) => `${t}\n\`\`\`\nTBD [NEEDS CLARIFICATION: x]\n\`\`\`\n`);
+    const r = runAnalyze([fx('valid.md'), '--prd', prd]);
+    expect(r.verdict).toBe('READY');
+    expect(r.openMarkers).toEqual([]);
+  });
+});
+
+describe('validate --strict', () => {
+  test('default: markers do not change the result', () => {
+    const trd = withTrd((t) => `${t}\nTBD\n`);
+    const r = runValidate([trd, '--prd', fx('valid-prd.md')]);
+    expect(r.ok).toBe(true);
+    expect(r.errors).toEqual([]);
+    expect(r.warnings).toEqual([]);
+  });
+
+  test('--strict fails on markers in the TRD and PRD with file and line', () => {
+    const trd = withTrd((t) => `${t}\nTBD\n`);
+    const prd = withPrd((t) => `${t}\nTODO later\n`);
+    const r = runValidate([trd, '--prd', prd, '--strict']);
+    expect(r.ok).toBe(false);
+    expect(r.errors.map((e) => [e.code, e.file, e.marker])).toEqual([
+      ['OPEN_MARKER', trd, 'TBD'],
+      ['OPEN_MARKER', prd, 'TODO'],
+    ]);
+    expect(r.errors[0].line).toBeGreaterThan(1);
+  });
+
+  test('--strict passes a clean TRD and PRD, ignoring fenced markers', () => {
+    const trd = withTrd((t) => `${t}\n\`\`\`\nTBD\n\`\`\`\n`);
+    const r = runValidate([trd, '--prd', fx('valid-prd.md'), '--strict']);
+    expect(r.ok).toBe(true);
+  });
+});
