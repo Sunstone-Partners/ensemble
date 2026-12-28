@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- 10.7.7: bundles development 7.12.6 (baseline-aware local CI gate: failures already red on the base branch no longer block when the base-ref config opts in; one well-known log directory; a `target_url` on every gate status) and pi 1.8.12.
+- 10.7.6: bundles development 7.12.5 (the staleness gate measures drift from git commit time, not file mtime), pi 1.8.11, codex 6.0.37 and the regenerated skills bundle.
 - 10.7.5: bundles development 7.12.4 (the local CI gate exempts only the named `.beads` runtime files, not the directory) and pi 1.8.10.
 - 10.7.4: bundles the rebuilt lifecycle hook bundle (ensemble-lifecycle 7.1.5) and the local CI gate test fixes (ensemble-development 7.12.3; the evals workdir guard also accepts a workdir under a HOME that is itself under the temp directory).
 - 10.7.3: bundles the `create-prd` fixes: the ask-tool wording per runtime and the `--from-meeting` extraction note and test (see the `ensemble-product` 7.2.1 entry).

@@ -7,7 +7,7 @@ last-updated: "2026-12-26"
 allowed-tools: "Read"
 capabilities-required: "docs-site.list, docs-site.upsert"
 capabilities-optional: "docs-site.describe, docs-site.validate, docs-site.remove, docs-site.publish"
-argument-hint: "[--dry-run] [--audience <name>] [<path or subject to limit the run to>]"
+argument-hint: "[--dry-run] [--audience <name>] [<path or subject to limit the run to>] (a narrowed run removes nothing)"
 model: "sonnet"
 ---
 <!-- DO NOT EDIT - Generated from generate-docs.yaml -->

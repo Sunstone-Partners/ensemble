@@ -1,13 +1,11 @@
 # Changelog
 
-## 6.0.38
+## 6.0.37
 
-- Regenerated the local-ci-gate bundle for the baseline-aware local CI gate (development 7.12.6).
-||||||| 25b512e4
-- Regenerated output for the analyze-requirements and validate-requirements open-marker wording (development 7.12.5).
-======
+- Regenerated the bundle for the commit-time staleness gate (development 7.12.5).
 - Regenerated output for the local CI gate `output_paths` fix (patterns are refused there; use `output_files`).
 - Regenerated output for the analyze-requirements and validate-requirements open-marker wording (development 7.12.5).
+
 ## 6.0.36
 
 - Regenerated the local-ci-gate bundle for the `output_paths` file-pattern support and the exact-match fix (#731).

@@ -38,7 +38,7 @@ Write documentation from the code as neutral document files, plan what changed a
 #### Step 1.2: Read the project's documentation configuration
 
 - Read `.ensemble/docs.yaml` if it exists: `project`, `kinds`, `audiences`, `withhold`, `settings`, `discoverySkill`. A missing file or field means the defaults in references/document-format.md. `project` defaults to the repository's directory name
-- `--audience <name>` narrows the audiences to that one. Any other argument limits the run to that path or subject: this is a scoped run
+- `--audience <name>` narrows the audiences to that one. Any other argument limits the run to that path or subject. Either makes this a scoped run: it writes only part of the documentation, so it never removes a published document
 
 #### Step 1.3: Ask the target what it holds
 
@@ -65,12 +65,12 @@ Write documentation from the code as neutral document files, plan what changed a
 
 #### Step 3.1: Build the plan
 
-- Run: node "$DOCS_PLAN_CLI" --dir WORK --published WORK/list.json [--describe WORK/describe.json when it exists]. It validates every document and prints the plan as JSON
+- Run: node "$DOCS_PLAN_CLI" --dir WORK --published WORK/list.json [--describe WORK/describe.json when it exists] [--scoped on a scoped run]. It validates every document and prints the plan as JSON
 - For each entry under `invalid`, send its errors back to the documentation-specialist once to correct that file, then build the plan again. A document still invalid is not published
 
 #### Step 3.2: Show the plan
 
-- Print one line per document: key and action (create, update, unchanged), then the `remove`, `foreign` (published by someone else, left alone), `omitted` (with the reason) and `invalid` (with errors) lists, and any warnings
+- Print one line per document: key and action (create, update, unchanged), then the `remove`, `outOfScope` (not covered by a scoped run, left alone), `foreign` (published by someone else, left alone), `omitted` (with the reason) and `invalid` (with errors) lists, and any warnings
 - With `--dry-run`, stop here
 
 ### Phase 4: Publish
@@ -87,7 +87,7 @@ Write documentation from the code as neutral document files, plan what changed a
 
 #### Step 4.3: Remove and finish
 
-- Only on a run that is not scoped: for each key under `remove`, run node "$TOOLCHAIN_CLI" run docs-site.remove --run-id "$RUN_ID" --arg project=<project> --arg key=<key> --json. When the adapter has no remove, report the key as stale and leave it
+- For each key under `remove` (always empty on a scoped run; never remove a key the plan does not list), run node "$TOOLCHAIN_CLI" run docs-site.remove --run-id "$RUN_ID" --arg project=<project> --arg key=<key> --json. When the adapter has no remove, report the key as stale and leave it
 - If any document was published, run node "$TOOLCHAIN_CLI" run docs-site.publish --run-id "$RUN_ID" --arg project=<project> --json; an adapter without publish is not an error
 
 ## Expected Output

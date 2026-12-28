@@ -1055,6 +1055,12 @@
     "run-test.exs": [
       "packages/exunit/lib/run-test.exs"
     ],
+    "adapter-contract.js": [
+      "packages/guards/lib/adapter-contract.js"
+    ],
+    "dod-status.js": [
+      "packages/guards/lib/dod-status.js"
+    ],
     "guards.js": [
       "packages/guards/lib/guards.js"
     ],

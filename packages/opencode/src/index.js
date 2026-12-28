@@ -24,7 +24,7 @@ const { createHookBridge, discoverHooksFiles, parseHooksJson } = require("./hook
 /** Ensemble ecosystem metadata */
 const ENSEMBLE_META = {
   name: "ensemble-opencode",
-  version: "5.4.5",
+  version: "5.4.6",
   ecosystem: "ensemble",
   runtime: "opencode",
   agents: 28,
@@ -69,9 +69,10 @@ function createEnsembleInfoTool() {
  * hook registrations that bridge PreToolUse/PostToolUse to tool.execute.before/after.
  *
  * @param {string} rootDir - Root directory of the Ensemble monorepo
+ * @param {string} [projectDir] - The project directory the host gave the plugin
  * @returns {{ "tool.execute.before": function, "tool.execute.after": function }}
  */
-function loadHookBridge(rootDir) {
+function loadHookBridge(rootDir, projectDir) {
   const allHooks = [];
 
   try {
@@ -95,6 +96,7 @@ function loadHookBridge(rootDir) {
   return createHookBridge({
     config: { hooks: allHooks },
     pluginDir: rootDir,
+    cwd: projectDir,
     verbose: false,
   });
 }
@@ -105,17 +107,19 @@ function loadHookBridge(rootDir) {
  * Registers Ensemble-specific custom tools and hook bridges that adapt
  * Ensemble's PreToolUse/PostToolUse hooks to OpenCode's typed hook API.
  *
- * @param {object} _ctx - Plugin context provided by OpenCode runtime
+ * @param {object} ctx - Plugin context provided by OpenCode runtime
  * @returns {Promise<object>} Hook and tool registrations
  */
-const EnsemblePlugin = async (_ctx) => {
+const EnsemblePlugin = async (ctx) => {
   // Determine the monorepo root from the plugin directory
   // packages/opencode/src/index.js -> 3 levels up to root
   const pluginSrcDir = __dirname;
   const rootDir = path.resolve(pluginSrcDir, "..", "..", "..");
 
   // Load hook bridge (DIST-003: wire up hook bridge from OC-S2-HK-*)
-  const hookBridge = loadHookBridge(rootDir);
+  // The guards find the project's config from the working directory; OpenCode's tool hook input carries none, so
+  // hand the bridge the project directory the host gave the plugin.
+  const hookBridge = loadHookBridge(rootDir, ctx && (ctx.directory || ctx.worktree));
 
   return {
     // Custom tools available to the AI (DIST-002)

@@ -175,7 +175,7 @@ describe('validation happens in the plan', () => {
     expect(plan().invalid).toEqual([{ file: '.ensemble/state/docs/notes.md', errors: [expect.any(String)] }]);
   });
 
-  test('two files with one key: the second is invalid', () => {
+  test('two files with the same key: one is published and the other is invalid', () => {
     writeDocument('intro');
     writeFile(path.join(WORK, 'intro-copy.md'), fs.readFileSync(path.join(project, WORK, 'intro.md'), 'utf8'));
     const result = plan();

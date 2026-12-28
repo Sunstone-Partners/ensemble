@@ -134,7 +134,7 @@ function validateCatalogue(catalogue, declared = []) {
  * any value.
  *
  * @param {object} frontMatter the document's front matter
- * @param {object[]} catalogue a valid `catalogue` list
+ * @param {object[]} catalogue a `catalogue` list; an entry without a `values` list is reported, not thrown on
  * @returns {{errors: string[], warnings: string[]}}
  */
 function checkConditions(frontMatter, catalogue) {
@@ -151,6 +151,10 @@ function checkConditions(frontMatter, catalogue) {
         continue;
       }
       if (setting.undetermined) continue;
+      if (!Array.isArray(setting.values)) {
+        errors.push(`variant '${variant.id}' depends on ${label(condition)}, which has no 'values' list in the configuration catalogue`);
+        continue;
+      }
       for (const value of condition.values) {
         if (!setting.values.includes(value)) {
           warnings.push(`variant '${variant.id}' uses value '${value}' of ${label(condition)}, which the configuration catalogue does not list`);
@@ -161,4 +165,4 @@ function checkConditions(frontMatter, catalogue) {
   return { errors, warnings };
 }
 
-module.exports = { readDeclared, validateCatalogue, checkConditions };
+module.exports = { readDeclared, validateCatalogue, checkConditions, isScalar };
