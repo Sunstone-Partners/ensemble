@@ -7,7 +7,7 @@ metadata:
   output_path: ensemble/generate-docs.md
   source: sunstone
   model: medium
-  argument_hint: "[--dry-run] [--audience <name>] [<path or subject to limit the run to>]"
+  argument_hint: "[--dry-run] [--audience <name>] [<path or subject to limit the run to>] (a narrowed run removes nothing)"
   capabilities:
     required:
       - docs-site.list

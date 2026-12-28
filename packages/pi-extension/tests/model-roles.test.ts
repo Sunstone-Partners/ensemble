@@ -627,7 +627,7 @@ describe("registration", () => {
 
       activate(pi);
 
-      expect([...handlers.keys()]).toEqual([SPAWN_EVENT]);
+      expect([...handlers.keys()]).toEqual([SPAWN_EVENT, "tool_call"]);
       const { ctx, notify } = fakeCtx({});
       const [handler] = handlers.get(SPAWN_EVENT) ?? [];
       const result = handler(spawnEvent("code-reviewer", ["@high"]), ctx) as SpawnResult;

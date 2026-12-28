@@ -84,9 +84,11 @@ writeFileSync(
  * This extension loads in EVERY session but only registers native command
  * completion in repositories containing the corresponding dispatcher skill
  * (packages/{product,development,core}/skills/ensemble-<dispatcher>/SKILL.md). Elsewhere it registers no command and writes
- * nothing. The one exception is the model-role check, which is active in
- * every session and says nothing unless an Ensemble agent asks for a tier
- * role (high, medium) that is not set in modelRoles.
+ * nothing. The two exceptions are active in every session: the model-role
+ * check, which says nothing unless an Ensemble agent asks for a tier role
+ * (high, medium) that is not set in modelRoles, and the guard tool_call
+ * handler, which blocks a tool call the shared guards deny (a protected-branch
+ * push, an edit of the trust store). ENSEMBLE_GUARDS=0 turns the guards off.
  */
 import { createRequire } from "node:module";
 
@@ -114,5 +116,6 @@ console.log(`  -> ${BUNDLE}`);
 console.log("");
 console.log("Command completion is active only in repositories containing a prd/trd/issue/feature/reqnroll/standards dispatcher skill.");
 console.log("The model-role check is active in every session: it reports an unset high/medium model role when an Ensemble agent needs it.");
+console.log("The guard handler is active in every session too: it blocks a tool call the Ensemble guards deny (ENSEMBLE_GUARDS=0 turns it off, except the trust-store rule, which stays on).");
 console.log("Verify with:  omp -p --no-session 'hi'  in such a repo, then check the command is available.");
 console.log("Remove with:  node scripts/install.mjs --uninstall");
