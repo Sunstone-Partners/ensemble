@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [7.12.5]
 
 ### Fixed
-- The `docs-site` folder adapter (`docs-folder.js`): `list` refuses a symlinked document or kind directory, or a symlinked index, with exit 2 instead of leaving the document out; a key such as `constructor` is an ordinary key, so `remove` reports `absent` and `upsert` reports `created`; a folder, kind directory or document that is a symbolic link leaving the project is refused instead of followed; `.` and `.git` are refused as the configured folder (br-8oh7b).
+- The `docs-site` folder adapter (`docs-folder.js`): `list` and `remove` refuse a symlinked document or kind directory (including one that links to a sibling inside the folder), or a symlinked index, with exit 2 instead of following the link or leaving the document out; a key such as `constructor` is an ordinary key, so `remove` reports `absent` and `upsert` reports `created`; a folder, kind directory or document that is a symbolic link leaving the project is refused instead of followed; `.` and `.git` are refused as the configured folder (br-8oh7b).
 
 ### Fixed
 

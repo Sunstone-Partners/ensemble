@@ -2,7 +2,7 @@
 
 ## 6.0.37
 
-- Regenerated the `docs-site` folder adapter (`adapter-docs-site-folder/docs-folder.js`): a `constructor` key, symlinked folders and `.`/`.git` as the configured folder (see the ensemble-development 7.12.4 entry).
+- Regenerated the `docs-site` folder adapter (`adapter-docs-site-folder/docs-folder.js`): a `constructor` key, symlinked folders and `.`/`.git` as the configured folder (see the ensemble-development 7.12.5 entry).
 
 ## 6.0.36
 

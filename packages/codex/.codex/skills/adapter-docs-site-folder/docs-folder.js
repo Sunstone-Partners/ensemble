@@ -78,6 +78,31 @@ function assertInside(root, target, what) {
   }
 }
 
+/**
+ * Refuses a document reached through a symbolic link anywhere below the folder: assertInside sees only the final path
+ * (and real-path containment), so a kind directory that links to a sibling inside the folder would be followed.
+ */
+function assertNoLinkBelow(root, target, what) {
+  const parts = path.relative(root, target).split(path.sep).filter(Boolean);
+  let current = root;
+  for (const part of parts) {
+    current = path.join(current, part);
+    let link = false;
+    try {
+      link = fs.lstatSync(current).isSymbolicLink();
+    } catch { /* absent: nothing below it can be a link */ break; }
+    if (link) {
+      throw new Refusal(`${what} '${toPosix(path.relative(root, target))}' is reached through a symbolic link ('${toPosix(path.relative(root, current))}')`);
+    }
+  }
+}
+
+/** The document a path names must stay inside the folder and cross no symbolic link on the way. */
+function assertDocument(folderDir, target) {
+  assertInside(folderDir, target, 'document');
+  assertNoLinkBelow(folderDir, target, 'document');
+}
+
 /** The top-level `folder:` scalar of `.ensemble/docs.yaml`, read without a YAML parser. */
 function configuredFolder(projectRoot) {
   let text;
@@ -140,7 +165,7 @@ function list(folderDir) {
     if (!entry || !isContained(entry.path)) continue;
     let bytes;
     try {
-      assertInside(folderDir, path.join(folderDir, entry.path), 'document');
+      assertDocument(folderDir, path.join(folderDir, entry.path));
       bytes = fs.readFileSync(path.join(folderDir, entry.path));
     } catch (err) {
       // A document that is a symbolic link, or sits behind one that leaves the folder, is refused (exit 2), as for upsert
@@ -179,7 +204,8 @@ function upsert(folderDir, args) {
   const fileSha = sha256(bytes);
   const target = path.join(folderDir, kind, `${key}.md`);
   assertInside(folderDir, path.dirname(target), 'kind folder');
-  assertInside(folderDir, target, 'document');
+  assertNoLinkBelow(folderDir, path.dirname(target), 'kind folder');
+  assertDocument(folderDir, target);
 
   let action = previous ? 'updated' : 'created';
   if (previous && previous.path === relative && previous.fileSha === fileSha && previous.contentHash === args.hash) {
@@ -196,7 +222,7 @@ function upsert(folderDir, args) {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, bytes);
     if (previous && previous.path !== relative && isContained(previous.path)) {
-      assertInside(folderDir, path.join(folderDir, previous.path), 'document');
+      assertDocument(folderDir, path.join(folderDir, previous.path));
       fs.rmSync(path.join(folderDir, previous.path), { force: true });
     }
     index[key] = { kind, path: relative, contentHash: args.hash, fileSha, updatedAt: new Date().toISOString() };
@@ -211,7 +237,7 @@ function remove(folderDir, args) {
   const entry = index[key];
   if (!entry) return { status: 'absent', key };
   if (isContained(entry.path)) {
-    assertInside(folderDir, path.join(folderDir, entry.path), 'document');
+    assertDocument(folderDir, path.join(folderDir, entry.path));
     fs.rmSync(path.join(folderDir, entry.path), { force: true });
   }
   delete index[key];

@@ -314,6 +314,41 @@ describe('docs-folder.js: index keys, symbolic links and unsafe folders (br-8oh7
       expect(script('list').status).toBe(2);
     });
 
+    describe('a kind directory that links to a sibling inside the folder', () => {
+      // assertInside passes (the target is inside the folder and the final path is a regular file); only a check on each
+      // directory on the way refuses it.
+      const linkKindToSibling = () => {
+        expect(script(...upsertArgs('alpha')).status).toBe(0);
+        const sibling = path.join(project, 'docs', 'generated', 'sibling');
+        fs.renameSync(kindDir(), sibling);
+        fs.symlinkSync(sibling, kindDir());
+        return sibling;
+      };
+
+      test('list refuses it', () => {
+        linkKindToSibling();
+        const r = script('list');
+        expect(r.status).toBe(2);
+        expect(r.stderr).toMatch(/reached through a symbolic link \('guide'\)/);
+      });
+
+      test('remove refuses it and the document survives', () => {
+        const sibling = linkKindToSibling();
+        const r = script('remove', '--key', 'alpha');
+        expect(r.status).toBe(2);
+        expect(r.stderr).toMatch(/reached through a symbolic link/);
+        expect(fs.existsSync(path.join(sibling, 'alpha.md'))).toBe(true);
+      });
+
+      test('upsert refuses it and writes nothing through it', () => {
+        const sibling = linkKindToSibling();
+        const r = script(...upsertArgs('beta'));
+        expect(r.status).toBe(2);
+        expect(r.stderr).toMatch(/symbolic link/); // the kind folder is itself a link, which assertInside already names
+        expect(fs.existsSync(path.join(sibling, 'beta.md'))).toBe(false);
+      });
+    });
+
     test('a symlinked kind directory is refused', () => {
       expect(script(...upsertArgs('alpha')).status).toBe(0);
       fs.writeFileSync(path.join(outside, 'alpha.md'), 'outside');
