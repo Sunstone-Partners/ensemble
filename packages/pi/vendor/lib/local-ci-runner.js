@@ -1198,12 +1198,12 @@ function runGate(options, injected) {
               : `step "${s.name}" failed on Node ${major} at ${sha} (exit ${r.status})`;
             fail('step-failed', s.name, major, `${why}${logFile ? `; full output: ${logFile}` : ''}: ${failureReport(r.stdout, r.stderr, secretValues)}`);
             // Kept for the baseline comparison only (never part of the result): a timed-out step has no usable output.
-            stepInfo.set(stepKey(major, s.name), {
-              exit: r.status,
-              log: logFile,
-              ids: r.timedOut ? null : failingTestIds(redact(`${r.stdout}\n${r.stderr}`, secretValues)),
-              residual: residualSignals(redact(`${r.stdout}\n${r.stderr}`, secretValues)),
-            });
+            // Only when the comparison can happen (opted in, or this IS the base run): parsing a large output costs time a
+            // plain gate run never needs to spend.
+            if (opts.baselineRun === true || opts.approvalSet.tolerateBaselineFailures === true) {
+              const clean = redact(`${r.stdout}\n${r.stderr}`, secretValues);
+              stepInfo.set(stepKey(major, s.name), { exit: r.status, log: logFile, ids: r.timedOut ? null : failingTestIds(clean), residual: residualSignals(clean) });
+            }
           }
           // After EVERY step, whether it passed or not: a step may only leave untracked files under the base config's
           // output_paths. Anything else is a file the next command (or this step's own test) could read as permission.
