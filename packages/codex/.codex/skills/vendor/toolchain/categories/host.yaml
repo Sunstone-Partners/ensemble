@@ -30,8 +30,14 @@ capabilities:
     sideEffect: false
 
   host.change-request-list:
-    description: List change requests, optionally filtered (for example by state or branch).
-    inputs: [filter]
+    description: >-
+      List change requests, optionally filtered (for example by state or branch). With
+      `headBranch` (optional), list the change requests in ANY state whose head is that branch,
+      which is how a caller finds the change request for a branch it pushed. An adapter that
+      declares no `variants.headBranch` ignores the input and returns its default list, so a
+      caller always checks the returned items' own `headBranch`. An optional input on an existing
+      capability needs no contract version bump (see `host.change-request-merge`).
+    inputs: [filter, headBranch]
     outputs: [items]
     required: true
     sideEffect: false
