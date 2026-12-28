@@ -7,7 +7,7 @@
  *
  * Informational only: exits 0 whatever the result, including when `gh` is missing or
  * unauthenticated, so it never blocks a contributor. Reads open PRs with
- * `gh pr list --json number,title,files`; file paths come from that output and git,
+ * `gh pr list --json number,title,files,headRefName`; file paths come from that output and git,
  * never from free text. Note: gh caps the files it returns per PR, so very large PRs may be truncated.
  */
 
