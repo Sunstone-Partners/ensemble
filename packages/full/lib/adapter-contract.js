@@ -1,0 +1,1 @@
+../../guards/lib/adapter-contract.js

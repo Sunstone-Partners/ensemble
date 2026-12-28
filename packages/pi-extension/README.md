@@ -5,7 +5,9 @@ Thin Pi-specific extension providing native command completion for the
 documented extension mechanism (`pi.registerCommand`, `pi.sendUserMessage`).
 No fork or patch of Pi's agent loop. It also reports, loudly, an OMP model
 role that an Ensemble agent needs and you have not set (see "Model role
-check" below).
+check" below), and it blocks, in every session, a tool call the shared Ensemble
+guards deny (a protected-branch push, an edit of the trust store;
+`ENSEMBLE_GUARDS=0` turns this off, except the rule that stops an agent editing the trust store, which stays on).
 
 Each dispatcher registration (`registerDispatcherCommand` in
 `src/dispatcher-commands.ts`) is a no-op in any repo that doesn't have the
@@ -93,8 +95,9 @@ favor of `@earendil-works/*` — do not add a dependency on the
 ## Testing
 
 - `npm test` runs the jest unit suite against `dispatcher-commands.ts`,
-  `extension.ts`'s native command registration, the lifecycle adapter and the
-  model role check (`model-roles.ts`).
+  `extension.ts`'s native command registration, the lifecycle adapter, the
+  model role check (`model-roles.ts`) and the guard `tool_call` handler
+  (`src/guards/tool-call.ts`, with its containment mutants).
 - `npm run test:smoke` runs `scripts/smoke-activate.mjs`, a real Node ESM
   subprocess that loads this extension through Pi's actual
   `discoverAndLoadExtensions` loader (AC-004-1). This must run outside
@@ -117,6 +120,6 @@ favor of `@earendil-works/*` — do not add a dependency on the
 - `npm run install:extension` builds a bundle and installs a shim into
   `~/.omp/agent/extensions/`, so the dispatcher commands (in repositories
   that have them), the lifecycle hooks (in projects with a hooks file) and the
-  model role check (everywhere) are available in every OMP/Pi session (see
+  model role check and the tool-call guards (both everywhere) are available in every OMP/Pi session (see
   `scripts/install.mjs`).
 - `npm run uninstall:extension` removes it.
