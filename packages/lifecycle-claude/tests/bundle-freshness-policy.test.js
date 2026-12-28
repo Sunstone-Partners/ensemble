@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { SETTING, resolvePolicy, shouldCompareBundle } = require('./helpers/bundle-freshness-policy');
+const { placeBun } = require('./helpers/bun-locations');
 
 const PKG = path.join(__dirname, '..');
 
@@ -159,33 +160,6 @@ const buildScratch = (initialRoot) => {
   const repoPackages = fs.realpathSync(path.join(PKG, '..'));
   const bundled = new Set();
   for (const m of fs.readFileSync(path.join(PKG, 'bundle', 'lifecycle.cjs'), 'utf8').matchAll(/node_modules\/((?:@[^/\s]+\/)?[^/\s]+)\//g)) bundled.add(m[1]);
-  // The child needs a real bun to rebuild the bundle, and bun's own tree is never named in the bundle's comments, so
-  // the copy would have no bun at all and the freshness assertion would skip as `pending` -- which the control check
-  // reads as a failed control rather than a missing tool. The binary is placed under node_modules/@oven/<pkg>/bin/,
-  // which is the only candidate the child resolves with a platform exe name: its node_modules/bun/bin path is spelled
-  // with bun.exe on every platform, so a Linux child never finds a binary placed there.
-  const placeBun = () => {
-    const exeName = process.platform === 'win32' ? 'bun.exe' : 'bun';
-    const recorded = fs.readFileSync(path.join(PKG, 'bundle', 'BUN_VERSION'), 'utf8').trim();
-    const versionOf = (exe) => {
-      const r = spawnSync(exe, ['--version'], { encoding: 'utf8' });
-      return r.status === 0 ? r.stdout.trim() : null;
-    };
-    const candidates = [];
-    for (const modules of [path.join(PKG, 'node_modules'), repoModules]) {
-      const scope = path.join(modules, '@oven');
-      if (!fs.existsSync(scope)) continue;
-      for (const pkg of fs.readdirSync(scope)) candidates.push(path.join(scope, pkg, 'bin', exeName));
-    }
-    const exe = candidates.find((c) => fs.existsSync(c) && versionOf(c) === recorded);
-    if (!exe) return;
-    // Mirror the layout the child scans: node_modules/@oven/<pkg>/bin/<exeName>, whatever package the real binary
-    // came from and whether it was found under the package or the root node_modules.
-    const pkgName = path.basename(path.dirname(path.dirname(exe))); // <exe> sits in <pkg>/bin
-    const to = path.join(scratchModules, '@oven', pkgName, 'bin', exeName);
-    fs.mkdirSync(path.dirname(to), { recursive: true });
-    fs.copyFileSync(fs.realpathSync(exe), to);
-  };
   const scratchModules = path.join(root, 'node_modules');
   fs.mkdirSync(scratchModules);
   const place = (name) => {
@@ -204,7 +178,11 @@ const buildScratch = (initialRoot) => {
       place(name);
     }
   }
-  placeBun();
+  // The child needs a real bun to rebuild the bundle, and bun's own tree is never named in the bundle's comments, so the
+  // copy would have no bun at all and the freshness assertion would skip as `pending` -- which the control check reads
+  // as a failed control rather than a missing tool. The binary goes to the same path below node_modules that the child's
+  // lookup (helpers/bun-locations.js, the one lifecycle.test.js uses) accepts, wherever the real one was found.
+  placeBun(PKG, scratchModules, fs.readFileSync(path.join(PKG, 'bundle', 'BUN_VERSION'), 'utf8').trim());
   return { root, pkgCopy };
 };
 
