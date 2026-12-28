@@ -1,6 +1,6 @@
 ---
 name: adapter-interaction-openrig-queue
-description: "Operator-feedback adapter for the `interaction` category. Posts a decision request to the OpenRig queue so a planning command's HALT is visible to someone not watching the terminal. Loaded by the toolchain resolver, not invoked by name."
+description: Operator-feedback adapter for the `interaction` category. Posts a decision request to the OpenRig queue so a planning command's HALT is visible to someone not watching the terminal. Loaded by the toolchain resolver, not invoked by name.
 ---
 
 # OpenRig Queue Interaction Adapter
