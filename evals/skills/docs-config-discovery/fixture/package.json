@@ -1,0 +1,7 @@
+{
+  "name": "parceldesk",
+  "version": "2.3.0",
+  "private": true,
+  "description": "Back office for small parcel depots: sign-in, labels, pickups and exports.",
+  "main": "src/index.js"
+}

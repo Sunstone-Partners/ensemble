@@ -369,13 +369,13 @@ function matchesOutputFile(rel, p) {
 
 /**
  * Is `rel` equal to, or inside, one of the allowed output paths? A plain `outputPaths` entry is a directory prefix: it
- * matches `rel` or anything under it. A file-pattern entry (one `*` in its last segment) matches one file name in its
- * literal directory. An entry in `outputFiles` matches `rel` by exact name or by the same one-`*` pattern, never as a
- * directory prefix, so a planted file under a named runtime file (`.beads/beads.db-wal/redirect`) is unexpected output.
+ * matches `rel` or anything under it (the validator refuses a pattern there). An entry in `outputFiles` matches `rel` by
+ * exact name or by one `*` in its last segment, never as a directory prefix, so a planted file under a named runtime file
+ * (`.beads/beads.db-wal/redirect`) is unexpected output.
  */
 function isAllowedOutput(rel, outputPaths, outputFiles) {
   if (Array.isArray(outputFiles) && outputFiles.some((p) => matchesOutputFile(rel, p))) return true;
-  return outputPaths.some((p) => (p.includes('*') ? matchesOutputFile(rel, p) : rel === p || rel.startsWith(`${p}/`)));
+  return outputPaths.some((p) => rel === p || rel.startsWith(`${p}/`));
 }
 
 /**
