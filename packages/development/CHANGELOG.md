@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- 7.12.5: the staleness gate measures drift from git commit time instead of file mtime (br-dh5g3, ported from the FortiumPartners fork's fix for its #168). A fresh clone, checkout or worktree stamps every file with checkout time, so a TRD that was current reported every source file as newer and asked for a needless `/ensemble:refine-trd`. `implement resume` now takes one `git log` walk for the last-touching commit time of each clean tracked path (all parents, root commit included, paths relative to the project root); the TRD is read from the same walk, so a TRD committed with its source ties and is current. An untracked or dirty TRD falls back to its mtime, and an uncommitted source edit is still refused as `WORKTREE_DIRTY` before the gate runs. A shallow clone is reported as `SHALLOW_HISTORY` (fetch the full history) instead of guessed. The age half of the gate still reads the TRD's mtime. `staleness-gate/SKILL.md` drops its Known Limitation section.
+
 ### Fixed
 
 - 7.12.4: the generated copy of the hook dedupe (`lib/dedupe.js`) keys a `UserPromptSubmit` event on the prompt text as well, matching `ensemble-guards` (PR #740).

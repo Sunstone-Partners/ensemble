@@ -27,8 +27,8 @@ const fs = require('fs');
 const path = require('path');
 const yaml = require('js-yaml');
 
-const { scanCredentials } = require('./toolchain/validate');
-const { readDeclared, validateCatalogue, checkConditions } = require('./docs-catalogue');
+const { scanCredentials, findLiteralCredentialKey } = require('./toolchain/validate');
+const { readDeclared, validateCatalogue, checkConditions, isScalar } = require('./docs-catalogue');
 
 const DEFAULT_CONFIG = Object.freeze({
   kinds: Object.freeze(['reference', 'architecture', 'feature', 'how-to', 'user-guide', 'configuration']),
@@ -42,7 +42,7 @@ const REQUIRED_FIELDS = ['schemaVersion', 'key', 'kind', 'audience', 'title'];
 const NAME_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 const MARKER_LINE = /^<!-- (\/?)variant:([a-z0-9][a-z0-9-]*) -->[ \t]*$/;
 const MARKER_LIKE = /<!--\s*\/?\s*variant\s*:/;
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
 function isPlainObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -101,8 +101,9 @@ function scanVariants(body) {
     const fenceMatch = FENCE.exec(line);
     if (fenceMatch) {
       const marker = fenceMatch[1];
+      // A closing fence has nothing after it; one with an info string is still code.
       if (fence === null) fence = marker;
-      else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+      else if (marker[0] === fence[0] && marker.length >= fence.length && fenceMatch[2].trim() === '') fence = null;
       return;
     }
     if (fence !== null) return;
@@ -143,6 +144,7 @@ function validateConditions(when, label) {
     if (!isNonEmptyString(condition.dimension)) errors.push(`${at} needs a 'dimension'`);
     if (!isNonEmptyString(condition.key)) errors.push(`${at} needs a 'key'`);
     if (!Array.isArray(condition.values) || condition.values.length === 0) errors.push(`${at} needs one or more 'values'`);
+    else if (!condition.values.every(isScalar)) errors.push(`${at}: every value must be a string, number or boolean`);
   });
   return errors;
 }
@@ -201,7 +203,7 @@ function validateSources(sources) {
 function validateDocument(document, config = DEFAULT_CONFIG) {
   const kinds = config.kinds || DEFAULT_CONFIG.kinds;
   const audiences = config.audiences || DEFAULT_CONFIG.audiences;
-  const withhold = config.withhold || {};
+  const withhold = config.withhold || DEFAULT_CONFIG.withhold;
   const { frontMatter, body } = document;
   const errors = [];
 
@@ -261,10 +263,11 @@ function canonicalize(value) {
   if (Array.isArray(value)) return value.map(canonicalize).filter((item) => item !== undefined);
   if (isPlainObject(value)) {
     const result = {};
-    for (const key of Object.keys(value).sort()) {
+    const keys = Object.keys(value).map((key) => [key.normalize('NFC'), key]);
+    for (const [normalized, key] of keys.sort((a, b) => compareText(a[0], b[0]))) {
       const item = canonicalize(value[key]);
       if (item === undefined || item === null || (Array.isArray(item) && item.length === 0)) continue;
-      result[key.normalize('NFC')] = item;
+      result[normalized] = item;
     }
     return result;
   }
@@ -334,6 +337,23 @@ function flattenVariants(document) {
   return out.join('\n');
 }
 
+/**
+ * The `withhold` rule of `.ensemble/docs.yaml`: each audience mapped to the list of kinds it must not
+ * receive. An absent rule means the shipped default; `{}` withholds nothing. A rule in any other shape
+ * is refused, because applying none of it would publish what the project meant to hold back.
+ */
+function readWithhold(value) {
+  if (value === undefined || value === null) return DEFAULT_CONFIG.withhold;
+  const isKindList = (kinds) => Array.isArray(kinds) && kinds.every((kind) => typeof kind === 'string');
+  if (!isPlainObject(value)) throw new Error(".ensemble/docs.yaml: 'withhold' must map each audience to a list of kinds");
+  for (const audience of Object.keys(value)) {
+    if (!isKindList(value[audience])) {
+      throw new Error(`.ensemble/docs.yaml: 'withhold' for audience '${audience}' must be a list of kinds, for example [reference]`);
+    }
+  }
+  return value;
+}
+
 /** The project's vocabulary from `.ensemble/docs.yaml`, falling back to the shipped defaults per field. */
 function loadConfig(projectRoot) {
   let raw;
@@ -348,7 +368,7 @@ function loadConfig(projectRoot) {
   return {
     kinds: names(raw.kinds) ? raw.kinds : DEFAULT_CONFIG.kinds,
     audiences: names(raw.audiences) ? raw.audiences : DEFAULT_CONFIG.audiences,
-    withhold: isPlainObject(raw.withhold) ? raw.withhold : DEFAULT_CONFIG.withhold,
+    withhold: readWithhold(raw.withhold),
     settings: readDeclared(raw)
   };
 }
@@ -362,6 +382,10 @@ function checkAgainstCatalogue(document, catalogueFile) {
   }
   if (!Array.isArray(catalogue)) {
     return { errors: [`${catalogueFile} has no 'catalogue' list, so it is not the configuration catalogue`], warnings: [] };
+  }
+  const invalid = validateCatalogue(catalogue);
+  if (invalid.length > 0) {
+    return { errors: [`the configuration catalogue ${catalogueFile} is not valid: ${invalid[0]}`], warnings: [] };
   }
   return checkConditions(document.frontMatter, catalogue);
 }
@@ -390,8 +414,12 @@ function validateDocumentFile(filePath, options = {}) {
     errors.push(...checked.errors.map(named));
     warnings.push(...checked.warnings.map(named));
   }
-  // The scan reports the file and the kind of finding, never the value it found.
-  errors.push(...scanCredentials([filePath]).errors);
+  // The scan reports the file and the kind of finding, never the value it found. It reads
+  // `key: value` lines only inside fenced code, so the front matter is checked here.
+  const credentials = scanCredentials([filePath]).errors;
+  errors.push(...credentials);
+  const literalKey = credentials.length === 0 ? findLiteralCredentialKey(document.frontMatterText.split('\n')) : null;
+  if (literalKey) errors.push(named(`front matter sets '${literalKey}' to a literal value; a document never carries a credential`));
   return { ok: errors.length === 0, errors, warnings };
 }
 
