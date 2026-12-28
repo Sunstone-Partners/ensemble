@@ -64,10 +64,6 @@
     ],
     [
       "gh",
-      "pr view"
-    ],
-    [
-      "gh",
       "pr list"
     ]
   ],
@@ -181,6 +177,17 @@
       ],
       "trd": "TRD-039",
       "justification": "The pre-refactor body pushed with prose/inline `git push -u origin` outside the scanned steps (not recognised as a step); the refactor calls workflow.push (plain-git default `git push`)."
+    },
+    {
+      "type": "removed",
+      "steps": [
+        [
+          "gh",
+          "pr view"
+        ]
+      ],
+      "trd": "Deviation (issue #777)",
+      "justification": "The pull request for a branch was looked up with host.change-request-view --arg id=<branch>, which only works where the host tool takes a branch as an id (`gh pr view <branch>`); on Azure DevOps `az repos pr show --id` takes a number, so the lookup failed. It is now host.change-request-list --arg headBranch=<branch>, whose default github template is `gh pr list`, already in the sequence."
     }
   ]
 }

@@ -191,6 +191,24 @@ capabilities:
       - "number,url,state,baseRefName,headRefName"
       - "--jq"
       - "[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName]]"
+    # `headBranch` (issue #777): the pull requests in any state whose head is that branch,
+    # newest first, which is `gh pr list`'s own order. `*` is the catch-all variant key: the
+    # branch name is substituted as one argv element and goes through the same INVALID_ARG
+    # guard as any placeholder.
+    variants:
+      headBranch:
+        "*":
+          - gh
+          - pr
+          - list
+          - "--head"
+          - "${headBranch}"
+          - "--state"
+          - all
+          - "--json"
+          - "number,url,state,baseRefName,headRefName"
+          - "--jq"
+          - "[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName]]"
     parse:
       format: json
       map:

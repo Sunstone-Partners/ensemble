@@ -229,6 +229,27 @@ capabilities:
       - "[].[to_string(pullRequestId), (repository.webUrl && join('', [repository.webUrl, '/pullrequest/', to_string(pullRequestId)])) || url, status, sourceRefName, targetRefName]"
       - "--output"
       - json
+    # `headBranch` (issue #777): the pull requests in any state whose source is that branch.
+    # `--status all` is needed: without it a completed pull request is not returned. Confirmed
+    # against a live repository: a completed pull request is returned even after its branch was
+    # deleted, the bare branch name and `refs/heads/<branch>` give the same result, and an
+    # unknown branch gives an empty list with exit 0. The order when a branch has several pull
+    # requests has not been observed. `*` is the catch-all variant key.
+    variants:
+      headBranch:
+        "*":
+          - az
+          - repos
+          - pr
+          - list
+          - "--source-branch"
+          - "${headBranch}"
+          - "--status"
+          - all
+          - "--query"
+          - "[].[to_string(pullRequestId), (repository.webUrl && join('', [repository.webUrl, '/pullrequest/', to_string(pullRequestId)])) || url, status, sourceRefName, targetRefName]"
+          - "--output"
+          - json
     parse:
       format: json
       map:

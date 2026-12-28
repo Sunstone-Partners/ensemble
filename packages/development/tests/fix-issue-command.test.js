@@ -363,7 +363,7 @@ describe('Fix-Issue Command', () => {
       expect(rule).toBeDefined();
       // lookup, then the single retry, then the failure park, then the halt: in that order
       const order = [
-        /host\.change-request-view --arg id=<branch>/,
+        /host\.change-request-list --arg headBranch=<branch>/,
         /retry host\.change-request-create once/,
         /setStageOutcome kind failure/,
         /\bHALT\b/,

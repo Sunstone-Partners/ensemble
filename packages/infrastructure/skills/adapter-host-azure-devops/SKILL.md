@@ -26,7 +26,7 @@ directory is a disclosed SYNTHETIC reconstruction, never a captured live run -- 
 - `host.auth-status`: report whether the ambient `az` session is authenticated (`az account show --query "id != null" --output json`) -- see "Known limits"
 - `host.change-request-create`: open a pull request (`az repos pr create --source-branch ... --target-branch ... --title ... --description ...`)
 - `host.change-request-view`: read one pull request's id/url/state/branches (`az repos pr show --id <id> --query "[...]" --output json`); `url` is the pull request's web page (see "Known limits")
-- `host.change-request-list`: list pull requests (`az repos pr list --query "[].[...]" --output json`, default `--status active`)
+- `host.change-request-list`: list pull requests (`az repos pr list --query "[].[...]" --output json`, default `--status active`); with `headBranch`, that branch's pull requests in any state (`--source-branch <branch> --status all`)
 - `host.change-request-checks`: approximated via a pull request's reviewer vote records (`az repos pr show --id <id> --query "[...reviewers...]"`), NOT true branch-policy evaluations (see "Known limits")
 - `host.change-request-merge`: complete a pull request (`az repos pr update --id <id> --status completed`); `method: squash` adds `--squash true`, an omitted `method` leaves the strategy to the pull request and the repository's policy, and `method: merge`/`method: rebase` fail closed with `NOT_ALLOWED`. `state` is `merging` while Azure DevOps is still completing the pull request (see "Known limits")
 - `host.change-request-link-work-item`: link a pull request to a work item (`az repos pr work-item add --id <id> --work-items <workItemId>`) -- no structured output (see "Known limits")
@@ -102,7 +102,8 @@ review/vote-shaped capability today, so this entry is reserved for a future one,
 - **`host.change-request-list`'s `filter` input is unused**, relying on `az repos pr list`'s
   own documented `--status` default (`active`) instead, the same fixed-default convention
   `adapter-host-github#host.change-request-list` uses -- a caller needing completed/abandoned/
-  all PRs has no way to request that through this capability.
+  all PRs has no way to request that through this capability, except per branch with
+  `headBranch` (issue #777).
 - **`host.change-request-merge`'s `method` input only accepts `squash`.** `az repos pr update`
   has one strategy flag, `--squash {false,true}` (`fixtures/az-repos-pr-update-help.captured.txt`),
   and `method: squash` passes `--squash true` (issue #776). An omitted `method` passes no

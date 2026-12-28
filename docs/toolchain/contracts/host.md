@@ -13,7 +13,7 @@ The `host` category defines 9 capabilities: 6 required and 3 optional. An adapte
 | `host.auth-status` | required | no | `scope` | `authenticated` | - | - | Report whether the resolved host CLI is authenticated. |
 | `host.change-request-create` | required | yes | `baseBranch`, `headBranch`, `title`, `description` | `id`, `url`, `state`, `baseBranch`, `headBranch` | - | - | Open a change request (pull/merge request) from a pushed branch. |
 | `host.change-request-view` | required | no | `id` | `id`, `url`, `state`, `baseBranch`, `headBranch`, `checks` | - | - | Read a single change request, including its state and checks. |
-| `host.change-request-list` | required | no | `filter` | `items` | - | - | List change requests, optionally filtered (for example by state or branch). |
+| `host.change-request-list` | required | no | `filter`, `headBranch` | `items` | - | - | List change requests, optionally filtered (for example by state or branch). With `headBranch` (optional), list the change requests in ANY state whose head is that branch, which is how a caller finds the change request for a branch it pushed. An adapter that declares no `variants.headBranch` ignores the input and returns its default list, so a caller always checks the returned items' own `headBranch`. An optional input on an existing capability needs no contract version bump (see `host.change-request-merge`). |
 | `host.change-request-checks` | required | no | `id` | `id`, `checks` | - | - | Read the status checks attached to a change request. |
 | `host.change-request-threads` | optional | no | `id` | `id`, `threads` | - | - | List review comment threads on a change request. Optional, not required: not every shipped host adapter has a PR-comment-thread CLI surface (for example Azure DevOps' `az repos pr` allowlist, TRD-040, has none), and there is no generic cross-tool fallback for review threads, so this carries no `fallback` field. |
 | `host.change-request-reviews` | optional | no | `id` | `id`, `reviewDecision`, `mergeable`, `mergeStateStatus`, `reviews`, `threads` | - | - | Read the review state of a change request: the host's review decision, mergeability, the LATEST decisive review per reviewer with the reviewer's host-reported account type (`authorType`: `Bot` or `User`, never inferred from a name), and the UNRESOLVED review threads (`{path, body}`). Optional, not required: not every host adapter has a review-state CLI surface (Azure DevOps' `az repos pr` allowlist has none), and there is no generic cross-tool fallback, so this carries no `fallback` field. A caller that gates on review state (`/ensemble:pr-merge`) MUST fail closed when this resolves `UNAVAILABLE` or returns `ok:false`, never treat it as "no reviews". |
@@ -70,11 +70,11 @@ Read a single change request, including its state and checks.
 
 ### host.change-request-list
 
-List change requests, optionally filtered (for example by state or branch).
+List change requests, optionally filtered (for example by state or branch). With `headBranch` (optional), list the change requests in ANY state whose head is that branch, which is how a caller finds the change request for a branch it pushed. An adapter that declares no `variants.headBranch` ignores the input and returns its default list, so a caller always checks the returned items' own `headBranch`. An optional input on an existing capability needs no contract version bump (see `host.change-request-merge`).
 
 - Status: required
 - Side effect: no
-- Inputs: `filter`
+- Inputs: `filter`, `headBranch`
 - Outputs: `items`
 - Fallback: none
 
