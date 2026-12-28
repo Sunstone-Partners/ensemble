@@ -187,7 +187,7 @@
     "ensemble/packages/development/lib/lifecycle-usage-sources.js": "168d959bf080a822e5ee9501aeef156fe6005dc7e3d71ce77f7634f180f1117c",
     "ensemble/packages/development/lib/local-ci-baseline.js": "b768a1b2522a9ee9d9a9af916fcc170e125c7b2e0bd936d4476daf61c618c314",
     "ensemble/packages/development/lib/local-ci-cli.js": "40bd38d22df8148d15e12ec333c8dc26b5dc9d69fa6354fb70adca9d2240a144",
-    "ensemble/packages/development/lib/local-ci-config.js": "06935b4a9bc5f3d024b6439e31ff0e6adffd18d9ee13335497b0bf1411f14712",
+    "ensemble/packages/development/lib/local-ci-config.js": "6f97f03563dac7abd17a0c4c7abe9b6d68a4b63344cb296f0da6811d495f9f6c",
     "ensemble/packages/development/lib/local-ci-hosted.js": "d13015263f281e28c91061c6737357e37bbc447af6b386002d116bfee3e922ea",
     "ensemble/packages/development/lib/local-ci-lock.js": "a85fdb33ec27f60d221114b2f57aaa8d9e5d7eb6d0373359f1285545828dab14",
     "ensemble/packages/development/lib/local-ci-record.js": "55b84e986766700d35ee455233fe45bf681ae39210faf216a98bf92e0840714c",
