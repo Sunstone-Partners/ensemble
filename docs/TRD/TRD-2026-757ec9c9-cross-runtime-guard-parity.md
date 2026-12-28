@@ -142,6 +142,7 @@ host-level crash.
     - [ ] The suite asserts non-execution through a marker file written by the would-be side effect, never through an exit code alone.
 
 - [ ] **TRD-001-TEST** (2h): Prove the parity suite discriminates. Mutate the Claude Code path's deny mechanism to a no-op and confirm the suite goes red for Claude Code; revert and confirm it goes green again. [verifies TRD-001] [satisfies REQ-004] [depends: TRD-001]  Validates PRD ACs: AC-004-1, AC-004-2
+  - Target Files: `packages/guards/tests/parity-probe.test.js`, `packages/guards/tests/helpers/parity-probe.js`
   - Test AC:
     - [ ] Scenario: suite reports no adapter as not enforcing -- Given no adapter installed, When the suite runs, Then every runtime reports not enforcing, proving AC-004-1.
     - [ ] Scenario: suite can fail -- Given the Claude Code deny path mutated to a no-op, When the suite runs, Then it reports Claude Code as failing, proving AC-004-2.
@@ -157,6 +158,7 @@ host-level crash.
     - [ ] Given a runtime that sets no `CLAUDE_PROJECT_DIR`, when the guard resolves the project directory, then it resolves from the adapter-supplied `cwd` and finds `.ensemble/guards.json`.
 
 - [ ] **TRD-002-TEST** (1h): Cover the off-switch and config path across every adapter with the parity suite. [verifies TRD-002] [satisfies REQ-007] [depends: TRD-002] Validates PRD ACs: AC-007-1, AC-007-2
+  - Target Files: `packages/guards/tests/adapter-contract.test.js`, `packages/guards/tests/off-switch-config-parity.test.js`, `packages/pi-extension/tests/guard-offswitch-config.test.ts`
   - Test AC:
     - [ ] Scenario: off-switch parity -- Given `ENSEMBLE_GUARDS=0`, When any supported runtime invokes a guarded command, Then the guard allows it, proving AC-007-1.
     - [ ] Scenario: config parity -- Given a `.ensemble/guards.json` rule, When any supported runtime invokes a matching command, Then the guard reads that configuration, proving AC-007-2.
@@ -172,6 +174,7 @@ host-level crash.
     - [ ] Given the guard's stdin is absent or not a JSON object, when the adapter handles it, then the call fails open without an unhandled exception.
 
 - [ ] **TRD-003-TEST** (1h): Prove OpenCode enforcement is real and falsifiable. Drive the bridge with a real guarded fixture repository and assert the protected-branch command does not execute via a marker file. Mutate `buildHookStdin()` back to writing nothing and confirm the probe goes red. [verifies TRD-003] [satisfies REQ-001] [depends: TRD-003] Validates PRD ACs: AC-001-1, AC-001-2
+  - Target Files: `packages/opencode/tests/guard-enforcement.test.js`, `packages/opencode/tests/hook-bridge.test.js`
   - Test AC:
     - [ ] Scenario: protected-branch block -- Given a guarded repository, When OpenCode invokes `git push` to the protected branch, Then the tool call is cancelled and no commit lands, proving AC-001-1.
     - [ ] Scenario: permitted command -- Given a permitted command, When OpenCode invokes it, Then the guard allows it silently, proving AC-001-2.
@@ -187,6 +190,7 @@ host-level crash.
     - [ ] Given a Pi tool named `bash`, `edit` or `write`, when the guard evaluates it, then the handler maps the lowercase name to the casing the guard expects.
 
 - [ ] **TRD-004-TEST** (2h): Prove Pi enforcement reaches the product entry point, not only the handler. Assert through a real Pi session that the blocked command does not execute, and mutate the name mapping back to the raw lowercase form to confirm the probe goes red. [verifies TRD-004] [satisfies REQ-002] [depends: TRD-004] Validates PRD ACs: AC-002-1, AC-002-2, AC-002-3
+  - Target Files: `packages/pi-extension/tests/guard-entrypoint.test.ts`, `packages/pi-extension/tests/guard-tool-call.test.ts`
   - Test AC:
     - [ ] Scenario: protected-branch block -- Given a guarded repository, When Pi invokes `git push` to the protected branch, Then the call is blocked and the reason is surfaced, proving AC-002-1.
     - [ ] Scenario: permitted command proceeds -- Given a permitted command, When Pi invokes it, Then the tool call proceeds unimpeded, proving AC-002-2.
@@ -212,6 +216,7 @@ host-level crash.
   re-install and uninstall against a fixture `$CODEX_HOME` holding Orca and atuin entries,
   and assert those entries survive byte-identically through every run. [verifies TRD-006]
   [satisfies REQ-005] [depends: TRD-006] Validates PRD ACs: AC-005-1, AC-005-2, AC-005-3, AC-005-4, AC-005-5
+  - Target Files: `packages/codex/tests/install-hooks.test.js`, `packages/codex/tests/install-hooks-falsifiable.test.js`
   - Test AC:
     - [ ] Scenario: pre-existing entries survive -- Given unrelated entries, When the installer runs, Then each is unchanged, proving AC-005-1.
     - [ ] Scenario: idempotent install -- Given a prior install, When the installer runs again, Then no duplicate entry is added, proving AC-005-2.
@@ -242,6 +247,7 @@ host-level crash.
   - Preconditions: AC-003-1 is only proven against a reachable remote; an unreachable one
     produces a `git push` failure that says nothing about the deny protocol. REQ-003's
     protocol proof is a stub until this test drives it end to end.
+  - Target Files: `packages/codex/tests/guard-hook.test.js`, `packages/codex/tests/guard-hook-falsifiable.test.js`
   - Test AC:
     - [ ] Scenario: codex protected-branch block -- Given a reachable remote, When Codex invokes `git push` to the protected branch, Then the command does not execute and the deny reason is reported, proving AC-003-1.
     - [ ] Scenario: permitted command -- Given a permitted command, When Codex invokes it, Then it executes and no deny JSON is emitted, proving AC-003-2.
@@ -260,6 +266,7 @@ host-level crash.
 
 - [ ] **TRD-007-TEST** (1h): Inject a crashing guard behind every adapter and prove none lets an
   exception escape, on both the allow path and the `git push` fail-closed path. [verifies TRD-007] [satisfies REQ-006] [depends: TRD-007] Validates PRD ACs: AC-006-1, AC-006-2, AC-006-3
+  - Target Files: `packages/guards/tests/adapter-containment.test.js`, `packages/guards/tests/containment-mutants.test.js`, `packages/opencode/tests/bridge-containment.test.js`, `packages/pi-extension/tests/guard-containment-mutants.test.ts`
   - Test AC:
     - [ ] Scenario: internal error allows -- Given a crashing guard on an ordinary command, When the tool call is made, Then the call proceeds, proving AC-006-1.
     - [ ] Scenario: internal error fails closed -- Given a crashing guard and `git push` text, When the tool call is made, Then the call is blocked, proving AC-006-2.
@@ -293,6 +300,7 @@ host-level crash.
 
 - [ ] **TRD-008-TEST** (2h): Prove the DoD gate refuses a stop where the boundary can deny, and that
   Pi and OpenCode report degraded and not-enforced respectively. [verifies TRD-008] [satisfies REQ-009] [depends: TRD-008] Validates PRD ACs: AC-009-1, AC-009-2, AC-009-3
+  - Target Files: `packages/guards/tests/dod-status.test.js`, `packages/guards/tests/dod-status-mutants.test.js`
   - Test AC:
     - [ ] Scenario: stop refused -- Given an unaccepted DoD command, When the agent stops on a deny-capable runtime, Then the stop is refused and the message delivered, proving AC-009-1.
     - [ ] Scenario: degraded reporting -- Given a continuation-only boundary, When enforcement is reported, Then it is reported degraded, proving AC-009-2.
@@ -300,6 +308,7 @@ host-level crash.
 
 - [ ] **TRD-009-TEST** (1h): Assert every coverage claim is backed by a passing parity result, and
   that no surface overclaims. [verifies TRD-009] [satisfies REQ-008] [depends: TRD-009] Validates PRD ACs: AC-008-1, AC-008-2, AC-008-3, AC-008-4
+  - Target Files: `packages/guards/tests/coverage-docs.test.js`, `packages/guards/tests/coverage-docs-mutants.test.js`
   - Test AC:
     - [ ] Scenario: claim backed by parity -- Given a passing parity result, When the coverage doc is read, Then the row states active with mechanism and citation, proving AC-008-1.
     - [ ] Scenario: no adapter no claim -- Given a runtime with no proven adapter, When the coverage doc is read, Then no surface states it enforces, proving AC-008-2.
