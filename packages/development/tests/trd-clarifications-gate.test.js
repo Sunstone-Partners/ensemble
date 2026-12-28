@@ -90,6 +90,15 @@ describe('findOpenClarifications', () => {
     expect(json.markers.map((m) => m.question)).toEqual(['<SQS or Kafka?>']);
   });
 
+  test('a question that holds a URL or a code span is reported whole, not cut where the URL or span sat', () => {
+    const q = (md) => findOpenClarifications(md, 'a.md').map((m) => m.question);
+    expect(q('[NEEDS CLARIFICATION: use `foo` or https://x.io/a?]')).toEqual(['use `foo` or https://x.io/a?']);
+    expect(q('[NEEDS CLARIFICATION: https://x.io/a]')).toEqual(['https://x.io/a']);
+    expect(q('[NEEDS CLARIFICATION: see https://x.io/a]')).toEqual(['see https://x.io/a']);
+    // a marker that is itself inside a code span, or after a comment, still counts only where it is real
+    expect(q('`[NEEDS CLARIFICATION: code]` <!-- c --> [NEEDS CLARIFICATION: real https://x.io/b]')).toEqual(['real https://x.io/b']);
+  });
+
   test('a --> straight after a URL does not hide the clarification that follows the comment', () => {
     const md = '<!-- spec: https://x.io/a-->\nOwner [NEEDS CLARIFICATION: who?]';
     expect(findOpenClarifications(md, 'a.md').map((m) => [m.line, m.question])).toEqual([[2, 'who?']]);
@@ -170,6 +179,18 @@ describe('trd-cli clarifications', () => {
     expect(json.message).toContain("prd_reference 'no-such-prd.md'");
     expect(json.message).toContain('NOT checked');
     expect(json.message).toContain('Continuing anyway');
+  });
+
+  test.each(['N/A', 'n/a', 'NA', 'none', '-', 'TBD'])('prd_reference: %s declares no PRD, so nothing is unresolved', (value) => {
+    const trd = write('trd.md', 'valid.md', (s) => `---\nprd_reference: ${value}\n---\n${s}`);
+    const { status, json } = cli(trd);
+    expect(status).toBe(0);
+    expect(json).toMatchObject({ ok: true, warned: false, prdUnresolved: null, count: 0 });
+  });
+
+  test('a "PRD: N/A" line declares no PRD either', () => {
+    const trd = write('trd.md', 'valid.md', (s) => `PRD: N/A\n${s}`);
+    expect(cli(trd).json).toMatchObject({ ok: true, warned: false, prdUnresolved: null });
   });
 
   test('a TRD that names no PRD at all is not an unresolved reference', () => {

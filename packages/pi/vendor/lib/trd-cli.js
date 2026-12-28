@@ -1515,7 +1515,9 @@ function runValidate(argv) {
  * @returns {string|null}
  */
 function gatePrdReference(trdMarkdown, parsed) {
-  const looksLikePath = (v) => typeof v === 'string' && v !== '' && (v.includes('/') || /\.md$/i.test(v));
+  // A placeholder such as `N/A`, `none`, `-` or `TBD` declares no PRD; it is not a path just because it holds a slash.
+  const isPlaceholder = (v) => /^(?:n\/?a|none|nil|tbd|-+)$/i.test(String(v).trim());
+  const looksLikePath = (v) => typeof v === 'string' && v !== '' && !isPlaceholder(v) && (v.includes('/') || /\.md$/i.test(v));
   const { frontmatter, body } = scanFrontmatter(trdMarkdown);
   const fm = getFrontmatterField(frontmatter, ...PRD_REFERENCE_KEYS);
   if (fm && looksLikePath(String(fm))) return String(fm);
@@ -1525,7 +1527,7 @@ function gatePrdReference(trdMarkdown, parsed) {
   if (basedOn && looksLikePath(basedOn[1])) return basedOn[1];
   const prdLine = body.match(/(?:^|\n)\s*PRD:\s*\[?([^\]\s)>'"]+)/i);
   if (prdLine && looksLikePath(prdLine[1])) return prdLine[1];
-  return parsed.prdReference ? String(parsed.prdReference) : null;
+  return parsed.prdReference && !isPlaceholder(parsed.prdReference) ? String(parsed.prdReference) : null;
 }
 
 /**

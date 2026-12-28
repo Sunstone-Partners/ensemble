@@ -404,6 +404,9 @@ function stripCodeSpans(line) {
       out += line.slice(i, i + n);
       i += n;
     } else {
+      // Blank the span to spaces rather than deleting it: columns stay aligned with the raw line, so a marker found in the
+      // blanked line can be read back, whole, from the raw one.
+      out += ' '.repeat(close + n - i);
       i = close + n;
     }
   }
@@ -444,24 +447,27 @@ function findOpenMarkers(markdown, file) {
     }
     // Code spans and URLs are not prose: `TODO` in code, or `???` in a query string, is not an open question.
     // A URL ends before a comment close: `<!-- spec: https://x.io/a-->` must still close the comment, or every later line is skipped.
-    let line = stripCodeSpans(raw).replace(/https?:\/\/(?:(?!-->)\S)+/g, '');
+    let line = stripCodeSpans(raw).replace(/https?:\/\/(?:(?!-->)\S)+/g, (url) => ' '.repeat(url.length));
     if (inComment) {
       const end = line.indexOf('-->');
       if (end === -1) return;
-      line = line.slice(end + 3);
+      line = ' '.repeat(end + 3) + line.slice(end + 3);
       inComment = false;
     }
     // Drop each complete comment, then an unclosed opener and everything after it (the comment runs on to a later line).
     for (let open = line.indexOf('<!--'); open !== -1; open = line.indexOf('<!--')) {
       const close = line.indexOf('-->', open + 4);
       if (close === -1) {
-        line = line.slice(0, open);
+        line = line.slice(0, open) + ' '.repeat(line.length - open);
         inComment = true;
         break;
       }
-      line = line.slice(0, open) + line.slice(close + 3);
+      line = line.slice(0, open) + ' '.repeat(close + 3 - open) + line.slice(close + 3);
     }
-    for (const m of line.matchAll(OPEN_MARKER_RE)) {
+    for (const found1 of line.matchAll(OPEN_MARKER_RE)) {
+      // Detection ran on the blanked line; the marker text itself is read from the raw one at the same columns, so a code span
+      // or URL inside a question is kept in what is reported.
+      const m = [raw.slice(found1.index, found1.index + found1[0].length)];
       if (TEMPLATE_PLACEHOLDER_RE.test(m[0])) continue;
       const entry = { file: file || null, line: i + 1, marker: m[0].replace(/^\[NEEDS CLARIFICATION\b.*$/i, '[NEEDS CLARIFICATION]'), text: raw.trim().slice(0, 200) };
       // The question comes from THIS match, so it can never belong to another marker: text after `NEEDS CLARIFICATION` and an
