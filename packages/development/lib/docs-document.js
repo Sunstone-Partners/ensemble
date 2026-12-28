@@ -9,13 +9,14 @@
  * before any `docs-site` adapter sees it, computes the content hash that makes publishing
  * idempotent, and flattens variants for a target that cannot render them.
  *
- *   node docs-document.js validate <file> [--project-root <dir>]
+ *   node docs-document.js validate <file> [--project-root <dir>] [--catalogue <file>]
  *   node docs-document.js hash <file>
  *   node docs-document.js flatten <file>
  *
  * `validate` exits 1 and prints one error per line when the document is invalid. Kinds,
  * audiences and the rule on which kinds an audience may receive come from `.ensemble/docs.yaml`
- * when the project sets them, and from the shipped defaults below otherwise.
+ * when the project sets them, and from the shipped defaults below otherwise. With `--catalogue`,
+ * variant conditions are also checked against that document's configuration catalogue.
  *
  * Nothing here knows about a documentation target. A target with stricter rules rejects a
  * document itself; its rules are never added to this file.
@@ -27,11 +28,13 @@ const path = require('path');
 const yaml = require('js-yaml');
 
 const { scanCredentials } = require('./toolchain/validate');
+const { readDeclared, validateCatalogue, checkConditions } = require('./docs-catalogue');
 
 const DEFAULT_CONFIG = Object.freeze({
   kinds: Object.freeze(['reference', 'architecture', 'feature', 'how-to', 'user-guide', 'configuration']),
   audiences: Object.freeze(['developer', 'architect', 'operator', 'end-user']),
-  withhold: Object.freeze({ 'end-user': Object.freeze(['reference', 'architecture']) })
+  withhold: Object.freeze({ 'end-user': Object.freeze(['reference', 'architecture']) }),
+  settings: Object.freeze([])
 });
 
 const STATUSES = ['draft', 'published', 'deprecated'];
@@ -192,7 +195,7 @@ function validateSources(sources) {
  * Validate a parsed document against the neutral model and the project's vocabulary.
  *
  * @param {{frontMatter: object, body: string}} document
- * @param {{kinds?: string[], audiences?: string[], withhold?: Object<string, string[]>}} [config]
+ * @param {{kinds?: string[], audiences?: string[], withhold?: Object<string, string[]>, settings?: object[]}} [config]
  * @returns {string[]} errors; empty when the document is valid
  */
 function validateDocument(document, config = DEFAULT_CONFIG) {
@@ -245,6 +248,10 @@ function validateDocument(document, config = DEFAULT_CONFIG) {
 
   errors.push(...validateSources(frontMatter.sources));
   errors.push(...validateVariants(frontMatter, body));
+  // Only a document that carries the list is the catalogue, whatever its kind.
+  if (frontMatter.catalogue !== undefined && frontMatter.catalogue !== null) {
+    errors.push(...validateCatalogue(frontMatter.catalogue, config.settings || []));
+  }
   return errors;
 }
 
@@ -341,41 +348,67 @@ function loadConfig(projectRoot) {
   return {
     kinds: names(raw.kinds) ? raw.kinds : DEFAULT_CONFIG.kinds,
     audiences: names(raw.audiences) ? raw.audiences : DEFAULT_CONFIG.audiences,
-    withhold: isPlainObject(raw.withhold) ? raw.withhold : DEFAULT_CONFIG.withhold
+    withhold: isPlainObject(raw.withhold) ? raw.withhold : DEFAULT_CONFIG.withhold,
+    settings: readDeclared(raw)
   };
+}
+
+function checkAgainstCatalogue(document, catalogueFile) {
+  let catalogue;
+  try {
+    catalogue = parseDocument(fs.readFileSync(catalogueFile, 'utf8')).frontMatter.catalogue;
+  } catch (error) {
+    return { errors: [`the configuration catalogue ${catalogueFile} cannot be read: ${error.message}`], warnings: [] };
+  }
+  if (!Array.isArray(catalogue)) {
+    return { errors: [`${catalogueFile} has no 'catalogue' list, so it is not the configuration catalogue`], warnings: [] };
+  }
+  return checkConditions(document.frontMatter, catalogue);
 }
 
 /**
  * Validate one document file: the model, the project's vocabulary and the credential scan.
+ * With `catalogueFile`, its variant conditions are also checked against that catalogue.
  *
  * @param {string} filePath
- * @param {{projectRoot?: string, config?: object}} [options]
- * @returns {{ok: boolean, errors: string[]}} each error names the file
+ * @param {{projectRoot?: string, config?: object, catalogueFile?: string}} [options]
+ * @returns {{ok: boolean, errors: string[], warnings: string[]}} each message names the file
  */
 function validateDocumentFile(filePath, options = {}) {
   let document;
   try {
     document = parseDocument(fs.readFileSync(filePath, 'utf8'));
   } catch (error) {
-    return { ok: false, errors: [`${filePath}: ${error.message}`] };
+    return { ok: false, errors: [`${filePath}: ${error.message}`], warnings: [] };
   }
   const config = options.config || loadConfig(options.projectRoot || process.cwd());
-  const errors = validateDocument(document, config).map((message) => `${filePath}: ${message}`);
+  const named = (message) => `${filePath}: ${message}`;
+  const errors = validateDocument(document, config).map(named);
+  const warnings = [];
+  if (options.catalogueFile) {
+    const checked = checkAgainstCatalogue(document, options.catalogueFile);
+    errors.push(...checked.errors.map(named));
+    warnings.push(...checked.warnings.map(named));
+  }
   // The scan reports the file and the kind of finding, never the value it found.
   errors.push(...scanCredentials([filePath]).errors);
-  return { ok: errors.length === 0, errors };
+  return { ok: errors.length === 0, errors, warnings };
 }
 
 function main(argv) {
   const [command, filePath, ...rest] = argv;
   if (!['validate', 'hash', 'flatten'].includes(command) || !filePath) {
-    process.stderr.write('Usage: docs-document <validate|hash|flatten> <file> [--project-root <dir>]\n');
+    process.stderr.write('Usage: docs-document <validate|hash|flatten> <file> [--project-root <dir>] [--catalogue <file>]\n');
     return 2;
   }
-  const rootFlag = rest.indexOf('--project-root');
-  const projectRoot = rootFlag >= 0 && rest[rootFlag + 1] ? rest[rootFlag + 1] : process.cwd();
+  const flag = (name) => {
+    const at = rest.indexOf(name);
+    return at >= 0 && rest[at + 1] ? rest[at + 1] : undefined;
+  };
+  const projectRoot = flag('--project-root') || process.cwd();
 
-  const result = validateDocumentFile(filePath, { projectRoot });
+  const result = validateDocumentFile(filePath, { projectRoot, catalogueFile: flag('--catalogue') });
+  if (result.warnings.length > 0) process.stderr.write(`${result.warnings.map((warning) => `warning: ${warning}`).join('\n')}\n`);
   if (!result.ok) {
     process.stderr.write(`${result.errors.join('\n')}\n`);
     return 1;
