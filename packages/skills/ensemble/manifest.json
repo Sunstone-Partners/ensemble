@@ -41,6 +41,7 @@
     "adapter-tracker-beads": "skills/adapter-tracker-beads/SKILL.md",
     "adapter-tracker-kata": "skills/adapter-tracker-kata/SKILL.md",
     "completion-verification": "skills/completion-verification/SKILL.md",
+    "docs-config-discovery": "skills/docs-config-discovery/SKILL.md",
     "ensemble-analyze-complexity": "skills/ensemble-analyze-complexity/SKILL.md",
     "ensemble-analyze-requirements": "skills/ensemble-analyze-requirements/SKILL.md",
     "ensemble-beads-build": "skills/ensemble-beads-build/SKILL.md",
@@ -406,6 +407,9 @@
     ],
     "doc-maintenance.js": [
       "packages/development/lib/doc-maintenance.js"
+    ],
+    "docs-catalogue.js": [
+      "packages/development/lib/docs-catalogue.js"
     ],
     "docs-document.js": [
       "packages/development/lib/docs-document.js"
@@ -1267,6 +1271,10 @@
       "optional": []
     },
     "completion-verification": {
+      "required": [],
+      "optional": []
+    },
+    "docs-config-discovery": {
       "required": [],
       "optional": []
     },
