@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.0.37
+
+- Regenerated output for the analyze-requirements and validate-requirements open-marker wording (development 7.12.5).
+
 ## 6.0.36
 
 - Regenerated the local-ci-gate bundle for the `output_paths` file-pattern support and the exact-match fix (#731).
