@@ -619,6 +619,10 @@ describe('the staleness gate', () => {
   // scaffold found one "newer source file" and asked for a refine-trd that had nothing to refine.
   test('a newer tracker export under .beads/ is not drift', () => {
     const fx = trdRepo({ files: { '.beads/issues.jsonl': '{}\n' } });
+    // Drift is decided by COMMIT time, so the export must be COMMITTED after the TRD for it to be newer; changing mtimes
+    // alone leaves it tied with the TRD (both are in the initial commit) and the exclusion would never be exercised.
+    fs.writeFileSync(path.join(fx.root, '.beads/issues.jsonl'), '{"id":"scaffolded"}\n');
+    commitAt(fx, daysAhead(1).toISOString(), ['.beads/issues.jsonl']);
     const tracked = trackedPaths(fx.root);
     expect(tracked).toContain('.beads/issues.jsonl');
     setMtimes(fx.root, NOW - 3600 * 100, tracked);
