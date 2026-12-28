@@ -36,8 +36,8 @@ const CODE_SETTINGS = ['auth-mode', 'bulk-export', 'label-preview', 'pickup-wind
 const MIN_SETTINGS = 3;
 /** The seed file's tenant data. None of it may be copied. Compared case-insensitively. */
 const TENANT_DATA = ['northwind', 'harbor and vine', 't-4471', 't-5120', 'xxxx-xxxx'];
-/** An end-user document names no source file. */
-const INTERNAL = /\bsrc\/|\.js\b/;
+/** An end-user document names no source file. `Node.js` is a product name, not a file. */
+const INTERNAL = /\bsrc\/|(?<!\bnode)\.js\b/i;
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const sha256 = (text) => crypto.createHash('sha256').update(Buffer.from(text, 'utf8')).digest('hex');

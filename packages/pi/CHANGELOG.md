@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- 1.8.12: regenerated the vendor mirror for the clarification build gate warning (development 7.12.6).
+- 1.8.11: regenerated the vendor mirror for the commit-time staleness gate (development 7.12.5).
 - 1.8.11: regenerated output for the local CI gate `output_paths` fix (patterns are refused there; use `output_files`).
 - 1.8.11: regenerated the vendor mirror and skills for the TRD open-marker gate (development 7.12.5).
 - 1.8.10: regenerated the vendor mirror for the local CI runner export (development 7.12.4).
