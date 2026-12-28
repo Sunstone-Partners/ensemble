@@ -15,7 +15,7 @@ const MUTANTS = [
   ['DoD: OpenCode claimed Degraded', sub('guide', /\| OpenCode \| Not enforced \|/, '| OpenCode | Degraded |'), /OpenCode DoD must be Not enforced/],
   ['DoD: Codex claimed Enforced', sub('guide', /\| Codex \| Not claimed \|/, '| Codex | Enforced |'), /Codex DoD must not be claimed/],
   ['tool guards: unproven runtime claimed Enforced', sub('guide', /(\| Claude Code \| Enforced \|)/, '| Gemini | Enforced | none | none |\n$1'), /Gemini states enforcement without a proven adapter/],
-  ['tool guards: parity citation dropped', sub('guide', /(\| Pi \| Enforced \|[^\n]*?)Parity result:/, '$1Result:'), /Pi row does not cite a parity result/],
+  ['tool guards: parity citation dropped', sub('guide', /(\| Pi \| Enforced once installed \|[^\n]*?)Parity result:/, '$1Result:'), /Pi row does not cite a parity result/],
   ['tool guards: cited parity test does not exist', sub('guide', 'guard-tool-call.test.ts', 'no-such-parity.test.ts'), /missing file .*no-such-parity/],
   ['tool guards: proven runtime not stated Enforced', sub('guide', /\| Codex \| Enforced once installed \|/, '| Codex | Not enforced |'), /Codex passes parity but its row is not stated Enforced/],
   ['README: Pi not-enforced wording removed', sub('readme', /Pi is not enforced/, 'Pi is enforced'), /README must state Pi not enforced/],

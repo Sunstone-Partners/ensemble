@@ -361,6 +361,22 @@ describe('OC-S2-HK-003/004: createHookBridge hook registration', () => {
 // ---------------------------------------------------------------------------
 // OC-S2-HK-006: Hook blocking behavior
 // ---------------------------------------------------------------------------
+describe('apply_patch is a file-changing tool the guards cover', () => {
+  const { buildHookStdin, matchToolName } = require('../src/hooks/bridge.js');
+  test('the shipped guard matcher reaches apply_patch under its Claude name Edit', () => {
+    expect(matchToolName('Bash|Write|Edit|MultiEdit', 'apply_patch')).toBe(true);
+  });
+  test('the files named in patchText reach the guard as file_path, the trust-store one first', () => {
+    const text = (files) => files.map((f) => `*** Update File: ${f}`).join('\n');
+    const stdin = (patchText) => JSON.parse(buildHookStdin({ tool: 'apply_patch', args: { patchText }, cwd: '/p' }, 'PreToolUse'));
+    expect(stdin(text(['/p/a.txt'])).tool_name).toBe('Edit');
+    expect(stdin(text(['/p/a.txt'])).tool_input.file_path).toBe('/p/a.txt');
+    expect(stdin(text(['/p/a.txt', '/h/.ensemble/trusted-' + 'hooks.json'])).tool_input.file_path).toBe('/h/.ensemble/trusted-' + 'hooks.json');
+    expect(stdin('*** Begin Patch\n*** Move to: /p/new.txt').tool_input.file_path).toBe('/p/new.txt');
+    expect(stdin('no files here').tool_input.file_path).toBeUndefined();
+  });
+});
+
 describe('matchToolName: Claude matchers against OpenCode tool names', () => {
   const { matchToolName } = require('../src/hooks/bridge.js');
   it('matches a lower-case OpenCode tool name against a Claude-cased matcher', () => {

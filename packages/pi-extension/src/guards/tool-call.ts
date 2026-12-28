@@ -22,8 +22,12 @@ interface Contract {
   guardInput(a: { toolName?: string; toolInput?: unknown; cwd?: string; sessionId?: string }): unknown;
 }
 
-/** Pi's lowercase tool names mapped to the casing the guard compares against. */
-const TOOL_NAMES: Record<string, string> = { bash: "Bash", edit: "Edit", write: "Write" };
+/**
+ * Pi's lowercase tool names mapped to the casing the guard compares against. `powershell` is Pi's optional Windows shell
+ * tool; its input is the same `{ command }` as `bash` (PowerShellToolInput = BashToolInput in @earendil-works/pi-coding-agent
+ * 0.87.1), so it is judged as a shell command.
+ */
+const TOOL_NAMES: Record<string, string> = { bash: "Bash", powershell: "Bash", edit: "Edit", write: "Write" };
 
 export function guardToolName(piName: unknown): string {
   return typeof piName === "string" ? (TOOL_NAMES[piName] ?? piName) : "";

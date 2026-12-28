@@ -27,6 +27,15 @@ describe("AC-002-3 name mapping", () => {
     expect(guardToolName("bash")).toBe("Bash");
     expect(guardToolName("edit")).toBe("Edit");
     expect(guardToolName("write")).toBe("Write");
+    expect(guardToolName("powershell")).toBe("Bash");
+  });
+  test("a powershell call is judged like bash: a commit on the protected branch is blocked, and so is a push that crashes the guard", () => {
+    const ps = (command: string) => ({ type: "tool_call", toolCallId: "1", toolName: "powershell", input: { command } });
+    expect(evaluateToolCall(ps("git commit --allow-empty -m x"), repo)?.block).toBe(true);
+    expect(evaluateToolCall(ps("git status"), repo)).toBeUndefined();
+    const boom = () => { throw new Error("crash"); };
+    const g = { checkSelfAccept: () => null, checkBash: boom, loadConfig: () => ({}), projectDir: () => repo, disabled: () => false, mentionsGitPush: (c: string) => /git push/.test(c) };
+    expect(evaluateToolCall(ps("git push origin main"), repo, g, { guardInput: () => ({ cwd: repo }) })?.block).toBe(true);
   });
   test("a lowercase bash event is evaluated as Bash (blocked), proving the mapping is applied", () => {
     expect(evaluateToolCall(bash("git commit --allow-empty -m x"), repo)?.block).toBe(true);

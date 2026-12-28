@@ -150,7 +150,22 @@ const CLAUDE_TOOL_NAMES = {
   notebookedit: 'NotebookEdit',
   todowrite: 'TodoWrite',
   shell: 'Bash', // the name OpenCode's shell tool carries in newer releases
+  apply_patch: 'Edit', // the patch tool some models use instead of edit/write; it names its files inside `patchText`
 };
+
+/**
+ * The files an `apply_patch` call touches, read from its `patchText` (`*** Add File: p`, `*** Update File: p`,
+ * `*** Delete File: p`, `*** Move to: p`). The guards judge one `file_path`, so a path naming the trust store is
+ * preferred (that is the rule keyed on it); otherwise the first.
+ */
+function patchTargetPath(patchText) {
+  if (typeof patchText !== 'string') return undefined;
+  const paths = [];
+  const re = /^\*\*\* (?:Add File|Update File|Delete File|Move to):[ \t]*(.+?)[ \t]*$/gm;
+  let m;
+  while ((m = re.exec(patchText)) !== null) paths.push(m[1]);
+  return paths.find((p) => /trusted-hook/i.test(p)) || paths[0];
+}
 
 /**
  * Maps an OpenCode (lowercase) tool name to the Claude-style name guards read.
@@ -194,7 +209,10 @@ function buildHookStdin(input, hookEventName, projectDir) {
   // OpenCode's edit and write tools name their target `filePath`; the guards read the Claude name `file_path`
   // (the trust-self-accept rule matches on it). `filePath` is the one OpenCode's tool acts on, so it wins over any
   // `file_path` the call also carries (a decoy there must not hide the real target); the rest of the args stay as they came.
-  const toolInput = typeof args.filePath === 'string' ? { ...args, file_path: args.filePath } : args;
+  const patched = claudeToolName(src.tool) === 'Edit' && typeof args.patchText === 'string' ? patchTargetPath(args.patchText) : undefined;
+  const toolInput = typeof args.filePath === 'string'
+    ? { ...args, file_path: args.filePath }
+    : patched ? { ...args, file_path: patched } : args;
   const payload = {
     hook_event_name: hookEventName || 'PreToolUse',
     tool_name: claudeToolName(src.tool),

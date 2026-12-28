@@ -24,9 +24,9 @@ function makeFixture() {
   return dir;
 }
 
-function makeBridge(bridgeModule, dir) {
+function makeBridge(bridgeModule, dir, command = `node ${GUARD_HOOK}`) {
   return bridgeModule.createHookBridge({
-    config: { hooks: [{ point: 'PreToolUse', matcher: '*', command: `node ${GUARD_HOOK}`, pluginRoot: dir }] },
+    config: { hooks: [{ point: 'PreToolUse', matcher: '*', command, pluginRoot: dir }] },
     pluginDir: dir,
   });
 }
@@ -35,7 +35,9 @@ function makeBridge(bridgeModule, dir) {
 async function hostInvoke(bridge, dir, command) {
   const output = { cancel: false };
   // A throw from the before-hook is how OpenCode blocks the call.
-  try { await bridge['tool.execute.before']({ tool: 'bash', args: { command }, cwd: dir }, output); } catch { output.cancel = true; }
+  // The thrown message says WHY: the guard's own deny names its rule; a guard that crashed or could not start fails closed
+  // with a 'guard error' message. A test that only sees `cancel` cannot tell the two apart.
+  try { await bridge['tool.execute.before']({ tool: 'bash', args: { command }, cwd: dir }, output); } catch (e) { output.cancel = true; output.reason = String(e && e.message); }
   if (!output.cancel) spawnSync('sh', ['-c', command], { cwd: dir });
   return output;
 }
@@ -50,7 +52,22 @@ describe('OpenCode guard enforcement (TRD-003-TEST)', () => {
     const marker = path.join(dir, 'PUSH_RAN');
     const out = await hostInvoke(bridge, dir, `touch ${marker} && git push origin main`);
     expect(out.cancel).toBe(true);
+    expect(out.reason).toMatch(/\[protected-branch\]/); // the guard denied it
+    expect(out.reason).not.toMatch(/guard error/); // it did not merely crash
     expect(fs.existsSync(marker)).toBe(false);
+  });
+
+  test('a guard that cannot start fails a push closed, and the test can tell that from a deny', async () => {
+    const bridge = makeBridge(require(BRIDGE_SRC), dir, `node ${path.join(dir, 'no-such-guard.js')}`);
+    const marker = path.join(dir, 'PUSH_RAN3');
+    const out = await hostInvoke(bridge, dir, `touch ${marker} && git push origin main`);
+    expect(out.cancel).toBe(true);
+    expect(out.reason).toMatch(/guard error on a git push/);
+    expect(out.reason).not.toMatch(/\[protected-branch\]/);
+    expect(fs.existsSync(marker)).toBe(false);
+    // ...and an ordinary command is allowed when the guard crashes (REQ-006)
+    const ok = await hostInvoke(bridge, dir, 'ls');
+    expect(ok.cancel).toBe(false);
   });
 
   test('the shipped guards matcher reaches OpenCode\'s lower-case tool name: a push through it is blocked', async () => {
@@ -65,7 +82,34 @@ describe('OpenCode guard enforcement (TRD-003-TEST)', () => {
     const marker = path.join(dir, 'PUSH_RAN2');
     const out = await hostInvoke(bridge, dir, `touch ${marker} && git push origin main`);
     expect(out.cancel).toBe(true);
+    expect(out.reason).toMatch(/\[protected-branch\]/);
+    expect(out.reason).not.toMatch(/guard error/);
     expect(fs.existsSync(marker)).toBe(false);
+  });
+
+  test('an apply_patch edit of the trust store is denied by the shipped matcher; an ordinary patch is allowed', async () => {
+    const shipped = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../guards/hooks/hooks.json'), 'utf8'));
+    const bridge = makeBridge(require(BRIDGE_SRC), dir);
+    const shippedBridge = require(BRIDGE_SRC).createHookBridge({
+      config: { hooks: [{ point: 'PreToolUse', matcher: shipped.hooks.PreToolUse[0].matcher, command: `node ${GUARD_HOOK}`, pluginRoot: dir }] },
+      pluginDir: dir,
+    });
+    const trustStore = path.join(os.homedir(), '.ensemble', 'trusted-' + 'hooks.json');
+    const patch = (file) => `*** Begin Patch\n*** Update File: ${file}\n@@\n-a\n+b\n*** End Patch`;
+    const run = async (b, patchText) => {
+      const output = { cancel: false };
+      try { await b['tool.execute.before']({ tool: 'apply_patch', args: { patchText }, cwd: dir }, output); } catch (e) { output.cancel = true; output.reason = String(e && e.message); }
+      return output;
+    };
+    for (const b of [bridge, shippedBridge]) {
+      const denied = await run(b, patch(trustStore));
+      expect(denied.cancel).toBe(true);
+      expect(denied.reason).toMatch(/\[trust-self-accept\]/);
+      // a trust-store file among several is still found
+      const several = await run(b, `*** Begin Patch\n*** Add File: ${path.join(dir, 'x.txt')}\n+x\n*** Update File: ${trustStore}\n@@\n-a\n+b\n*** End Patch`);
+      expect(several.cancel).toBe(true);
+      expect((await run(b, patch(path.join(dir, 'ok.txt')))).cancel).toBe(false);
+    }
   });
 
   test("a shell call whose workdir is a protected-branch repository is judged in that repository, not the project folder", async () => {
