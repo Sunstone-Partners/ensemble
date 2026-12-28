@@ -1496,6 +1496,7 @@ function runValidate(argv) {
     for (const m of markers) {
       result.errors.push({ code: 'OPEN_MARKER', message: `${m.file}:${m.line} unresolved ${m.marker}`, file: m.file, line: m.line, marker: m.marker });
     }
+    result.strict = true;
     if (markers.length) result.ok = false;
   }
   return result;
@@ -1797,6 +1798,8 @@ function main(argv) {
       throw new Error('Result was not JSON-serializable');
     }
     process.stdout.write(json + '\n');
+    // `validate --strict` fails the process when it found unresolved open markers; plain `validate` keeps exiting 0.
+    if (subcommand === 'validate' && result && result.strict && result.ok === false) return 1;
     // `bead-context` reports an unusable bead as a full JSON object with ok:false; that must
     // also fail the process so shell callers (`|| stop`) cannot miss it.
     return (subcommand === 'bead-context' || subcommand === 'check-plan') && result && result.ok === false ? 1 : 0;

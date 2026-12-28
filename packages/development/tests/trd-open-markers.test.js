@@ -8,6 +8,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 
 const { runValidate, runAnalyze } = require('../lib/trd-cli');
 const { findOpenMarkers } = require('../lib/trd-checks');
@@ -62,6 +63,16 @@ describe('findOpenMarkers', () => {
     ].join('\n');
     expect(findOpenMarkers(md, 'a.md').map((m) => m.line)).toEqual([14]);
   });
+
+  test('does not flag TODO-list style words or markers inside a URL', () => {
+    const md = ['See the TODO-list and TBD_owner and MY-TBD.', 'Link https://example.com/x?a=???&b=TBD ends here.', 'Real: TODO'].join('\n');
+    expect(findOpenMarkers(md, 'a.md').map((m) => m.line)).toEqual([3]);
+  });
+
+  test('a fence line with an info string inside a fence does not close it', () => {
+    const md = ['````', '```js', 'TBD still in the outer fence', '````', 'Real: TBD'].join('\n');
+    expect(findOpenMarkers(md, 'a.md').map((m) => m.line)).toEqual([5]);
+  });
 });
 
 describe('analyze open markers', () => {
@@ -114,6 +125,16 @@ describe('validate --strict', () => {
       ['OPEN_MARKER', prd, 'TODO'],
     ]);
     expect(r.errors[0].line).toBeGreaterThan(1);
+  });
+
+  test('the CLI exits 1 under --strict when markers are found, and 0 without it', () => {
+    const cli = path.join(__dirname, '..', 'lib', 'trd-cli.js');
+    const trd = withTrd((t) => `${t}\nTBD\n`);
+    const run = (...extra) => spawnSync(process.execPath, [cli, 'validate', trd, '--prd', fx('valid-prd.md'), ...extra], { encoding: 'utf8' });
+    const strict = run('--strict');
+    expect(strict.status).toBe(1);
+    expect(JSON.parse(strict.stdout).ok).toBe(false);
+    expect(run().status).toBe(0);
   });
 
   test('--strict passes a clean TRD and PRD, ignoring fenced markers', () => {

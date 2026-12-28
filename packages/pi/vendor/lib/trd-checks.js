@@ -362,7 +362,7 @@ function prdStructure(prdMarkdown, prdContext) {
   };
 }
 
-const OPEN_MARKER_RE = /\[NEEDS CLARIFICATION\b[^\]]*\]?|\bTODO\b|\bTBD\b|\?\?\?/g;
+const OPEN_MARKER_RE = /\[NEEDS CLARIFICATION\b[^\]]*\]?|(?<![\w-])TODO(?![\w-])|(?<![\w-])TBD(?![\w-])|\?\?\?/g;
 
 /**
  * Unresolved-question markers left in a PRD or TRD: `[NEEDS CLARIFICATION ...]`, TODO, TBD and `???`
@@ -381,14 +381,16 @@ function findOpenMarkers(markdown, file) {
   String(markdown || '').split(/\r?\n/).forEach((raw, i) => {
     const f = raw.match(/^\s{0,3}(`{3,}|~{3,})/);
     if (fence) {
-      if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      // A closing fence is the fence characters alone (CommonMark): a line like ```js inside the block does not close it.
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && /^\s{0,3}[`~]+\s*$/.test(raw)) fence = null;
       return;
     }
     if (f) {
       fence = f[1];
       return;
     }
-    let line = raw.replace(/`[^`]*`/g, '');
+    // Code spans and URLs are not prose: `TODO` in code, or `???` in a query string, is not an open question.
+    let line = raw.replace(/`[^`]*`/g, '').replace(/https?:\/\/\S+/g, '');
     if (inComment) {
       const end = line.indexOf('-->');
       if (end === -1) return;
