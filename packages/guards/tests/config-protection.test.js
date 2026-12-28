@@ -65,6 +65,17 @@ describe('checkConfigEdit (weakening detection)', () => {
       // vitest.config keeps the broad signal
       expect(write('vitest.config.ts', 'export default {}\n', "export default { test: { exclude: ['a'] } }\n")).toBeTruthy();
     });
+    test('a rule added at warn is a strengthening edit and passes; an error turned into a warn still blocks (#748)', () => {
+      expect(write('.eslintrc.json', '{"rules":{"semi":"error"}}\n', '{"rules":{"semi":"error","no-console":"warn"}}\n')).toBeNull();
+      expect(write('.eslintrc.yml', 'rules:\n  semi: error\n', 'rules:\n  semi: error\n  no-console: warn\n')).toBeNull();
+      expect(write('.eslintrc.json', '{"rules":{"semi":"error"}}\n', '{"rules":{"semi":"warn"}}\n')).toBeTruthy();
+      // the downgrade is seen even when the same edit adds an error elsewhere
+      expect(write('.eslintrc.json', '{"rules":{"semi":"error"}}\n', '{"rules":{"semi":"warn","quotes":"error"}}\n')).toBeTruthy();
+      expect(write('.eslintrc.json', '{"rules":{"semi":["error","always"]}}\n', '{"rules":{"semi":["warn","always"]}}\n')).toBeTruthy();
+      // fragments without the key are still read by count
+      expect(checkConfigEdit('Edit', { file_path: path.join(proj, '.eslintrc.json'), old_string: '"error"', new_string: '"warn"' })).toBeTruthy();
+      expect(checkConfigEdit('Edit', { file_path: path.join(proj, '.eslintrc.json'), old_string: '{}', new_string: '{"no-console":"warn"}' })).toBeNull();
+    });
     test('an error turned into a warn is caught in a file with many more errors than warns', () => {
       const rules = (sev) => `export default [{ rules: {\n  'a': '${sev[0]}',\n  'b': 'error',\n  'c': 'error',\n  'd': 'error',\n  'e': 'error',\n} }];\n`;
       expect(write('eslint.config.js', rules(['error']), rules(['warn']))).toBeTruthy();
@@ -170,5 +181,34 @@ describe('pre-bash hook, config-protection', () => {
     // existing path is a directory: readFileSync throws inside the check
     fs.mkdirSync(path.join(proj, 'tsconfig.json'));
     expect(run({ tool_name: 'Write', tool_input: { file_path: path.join(proj, 'tsconfig.json'), content: '{"strict":false}' } }).status).toBe(0);
+  });
+});
+
+describe('input size cannot outlast the hook timeout (#748)', () => {
+  // hooks.json gives PreToolUse 10 s and a timed-out hook allows the edit, so a weakening edit padded with a hostile run must still
+  // be decided quickly and still be blocked.
+  const big = 200000;
+  const timed = (fn) => { const t = Date.now(); const r = fn(); return [r, Date.now() - t]; };
+  const edit = (file, o, n) => ({ file_path: path.join(proj, file), old_string: o, new_string: n });
+  test.each([
+    ['a long run of key characters', 'a'.repeat(big)],
+    ['a long run of dotted key characters', 'a.b-'.repeat(big / 4)],
+    ['repeated keywords with no value', 'ignore '.repeat(big / 7)],
+    ['repeated list openers', 'exclude: ['.repeat(big / 10)],
+    ['a keyword followed by many spaces', `branches${' '.repeat(big)}x`],
+    ['repeated quotes', "'a".repeat(big / 2)],
+  ])('%s is scanned quickly and the weakening edit is still blocked', (_name, pad) => {
+    for (const file of ['.eslintrc.json', 'jest.config.js', '.ruff.toml']) {
+      const o = file === '.eslintrc.json' ? '"no-console": "error"' : file === 'jest.config.js' ? 'coverageThreshold: { global: { lines: 80 } }' : 'line-length = 100';
+      const n = file === '.eslintrc.json' ? `"no-console": "off", "x": "${pad}"` : file === 'jest.config.js' ? `coverageThreshold: { global: { lines: 10 } } // ${pad}` : `line-length = 100\nignore = ["E501"]\n# ${pad}`;
+      const [result, ms] = timed(() => checkConfigEdit('Edit', edit(file, o, n)));
+      expect(ms).toBeLessThan(2000);
+      expect(result).toBeTruthy();
+    }
+  });
+  test('a 150 KB run of word characters in new_string is decided in under two seconds', () => {
+    const [result, ms] = timed(() => checkConfigEdit('Edit', edit('.eslintrc.json', '"semi": "error"', `"semi": "off", "pad": "${'w'.repeat(150000)}"`)));
+    expect(ms).toBeLessThan(2000);
+    expect(result).toBeTruthy();
   });
 });

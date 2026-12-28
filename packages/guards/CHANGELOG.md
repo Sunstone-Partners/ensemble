@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (review of PR #740, round 3, #748)
+- `destructive-commands`: whole-tree discards that name a revision are blocked (`git checkout HEAD .`, `git checkout HEAD~2 .`, `git restore -s HEAD .`, `git restore --source HEAD .`, `git restore -s HEAD~1 .`), the value after `-s`/`--source` is no longer read as a pathspec, and `git checkout -f`, `git checkout -f <branch>`, `git switch -f` and `git switch --discard-changes` are blocked. Restoring named files and `git checkout <branch> -- .` still pass.
+- `destructive-commands`: the temp roots themselves can no longer be deleted (`rm -rf /tmp`, `/tmp/*`, `/private/tmp/*`, `/var/folders`, `/private/var/folders`); paths below them still can.
+- `config-protection`: an edit that only adds a rule at `warn` passes again; an error turned into a warn is still blocked, including when the same edit adds an error elsewhere. Matching is linear: a bare rule key can only start where its run of key characters starts, a whitespace pair in the coverage-threshold pattern no longer backtracks, and the ignore/exclude patterns are bounded, so a 150 KB run in `new_string` no longer outlasts the 10 s hook timeout (a timed-out hook allows the edit).
+- Tests: every discard shape and temp-root form above; the "rm inside the worktree" cases now use a project under the home directory with a sibling that must be blocked, so they can fail; timing tests with 150 to 200 KB inputs.
+
 ### Fixed (review of PR #740)
 - `destructive-commands`: the destructive-SQL pattern is tested against the pipeline that names the SQL client, not the whole command, so `grep psql x; echo 'drop table y'` and `psql -c 'select 1' && git commit -m 'drop table notes'` are no longer blocked. SQL piped into the client, or in a heredoc, still is.
 - `config-protection`: `optimizeDeps.exclude` and other bundler keys in `vite.config.*` no longer count as weakening test config (only the test runner's own ignore keys and coverage settings do there; `vitest.config.*` keeps the broad signal). Turning an `error` into a `warn` is caught however many more errors than warns the file holds. An unquoted `off`/`0` (`eqeqeq: 0`, `semi: 0`, YAML `no-console: off`) is caught like the quoted form.

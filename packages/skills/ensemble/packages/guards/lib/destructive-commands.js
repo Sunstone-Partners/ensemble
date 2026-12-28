@@ -27,6 +27,9 @@ function inside(root, target) {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
+// A temp root is deletable only below itself: `rm -rf /tmp` and `/tmp/*` remove everything in it, including other processes' files.
+function strictlyInside(root, target) { return inside(root, target) && path.relative(root, target) !== ''; }
+
 function tmpRoots() { return ['/tmp', '/private/tmp', '/var/folders', '/private/var/folders', os.tmpdir()].map(realOr); }
 
 // rm -r/-R/--recursive with a target outside the project (git worktree) root.
@@ -51,8 +54,46 @@ function rmOutside(w, dir, root) {
     if (p === '~' || p.startsWith('~/')) p = home + p.slice(1);
     const abs = path.resolve(dir, p.replace(/\/\*+$/, '') || '/');
     const real = realOr(abs);
-    if (inside(base, real) || tmpRoots().some((r) => inside(r, real))) continue;
+    if (inside(base, real) || tmpRoots().some((r) => strictlyInside(r, real))) continue;
     return `\`rm -r\` on "${t}", which is outside the project/worktree (${base}). Delete only paths inside the worktree (or a temp directory).`;
+  }
+  return null;
+}
+
+const HEAD_REV = /^(?:HEAD|@)(?:[~^]\d*)*$/;
+const WHOLE_TREE = new Set(['.', ':/', './']);
+
+// checkout / restore / switch forms that throw away every uncommitted change in the tree: a whole-tree pathspec (with or without
+// a revision, `-s`/`--source`, `--`), or `-f`/`--force`/`--discard-changes` with no file named.
+function discardReason(sub, args) {
+  const dd = args.indexOf('--');
+  const before = dd >= 0 ? args.slice(0, dd) : args;
+  const pos = [];
+  let force = false;
+  for (let i = 0; i < before.length; i++) {
+    const a = before[i];
+    if (sub === 'restore' && (a === '-s' || a === '--source')) { i++; continue; } // the next word is the revision, not a pathspec
+    if (a === '--force' || a === '--discard-changes') { force = true; continue; }
+    if (/^-[A-Za-z]+$/.test(a)) { if (sub !== 'restore' && a.includes('f')) force = true; continue; }
+    if (a.startsWith('-')) continue;
+    pos.push(a);
+  }
+  // restore: every word is a pathspec. checkout: a first word followed by more words, or by `--`, is the revision; a lone word is a pathspec.
+  let specs; let rev = null;
+  if (sub === 'restore') specs = dd >= 0 ? args.slice(dd + 1) : pos;
+  else if (dd >= 0) { specs = args.slice(dd + 1); rev = pos.length ? pos[pos.length - 1] : null; }
+  else if (pos.length > 1) { rev = pos[0]; specs = pos.slice(1); }
+  else specs = sub === 'switch' ? [] : pos;
+  const wholeTree = specs.length > 0 && specs.every((x) => WHOLE_TREE.has(x));
+  const stagedOnly = sub === 'restore' && (args.includes('--staged') || args.includes('-S')) && !args.includes('--worktree') && !args.includes('-W');
+  // `checkout <branch> -- .` copies another branch's tree and is left alone; only HEAD (or a HEAD-relative revision) is a plain discard.
+  if (sub !== 'switch' && wholeTree && !stagedOnly && (rev === null || HEAD_REV.test(rev))) {
+    return `\`git ${sub} ${rev ? `${rev} ` : ''}${dd >= 0 ? '-- ' : ''}.\` throws away every uncommitted change in the tree. Restore the specific files you mean.`;
+  }
+  // `checkout -f <word>` with no `--` switches to that branch (or restores one file); -f is never needed for a file, so it counts as a switch.
+  const switching = sub === 'checkout' && dd < 0 && pos.length === 1;
+  if (force && sub !== 'restore' && (specs.length === 0 || wholeTree || switching)) {
+    return `\`git ${sub} -f\` throws away every uncommitted change in the tree. Commit or stash first.`;
   }
   return null;
 }
@@ -66,16 +107,7 @@ function gitReason(sub, args) {
     const force = has('--force') || /f/.test(short);
     if (force && !dry) return '`git clean -f` permanently deletes untracked files. Preview with `git clean -n`, then delete only the files you mean with `rm`.';
   }
-  if (sub === 'checkout' || sub === 'restore') {
-    const dd = args.indexOf('--');
-    const specs = dd >= 0 ? args.slice(dd + 1) : args.filter((a) => !a.startsWith('-'));
-    const wholeTree = specs.length > 0 && specs.every((s) => s === '.' || s === ':/' || s === './') &&
-      (dd < 0 || args.slice(0, dd).every((a) => a.startsWith('-') || a === 'HEAD')); // `checkout <branch> -- .` copies another tree
-    const stagedOnly = sub === 'restore' && (has('--staged') || has('-S')) && !has('--worktree', '-W');
-    if (wholeTree && !stagedOnly && (sub === 'restore' || dd >= 0 || args.filter((a) => !a.startsWith('-')).length === 1)) {
-      return `\`git ${sub} ${dd >= 0 ? '-- ' : ''}.\` throws away every uncommitted change in the tree. Restore the specific files you mean.`;
-    }
-  }
+  if (sub === 'checkout' || sub === 'restore' || sub === 'switch') return discardReason(sub, args);
   return null;
 }
 
