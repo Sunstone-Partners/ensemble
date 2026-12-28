@@ -38,7 +38,7 @@ Read both documents for conflicts on one feature (sync vs async, differing limit
 #### Step 1.3: Report
 
 Print `verdict` (count contradictions as warnings: errors -> NOT READY, >5 -> CAUTION, >0 -> MOSTLY READY, else READY),
-`phases`, `dependencies`, `estimates.missing`, `traceability`, `prdWarnings`, and `validation` findings,
+`phases`, `dependencies`, `estimates.missing`, `traceability`, `prdWarnings`, `markerWarnings` (open markers, file and line), and `validation` findings,
 each with a one-line remediation.
 
 ## Expected Output

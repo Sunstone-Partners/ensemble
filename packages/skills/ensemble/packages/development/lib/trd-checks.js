@@ -362,11 +362,104 @@ function prdStructure(prdMarkdown, prdContext) {
   };
 }
 
+const OPEN_MARKER_RE = /\[NEEDS CLARIFICATION\b[^\]]*\]?|(?<![\w-])TODO(?![\w-])|(?<![\w-])TBD(?![\w-])|\?\?\?/g;
+
+/**
+ * Remove inline code spans from one line by the CommonMark rule: a run of N backticks opens a span that a later run of
+ * exactly N backticks closes. A run with no matching closer stays literal text. Spans that continue onto the next line
+ * are not joined (the scan is per line).
+ */
+function stripCodeSpans(line) {
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== '`') {
+      out += line[i++];
+      continue;
+    }
+    let n = 0;
+    while (line[i + n] === '`') n++;
+    let j = i + n;
+    let close = -1;
+    while (j < line.length) {
+      if (line[j] !== '`') {
+        j++;
+        continue;
+      }
+      let m = 0;
+      while (line[j + m] === '`') m++;
+      if (m === n) {
+        close = j;
+        break;
+      }
+      j += m;
+    }
+    if (close === -1) {
+      out += line.slice(i, i + n);
+      i += n;
+    } else {
+      i = close + n;
+    }
+  }
+  return out;
+}
+
+/**
+ * Unresolved-question markers left in a PRD or TRD: `[NEEDS CLARIFICATION ...]`, TODO, TBD and `???`
+ * (case-sensitive, so prose like "to do" never matches). Deterministic text scan only. Ignored:
+ * fenced code blocks, inline code spans, HTML comments, and the create-prd template placeholder form
+ * `[NEEDS CLARIFICATION: <specific question>]` (an angle-bracket placeholder, not a real open question).
+ *
+ * @param {string} markdown
+ * @param {string} [file] reported back on each finding
+ * @returns {Array<{file:string|null, line:number, marker:string, text:string}>}
+ */
+function findOpenMarkers(markdown, file) {
+  const found = [];
+  let fence = null;
+  let inComment = false;
+  String(markdown || '').split(/\r?\n/).forEach((raw, i) => {
+    // A fence may sit at any indentation: inside a list item it is indented relative to the item content (4, 8, ... spaces).
+    // A backtick fence's info string cannot hold a backtick, so "```TODO``` text" is an inline span, not a fence.
+    const f = raw.match(/^\s*(`{3,}|~{3,})(.*)$/);
+    const opensFence = f && !(f[1][0] === '`' && f[2].includes('`'));
+    if (fence) {
+      // A closing fence is the same character, at least as long, with nothing after it (CommonMark): a line like ```js
+      // inside the block does not close it.
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && f[2].trim() === '') fence = null;
+      return;
+    }
+    if (opensFence) {
+      fence = f[1];
+      return;
+    }
+    // Code spans and URLs are not prose: `TODO` in code, or `???` in a query string, is not an open question.
+    let line = stripCodeSpans(raw).replace(/https?:\/\/\S+/g, '');
+    if (inComment) {
+      const end = line.indexOf('-->');
+      if (end === -1) return;
+      line = line.slice(end + 3);
+      inComment = false;
+    }
+    line = line.replace(/<!--.*?-->/g, '');
+    const open = line.indexOf('<!--');
+    if (open !== -1) {
+      line = line.slice(0, open);
+      inComment = true;
+    }
+    for (const m of line.matchAll(OPEN_MARKER_RE)) {
+      if (/^\[NEEDS CLARIFICATION:\s*<[^>]*>\s*\]?$/i.test(m[0])) continue;
+      found.push({ file: file || null, line: i + 1, marker: m[0].replace(/^\[NEEDS CLARIFICATION\b.*$/i, '[NEEDS CLARIFICATION]'), text: raw.trim().slice(0, 200) });
+    }
+  });
+  return found;
+}
+
 /**
  * Consistency / coverage statistics. Contradiction detection (semantic) is NOT
  * computed here; callers must review PRD vs TRD prose for that.
  */
-function analyzeTrd(parsed, prdContext, prdMarkdown) {
+function analyzeTrd(parsed, prdContext, prdMarkdown, opts) {
   const validation = validateTrd(parsed, prdContext);
   const tasks = realTasks(parsed);
   const tasksById = parsed.tasksById || {};
@@ -404,8 +497,15 @@ function analyzeTrd(parsed, prdContext, prdMarkdown) {
     if (!prd.hasConstraints) prdWarnings.push('PRD has no Constraints / Assumptions / Dependencies section');
   }
 
+  const o = opts || {};
+  const openMarkers = [
+    ...(o.trdMarkdown != null ? findOpenMarkers(o.trdMarkdown, o.trdPath || 'TRD') : []),
+    ...(prdMarkdown ? findOpenMarkers(prdMarkdown, o.prdPath || 'PRD') : []),
+  ];
+  const markerWarnings = openMarkers.map((m) => `${m.file}:${m.line} unresolved ${m.marker}: ${m.text}`);
+
   const errorCount = validation.errors.length;
-  const warningCount = validation.warnings.length + prdWarnings.length;
+  const warningCount = validation.warnings.length + prdWarnings.length + markerWarnings.length;
   let verdict;
   if (errorCount > 0) verdict = 'NOT READY';
   else if (warningCount > 5) verdict = 'CAUTION';
@@ -418,6 +518,8 @@ function analyzeTrd(parsed, prdContext, prdMarkdown) {
     warningCount,
     validation,
     prdWarnings,
+    openMarkers,
+    markerWarnings,
     prd,
     phases,
     dependencies: {
@@ -599,6 +701,7 @@ function requirementStatus(parsed, opts) {
 module.exports = {
   validateTrd,
   analyzeTrd,
+  findOpenMarkers,
   requirementStatus,
   evidenceFromComments,
   traceabilityFindings,
