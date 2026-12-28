@@ -86,7 +86,10 @@ Command
         --draft                     : Publish the pull request as a draft, or take it out of
                                        draft mode if already published.
         --id [Required]             : ID of the pull request.
+        --merge-commit-message      : Message displayed when commits are merged.
         --org --organization        : Azure DevOps organization URL.
+        --squash                    : Squash the commits in the source branch when merging into
+                                       the target branch. Allowed values: false, true.
         --status                    : Set the new status of the pull request. Allowed values:
                                        abandoned, active, completed.
         --title                     : New title for the pull request.

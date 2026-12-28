@@ -220,7 +220,7 @@ describe('production: host.change-request-merge method variants against the REAL
     return calls.find((c) => c[0] === 'repos' && c[1] === 'pr' && c[2] === 'update');
   }
 
-  test('an omitted method keeps the pre-existing --status completed argv (no merge-strategy flag exists on this CLI)', () => {
+  test('an omitted method keeps the pre-existing --status completed argv (no strategy flag: the repository decides)', () => {
     const { projectRoot, binDir, env } = setup();
     const { merge } = preflightAndMerge(TOOLCHAIN_CLI, projectRoot, env, ['--arg', 'id=42']);
     expect(merge.status).toBe(0);
@@ -232,13 +232,13 @@ describe('production: host.change-request-merge method variants against the REAL
     expect(merge.json.data).toEqual({ id: '42', state: 'closed' });
   });
 
-  test('method=squash explicitly produces the identical argv (squash is the only declared variant)', () => {
+  test('method=squash adds --squash true (issue #776: it used to be identical to the base argv, which merges)', () => {
     const { projectRoot, binDir, env } = setup();
     const { merge } = preflightAndMerge(TOOLCHAIN_CLI, projectRoot, env, ['--arg', 'id=42', '--arg', 'method=squash']);
     expect(merge.status).toBe(0);
     const call = updateCall(readCallsLog(path.join(binDir, 'calls-az.log')));
     expect(call).toEqual([
-      'repos', 'pr', 'update', '--id', '42', '--status', 'completed',
+      'repos', 'pr', 'update', '--id', '42', '--status', 'completed', '--squash', 'true',
       '--query', '[to_string(pullRequestId), status]', '--output', 'json'
     ]);
   });

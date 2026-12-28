@@ -28,10 +28,10 @@ directory is a disclosed SYNTHETIC reconstruction, never a captured live run -- 
 
 - `host.auth-status`: report whether the ambient `az` session is authenticated (`az account show --query "id != null" --output json`) -- see "Known limits"
 - `host.change-request-create`: open a pull request (`az repos pr create --source-branch ... --target-branch ... --title ... --description ...`)
-- `host.change-request-view`: read one pull request's id/url/state/branches (`az repos pr show --id <id> --query "[...]" --output json`)
-- `host.change-request-list`: list pull requests (`az repos pr list --query "[].[...]" --output json`, default `--status active`)
+- `host.change-request-view`: read one pull request's id/url/state/branches (`az repos pr show --id <id> --query "[...]" --output json`); `url` is the pull request's web page (see "Known limits")
+- `host.change-request-list`: list pull requests (`az repos pr list --query "[].[...]" --output json`, default `--status active`); with `headBranch`, that branch's pull requests in any state (`--source-branch <branch> --status all`)
 - `host.change-request-checks`: approximated via a pull request's reviewer vote records (`az repos pr show --id <id> --query "[...reviewers...]"`), NOT true branch-policy evaluations (see "Known limits")
-- `host.change-request-merge`: complete a pull request (`az repos pr update --id <id> --status completed`) -- the optional `method` input only accepts `squash` (its own, pre-existing behavior); `method: merge`/`method: rebase` fail closed with `NOT_ALLOWED` (see "Known limits")
+- `host.change-request-merge`: complete a pull request (`az repos pr update --id <id> --status completed`); `method: squash` adds `--squash true`, an omitted `method` leaves the strategy to the pull request and the repository's policy, and `method: merge`/`method: rebase` fail closed with `NOT_ALLOWED`. `state` is `merging` while Azure DevOps is still completing the pull request (see "Known limits")
 - `host.change-request-link-work-item`: link a pull request to a work item (`az repos pr work-item add --id <id> --work-items <workItemId>`) -- no structured output (see "Known limits")
 
 `host.change-request-threads` is not implemented: no `az repos pr` subcommand in this
@@ -105,17 +105,35 @@ review/vote-shaped capability today, so this entry is reserved for a future one,
 - **`host.change-request-list`'s `filter` input is unused**, relying on `az repos pr list`'s
   own documented `--status` default (`active`) instead, the same fixed-default convention
   `adapter-host-github#host.change-request-list` uses -- a caller needing completed/abandoned/
-  all PRs has no way to request that through this capability.
-- **`host.change-request-merge`'s `method` input only accepts `squash`** (TRD-2026-8d825f54 PR
-  9 fix round, item 2). `az repos pr update`'s own real, documented argument surface
-  (`fixtures/az-repos-pr-help.txt`) has no squash/merge/rebase flag at all -- Azure DevOps'
-  merge strategy is governed by repository/branch-policy settings outside any `az repos pr`
-  subcommand's control, unlike `adapter-host-github`'s `gh pr merge`, which has three real
-  flags. `method: merge`/`method: rebase` are not silently accepted or passed through as an
-  unsupported flag: `runner.js#selectTemplate` throws `NOT_ALLOWED` naming `method` and the
-  unsupported value, since this adapter's own `variants.method` declares only the `squash` key.
-- **Every fixture in `fixtures/` is a disclosed SYNTHETIC reconstruction, not a captured live
-  `az` run.** No `az` binary is installed in this environment. `fixtures/az-repos-pr-help.txt`
+  all PRs has no way to request that through this capability, except per branch with
+  `headBranch` (issue #777).
+- **`host.change-request-merge`'s `method` input only accepts `squash`.** `az repos pr update`
+  has one strategy flag, `--squash {false,true}` (`fixtures/az-repos-pr-update-help.captured.txt`),
+  and `method: squash` passes `--squash true` (issue #776). An omitted `method` passes no
+  strategy flag: the pull request's own completion options and the repository's policy decide,
+  which on a repository with no policy is a merge commit. That differs from `host.yaml`'s
+  "omitted defaults to squash", so a caller that needs a squash on Azure DevOps passes
+  `method: squash`. `method: merge`/`method: rebase` are not passed through:
+  `runner.js#selectTemplate` throws `NOT_ALLOWED` naming `method` and the value. Squashing with
+  `--squash true` is taken from the CLI's help and the extension's source; it has not been
+  observed against a live repository.
+- **`host.change-request-merge` reports `state: merging`, not the final state** (issue #778).
+  Azure DevOps completes a pull request asynchronously: the response to an accepted completion
+  request still says `active`, and the pull request was seen to become `completed` about a
+  second later. This capability maps that `active` to `merging`. A caller that needs the
+  outcome reads `host.change-request-view` until it reports `closed`, and treats a pull request
+  still `open` after a short wait as not merged. What the CLI returns when a pull request
+  cannot complete (a conflict, an unmet policy) has not been observed, so a non-zero exit is not
+  relied on.
+- **`url` is the web page where `az` returns the repository's web address, and the REST address
+  where it does not** (issue #779). `az repos pr show` returns `repository.webUrl`, so
+  `host.change-request-view` gives `<webUrl>/pullrequest/<id>`. `az repos pr list` does not
+  return it (and drops `_links`), so `host.change-request-list` items still carry the REST
+  address; read one through `host.change-request-view` for its page. `az repos pr create` is
+  unconfirmed: it gives the web page if the response has `webUrl` and the REST address otherwise.
+- **Two fixtures in `fixtures/` are disclosed SYNTHETIC reconstructions, not captured live
+  `az` runs** (`az-repos-pr-update-help.captured.txt` is the real CLI's output).
+  `fixtures/az-repos-pr-help.txt`
   is built from the real, publicly documented `az repos pr` command surface, extended to cover
   every allowlist entry (TRD-040 Implementation AC 4); `fixtures/az-repos-pr-show.sample.json`
   is a synthetic but realistic Azure DevOps REST pull-request object (`status: "active"`,
@@ -125,7 +143,8 @@ review/vote-shaped capability today, so this entry is reserved for a future one,
   (`refs/heads/` stripped via `trimPrefix`, the same bead's second `mapping.js` addition), and
   validates against `change-request.json` -- see this bead's report for the exact command and
   output; TRD-040 Implementation AC 2's literal "`state` is `open`" wording IS now satisfied.
-- **`host.change-request-create`/`merge`/`link-work-item` were never executed live** (all
-  side-effecting, and no reachable Azure DevOps project exists in this environment), unlike
-  `view`/`list`/`checks`/`auth-status`, which were at least hand-verified against the synthetic
-  fixture above.
+- **Live coverage is partial.** On 2026-12-28 `auth-status`, `create`, `view`, `list`, `checks`
+  (with no reviewers) and `merge` with no `method` were run against a real Azure DevOps Services
+  repository, before the changes for issues #776, #778 and #779. Since then only the `view` and
+  `list` queries have been re-run live. `merge` with `method: squash`, `create`'s new `url`
+  and `link-work-item` have not been run live.

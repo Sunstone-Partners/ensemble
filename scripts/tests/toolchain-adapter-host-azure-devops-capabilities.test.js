@@ -55,7 +55,7 @@ const { manifest: REAL_MANIFEST } = loadAdapter('azure-devops', { projectRoot: R
 /**
  * By-hand derivation of what the REAL `host.change-request-view` capability's own `--query`
  * JMESPath expression (`packages/infrastructure/skills/adapter-host-azure-devops/adapter.yaml`:
- * `"[to_string(pullRequestId), url, status, sourceRefName, targetRefName]"`) would produce from
+ * `"[to_string(pullRequestId), <web address or url>, status, sourceRefName, targetRefName]"`) would produce from
  * the raw, nested Azure DevOps REST fixture (`fixtures/az-repos-pr-show.sample.json`): a
  * 5-element JSON array, position-for-position matching this capability's own `parse.map`
  * (`id: "$[0]"`, `url: "$[1]"`, `state: "$[2]"`, `headBranch: "$[3]"`, `baseBranch: "$[4]"`).
@@ -63,8 +63,14 @@ const { manifest: REAL_MANIFEST } = loadAdapter('azure-devops', { projectRoot: R
  * @param {object} rawFixture the parsed az-repos-pr-show.sample.json object
  * @returns {[string, string, string, string, string]}
  */
+/** What the `--query`'s url element yields: the web address when `repository.webUrl` is there, else `url` (issue #779). */
+function webUrlOf(rawFixture) {
+  const webUrl = rawFixture.repository && rawFixture.repository.webUrl;
+  return webUrl ? `${webUrl}/pullrequest/${rawFixture.pullRequestId}` : rawFixture.url;
+}
+
 function deriveFlattenedShowOutput(rawFixture) {
-  return [String(rawFixture.pullRequestId), rawFixture.url, rawFixture.status, rawFixture.sourceRefName, rawFixture.targetRefName];
+  return [String(rawFixture.pullRequestId), webUrlOf(rawFixture), rawFixture.status, rawFixture.sourceRefName, rawFixture.targetRefName];
 }
 
 describe('TRD-040-TEST: Scenario "Pull request normalizes" -- the real az-repos-pr-show.sample.json fixture, hand-flattened to match host.change-request-view\'s own --query, maps through the REAL manifest parse block and validates against change-request.json', () => {
@@ -77,7 +83,7 @@ describe('TRD-040-TEST: Scenario "Pull request normalizes" -- the real az-repos-
     const mapped = mapOutput(JSON.stringify(flattened), REAL_MANIFEST.capabilities['host.change-request-view'].parse);
 
     expect(mapped.id).toBe('42');
-    expect(mapped.url).toBe(rawFixture.url);
+    expect(mapped.url).toBe(webUrlOf(rawFixture));
     expect(mapped.state).toBe('open');
     expect(mapped.headBranch).toBe('feature/trd-040-azure-devops-host-adapter');
     expect(mapped.headBranch).not.toMatch(/^refs\/heads\//);
@@ -141,7 +147,7 @@ describe('TRD-2026-8d825f54 PR 9 fix round, item 1: host.change-request-list nor
     expect(mapped.items).toEqual([
       {
         id: '42',
-        url: rawFixture.url,
+        url: webUrlOf(rawFixture),
         state: 'open',
         headBranch: 'refs/heads/feature/trd-040-azure-devops-host-adapter',
         baseBranch: 'refs/heads/main'

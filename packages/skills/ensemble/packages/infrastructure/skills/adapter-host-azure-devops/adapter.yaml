@@ -120,6 +120,15 @@ capabilities:
   # string-transform operator, so this could not be done in the `run[]` template or the old
   # engine). Never executed live (side-effecting: would open a real pull request against a real
   # Azure DevOps project, and no reachable project exists in this environment).
+  #
+  # `url` is the page a person opens, not the REST address (issue #779). `az` returns the REST
+  # address in `url` and, on some commands only, the repository's web address in
+  # `repository.webUrl`: `pr show` has it, `pr list` does not (both confirmed against a live
+  # repository), and `pr create` is unconfirmed. The `--query` therefore builds
+  # `<webUrl>/pullrequest/<id>` when `webUrl` is there and falls back to `url` when it is not.
+  # The `&&` guard matters: `join()` on a missing `webUrl` is a JMESPath error, and on `create`
+  # that error would come after the pull request had been opened. `create`, `view` and `list`
+  # use the same expression.
   host.change-request-create:
     run:
       - az
@@ -135,7 +144,7 @@ capabilities:
       - "--description"
       - "${description}"
       - "--query"
-      - "[to_string(pullRequestId), url, status, sourceRefName, targetRefName]"
+      - "[to_string(pullRequestId), (repository.webUrl && join('', [repository.webUrl, '/pullrequest/', to_string(pullRequestId)])) || url, status, sourceRefName, targetRefName]"
       - "--output"
       - json
     parse:
@@ -171,7 +180,7 @@ capabilities:
       - "--id"
       - "${id}"
       - "--query"
-      - "[to_string(pullRequestId), url, status, sourceRefName, targetRefName]"
+      - "[to_string(pullRequestId), (repository.webUrl && join('', [repository.webUrl, '/pullrequest/', to_string(pullRequestId)])) || url, status, sourceRefName, targetRefName]"
       - "--output"
       - json
     parse:
@@ -217,9 +226,30 @@ capabilities:
       - pr
       - list
       - "--query"
-      - "[].[to_string(pullRequestId), url, status, sourceRefName, targetRefName]"
+      - "[].[to_string(pullRequestId), (repository.webUrl && join('', [repository.webUrl, '/pullrequest/', to_string(pullRequestId)])) || url, status, sourceRefName, targetRefName]"
       - "--output"
       - json
+    # `headBranch` (issue #777): the pull requests in any state whose source is that branch.
+    # `--status all` is needed: without it a completed pull request is not returned. Confirmed
+    # against a live repository: a completed pull request is returned even after its branch was
+    # deleted, the bare branch name and `refs/heads/<branch>` give the same result, and an
+    # unknown branch gives an empty list with exit 0. The order when a branch has several pull
+    # requests has not been observed. `*` is the catch-all variant key.
+    variants:
+      headBranch:
+        "*":
+          - az
+          - repos
+          - pr
+          - list
+          - "--source-branch"
+          - "${headBranch}"
+          - "--status"
+          - all
+          - "--query"
+          - "[].[to_string(pullRequestId), (repository.webUrl && join('', [repository.webUrl, '/pullrequest/', to_string(pullRequestId)])) || url, status, sourceRefName, targetRefName]"
+          - "--output"
+          - json
     parse:
       format: json
       map:
@@ -288,31 +318,27 @@ capabilities:
                 "-5": waiting-for-author
                 "-10": rejected
 
-  # az repos pr update --id <id> --status completed --query "[...]" --output json: `method`
-  # (TRD-2026-8d825f54 PR 9 fix round, item 2; `host.yaml`'s own optional `method` input)
-  # selects a normalized merge strategy, but `az repos pr update`'s own real, documented
-  # argument surface (confirmed against `fixtures/az-repos-pr-help.txt`, this adapter's own
-  # synthetic-but-realistic reconstruction of `az repos pr --help`) has NO squash/merge/rebase
-  # flag at ALL -- Azure DevOps' actual merge strategy is governed by repository/branch-policy
-  # settings outside any `az repos pr` subcommand's control, unlike GitHub's `gh pr merge`
-  # (which has three real, mutually-exclusive strategy flags). `variants.method` therefore
-  # declares ONLY the `squash` key below (identical to the base `run[]`, so `method: squash`
-  # and an omitted `method` both resolve the exact same way, preserving this adapter's
-  # pre-existing behavior) -- `method: merge`/`method: rebase` against this adapter are NOT
-  # silently accepted or passed through as an unsupported flag: `runner.js#selectTemplate`
-  # throws `NOT_ALLOWED` naming `method` and the unsupported value, since neither key exists
-  # in this `variants.method` map, the same fail-closed outcome an unrecognized value gets
-  # against `adapter-host-github`'s own three-key map. `--status completed` is a fixed literal
-  # -- Azure DevOps' own documented terminal "merged" state name -- never a caller-supplied
-  # value substituted into `--status` (lesson from this PR series: an enum-shaped flag takes
-  # only a fixed, manifest-declared provider literal, never a caller string verbatim).
-  # `statusMap` translates `state` here too (same `mapping.js` generalization as `create`/
-  # `view` above), so a successful merge's `state` comes out as `closed` (Azure's own raw
-  # `completed` -> this schema's `closed`), never left as the raw Azure literal. A merge that
-  # fails to actually complete server-side (Azure DevOps rejects an incomplete-criteria/
-  # conflicting merge with a non-zero exit, not a silent `active` status) surfaces as
-  # `TOOL_FAILED`, not a mis-mapped success. Never executed live (side-effecting, no reachable
-  # Azure DevOps project in this environment).
+  # az repos pr update --id <id> --status completed [--squash true] --query "[...]" --output json.
+  #
+  # `method` (`host.yaml`'s optional input) selects the merge strategy. `az repos pr update` has
+  # one strategy flag, `--squash {false,true}` (`fixtures/az-repos-pr-update-help.captured.txt`,
+  # captured from the real CLI), so `variants.method` declares `squash` only, and it passes
+  # `--squash true` (issue #776: it used to be identical to the base command, which completed
+  # with a merge commit). An omitted `method` passes no strategy flag, so the pull request's own
+  # completion options and the repository's policy decide, as before. `method: merge` and
+  # `method: rebase` are refused with `NOT_ALLOWED` by `runner.js#selectTemplate`, never passed
+  # through.
+  #
+  # `--status completed` is a fixed literal, never a caller-supplied value.
+  #
+  # `state` (issue #778): completion is asynchronous. The response to a completion request that
+  # was accepted still reports `active`, and the pull request becomes `completed` a moment
+  # later. For THIS capability `active` therefore maps to `merging`, not `open`: the request was
+  # accepted and the outcome is not known yet. A caller that needs the outcome reads
+  # `host.change-request-view` until it reports `closed`, and treats a pull request that is
+  # still `open` after a short wait as not merged. What the CLI returns when a pull request
+  # cannot complete (a conflict, an unmet policy) has not been observed; see SKILL.md "Known
+  # limits".
   host.change-request-merge:
     run:
       - az
@@ -338,6 +364,8 @@ capabilities:
           - "${id}"
           - "--status"
           - completed
+          - "--squash"
+          - "true"
           - "--query"
           - "[to_string(pullRequestId), status]"
           - "--output"
@@ -348,7 +376,7 @@ capabilities:
         id: "$[0]"
         state: "$[1]"
       statusMap:
-        active: open
+        active: merging
         completed: closed
         abandoned: closed
 
