@@ -2,8 +2,7 @@
 
 ## 6.0.36
 
-- The installer writes `hooks.json` through a symlink and keeps the file's mode, with a random exclusive temp name, and recognises its own hook by an exact `node <path>/ensemble-codex-guard.js` command, so another tool's command that mentions the name is never rewritten or removed.
-- Adds the Codex guard hook: `bin/ensemble-codex-guard.js` and the installer modes `ensemble-codex-install --codex-hooks` / `--uninstall-codex-hooks`, which merge a PreToolUse (Bash) hook into `$CODEX_HOME/hooks.json`. A deny is printed as stdout JSON because Codex ignores exit codes. Documented limit: a hook that is killed at its 30-second timeout or cannot start prints nothing, and Codex allows the command.
+- Regenerated the local-ci-gate bundle for the `output_paths` file-pattern support and the exact-match fix (#731).
 
 ## 6.0.35
 

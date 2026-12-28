@@ -128,9 +128,11 @@ The run is voided if, afterwards, any tracked file differs from the head's tree
 (compared by content, not `git status`), a tracked symlink resolves outside the
 clone, the index, HEAD or the clone's git config changed. After EVERY step it is
 also voided if the step left an untracked file outside the base config's
-`output_paths` (default `node_modules`, `coverage`, `.cache`, `dist`; plain
-repo-relative paths, no globs): a step can plant one a later command reads as permission to pass; `.gitignore` cannot
-hide it. A build that writes elsewhere lists that path.
+`output_paths` (default `node_modules`, `coverage`, `.cache`, `dist`) or
+`output_files`. `output_paths` entries are still directory prefixes;
+`output_files` entries are exact files or one-`*` patterns, never prefixes. A
+planted untracked file can read as permission to pass and `.gitignore` cannot
+hide it, so a build that writes elsewhere must list that path.
 
 Steps get a minimal environment (PATH, CI, LANG, TERM, TMPDIR and a few more).
 `HOME` is a throwaway directory deleted afterwards, so a step cannot rewrite
