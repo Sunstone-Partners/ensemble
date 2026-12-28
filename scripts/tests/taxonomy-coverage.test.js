@@ -12,7 +12,8 @@ const { checkCoverage, extractCommandTokens } = require('../lib/taxonomy-coverag
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const CLI = path.join(REPO_ROOT, 'scripts', 'check-taxonomy-coverage.js');
 const CATEGORIES = ['host', 'workflow', 'worktree', 'tracker', 'work-graph', 'ci-local', 'review',
-  'lint', 'test-runner', 'e2e-quality', 'container-deploy', 'iac', 'platform-cloud', 'package-runner', 'docs-site'];
+  'lint', 'test-runner', 'e2e-quality', 'container-deploy', 'iac', 'platform-cloud', 'package-runner', 'docs-site',
+  'interaction'];
 
 let roots = [];
 afterEach(() => {
@@ -26,7 +27,7 @@ function write(root, rel, content) {
   fs.writeFileSync(full, content);
 }
 
-/** A minimal valid tree: 15 categories, one adapter per category, matching defaults. */
+/** A minimal valid tree: one entry per category (16), one adapter per category, matching defaults. */
 function validRoot() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'taxonomy-'));
   roots.push(root);

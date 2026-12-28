@@ -146,7 +146,7 @@ const { ensureStateDir } = require('./state-dir');
 const { isNonInteractive } = require('./confirm');
 const { requireCapabilities } = require('./resolve');
 const { resolveWorkGraphAdapter } = require('./work-graph-resolve');
-const { assertKnownAdapter } = require('./resolve-guard');
+const { assertKnownAdapter, assertAdapterSelected } = require('./resolve-guard');
 const { detectStack, normalizeLanguage } = require('./detect-stack');
 
 const DEFAULT_HEALTH_TIMEOUT_MS = 10000;
@@ -506,6 +506,14 @@ async function runPreflight(input = {}, ctx = {}) {
         };
       }
       adapterId = resolvedCategory.value;
+
+      // A category the shipped default leaves unset resolves to a null value: report NO_TRANSPORT
+      // instead of handing null to loadAdapter below.
+      try {
+        assertAdapterSelected(category, resolvedCategory);
+      } catch (error) {
+        return { ok: false, error: { code: error.code, message: error.message } };
+      }
 
       try {
         loaded = loadAdapter(adapterId, {

@@ -1,4 +1,4 @@
-# Shipped default adapter for each of the 15 toolchain categories
+# Shipped default adapter for each of the 16 toolchain categories
 # (TRD-2026-8d825f54 TRD-003, PRD REQ-009).
 #
 # `resolveCategory()` in packages/development/lib/toolchain/config.js falls back to this file
@@ -19,3 +19,11 @@ iac: terraform
 platform-cloud: aws
 package-runner: npm
 docs-site: folder
+# Operator feedback for planning commands. Left unset on purpose: with no value,
+# `resolveCategory('interaction')` still finds a key in this file (so it does not
+# throw) but the value is null, and a command that needs a human decision writes
+# its `[NEEDS CLARIFICATION]` marker and halts without announcing it anywhere.
+# That is the correct default — announcing to a queue nobody reads looks like
+# delivery. Select a transport per project with `interaction: openrig-queue` in
+# `.ensemble/toolchain.yaml`.
+interaction:

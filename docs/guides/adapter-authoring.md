@@ -41,7 +41,7 @@ tracker: jira
 host: azure-devops
 ```
 
-Keys are the 15 category names, values are manifest `adapter:` ids. Categories you do not set fall back to detection signals and then to the shipped defaults in `packages/development/toolchain/toolchain.default.yaml`.
+Keys are the 16 category names, values are manifest `adapter:` ids. Categories you do not set fall back to detection signals and then to the shipped defaults in `packages/development/toolchain/toolchain.default.yaml`.
 
 ## Manifest fields
 

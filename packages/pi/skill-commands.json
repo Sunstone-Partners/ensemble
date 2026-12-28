@@ -10,6 +10,7 @@
     "adapter-host-azure-devops": null,
     "adapter-host-github": null,
     "adapter-iac-terraform": null,
+    "adapter-interaction-openrig-queue": null,
     "adapter-lint-reviewdog": null,
     "adapter-package-runner-npm": null,
     "adapter-platform-cloud-aws": null,
