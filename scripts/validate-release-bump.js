@@ -32,6 +32,7 @@
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { contentChangedPackages } = require('./lib/package-changes');
 
 const root = path.resolve(__dirname, '..');
 const baseRef = process.argv[2] || 'origin/main';
@@ -48,29 +49,16 @@ function readJsonAt(ref, rel) {
   }
 }
 
-let changed;
+let contentChanged;
 try {
-  changed = git(['diff', '--name-only', `${baseRef}...HEAD`]).split('\n').filter(Boolean);
+  // Version-only edits do not count as content, or rule 1 would be satisfied by
+  // its own trigger. See scripts/lib/package-changes.js.
+  contentChanged = contentChangedPackages({ root, baseRef });
 } catch (e) {
   console.error(`Cannot diff against ${baseRef}. In CI this needs fetch-depth: 0.`);
   console.error(e.message);
   process.exit(1);
 }
-
-// Which packages have changed content? Version-only edits do not count as
-// content, or rule 1 would be satisfied by its own trigger.
-const touched = new Map();
-for (const file of changed) {
-  const m = file.match(/^packages\/([^/]+)\//);
-  if (!m) continue;
-  const pkg = m[1];
-  const isVersionFile =
-    file.endsWith('package.json') || file.endsWith('.claude-plugin/plugin.json');
-  if (!touched.has(pkg)) touched.set(pkg, { content: false });
-  if (!isVersionFile) touched.get(pkg).content = true;
-}
-
-const contentChanged = [...touched.entries()].filter(([, v]) => v.content).map(([k]) => k);
 
 if (contentChanged.length === 0) {
   console.log('No package content changed; nothing to bump.');
