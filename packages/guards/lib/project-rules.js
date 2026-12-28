@@ -21,6 +21,9 @@ const MAX_PATTERN = 200;
 const MAX_RULES = 100;
 const MAX_INPUT = 65536; // bytes of subject text tested (head and tail of longer text)
 const MATCH_MS = 100;
+const BUDGET_MS = 5000; // total time for all rules, well under the 10 s hook timeout
+const RUN_DEFAULT_SEC = 3;
+const RUN_MAX_SEC = 7;
 const EVENTS = new Set(['PreToolUse', 'UserPromptSubmit']);
 const ACTIONS = new Set(['warn', 'block']);
 const FIELDS = ['command', 'path', 'prompt'];
@@ -71,20 +74,25 @@ function sandbox() {
   return ctx;
 }
 
-// True when the pattern matches `text`; false on no match, bad pattern, timeout or any error.
-function safeTest(src, text) {
+// 'match' | 'no' | 'unknown'. 'unknown' means the answer could not be established (time limit hit,
+// error, or text longer than two windows with no hit in either): block rules treat it as a hit.
+function testPattern(src, text) {
   try {
-    if (unsafePattern(src) || typeof text !== 'string') return false;
+    if (unsafePattern(src) || typeof text !== 'string') return 'unknown';
+    const long = text.length > 2 * MAX_INPUT;
     const subjects = text.length > MAX_INPUT ? [text.slice(0, MAX_INPUT), text.slice(-MAX_INPUT)] : [text];
     const c = sandbox();
     c.re = new RegExp(src);
     for (const s of subjects) {
       c.s = s;
-      if (vm.runInContext('re.test(s)', c, { timeout: MATCH_MS }) === true) return true;
+      if (vm.runInContext('re.test(s)', c, { timeout: MATCH_MS }) === true) return 'match';
     }
-    return false;
-  } catch { return false; }
+    return long ? 'unknown' : 'no';
+  } catch { return 'unknown'; }
 }
+
+// True when the pattern matches `text`; false otherwise (including undetermined).
+function safeTest(src, text) { return testPattern(src, text) === 'match'; }
 
 // Validate cfg.rules. Returns {rules: [normalised], warnings: [string]}; never throws.
 function loadRules(cfg) {
@@ -124,7 +132,7 @@ function loadRules(cfg) {
       }
       if (!Object.keys(patterns).length && !run) return bad('"match" needs at least one of command, path or prompt (or the rule needs "run")');
       seen.add(r.id);
-      const timeoutSec = Number(r.timeoutSec) > 0 ? Math.min(Number(r.timeoutSec), 60) : 10;
+      const timeoutSec = Number(r.timeoutSec) > 0 ? Math.min(Number(r.timeoutSec), RUN_MAX_SEC) : RUN_DEFAULT_SEC;
       out.rules.push({ id: r.id, event, action, message: r.message, tool: m.tool || null, patterns, run, timeoutSec });
     });
     if (raw.length > MAX_RULES) out.warnings.push(`only the first ${MAX_RULES} project rules are used.`);
@@ -159,16 +167,21 @@ function checkProjectRules(event, input, cfg, root) {
     const { rules, warnings } = loadRules(cfg);
     res.warnings.push(...warnings);
     const ti = (input && input.tool_input) || {};
+    const deadline = Date.now() + BUDGET_MS;
     for (const r of rules) {
       if (r.event !== event || !ruleOn(`project-rule:${r.id}`)) continue;
+      if (Date.now() > deadline) { res.warnings.push('project rules stopped early: the time budget was used up; remaining rules were not evaluated.'); break; }
+      let unknown = false;
+      const hit = (src, text) => { const t = testPattern(src, text); if (t === 'unknown') unknown = true; return t !== 'no'; };
       if (event === 'PreToolUse') {
         if (!toolMatches(r.tool, input.tool_name)) continue;
-        if (r.patterns.command !== undefined && !(typeof ti.command === 'string' && safeTest(r.patterns.command, ti.command))) continue;
+        if (r.patterns.command !== undefined && !(typeof ti.command === 'string' && hit(r.patterns.command, ti.command))) continue;
         if (r.patterns.path !== undefined) {
           const f = typeof ti.file_path === 'string' ? ti.file_path : null;
-          if (!f || !safeTest(r.patterns.path, relPath(f, root, input.cwd))) continue;
+          if (!f || !hit(r.patterns.path, relPath(f, root, input.cwd))) continue;
         }
-      } else if (r.patterns.prompt !== undefined && !safeTest(r.patterns.prompt, typeof input.prompt === 'string' ? input.prompt : '')) continue;
+      } else if (r.patterns.prompt !== undefined && !hit(r.patterns.prompt, typeof input.prompt === 'string' ? input.prompt : '')) continue;
+      if (unknown) res.warnings.push(`project rule "${r.id}": could not finish matching (input too long or pattern too slow), so it is treated as a match${r.action === 'block' ? ' and blocks' : ''}.`);
       if (r.run) {
         if (!accepted(root, r)) {
           let cli = 'trust-cli.js';
@@ -176,8 +189,8 @@ function checkProjectRules(event, input, cfg, root) {
           res.warnings.push(`project rule "${r.id}" was skipped: its command \`${r.run}\` has not been accepted on this machine. Review it, then accept it in your own terminal: ${cli}`);
           continue;
         }
-        const p = spawnSync(r.run, { shell: true, cwd: root, input: JSON.stringify(input), encoding: 'utf8', timeout: r.timeoutSec * 1000, maxBuffer: 1024 * 1024 });
-        if (p.error || p.status === 0) continue; // could not run, or the check passed: fail open
+        const p = spawnSync(r.run, { shell: true, cwd: root, input: JSON.stringify(input), encoding: 'utf8', timeout: Math.max(200, Math.min(r.timeoutSec * 1000, deadline + 2000 - Date.now())), maxBuffer: 1024 * 1024 });
+        if (p.error || p.signal || p.status === 0) continue; // could not run, or the check passed: fail open
       }
       if (r.action === 'block') { res.block = { rule: `project-rule:${r.id}`, message: r.message }; break; }
       res.notices.push(`ensemble-guards [project-rule:${r.id}]: ${r.message}`);
@@ -186,4 +199,4 @@ function checkProjectRules(event, input, cfg, root) {
   return res;
 }
 
-module.exports = { checkProjectRules, loadRules, unsafePattern, safeTest };
+module.exports = { testPattern, checkProjectRules, loadRules, unsafePattern, safeTest };

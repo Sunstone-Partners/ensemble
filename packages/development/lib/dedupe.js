@@ -23,6 +23,13 @@ function keyFor(input, scope) {
     let size;
     try { size = String(fs.statSync(input.transcript_path).size); } catch { return null; } // no size: cannot tell stops apart, so never dedupe
     parts.push(size);
+  } else if (event === 'UserPromptSubmit') {
+    // One prompt per (session, transcript size): the same hook registered by two plugins prints once,
+    // and a repeated prompt later (transcript grew) still gets its own message.
+    if (!input.session_id) return null;
+    let size;
+    try { size = String(fs.statSync(input.transcript_path).size); } catch { return null; }
+    parts.push(size);
   } else if (event === 'SessionStart') {
     // One session start per (session, source): the restore hook registered by two plugins runs once.
     if (!input.session_id) return null;

@@ -32,10 +32,10 @@ try {
   if (!g.disabled() && input && (input.tool_name === 'Write' || input.tool_name === 'Edit' || input.tool_name === 'MultiEdit')) {
     const root = g.projectDir(input);
     const res = g.checkEdit(input.tool_name, input.tool_input, g.loadConfig(root), input.cwd, root);
-    if (res && res.ask) { ask(input, res.message); process.exit(0); }
-    if (res) { say(input, res.message); process.exit(2); }
+    if (res && !res.ask) { say(input, res.message); process.exit(2); }
     const proj = g.checkProject('PreToolUse', input, g.loadConfig(root), root);
     if (proj.block) { say(input, proj.block.message); process.exit(2); }
+    if (res && res.ask) { ask(input, [res.message, ...proj.notes].join('\n')); process.exit(0); }
     note(input, proj.notes);
   }
   if (!g.disabled() && input && input.tool_name !== 'Write' && input.tool_name !== 'Edit' && input.tool_name !== 'MultiEdit') {

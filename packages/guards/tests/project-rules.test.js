@@ -152,3 +152,36 @@ test('checkProjectRules never throws on garbage', () => {
     expect(() => checkProjectRules('PreToolUse', { tool_name: 'Edit', tool_input: null }, cfg, proj)).not.toThrow();
   }
 });
+
+describe('review fixes', () => {
+  test('a built-in ask does not hide a project block rule', () => {
+    cfgFile({ rules: [{ id: 'no-mig', match: { path: '^db/migrations/' }, action: 'block', message: 'Migrations are frozen.' }] });
+    const r = spawnHook(PRE, edit('db/migrations/001.sql'));
+    expect(r.status).toBe(2);
+    expect(r.stderr).toMatch(/Migrations are frozen/);
+    cfgFile({ rules: [] });
+    expect(JSON.parse(spawnHook(PRE, edit('db/migrations/001.sql')).stdout).hookSpecificOutput.permissionDecision).toBe('ask');
+  });
+  test('run timeout is clamped under the hook timeout', () => {
+    const { rules } = loadRules({ rules: [{ id: 'a', match: { path: 'x' }, message: 'm', run: 'true', timeoutSec: 60 }, { id: 'b', match: { path: 'x' }, message: 'm', run: 'true' }] });
+    expect(rules[0].timeoutSec).toBeLessThanOrEqual(7);
+    expect(rules[1].timeoutSec).toBeLessThanOrEqual(3);
+  });
+  test('padding a command past the scan window cannot evade a block rule', () => {
+    cfgFile({ rules: [{ id: 'no-drop', match: { tool: 'Bash', command: 'DROP TABLE' }, action: 'block', message: 'No drops.' }] });
+    const pad = 'a'.repeat(100000);
+    expect(spawnHook(PRE, bash(`echo ${pad} DROP TABLE ${pad}`)).status).toBe(2);
+    expect(spawnHook(PRE, bash(`echo ${pad}${pad}${pad}`)).status).toBe(2); // undetermined: treated as a match
+    expect(spawnHook(PRE, bash(`echo ${pad}`)).status).toBe(0); // fully covered by the two windows
+    expect(spawnHook(PRE, bash('echo hi')).status).toBe(0);
+  });
+  test('UserPromptSubmit from two plugin copies prints once', () => {
+    const { claim } = require('../lib/dedupe');
+    const t = path.join(home, 'tr.jsonl'); fs.writeFileSync(t, '{}\n');
+    const input = { hook_event_name: 'UserPromptSubmit', session_id: 's1', transcript_path: t, prompt: 'p' };
+    expect(claim(input, { home })).toBe(true);
+    expect(claim(input, { home })).toBe(false);
+    fs.appendFileSync(t, '{"more":1}\n');
+    expect(claim(input, { home })).toBe(true);
+  });
+});
