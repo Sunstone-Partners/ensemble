@@ -287,8 +287,9 @@ function runChild(id, { kata, vars = {} }) {
       HOME: HARNESS_SCRATCH_ROOT,
       PATH: dirs.join(path.delimiter),
       LANG: 'en_US.UTF-8',
-      // Nothing outside the scratch tree: kata's daemon home, git state and temp files all
-      // land under HARNESS_SCRATCH_ROOT.
+      // kata's daemon home and git state land under HARNESS_SCRATCH_ROOT (HOME). Its temp files, including
+      // the daemon socket, land under TMPDIR, which is CHILD_TMPDIR: that is HARNESS_SCRATCH_ROOT only when
+      // the path is short enough, and otherwise a fallback directory outside it (see CHILD_TMPDIR above).
       TMPDIR: CHILD_TMPDIR,
       ...vars,
     },

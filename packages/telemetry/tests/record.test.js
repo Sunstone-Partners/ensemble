@@ -33,7 +33,7 @@ test('env opt-in records a command line', () => {
   expect(r.status).toBe(0);
   expect(r.stdout).toBe('');
   const [rec] = lines();
-  expect(rec).toEqual({ ts: expect.any(String), session_id: 's1', kind: 'command', name: 'ensemble:create-prd' });
+  expect(rec).toEqual({ ts: expect.any(String), session_id: 's1', kind: 'command', name: 'ensemble:create-prd', outcome: 'ok' });
   expect(Number.isNaN(Date.parse(rec.ts))).toBe(false);
 });
 
@@ -75,5 +75,57 @@ test('no leakage of prompt text, tool input or output', () => {
   }, env);
   const raw = fs.readFileSync(usage(), 'utf8');
   for (const s of ['hunter2', 'example.com', '/home/u', 'TOPSECRET', 'LEAKED', '99999']) expect(raw).not.toContain(s);
-  for (const rec of lines()) expect(Object.keys(rec).sort()).toEqual(['kind', 'name', 'session_id', 'ts']);
+  for (const rec of lines()) expect(Object.keys(rec).sort()).toEqual(['kind', 'name', 'outcome', 'session_id', 'ts']);
+});
+
+const failure = (extra = {}) => ({
+  hook_event_name: 'PostToolUseFailure', session_id: 'sf', tool_name: 'Skill',
+  tool_input: { skill: 'pytest', args: 'SECRET-ARGS /home/u/x' },
+  error: 'Command failed: LEAKED-ERROR me@example.com /home/u/secret', is_interrupt: false, ...extra,
+});
+
+test('successful tool rows carry outcome ok', () => {
+  run({ hook_event_name: 'PostToolUse', session_id: 's', tool_name: 'Skill', tool_input: { skill: 'pytest' } }, { ENSEMBLE_TELEMETRY: '1' });
+  expect(lines()[0].outcome).toBe('ok');
+});
+
+test('PostToolUseFailure records outcome error for skills and agents', () => {
+  const env = { ENSEMBLE_TELEMETRY: '1' };
+  const r = run(failure(), env);
+  expect(r.status).toBe(0);
+  expect(r.stdout).toBe('');
+  run(failure({ tool_name: 'Agent', tool_input: { subagent_type: 'architect', prompt: 'x' } }), env);
+  run(failure({ tool_name: 'Task', tool_input: { subagent_type: 'plan' } }), env);
+  expect(lines().map((l) => [l.kind, l.name, l.outcome])).toEqual([
+    ['skill', 'pytest', 'error'], ['agent', 'architect', 'error'], ['agent', 'plan', 'error'],
+  ]);
+});
+
+test('privacy: a failure row has exactly the allowed keys and none of the error or input text', () => {
+  run(failure({ tool_response: { content: 'LEAKED-RESPONSE' }, cwd: '/home/u/proj' }), { ENSEMBLE_TELEMETRY: '1' });
+  const raw = fs.readFileSync(usage(), 'utf8');
+  for (const s of ['LEAKED', 'SECRET-ARGS', 'example.com', '/home/u', 'Command failed']) expect(raw).not.toContain(s);
+  const [rec] = lines();
+  expect(Object.keys(rec).sort()).toEqual(['kind', 'name', 'outcome', 'session_id', 'ts']);
+  expect(rec).toEqual({ ts: expect.any(String), session_id: 'sf', kind: 'skill', name: 'pytest', outcome: 'error' });
+});
+
+test('failure hook is opt-in, ignores other tools and user interrupts, and fails open', () => {
+  run(failure());
+  expect(fs.existsSync(path.join(proj, '.ensemble'))).toBe(false);
+  const env = { ENSEMBLE_TELEMETRY: '1' };
+  run(failure({ tool_name: 'Bash', tool_input: { command: 'ls' } }), env);
+  run(failure({ is_interrupt: true }), env);
+  expect(fs.existsSync(usage())).toBe(false);
+  for (const bad of ['{nope', '', 'null']) expect(run(bad, env).status).toBe(0);
+});
+
+test('hooks.json wires PostToolUseFailure for Skill|Task|Agent beside PostToolUse', () => {
+  const cfg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'hooks', 'hooks.json'), 'utf8'));
+  const post = cfg.hooks.PostToolUse[0];
+  const fail = cfg.hooks.PostToolUseFailure[0];
+  expect(fail.matcher).toBe(post.matcher);
+  expect(fail.matcher).toBe('Skill|Task|Agent');
+  expect(fail.hooks).toEqual(post.hooks);
+  expect(fail.hooks[0].command).toContain('${CLAUDE_PLUGIN_ROOT}');
 });

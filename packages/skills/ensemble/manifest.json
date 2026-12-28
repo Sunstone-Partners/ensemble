@@ -404,6 +404,9 @@
     "doc-maintenance.js": [
       "packages/development/lib/doc-maintenance.js"
     ],
+    "docs-document.js": [
+      "packages/development/lib/docs-document.js"
+    ],
     "edit-check-state.js": [
       "packages/development/lib/edit-check-state.js"
     ],
