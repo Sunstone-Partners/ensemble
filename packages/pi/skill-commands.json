@@ -61,6 +61,7 @@
     "ensemble-feature": "ensemble-feature",
     "ensemble-fix-issue": "ensemble-fix-issue",
     "ensemble-fold-prompt": "ensemble-fold-prompt",
+    "ensemble-generate-docs": "ensemble-generate-docs",
     "ensemble-generate-feature-tests": null,
     "ensemble-generate-reqnroll-bindings": null,
     "ensemble-guard-rule": "ensemble-guard-rule",

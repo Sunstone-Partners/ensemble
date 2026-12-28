@@ -282,7 +282,7 @@ describe('validateConfig', () => {
 
     test('a file planted under .beads/ is still unexpected output (a redirect or config is never exempt)', () => {
       const { outputPaths, outputFiles } = validateConfig(repoYaml()).approvalSet;
-      const planted = ['redirect', 'config.yaml', 'metadata.json', '.local_version', 'planted', 'sub/beads.db-wal', 'beads.db-wal.evil',
+      const planted = ['beads.db-fsqlite-ns-x/redirect', 'beads.db-fsqlite-ns-x/sub/redirect', 'redirect', 'config.yaml', 'metadata.json', '.local_version', 'planted', 'sub/beads.db-wal', 'beads.db-wal.evil',
         '.br-db-openers-abc.lock.evil', '.br-db-openers-/x.lock', '.br-db-write-.lock/redirect', '.br-other-abc.lock', 'br-db-openers-abc.lock',
         'beads.db-wal/redirect', 'beads.db/planted', 'beads.db-wal/x'];
       for (const f of planted) expect(isAllowedOutput(`.beads/${f}`, outputPaths, outputFiles)).toBe(false);
@@ -290,19 +290,26 @@ describe('validateConfig', () => {
       expect(isAllowedOutput('other/.br-db-openers-abc.lock', outputPaths, outputFiles)).toBe(false);
     });
 
-    describe('a pattern in output_paths (one * in the last segment of a file entry)', () => {
-      test('is accepted with a literal directory and a literal part around the star', () => {
+    describe('a pattern (one * in the last segment of a file entry)', () => {
+      test('is refused in output_paths, with a message that points to output_files (the docs say output_paths takes directory prefixes only)', () => {
         const r = withOutput(['.beads/.br-db-*.lock']);
-        expect(r.problems).toEqual([]);
-        expect(r.approvalSet.outputPaths).toEqual(['.beads/.br-db-*.lock']);
+        expect(r.problems).toEqual([
+          'output_paths[0]: ".beads/.br-db-*.lock" is a pattern; output_paths entries are plain repo-relative directories or paths, so list a file pattern under output_files',
+        ]);
+        expect(withOutput(['*']).problems.length).toBe(1);
+        expect(withOutput(['a/*/b']).problems.length).toBe(1);
       });
 
-      test('matches one file name in that directory, never a path with a slash, a longer suffix or another directory', () => {
-        const paths = ['.beads/.br-db-*.lock'];
-        expect(isAllowedOutput('.beads/.br-db-abc123.lock', paths)).toBe(true);
-        expect(isAllowedOutput('.beads/.br-db-.lock', paths)).toBe(true);
+      test('a pattern left in output_paths never allows a file, even if one reaches the matcher', () => {
+        expect(isAllowedOutput('.beads/.br-db-abc123.lock', ['.beads/.br-db-*.lock'])).toBe(false);
+      });
+
+      test('is matched in output_files: one file name in that directory, never a path with a slash, a longer suffix or another directory', () => {
+        const files = ['.beads/.br-db-*.lock'];
+        expect(isAllowedOutput('.beads/.br-db-abc123.lock', [], files)).toBe(true);
+        expect(isAllowedOutput('.beads/.br-db-.lock', [], files)).toBe(true);
         for (const f of ['.beads/.br-db-abc.lock.x', '.beads/.br-db-a/b.lock', '.beads/x/.br-db-abc.lock', '.beads/.br-db-abc.lockx', '.br-db-abc.lock', 'x.beads/.br-db-abc.lock']) {
-          expect(isAllowedOutput(f, paths)).toBe(false);
+          expect(isAllowedOutput(f, [], files)).toBe(false);
         }
       });
 

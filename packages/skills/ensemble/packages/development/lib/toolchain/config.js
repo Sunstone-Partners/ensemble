@@ -3,7 +3,7 @@
 /**
  * Toolchain configuration resolution (TRD-2026-8d825f54 TRD-003, PRD REQ-009).
  *
- * Each of the 14 tool categories defined by the contracts in
+ * Each of the 15 tool categories defined by the contracts in
  * `packages/development/toolchain/categories/` selects exactly one adapter. `resolveCategory()`
  * applies a fixed precedence: project configuration (`.ensemble/toolchain.yaml`), then user
  * configuration (`$XDG_CONFIG_HOME/ensemble/toolchain.yaml`, see `./config-path.js`), then a
@@ -123,7 +123,7 @@ function loadToolchainConfigFile(filePath) {
  * Resolve the adapter selected for one tool category, applying the fixed precedence:
  * project config > user config > env-compat (host/workflow only) > detection > shipped default.
  *
- * @param {string} category one of the 14 toolchain categories
+ * @param {string} category one of the 15 toolchain categories
  * @param {object} [ctx]
  * @param {string} [ctx.projectRoot] defaults to `process.cwd()`
  * @param {NodeJS.ProcessEnv} [ctx.env] defaults to `process.env`
