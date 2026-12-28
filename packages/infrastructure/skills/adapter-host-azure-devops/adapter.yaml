@@ -234,7 +234,9 @@ capabilities:
     # against a live repository: a completed pull request is returned even after its branch was
     # deleted, the bare branch name and `refs/heads/<branch>` give the same result, and an
     # unknown branch gives an empty list with exit 0. The order when a branch has several pull
-    # requests has not been observed. `*` is the catch-all variant key.
+    # requests has not been observed. A pull request from a fork has `forkSource` set (null
+    # otherwise, confirmed live) and is left out: its branch only shares the name. `*` is the
+    # catch-all variant key.
     variants:
       headBranch:
         "*":
@@ -247,7 +249,7 @@ capabilities:
           - "--status"
           - all
           - "--query"
-          - "[].[to_string(pullRequestId), (repository.webUrl && join('', [repository.webUrl, '/pullrequest/', to_string(pullRequestId)])) || url, status, sourceRefName, targetRefName]"
+          - "[?forkSource == null].[to_string(pullRequestId), (repository.webUrl && join('', [repository.webUrl, '/pullrequest/', to_string(pullRequestId)])) || url, status, sourceRefName, targetRefName]"
           - "--output"
           - json
     parse:
@@ -399,7 +401,7 @@ capabilities:
   # work-item-linking CLI surface (GitHub has none at all, per `host.yaml`'s own comment on
   # this optional capability). No `--query`/`--output json` here: unlike `update`/`show`/
   # `create`/`list`, there is no publicly documented JSON shape for this subcommand's success
-  # output (and no `az` binary is installed in this environment to confirm one empirically), so
+  # output (and it has not been run live), so
   # this capability declares NO `parse` block at all rather than fabricate an `{id, workItemId}`
   # shape -- the runner returns the raw stdout as `data` (`mapAndValidateOutput`'s own
   # documented `!cap.parse -> {data: stdout}` behavior), the same choice
