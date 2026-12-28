@@ -341,7 +341,7 @@
     "ensemble/packages/development/toolchain/toolchain.default.yaml": "52cf91afe5ea2b1361f953fc139e12d79ac66046d1fca1b1cf2e7c5d672c029e",
     "ensemble/packages/development/skills/adapter-docs-site-folder/SKILL.md": "16ccc94913bf4f6b3c69122f9a4efbfa75b2dd4d4bde15254a299400bb53c363",
     "ensemble/packages/development/skills/adapter-docs-site-folder/adapter.yaml": "0b7c029040ed638895a420e1429ced07d79eac68c3e6c87941d0147a5c4c881e",
-    "ensemble/packages/development/skills/adapter-docs-site-folder/docs-folder.js": "e3a21d0e28c0fb5d3688c80830b5648beb03e4ebd42474ae93e806bc6c9d1a76",
+    "ensemble/packages/development/skills/adapter-docs-site-folder/docs-folder.js": "4eed08773895928d4693673d6df4330582427a7d849b39c1ad6ff328e5bc9705",
     "ensemble/packages/development/skills/adapter-dotnet/SKILL.md": "1903f45661652896fd59f10d51b91a79df9d23c6d7243466dd3d9af4ceda8381",
     "ensemble/packages/development/skills/adapter-dotnet/adapter.yaml": "f27e36d4ae43088f1327dc8d2162e999d491b51eed65b746ed7408c226710e7f",
     "ensemble/packages/development/skills/adapter-dotnet/run-test.js": "7c5fe59588f2c8a0608ba6f470a86d274d09d986e4f40f5d208d7e8704995923",
