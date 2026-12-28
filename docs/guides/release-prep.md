@@ -7,7 +7,7 @@ Contributors change content and do not bump; the maintainer runs this step.
 
 | Step | Who | When |
 |------|-----|------|
-| Change content in a PR into `dev` | Contributor | Every PR. No version edits and no bundle rebuild are needed. |
+| Change content in a PR into `dev` | Contributor | Every PR. No version edits. While `ENSEMBLE_BUNDLE_FRESHNESS` is the default `always`, a PR that changes bundle sources still commits a rebuilt bundle. |
 | Check for colliding PRs (`npm run pr:overlap`) | Contributor | Optional, before opening or updating a PR. |
 | Bump versions and rebuild the bundle (`npm run release:prep`) | Maintainer | At release time, on a branch from `dev`. |
 | PR into `main` | Maintainer | Carries the bumps and any rebuilt bundle. The release-bump gate checks them. |
