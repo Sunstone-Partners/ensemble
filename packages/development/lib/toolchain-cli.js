@@ -262,11 +262,12 @@ const CATEGORIES = [
   'container-deploy',
   'iac',
   'platform-cloud',
-  'package-runner'
+  'package-runner',
+  'docs-site'
 ];
 
 /**
- * Resolve every one of the 14 categories' adapter and source, passing `ctx` straight through
+ * Resolve every one of the categories' adapter and source, passing `ctx` straight through
  * to `resolveCategory()` for each one.
  *
  * Each category gets its own fresh `diagnostics` array merged into the `ctx` passed down to

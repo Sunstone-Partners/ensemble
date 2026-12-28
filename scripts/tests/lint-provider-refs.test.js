@@ -42,7 +42,7 @@ function seedInventory(root, extra = {}) {
   const base = {
     host: [], workflow: [], worktree: [], tracker: [], 'work-graph': [],
     'ci-local': [], review: [], lint: [], 'test-runner': [], 'e2e-quality': [],
-    'container-deploy': [], iac: [], 'platform-cloud': [], 'package-runner': []
+    'container-deploy': [], iac: [], 'platform-cloud': [], 'package-runner': [], 'docs-site': []
   };
   Object.assign(base, extra);
   const body = Object.entries(base)

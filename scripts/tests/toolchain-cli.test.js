@@ -28,7 +28,8 @@ const CATEGORIES = [
   'container-deploy',
   'iac',
   'platform-cloud',
-  'package-runner'
+  'package-runner',
+  'docs-site'
 ];
 
 const tempDirs = [];
@@ -109,7 +110,7 @@ function captureStderr(fn) {
 }
 
 describe('resolve/explain envelope shape', () => {
-  test('resolve(ctx) resolves every one of the 14 categories to the shipped default when no config or detection applies', () => {
+  test('resolve(ctx) resolves every one of the 15 categories to the shipped default when no config or detection applies', () => {
     const tmpProjectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'toolchain-cli-defaults-'));
     tempDirs.push(tmpProjectDir);
 
