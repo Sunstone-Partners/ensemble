@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.0.36
+
+- Adds the Codex guard hook: `bin/ensemble-codex-guard.js` and the installer modes `ensemble-codex-install --codex-hooks` / `--uninstall-codex-hooks`, which merge a PreToolUse (Bash) hook into `$CODEX_HOME/hooks.json`. A deny is printed as stdout JSON because Codex ignores exit codes. Documented limit: a hook that is killed at its 30-second timeout or cannot start prints nothing, and Codex allows the command.
+
 ## 6.0.35
 
 - Regenerated output for the `create-prd` ask-tool wording (`ask` in Pi and OMP, not `ask_user`).

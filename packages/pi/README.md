@@ -82,7 +82,7 @@ installed from a checkout, reports both: a once-per-session warning for case
 fires for a configured role or for an agent pinned with
 `task.agentModelOverrides`. Without the extension, OMP stays quiet.
 
-**Runtime coverage.** Tool-call guards are enforced on Pi by the extension's `tool_call` handler (parity result: `packages/pi-extension/tests/guard-entrypoint.test.ts`). The DoD stop gate is degraded on Pi: `agent_before_settle` can request a continuation but cannot deny a stop. Post-edit checks and the session handoff record are not supported on Pi and are not required for the first release. Per-runtime detail: see [`docs/guides/runtime-coverage.md`](../../docs/guides/runtime-coverage.md).
+**Runtime coverage.** Tool-call guards are enforced on Pi by the extension's `tool_call` handler (parity result: `packages/pi-extension/tests/guard-entrypoint.test.ts`). The DoD stop gate is not enforced on Pi: no gate runs there, and `agent_before_settle` cannot deny a stop. Post-edit checks and the session handoff record are not supported on Pi and are not required for the first release. Per-runtime detail: see [`docs/guides/runtime-coverage.md`](../../docs/guides/runtime-coverage.md).
 
 ## Generated Artifacts
 

@@ -36,12 +36,27 @@ describe('AC-009-1: deny-capable stop boundary (Claude Code)', () => {
 });
 
 describe('AC-009-2: continuation-only boundary (Pi)', () => {
-  test('is reported degraded, never enforced, and the difference is named', () => {
+  test('is reported not enforced, never enforced, and the difference is named', () => {
     const s = dodStatus('pi');
-    expect(s.level).toBe('degraded');
-    expect(s.level).not.toBe('enforced');
+    expect(s.level).toBe('not-enforced');
     expect(s.note).toMatch(/cannot deny a stop/);
     expect(s.note).toMatch(/not equivalent/);
+  });
+  test('no stop gate is wired into the Pi extension, so nothing runs there', () => {
+    const files = [];
+    const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p); else if (/\.(ts|js)$/.test(e.name)) files.push(p);
+    });
+    walk(path.join(__dirname, '..', '..', 'pi-extension', 'src'));
+    expect(files.length).toBeGreaterThan(0);
+    for (const f of files) {
+      const src = fs.readFileSync(f, 'utf8');
+      expect(src).not.toMatch(/stop-gate|dod-status|dodStatus|Definition-of-Done/i);
+    }
+    // The one Pi stop-boundary handler ends a lifecycle run; it returns nothing, so it requests no continuation.
+    const adapter = fs.readFileSync(path.join(__dirname, '..', '..', 'pi-extension', 'src', 'lifecycle', 'adapter.ts'), 'utf8');
+    expect(adapter).toMatch(/handleBeforeSettle\(event: AgentBeforeSettleEvent, ctx: ExtensionContext\): void;/);
   });
 });
 

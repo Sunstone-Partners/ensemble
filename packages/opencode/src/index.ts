@@ -75,7 +75,7 @@ const { createHookBridge, discoverHooksFiles, parseHooksJson } = require("./hook
 /** Ensemble ecosystem metadata */
 const ENSEMBLE_META = {
   name: "ensemble-opencode" as const,
-  version: "5.4.5" as const,
+  version: "5.4.6" as const,
   ecosystem: "ensemble" as const,
   runtime: "opencode" as const,
   agents: 28,

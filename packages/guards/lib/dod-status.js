@@ -11,10 +11,10 @@ const STATUS = {
     note: 'The stop boundary can deny; a failing accepted DoD command keeps the agent working.',
   },
   pi: {
-    level: 'degraded',
-    mechanism: 'agent_before_settle (continuation request only)',
-    note: 'Pi cannot deny a stop: agent_before_settle can append entries and request one continuation, and an '
-      + 'unconditional continuation loops. This is not equivalent to Claude Code\'s exit 2 and must not be counted as parity.',
+    level: 'not-enforced',
+    mechanism: 'none: the Pi extension wires no stop gate; its agent_before_settle handler only ends a lifecycle run as failed on an error outcome',
+    note: 'No DoD gate runs on Pi, and the stop boundary could not enforce one: agent_before_settle cannot deny a stop, '
+      + 'it can only request a continuation, and an unconditional continuation loops. This is not equivalent to Claude Code\'s exit 2; do not count it as parity.',
   },
   opencode: {
     level: 'not-enforced',

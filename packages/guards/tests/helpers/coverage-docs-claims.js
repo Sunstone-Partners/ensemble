@@ -33,10 +33,10 @@ function violations({ guide, readme }) {
   // AC-008-3 / AC-008-4: DoD rows.
   const dod = (n) => rowOf(rest, n);
   if (!/Enforced/.test(dod('Claude Code'))) v.push('AC-008-3: Claude Code DoD must be Enforced');
-  if (!/Degraded/.test(dod('Pi')) || /\bEnforced\b/.test(dod('Pi'))) v.push('AC-008-3: Pi DoD must be Degraded, not Enforced');
+  if (!/Not enforced/.test(dod('Pi')) || /\bEnforced\b/.test(dod('Pi'))) v.push('AC-008-3: Pi DoD must be Not enforced, not Enforced');
   if (!/Not enforced/.test(dod('OpenCode')) || /\bEnforced\b/.test(dod('OpenCode'))) v.push('AC-008-4: OpenCode DoD must be Not enforced');
   if (/\bEnforced\b/.test(dod('Codex'))) v.push('AC-008-2: Codex DoD must not be claimed enforced');
-  if (!/Pi[^.\n]*degraded/i.test(readme) || !/OpenCode[^.\n]*not enforced/i.test(readme)) v.push('AC-008-3: README must state Pi degraded and OpenCode not enforced');
+  if (!/\bPi is not enforced/i.test(readme) || !/OpenCode[^.\n]*not enforced/i.test(readme)) v.push('AC-008-3: README must state Pi not enforced and OpenCode not enforced');
   if (/DoD[^.\n]*(armed|enforced) on (Pi|OpenCode)/i.test(readme)) v.push('AC-008-4: README implies the DoD gate is armed');
   return v;
 }

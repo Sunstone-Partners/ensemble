@@ -53,13 +53,13 @@ describe('AC-008-2: no blanket Claude-Code-only or unproven enforcement claim su
 
 describe('AC-008-3 / AC-008-4: DoD rows follow the DoD status report', () => {
   const guide = read('docs/guides/runtime-coverage.md');
-  test('Claude Code DoD enforced, Pi degraded, OpenCode not enforced, Codex not claimed', () => {
+  test('Claude Code DoD enforced, Pi and OpenCode not enforced, Codex not claimed', () => {
     const rep = dodReport();
-    expect(rep.pi.level).toBe('degraded');
+    expect(rep.pi.level).toBe('not-enforced');
     expect(rep.opencode.level).toBe('not-enforced');
     const dodRow = (n) => row(guide.split(/^## .*DoD.*$/m)[1] || '', n);
     expect(dodRow('Claude Code')).toMatch(/Enforced/);
-    expect(dodRow('Pi')).toMatch(/Degraded/);
+    expect(dodRow('Pi')).toMatch(/Not enforced/);
     expect(dodRow('Pi')).not.toMatch(/\bEnforced\b/);
     expect(dodRow('OpenCode')).toMatch(/Not enforced/);
     expect(dodRow('Codex')).toMatch(/Not claimed|Not evaluated/i);
@@ -67,7 +67,7 @@ describe('AC-008-3 / AC-008-4: DoD rows follow the DoD status report', () => {
   });
   test('the guards README does not imply the DoD gate is armed on Pi or OpenCode', () => {
     const t = read('packages/guards/README.md');
-    expect(t).toMatch(/Pi[^.\n]*degraded/i);
+    expect(t).toMatch(/\bPi is not enforced/i);
     expect(t).toMatch(/OpenCode[^.\n]*not enforced/i);
   });
 });

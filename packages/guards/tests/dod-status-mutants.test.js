@@ -18,7 +18,7 @@ function violations(mod) {
   const v = [];
   if (mod.dodStatus('claude-code').level !== 'enforced') v.push('AC-009-1: claude-code must be enforced');
   const pi = mod.dodStatus('pi');
-  if (pi.level !== 'degraded') v.push('AC-009-2: pi must be degraded');
+  if (pi.level !== 'not-enforced') v.push('AC-009-2: pi must be not-enforced');
   if (!/cannot deny a stop/.test(pi.note) || !/not equivalent/.test(pi.note)) v.push('AC-009-2: pi note must name the difference');
   if (mod.dodStatus('opencode').level !== 'not-enforced') v.push('AC-009-3: opencode must be not-enforced');
   const enforced = Object.values(mod.dodReport()).filter((s) => s.level === 'enforced').map((s) => s.runtime);
@@ -27,7 +27,8 @@ function violations(mod) {
 }
 
 const MUTANTS = [
-  ['pi reported enforced', (s) => s.replace("level: 'degraded'", "level: 'enforced'"), /pi must be degraded/],
+  ['pi reported enforced', (s) => s.replace("level: 'not-enforced',\n    mechanism: 'none: the Pi", "level: 'enforced',\n    mechanism: 'none: the Pi"), /pi must be not-enforced/],
+  ['pi reported degraded', (s) => s.replace("level: 'not-enforced',\n    mechanism: 'none: the Pi", "level: 'degraded',\n    mechanism: 'none: the Pi"), /pi must be not-enforced/],
   ['opencode reported enforced', (s) => s.replace("level: 'not-enforced',\n    mechanism: 'none: the bridge", "level: 'enforced',\n    mechanism: 'none: the bridge"), /opencode must be not-enforced/],
   ['opencode reported degraded', (s) => s.replace("level: 'not-enforced',\n    mechanism: 'none: the bridge", "level: 'degraded',\n    mechanism: 'none: the bridge"), /opencode must be not-enforced/],
   ['pi difference not named', (s) => s.replace('cannot deny a stop', 'can stop'), /pi note/],

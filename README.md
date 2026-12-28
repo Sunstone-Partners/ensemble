@@ -484,7 +484,7 @@ Skill directories use the bare technology name. The tree has 58 source skill dir
 
 Pi generation prunes stale output only when a file carries the generator's own marker, so hand-authored files survive.
 
-**Runtime coverage.** Tool-call guards are enforced on Claude Code, OpenCode (the plugin API with `tool.execute.before`; not verified on OpenCode 2), Pi and (once installed) Codex, as shown by each runtime's parity suite. The DoD stop gate is enforced on Claude Code only (Pi degraded, OpenCode not enforced). Post-edit checks and the handoff record run on Claude Code only and are not supported on Pi, Codex or OpenCode. Per-runtime mechanism and parity result: see [`docs/guides/runtime-coverage.md`](docs/guides/runtime-coverage.md).
+**Runtime coverage.** Tool-call guards are enforced on Claude Code, OpenCode (the plugin API with `tool.execute.before`; not verified on OpenCode 2), Pi and (once installed) Codex, as shown by each runtime's parity suite. The DoD stop gate is enforced on Claude Code only (Pi and OpenCode not enforced). Post-edit checks and the handoff record run on Claude Code only and are not supported on Pi, Codex or OpenCode. Per-runtime mechanism and parity result: see [`docs/guides/runtime-coverage.md`](docs/guides/runtime-coverage.md).
 
 ### OpenCode support
 

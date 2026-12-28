@@ -9,7 +9,8 @@ const sub = (key, from, to) => (d) => {
   return next;
 };
 const MUTANTS = [
-  ['DoD: Pi claimed Enforced', sub('guide', /\| Pi \| Degraded \|/, '| Pi | Enforced |'), /Pi DoD must be Degraded/],
+  ['DoD: Pi claimed Enforced', sub('guide', /\| Pi \| Not enforced \|/, '| Pi | Enforced |'), /Pi DoD must be Not enforced/],
+  ['DoD: Pi claimed Degraded', sub('guide', /\| Pi \| Not enforced \|/, '| Pi | Degraded |'), /Pi DoD must be Not enforced/],
   ['DoD: OpenCode claimed Enforced', sub('guide', /\| OpenCode \| Not enforced \|/, '| OpenCode | Enforced |'), /OpenCode DoD must be Not enforced/],
   ['DoD: OpenCode claimed Degraded', sub('guide', /\| OpenCode \| Not enforced \|/, '| OpenCode | Degraded |'), /OpenCode DoD must be Not enforced/],
   ['DoD: Codex claimed Enforced', sub('guide', /\| Codex \| Not claimed \|/, '| Codex | Enforced |'), /Codex DoD must not be claimed/],
@@ -17,7 +18,7 @@ const MUTANTS = [
   ['tool guards: parity citation dropped', sub('guide', /(\| Pi \| Enforced \|[^\n]*?)Parity result:/, '$1Result:'), /Pi row does not cite a parity result/],
   ['tool guards: cited parity test does not exist', sub('guide', 'guard-tool-call.test.ts', 'no-such-parity.test.ts'), /missing file .*no-such-parity/],
   ['tool guards: proven runtime not stated Enforced', sub('guide', /\| Codex \| Enforced once installed \|/, '| Codex | Not enforced |'), /Codex passes parity but its row is not stated Enforced/],
-  ['README: Pi degraded wording removed', sub('readme', /Pi is degraded/, 'Pi is enforced'), /README must state Pi degraded/],
+  ['README: Pi not-enforced wording removed', sub('readme', /Pi is not enforced/, 'Pi is enforced'), /README must state Pi not enforced/],
   ['README: implies DoD armed on OpenCode', sub('readme', /OpenCode is not enforced/, 'DoD is armed on OpenCode; OpenCode is not enforced'), /implies the DoD gate is armed/],
 ];
 

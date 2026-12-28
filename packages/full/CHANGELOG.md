@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 10.7.4: bundles the cross-runtime guard parity changes: the Codex guard hook (`ensemble-codex` 6.0.36), the guard failure policy and the Pi definition-of-done row (`ensemble-guards` 5.3.2), and the OpenCode bridge (`ensemble-opencode` 5.4.6).
 - 10.7.3: bundles the `create-prd` fixes: the ask-tool wording per runtime and the `--from-meeting` extraction note and test (see the `ensemble-product` 7.2.1 entry).
 - 10.7.2: bundles the `create-prd` grill-me session (see the `ensemble-product` changelog).
 - The bundle registers the ensemble-guards hooks (`PreToolUse` protected-branch, bypass-flag, br-close and trust-self-accept rules; `Stop`/`SubagentStop` DoD gate) and mirrors their scripts, libs and `trust-runtime/`. The `PermissionRequest` permitter is unchanged. `npm run validate` fails if any file `hooks.json` loads is missing from the bundle. Installing both `ensemble-full` and `ensemble-guards` is safe: the hooks dedupe.
