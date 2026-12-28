@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 10.7.5: bundles the `docs-site` folder adapter fixes (ensemble-development 7.12.4).
 - 10.7.4: bundles the rebuilt lifecycle hook bundle (ensemble-lifecycle 7.1.5) and the local CI gate test fixes (ensemble-development 7.12.3; the evals workdir guard also accepts a workdir under a HOME that is itself under the temp directory).
 - 10.7.3: bundles the `create-prd` fixes: the ask-tool wording per runtime and the `--from-meeting` extraction note and test (see the `ensemble-product` 7.2.1 entry).
 - 10.7.2: bundles the `create-prd` grill-me session (see the `ensemble-product` changelog).
