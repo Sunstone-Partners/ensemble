@@ -150,6 +150,29 @@ function releaseFieldsAgree(root, version) {
   return true;
 }
 
+/** The JSON with every workspace/root `version` removed, so only dependency-level differences remain. */
+function withoutWorkspaceVersions(json) {
+  const copy = JSON.parse(JSON.stringify(json));
+  delete copy.version;
+  if (copy.packages) {
+    for (const key of Object.keys(copy.packages)) {
+      if (key === '' || (key.startsWith('packages/') && !key.includes('node_modules'))) delete copy.packages[key].version;
+    }
+  }
+  return copy;
+}
+
+/** True when `rel` differs from the base in more than version fields (or when that cannot be told). */
+function depsChangedBeyondVersions(root, baseRef, rel) {
+  const base = readJsonAtBase(root, baseRef, rel);
+  if (!base || !exists(root, rel)) return true;
+  try {
+    return JSON.stringify(withoutWorkspaceVersions(base)) !== JSON.stringify(withoutWorkspaceVersions(readJson(root, rel)));
+  } catch {
+    return true;
+  }
+}
+
 function bundleNeedsRebuild(files) {
   return files.some((f) => BUNDLE_INPUTS.some((p) => f === p || f.startsWith(p)));
 }
@@ -168,7 +191,11 @@ function plan({ root, baseRef, level, files, extraChanged = [] }) {
   // The bundle inlines agent-core's dependencies, so a change to the lockfile or to agent-core's package.json can
   // change the bundle although no package has a content change (a package's own package.json is not content).
   // Treat it as a lifecycle-claude change so the rebuild and the bump are not skipped; the rebuild itself decides.
-  const bundleDepsChanged = fileList.some((f) => f === 'package-lock.json' || f === 'packages/agent-core/package.json');
+  // Version fields are what this script itself writes, so a diff that is only versions must not count: otherwise a
+  // second run after the release commit would bump lifecycle-claude again.
+  const bundleDepsChanged = ['package-lock.json', 'packages/agent-core/package.json'].some(
+    (f) => fileList.includes(f) && depsChangedBeyondVersions(root, baseRef, f),
+  );
   const implied = bundleDepsChanged && exists(root, 'packages/lifecycle-claude/package.json') ? ['lifecycle-claude'] : [];
   const changed = [...new Set([...contentChangedPackages({ files: fileList }), ...extraChanged, ...implied])].sort();
   const warnings = [];

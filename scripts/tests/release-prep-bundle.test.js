@@ -275,6 +275,30 @@ describe('release-prep bundle rebuild', () => {
     expect(read(root, 'package.json')).toContain('"version": "1.0.1"');
   });
 
+  test('a lockfile that only carries this script\'s own version writes does not imply a lifecycle-claude change', () => {
+    const root = fixture();
+    const lock = (v) => json({
+      lockfileVersion: 3,
+      packages: { '': { name: 'fixture-root', version: v }, 'packages/full': { name: 'ensemble-full', version: v } },
+    });
+    commit(root, { 'package-lock.json': lock('1.0.0') }, 'add lockfile');
+    git(root, 'branch', '-f', 'main', 'HEAD'); // the lockfile is part of the base
+    commit(root, { 'packages/full/README.md': 'full changed\n' }, 'PR on full only');
+    expect(run(root)).toBe(0);
+    expect(read(root, 'packages/lifecycle-claude/package.json')).toContain('"version": "1.0.0"');
+    git(root, 'add', '-A');
+    git(root, 'commit', '-q', '-m', 'release prep');
+    expect(read(root, 'package-lock.json')).toContain('1.0.1'); // the script wrote the lockfile
+    fs.rmSync(path.join(root, BUILD_RAN), { force: true });
+    logSpy.mockClear();
+
+    expect(run(root)).toBe(0);
+
+    expect(read(root, 'packages/lifecycle-claude/package.json')).toContain('"version": "1.0.0"');
+    expect(fs.existsSync(path.join(root, BUILD_RAN))).toBe(false); // no rebuild
+    expect(output(logSpy)).toMatch(/Nothing to do/);
+  });
+
   test('an idempotent second run does not rebuild', () => {
     const root = fixture();
     commit(root, { [INPUT_FILES.main]: 'main v2\n' }, 'PR A');
