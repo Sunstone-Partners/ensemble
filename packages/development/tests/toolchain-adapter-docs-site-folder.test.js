@@ -231,6 +231,79 @@ describe('docs-folder.js', () => {
   });
 });
 
+describe('docs-folder.js: index keys, symbolic links and unsafe folders (br-8oh7b)', () => {
+  const upsertArgs = (key, extra = []) => {
+    const file = writeDocument('doc.md', '# a\n');
+    return ['upsert', '--file', file, '--key', key, '--kind', 'guide', '--hash', 'aa', ...extra];
+  };
+
+  test.each(['constructor'])('the key %s is an ordinary key: absent, then created, then removed', (key) => {
+    expect(script('remove', '--key', key).json).toEqual({ status: 'absent', key });
+    expect(script(...upsertArgs(key)).json.action).toBe('created');
+    expect(script(...upsertArgs(key)).json.action).toBe('unchanged');
+    expect(script('remove', '--key', key).json).toEqual({ status: 'removed', key });
+  });
+
+  test('a symlinked folder that leaves the project is refused, and nothing is written outside', () => {
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'docs-site-outside-')));
+    try {
+      fs.mkdirSync(path.join(project, 'docs'), { recursive: true });
+      fs.symlinkSync(outside, path.join(project, 'docs', 'generated'));
+      const r = script(...upsertArgs('alpha'));
+      expect(r.status).toBe(2);
+      expect(r.stderr).toMatch(/resolves outside/);
+      expect(fs.readdirSync(outside)).toEqual([]);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test('a symlinked kind directory is refused for upsert and for remove, and the file outside survives', () => {
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'docs-site-outside-')));
+    try {
+      expect(script(...upsertArgs('alpha')).status).toBe(0);
+      fs.writeFileSync(path.join(outside, 'alpha.md'), 'precious');
+      fs.rmSync(path.join(project, 'docs', 'generated', 'guide'), { recursive: true });
+      fs.symlinkSync(outside, path.join(project, 'docs', 'generated', 'guide'));
+      const up = script(...upsertArgs('beta'));
+      expect(up.status).toBe(2);
+      expect(up.stderr).toMatch(/resolves outside/);
+      expect(fs.existsSync(path.join(outside, 'beta.md'))).toBe(false);
+      const rm = script('remove', '--key', 'alpha');
+      expect(rm.status).toBe(2);
+      expect(fs.readFileSync(path.join(outside, 'alpha.md'), 'utf8')).toBe('precious');
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test('a document that is a dangling symlink is not written through', () => {
+    const outsideFile = path.join(fs.realpathSync(os.tmpdir()), `docs-site-dangling-${process.pid}.md`);
+    fs.mkdirSync(path.join(project, 'docs', 'generated', 'guide'), { recursive: true });
+    fs.symlinkSync(outsideFile, path.join(project, 'docs', 'generated', 'guide', 'alpha.md'));
+    try {
+      expect(script(...upsertArgs('alpha')).status).toBe(2);
+      expect(fs.existsSync(outsideFile)).toBe(false);
+    } finally {
+      fs.rmSync(outsideFile, { force: true });
+    }
+  });
+
+  test.each(['.', './', '.git', '.git/docs', '.GIT', './.git/x'])('the configured folder %s is refused', (folder) => {
+    fs.mkdirSync(path.join(project, '.ensemble'), { recursive: true });
+    fs.writeFileSync(path.join(project, '.ensemble', 'docs.yaml'), `folder: ${folder}\n`);
+    const r = script('list');
+    expect(r.status).toBe(2);
+    expect(r.stderr).toMatch(/must be a folder of its own/);
+  });
+
+  test('a folder that merely starts with a dot or contains git is still allowed', () => {
+    fs.mkdirSync(path.join(project, '.ensemble'), { recursive: true });
+    fs.writeFileSync(path.join(project, '.ensemble', 'docs.yaml'), 'folder: .docs/gitbook\n');
+    expect(script(...upsertArgs('alpha')).json.path).toBe('.docs/gitbook/guide/alpha.md');
+  });
+});
+
 describe('through toolchain-cli', () => {
   test('docs-site resolves to the shipped default', () => {
     expect(cli('resolve').data['docs-site']).toEqual({ adapter: 'folder', source: 'default' });
