@@ -12,6 +12,9 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { main, bundleNeedsRebuild, BUNDLE_INPUTS, BUNDLE_BUILD, AGENT_CORE_BUILD } = require('../release-prep');
 
+// Real npm builds and git subprocesses run in these tests; jest's 5s default is too tight on a loaded runner.
+jest.setTimeout(60000);
+
 const FIXTURE_PARENT = path.join(os.homedir(), '.omp', 'ensemble-tests');
 const BUNDLE = 'packages/lifecycle-claude/bundle/lifecycle.cjs';
 const PKG_NAME = '@sunstone-partners/ensemble-lifecycle';

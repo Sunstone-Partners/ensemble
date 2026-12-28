@@ -74,7 +74,10 @@ function formatReport(overlaps, branch) {
   return lines.join('\n');
 }
 
-const defaultExec = (cmd, args) => execFileSync(cmd, args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+// maxBuffer: a listing of 200 PRs with their file lists can pass Node's 1 MiB default, which would surface as a
+// misleading "gh failed" message and skip the check.
+const defaultExec = (cmd, args) =>
+  execFileSync(cmd, args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
 
 /** Returns the exit code, always 0. */
 function run({ exec = defaultExec, log = console.log } = {}) {

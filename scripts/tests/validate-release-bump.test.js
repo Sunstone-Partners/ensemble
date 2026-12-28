@@ -15,7 +15,9 @@ const REAL_ROOT = path.join(__dirname, '..', '..');
 // Throwaway fixture repos, removed in afterAll. Override the location with ENSEMBLE_TEST_SCRATCH.
 const SCRATCH = process.env.ENSEMBLE_TEST_SCRATCH || path.join(os.homedir(), '.omp', 'ensemble-tests');
 
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
+const CLEAN_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+// No inherited GIT_DIR/GIT_INDEX_FILE (as under a git hook), and no signing, so fixture commands stay in the fixture.
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', env: CLEAN_ENV });
 const write = (root, rel, content) => {
   const abs = path.join(root, rel);
   fs.mkdirSync(path.dirname(abs), { recursive: true });

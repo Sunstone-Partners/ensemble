@@ -25,12 +25,15 @@ const VERSION_FILES = [
   '.claude-plugin/marketplace.json',
 ];
 
+const CLEAN_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+// Inherited GIT_* variables (as under a git hook) would point these commands at the real repo; signing is off so a
+// global gpgsign setting cannot break the fixture commits.
 const git = (cwd, ...args) =>
-  execFileSync('git', args, {
+  execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], {
     cwd,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' },
+    env: { ...CLEAN_ENV, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' },
   }).trim();
 
 const writeJson = (file, data) => {

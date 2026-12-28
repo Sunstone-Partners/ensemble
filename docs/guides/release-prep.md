@@ -71,6 +71,9 @@ by `release:prep`, when any input changed since the base ref:
 - `packages/lifecycle-claude/src/`
 - `packages/lifecycle-claude/scripts/build.mjs`
 - `packages/lifecycle-claude/bundle/BUN_VERSION`
+- `package-lock.json` and `packages/agent-core/package.json` (a dependency bump changes the bundled bytes)
+- `packages/agent-core/src/index.ts`, `packages/agent-core/src/type-guards.ts` and
+  `packages/agent-core/src/new-feature/types.ts`
 - `packages/agent-core/src/lifecycle-hooks/`
 - `packages/pi-extension/src/lifecycle/`
 

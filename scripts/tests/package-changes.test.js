@@ -16,7 +16,9 @@ const REAL_ROOT = path.join(__dirname, '..', '..');
 // Throwaway fixture repos, removed in afterAll. Override the location with ENSEMBLE_TEST_SCRATCH.
 const SCRATCH = process.env.ENSEMBLE_TEST_SCRATCH || path.join(os.homedir(), '.omp', 'ensemble-tests');
 
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
+const CLEAN_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+// No inherited GIT_DIR/GIT_INDEX_FILE (as under a git hook), and no signing, so fixture commands stay in the fixture.
+const git = (cwd, ...args) => execFileSync('git', ['-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', env: CLEAN_ENV });
 const write = (root, rel, content) => {
   const abs = path.join(root, rel);
   fs.mkdirSync(path.dirname(abs), { recursive: true });
@@ -62,6 +64,12 @@ describe('isVersionFile', () => {
     expect(lib.isVersionFile('packages/core/package.json')).toBe(true);
     expect(lib.isVersionFile('packages/core/.claude-plugin/plugin.json')).toBe(true);
     expect(lib.isVersionFile('packages/core/agents/a.md')).toBe(false);
+    // nested or look-alike names are content, not the package's own version files
+    expect(lib.isVersionFile('packages/core/tests/fixtures/package.json')).toBe(false);
+    expect(lib.isVersionFile('packages/core/skills/x/package.json')).toBe(false);
+    expect(lib.isVersionFile('packages/core/my-package.json')).toBe(false);
+    expect(lib.isVersionFile('packages/core/other/.claude-plugin/plugin.json')).toBe(false);
+    expect(lib.contentChangedPackages({ files: ['packages/core/tests/fixtures/package.json'] })).toEqual(['core']);
     expect(lib.isVersionFile('packages/core/.claude-plugin/marketplace.json')).toBe(false);
   });
 });

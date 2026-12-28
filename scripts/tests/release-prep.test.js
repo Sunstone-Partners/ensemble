@@ -26,8 +26,9 @@ const PKGS = ['a', 'b', 'c'];
 jest.setTimeout(60000);
 
 const json = (v) => `${JSON.stringify(v, null, 2)}\n`;
-const sh = (cwd, cmd, args) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-const git = (root, ...args) => sh(root, 'git', args);
+const CLEAN_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
+const sh = (cwd, cmd, args) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: CLEAN_ENV });
+const git = (root, ...args) => sh(root, 'git', ['-c', 'commit.gpgsign=false', ...args]);
 const abs = (root, rel) => path.join(root, rel);
 const read = (root, rel) => fs.readFileSync(abs(root, rel), 'utf8');
 const readJson = (root, rel) => JSON.parse(read(root, rel));

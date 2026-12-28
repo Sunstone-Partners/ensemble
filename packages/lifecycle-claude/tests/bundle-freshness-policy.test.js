@@ -196,15 +196,22 @@ try {
 } catch (err) {
   controlProblem = `control child did not produce a usable report: ${err.message}`;
 }
+const removeScratch = () => fs.rmSync(scratch.root, { recursive: true, force: true });
+// Registered at file level, not inside the describe: jest skips a describe's hooks when all its tests are skipped,
+// which would leak the scratch tree whenever the control run is skipped. The exit hook covers a throw below.
+afterAll(removeScratch);
+process.once('exit', removeScratch);
 if (!controlProblem && !controlSkipped) {
-  const bundle = path.join(scratch.pkgCopy, 'bundle', 'lifecycle.cjs');
-  fs.writeFileSync(bundle, `${fs.readFileSync(bundle, 'utf8')}// stale\n`);
+  try {
+    const bundle = path.join(scratch.pkgCopy, 'bundle', 'lifecycle.cjs');
+    fs.writeFileSync(bundle, `${fs.readFileSync(bundle, 'utf8')}// stale\n`);
+  } catch (err) {
+    removeScratch();
+    throw err;
+  }
 }
 
 describe('the freshness test in lifecycle.test.js, run against a stale bundle', () => {
-  afterAll(() => {
-    fs.rmSync(scratch.root, { recursive: true, force: true });
-  });
 
   if (controlProblem) {
     test('the control run (unmodified bundle) passes the freshness test, so the stale-bundle proofs can run', () => {

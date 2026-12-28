@@ -45,6 +45,9 @@ const BUNDLE_INPUTS = [
   'packages/lifecycle-claude/src/',
   'packages/lifecycle-claude/scripts/build.mjs',
   'packages/lifecycle-claude/bundle/BUN_VERSION',
+  // The bundle inlines agent-core's dependencies (js-yaml), so a dependency bump changes its bytes.
+  'package-lock.json',
+  'packages/agent-core/package.json',
   'packages/agent-core/src/index.ts',
   'packages/agent-core/src/type-guards.ts',
   'packages/agent-core/src/new-feature/types.ts',

@@ -33,8 +33,12 @@ function changedFiles(root, baseRef) {
   return git(root, ['diff', '--name-only', `${baseRef}...HEAD`]).split('\n').filter(Boolean);
 }
 
+// A package's own version files only: nested files such as packages/<name>/tests/fixtures/package.json or
+// packages/<name>/my-package.json are content, so changing them still demands a version bump.
+const VERSION_FILE = /^packages\/[^/]+\/(?:package\.json|\.claude-plugin\/plugin\.json)$/;
+
 function isVersionFile(file) {
-  return file.endsWith('package.json') || file.endsWith('.claude-plugin/plugin.json');
+  return VERSION_FILE.test(file);
 }
 
 /** Map of package dir name -> { content: boolean } for every package any file touches. */
