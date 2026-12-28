@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [7.1.5]
+
+### Fixed
+- Rebuilt the bundle: 7.1.4 was built before the `via` field was added to trust records (`trust-store-io.ts`), so the committed bundle did not match a fresh build. The freshness test now runs wherever `npm ci` has run, because the exact bun in `bundle/BUN_VERSION` is a devDependency, and it fails instead of skipping when `CI` is set and that bun is missing. The test finds that bun without `node_modules/.bin/bun`, which npm 12 leaves a stub (it does not run bun's postinstall) and which `npm run` puts ahead of a good bun on PATH: it uses a PATH entry outside `node_modules/.bin`, then the platform binary under `node_modules/@oven`.
+
 ## [7.1.4]
 
 ### Changed

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- 7.12.3: the local CI gate no longer fails the same seven tests on every PR. The tests that expect a scratch path under the OS temp directory to be refused now choose a home and a temp directory that are not nested (the gate puts `TMPDIR` inside its scratch `HOME`, where every temp path is allowed); a home under the temp directory is still allowed (#634). The kata harness test gives its child a TMPDIR short enough for kata's unix socket (103 characters at most on macOS), which the gate's long scratch HOME exceeded. The implement-verify test for the shipped npm adapter no longer waits for npm's `> name@version test` banner, which npm 12 prints to stderr, and asserts on a marker the project's own test script prints.
+
 ### Added
 
 - Edit-check and handoff gaps (epic br-o4kg6, .1-.7 and .9): ESLint stylish output is attributed to the edited file (.1); an unaccepted check reports "did not run" with the exact accept command (.2); the handoff record lists unresolved and skipped checks, by name, capped at 20 (.3); the restored context says how to run `ensemble handoff note`, and notes survive across sessions on the same worktree and branch (.4); a debug-statement warning on changed lines, patterns editable under `debugStatements` in `checks.json` (.5); checks accept `scope: "project"` and `checks-propose` suggests tsc, mypy, go vet and cargo check (.6); all checks share a 50 s budget (`ENSEMBLE_EDIT_CHECK_BUDGET_SEC`) under the 60 s hook limit (.7); the user-wide handoff off switch also reads `<XDG config>/ensemble/handoff.json` (.9). Known gap: when an accepted check returns diagnostics together with an unaccepted one, the "did not run" notice reaches stderr only.
