@@ -193,9 +193,10 @@ function plan({ root, baseRef, level, files, extraChanged = [] }) {
   // Treat it as a lifecycle-claude change so the rebuild and the bump are not skipped; the rebuild itself decides.
   // Version fields are what this script itself writes, so a diff that is only versions must not count: otherwise a
   // second run after the release commit would bump lifecycle-claude again.
-  const bundleDepsChanged = ['package-lock.json', 'packages/agent-core/package.json'].some(
-    (f) => fileList.includes(f) && depsChangedBeyondVersions(root, baseRef, f),
-  );
+  const DEP_FILES = ['package-lock.json', 'packages/agent-core/package.json'];
+  const versionOnly = (f) => DEP_FILES.includes(f) && !depsChangedBeyondVersions(root, baseRef, f);
+  const bundleFiles = fileList.filter((f) => !versionOnly(f));
+  const bundleDepsChanged = bundleFiles.some((f) => DEP_FILES.includes(f));
   const implied = bundleDepsChanged && exists(root, 'packages/lifecycle-claude/package.json') ? ['lifecycle-claude'] : [];
   const changed = [...new Set([...contentChangedPackages({ files: fileList }), ...extraChanged, ...implied])].sort();
   const warnings = [];
@@ -257,7 +258,7 @@ function plan({ root, baseRef, level, files, extraChanged = [] }) {
 
   return {
     changed, bumps, syncs, release, releaseSync, warnings, pi, status,
-    rebuildBundle: bundleNeedsRebuild(fileList),
+    rebuildBundle: bundleNeedsRebuild(bundleFiles),
   };
 }
 

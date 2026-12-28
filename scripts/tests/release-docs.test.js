@@ -24,8 +24,8 @@ describe.each(Object.entries(DOCS))('%s states the release flow (AC-008-1)', (na
 
   test('says release-prep bumps and rebuilds the bundle at release time, by a maintainer', () => {
     expect(text).toMatch(/release:prep[^.]*(release time|release is cut|per release)|(release time|release is cut)[^.]*release:prep/i);
-    expect(text).toMatch(/bundle/i);
-    expect(text).toMatch(/maintainer/i);
+    expect(text).toMatch(/release:prep[\s\S]{0,300}bundle|bundle[\s\S]{0,300}release:prep/i);
+    expect(text).toMatch(/maintainer[\s\S]{0,300}release:prep|release:prep[\s\S]{0,300}maintainer/i);
   });
 
   test('dev rule: PRs into dev need no bump', () => {

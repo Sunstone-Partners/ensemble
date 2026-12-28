@@ -76,7 +76,7 @@ describe('run', () => {
     });
     expect(code).toBe(0);
     expect(l.out.join('\n')).toMatch(/gh/);
-    expect(l.out.join('\n')).toMatch(/cannot check|unavailable|not installed/i);
+    expect(l.out.join('\n')).toMatch(/gh is not installed/);
   });
 
   test('returns 0 when gh fails (unauthenticated)', () => {
@@ -86,7 +86,8 @@ describe('run', () => {
       log: l.log,
     });
     expect(code).toBe(0);
-    expect(l.out.join('\n')).toMatch(/gh/);
+    expect(l.out.join('\n')).toMatch(/gh failed/);
+    expect(l.out.join('\n')).not.toMatch(/not installed/);
   });
 
   test('returns 0 and reports overlap using mocked gh and git', () => {

@@ -38,7 +38,7 @@ const fs = require('fs');
 const path = require('path');
 const read = (f) => fs.readFileSync(path.join(__dirname, '..', '..', '..', f), 'utf8');
 fs.mkdirSync(path.join(__dirname, '..', 'bundle'), { recursive: true });
-fs.writeFileSync(path.join(__dirname, '..', '.build-ran'), 'yes');
+fs.appendFileSync(path.join(__dirname, '..', '.build-ran'), 'build\\n');
 fs.writeFileSync(path.join(__dirname, '..', 'bundle', 'lifecycle.cjs'),
   ['${INPUT_FILES.main}', 'packages/agent-core/dist/index.js', '${INPUT_FILES.gate}'].map(read).join('\\n'));
 `;
@@ -193,6 +193,7 @@ describe('release-prep bundle rebuild', () => {
     expect(bundle).toContain('main v2 (PR A)');
     expect(bundle).toContain('guards v2 (PR B)');
     expect(bundle).toBe(freshBundle(root));
+    expect(read(root, BUILD_RAN).trim().split('\n')).toHaveLength(1); // exactly one lifecycle build
     expect(read(root, 'package.json')).toContain('"version": "1.0.1"');
     expect(read(root, 'packages/lifecycle-claude/package.json')).toContain('"version": "1.0.1"');
   });
