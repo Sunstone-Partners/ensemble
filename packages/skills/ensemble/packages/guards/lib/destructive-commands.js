@@ -79,13 +79,20 @@ function gitReason(sub, args) {
   return null;
 }
 
-// raw: the whole command text (for SQL fed through a pipe or here-string).
-function checkDestructiveWords(w, dir, root, raw) {
+// cmds: every parsed command of the call, so the SQL fed to a client through a pipe (`echo "drop table x" | psql`) is read from
+// its own pipeline and not from an unrelated part of the command line. raw: the whole text, used only when the client reads a heredoc.
+function sqlTextFor(w, cmds, raw) {
+  if (w.some((x) => /^<<(?!<)/.test(x))) return raw; // heredoc body is not among the words
+  const same = Array.isArray(cmds) && w.segKey ? cmds.filter((c) => c.segKey === w.segKey) : [w];
+  return same.map((c) => c.join(' ')).join(' ');
+}
+
+function checkDestructiveWords(w, dir, root, raw, cmds) {
   try {
     const base = w[0].split('/').pop();
     if (base === 'rm') return rmOutside(w, dir, root);
     if (base === 'git') return null; // handled by checkDestructiveGit (needs parsed global options)
-    if (w.some((x) => SQL_CLIENTS.has(x.split('/').pop())) && SQL_DESTRUCTIVE.test(raw)) {
+    if (w.some((x) => SQL_CLIENTS.has(x.split('/').pop())) && SQL_DESTRUCTIVE.test(sqlTextFor(w, cmds, raw))) {
       return 'destructive SQL (DROP / TRUNCATE) sent to a database client. Run it yourself after confirming the target, or use a migration.';
     }
     return null;

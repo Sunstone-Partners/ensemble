@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 10.9.0: bundles `ensemble-guards` 5.5.0 project-defined guard rules (`.ensemble/guards.json` `rules`, `hooks/user-prompt.js`, `lib/project-rules.js`) and the `ensemble-guard-rule` skill (`/ensemble-full:ensemble-guard-rule`).
 - 10.8.0: bundles the `ensemble-guards` 5.4.0 `config-protection` rule (blocks edits that weaken lint/format/type/test configs); `lib/config-protection.js` is mirrored into the bundle.
+- 10.7.4: bundles the rebuilt lifecycle hook bundle (ensemble-lifecycle 7.1.5) and the local CI gate test fixes (ensemble-development 7.12.3; the evals workdir guard also accepts a workdir under a HOME that is itself under the temp directory).
 - 10.7.3: bundles the `create-prd` fixes: the ask-tool wording per runtime and the `--from-meeting` extraction note and test (see the `ensemble-product` 7.2.1 entry).
 - 10.7.2: bundles the `create-prd` grill-me session (see the `ensemble-product` changelog).
 - The bundle registers the ensemble-guards hooks (`PreToolUse` protected-branch, bypass-flag, br-close and trust-self-accept rules; `Stop`/`SubagentStop` DoD gate) and mirrors their scripts, libs and `trust-runtime/`. The `PermissionRequest` permitter is unchanged. `npm run validate` fails if any file `hooks.json` loads is missing from the bundle. Installing both `ensemble-full` and `ensemble-guards` is safe: the hooks dedupe.
