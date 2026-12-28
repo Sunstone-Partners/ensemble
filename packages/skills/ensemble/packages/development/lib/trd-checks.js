@@ -362,6 +362,12 @@ function prdStructure(prdMarkdown, prdContext) {
   };
 }
 
+/**
+ * The create-prd template text, `[NEEDS CLARIFICATION: <specific question>]`, and nothing else in angle brackets: a real
+ * question can be written inside them (`[NEEDS CLARIFICATION: <which auth provider, OAuth or SAML?>]`) and must still stop a build.
+ */
+const TEMPLATE_PLACEHOLDER_RE = /^\[NEEDS CLARIFICATION:\s*<specific question>\s*\]?$/i;
+
 const OPEN_MARKER_RE = /\[NEEDS CLARIFICATION\b[^\]]*\]?|(?<![\w-])TODO(?![\w-])|(?<![\w-])TBD(?![\w-])|\?\?\?/g;
 
 /**
@@ -408,7 +414,8 @@ function stripCodeSpans(line) {
  * Unresolved-question markers left in a PRD or TRD: `[NEEDS CLARIFICATION ...]`, TODO, TBD and `???`
  * (case-sensitive, so prose like "to do" never matches). Deterministic text scan only. Ignored:
  * fenced code blocks, inline code spans, HTML comments, and the create-prd template placeholder form
- * `[NEEDS CLARIFICATION: <specific question>]` (an angle-bracket placeholder, not a real open question).
+ * `[NEEDS CLARIFICATION: <specific question>]` (that exact template text, not a real open question; any other question in
+ * angle brackets is real).
  *
  * @param {string} markdown
  * @param {string} [file] reported back on each finding
@@ -429,7 +436,9 @@ function findOpenMarkers(markdown, file) {
       if (f && f[1][0] === fence[0] && f[1].length >= fence.length && f[2].trim() === '') fence = null;
       return;
     }
-    if (opensFence) {
+    // A line inside a multi-line HTML comment is comment text: a fence marker there opens nothing, or the unclosed "fence" would
+    // hide every later marker (the gate failing open). Comment state is tracked first; a fence is only looked for outside one.
+    if (opensFence && !inComment) {
       fence = f[1];
       return;
     }
@@ -449,7 +458,7 @@ function findOpenMarkers(markdown, file) {
       inComment = true;
     }
     for (const m of line.matchAll(OPEN_MARKER_RE)) {
-      if (/^\[NEEDS CLARIFICATION:\s*<[^>]*>\s*\]?$/i.test(m[0])) continue;
+      if (TEMPLATE_PLACEHOLDER_RE.test(m[0])) continue;
       const entry = { file: file || null, line: i + 1, marker: m[0].replace(/^\[NEEDS CLARIFICATION\b.*$/i, '[NEEDS CLARIFICATION]'), text: raw.trim().slice(0, 200) };
       // The question comes from THIS match, so it can never belong to another marker: text after `NEEDS CLARIFICATION` and an
       // optional `:`, up to the closing `]`; a bare marker has none.

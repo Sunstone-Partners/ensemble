@@ -69,6 +69,24 @@ describe('findOpenMarkers', () => {
     expect(findOpenMarkers(md, 'a.md').map((m) => m.line)).toEqual([3]);
   });
 
+  test('a fence line inside a multi-line HTML comment opens no fence, so later markers are still found', () => {
+    for (const fenceLine of ['```', '~~~', '   ```js', '```text']) {
+      const md = ['<!--', fenceLine, '-->', '[NEEDS CLARIFICATION: real q]', 'TODO: later'].join('\n');
+      expect(findOpenMarkers(md, 'a.md').map((m) => [m.line, m.marker])).toEqual([[4, '[NEEDS CLARIFICATION]'], [5, 'TODO']]);
+    }
+    // text inside that comment is still hidden, and a fence outside a comment still hides what it covers
+    expect(findOpenMarkers('<!--\n```\nTODO hidden\n-->\nTODO shown', 'a.md').map((m) => m.line)).toEqual([5]);
+    expect(findOpenMarkers('```\n<!--\nTODO hidden\n```\nTODO shown', 'a.md').map((m) => m.line)).toEqual([5]);
+  });
+
+  test('a question written in angle brackets is real; only the create-prd template text is a placeholder', () => {
+    expect(findOpenMarkers('[NEEDS CLARIFICATION: <which auth provider, OAuth or SAML?>]', 'a.md')).toHaveLength(1);
+    expect(findOpenMarkers('[NEEDS CLARIFICATION: <question>]', 'a.md')).toHaveLength(1);
+    for (const placeholder of ['[NEEDS CLARIFICATION: <specific question>]', '[NEEDS CLARIFICATION:<specific question>]', '[needs clarification: <Specific Question>]'.replace('needs clarification', 'NEEDS CLARIFICATION')]) {
+      expect(findOpenMarkers(placeholder, 'a.md')).toEqual([]);
+    }
+  });
+
   test('a --> straight after a URL still closes the comment, so later markers are found', () => {
     for (const closer of ['https://x.io/a-->', 'http://x.io/a/b?c=d-->', 'https://x.io/a --> ']) {
       const md = ['<!-- spec: ' + closer, '[NEEDS CLARIFICATION: after the comment]', 'TODO: later'].join('\n');

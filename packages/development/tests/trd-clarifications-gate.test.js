@@ -72,6 +72,23 @@ describe('findOpenClarifications', () => {
     expect(findOpenClarifications(md, 'a.md').map((m) => m.question)).toEqual(questions);
   });
 
+  test('the gate reports a marker after a comment that holds a fence line, and a question in angle brackets', () => {
+    const fenced = '<!--\n```\n-->\nOwner [NEEDS CLARIFICATION: who owns it?]';
+    expect(findOpenClarifications(fenced, 'a.md').map((m) => [m.line, m.question])).toEqual([[4, 'who owns it?']]);
+    const angled = 'Auth [NEEDS CLARIFICATION: <which auth provider, OAuth or SAML?>]';
+    expect(findOpenClarifications(angled, 'a.md').map((m) => m.question)).toEqual(['<which auth provider, OAuth or SAML?>']);
+    expect(findOpenClarifications('[NEEDS CLARIFICATION: <specific question>]', 'a.md')).toEqual([]);
+  });
+
+  test('an end-to-end run refuses a TRD whose only open question sits after a comment with a fence line', () => {
+    const trd = write('trd.md', 'valid.md', (s) => `${s}\n<!--\n\`\`\`\n-->\nQueue [NEEDS CLARIFICATION: <SQS or Kafka?>]\n`);
+
+    const { status, json } = cli(trd);
+
+    expect(status).toBe(1);
+    expect(json.markers.map((m) => m.question)).toEqual(['<SQS or Kafka?>']);
+  });
+
   test('a --> straight after a URL does not hide the clarification that follows the comment', () => {
     const md = '<!-- spec: https://x.io/a-->\nOwner [NEEDS CLARIFICATION: who?]';
     expect(findOpenClarifications(md, 'a.md').map((m) => [m.line, m.question])).toEqual([[2, 'who?']]);
