@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.3.2] - 2026-12-28
+
+### Documentation
+- Runtime-coverage guide states the guard failure policy: when a guard crashes, times out or cannot start, only a command mentioning `git push` is blocked and every other guarded command is allowed (PRD-2026-757ec9c9 AC-006-1, AC-006-2).
+
 ### Added
 - Bundled into `ensemble-full` (hook scripts, libs and `trust-runtime/` mirrored).
 
