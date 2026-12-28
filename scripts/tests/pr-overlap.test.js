@@ -2,7 +2,7 @@
 
 /** TRD-006: scripts/pr-overlap.js reports open PRs into dev that touch the same files. gh is always mocked. */
 
-const { classify, findOverlaps, formatReport, run } = require('../pr-overlap');
+const { classify, findOverlaps, formatReport, run, NEXT_STEP } = require('../pr-overlap');
 
 const pr = (number, title, paths, headRefName = `b${number}`) => ({
   number, title, headRefName, files: paths.map((p) => ({ path: p })),
@@ -120,5 +120,65 @@ describe('run', () => {
     const l = lines();
     const code = run({ exec: (cmd) => { if (cmd === 'git') throw new Error('bad ref'); return '[]'; }, log: l.log });
     expect(code).toBe(0);
+  });
+});
+
+const countOf = (text, needle) => text.split(needle).length - 1;
+const fakeExec = (prs, mine, branch = 'my-branch') => (cmd, args) => {
+  if (cmd === 'gh') return JSON.stringify(prs);
+  if (args[0] === 'rev-parse') return `${branch}\n`;
+  return `${mine.join('\n')}\n`;
+};
+
+describe.each([
+  ['version', 'packages/core/package.json'],
+  ['version', 'packages/lifecycle-claude/package.json'],
+  ['bundle', 'packages/lifecycle-claude/bundle/lifecycle.js'],
+])('two PRs sharing one %s file (%s)', (cls, file) => {
+  const prs = [pr(7, 'First', [file, 'other.js']), pr(8, 'Second', [file])];
+
+  test('findOverlaps returns both PRs with the classified file', () => {
+    const out = findOverlaps([file], prs, 'my-branch');
+    expect(out.map((o) => o.number)).toEqual([7, 8]);
+    for (const o of out) expect(o.files).toEqual([{ path: file, class: cls }]);
+  });
+
+  test('formatReport names both PRs, the file and one next step', () => {
+    const text = formatReport(findOverlaps([file], prs, 'my-branch'), 'my-branch');
+    expect(text).toContain('#7');
+    expect(text).toContain('#8');
+    expect(text).toContain(file);
+    expect(countOf(text, `Next step (${cls})`)).toBe(1);
+  });
+
+  test('run() with mocked gh reports both PRs and the file', () => {
+    const out = [];
+    const code = run({ exec: fakeExec(prs, [file, 'z.js']), log: (s) => out.push(s) });
+    const text = out.join('\n');
+    expect(code).toBe(0);
+    expect(text).toContain('#7');
+    expect(text).toContain('#8');
+    expect(text).toContain(file);
+    expect(countOf(text, `Next step (${cls})`)).toBe(1);
+  });
+});
+
+describe('bundle-only overlap names the next step', () => {
+  test('report has the file, the bundle heading and NEXT_STEP.bundle', () => {
+    const file = 'packages/lifecycle-claude/bundle/lifecycle.js';
+    const text = formatReport(findOverlaps([file], [pr(7, 'Rebuild', [file])], 'b'), 'b');
+    expect(text).toContain(file);
+    expect(text).toContain('Next step (bundle)');
+    expect(text).toContain(NEXT_STEP.bundle);
+    expect(text).not.toContain('Next step (version)');
+  });
+});
+
+describe('run() with disjoint files', () => {
+  test('says no overlap', () => {
+    const out = [];
+    const code = run({ exec: fakeExec([pr(7, 'Elsewhere', ['docs/a.md'])], ['src/b.js']), log: (s) => out.push(s) });
+    expect(code).toBe(0);
+    expect(out.join('\n')).toMatch(/no overlap/i);
   });
 });
