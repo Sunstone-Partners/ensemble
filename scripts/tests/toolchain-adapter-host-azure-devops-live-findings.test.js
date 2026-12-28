@@ -132,8 +132,8 @@ describe('#778: a merge that is still completing is not reported as open', () =>
     expect(mapOutput(JSON.stringify(['42', 'active']), parse)).toEqual({ id: '42', state: 'merging' });
   });
 
-  test('a completed pull request maps to closed, and an abandoned one too', () => {
-    expect(mapOutput(JSON.stringify(['42', 'completed']), parse).state).toBe('closed');
+  test('a completed pull request maps to merged, and an abandoned one to closed', () => {
+    expect(mapOutput(JSON.stringify(['42', 'completed']), parse).state).toBe('merged');
     expect(mapOutput(JSON.stringify(['42', 'abandoned']), parse).state).toBe('closed');
   });
 
@@ -147,9 +147,9 @@ describe('#778: a merge that is still completing is not reported as open', () =>
     expect(capability('host.change-request-list').parse.arrayMap.items.item.state.statusMap.active).toBe('open');
   });
 
-  test('pr-merge confirms a merge whose state is neither closed nor merged before it goes on', () => {
+  test('pr-merge confirms a merge that returns any state but merged before it goes on', () => {
     const step = PR_MERGE_SKILL.split('\n').find((line) => line.startsWith('- Merge: run'));
-    expect(step).toMatch(/If its state is neither closed nor merged, re-run host\.change-request-view \(5 tries, 3s apart\); still neither: report the merge incomplete and HALT\./);
+    expect(step).toMatch(/with any state but merged, re-run host\.change-request-view \(5 tries, 3s apart\); still unmerged: report it incomplete and HALT\./);
     const lines = PR_MERGE_SKILL.split('\n');
     expect(lines.indexOf(step)).toBeLessThan(lines.findIndex((line) => line.startsWith('- Run the sweep AFTER merging')));
   });

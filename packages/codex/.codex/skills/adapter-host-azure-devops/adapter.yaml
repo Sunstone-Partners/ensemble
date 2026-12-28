@@ -112,8 +112,9 @@ capabilities:
   # when `status` is absent (generalized from the empirically-confirmed gap this adapter
   # originally disclosed: `statusMap` used to be hardcoded to `result.status` only, silently
   # inert against `result.state`). `active`/`completed`/`abandoned` (Azure's real
-  # `PullRequestStatus` enum) map to this schema's `open`/`closed`/`closed` vocabulary, matching
-  # `change-request.json`'s own `state` field description. `trimPrefix` strips the `refs/heads/`
+  # `PullRequestStatus` enum) map to `open`/`merged`/`closed`, the same three states
+  # `adapter-host-github` reports: an abandoned pull request never merged, so a caller must be able
+  # to tell it from a completed one. `trimPrefix` strips the `refs/heads/`
   # prefix Azure's REST API always puts on `sourceRefName`/`targetRefName` off `headBranch`/
   # `baseBranch` (another `mapping.js` generalization from this same bead -- `az --query`
   # (JMESPath) has no substring/prefix-removal function and the base dotted-path grammar has no
@@ -160,7 +161,7 @@ capabilities:
         baseBranch: "refs/heads/"
       statusMap:
         active: open
-        completed: closed
+        completed: merged
         abandoned: closed
 
   # az repos pr show --id <id> --query "[...]" --output json: same five-field `--query`
@@ -196,7 +197,7 @@ capabilities:
         baseBranch: "refs/heads/"
       statusMap:
         active: open
-        completed: closed
+        completed: merged
         abandoned: closed
 
   # az repos pr list --query "[].[...]" --output json: the category contract's `filter` input
@@ -212,7 +213,7 @@ capabilities:
   # `item` entry (`{path, statusMap}`) reaches INSIDE an `arrayMap`-built array, unlike the
   # top-level `statusMap` block below (which only ever examines `mapOutput`'s top-level
   # `result.state`) -- the same three-way `active`/`completed`/`abandoned` ->
-  # `open`/`closed`/`closed` vocabulary `host.change-request-view`/`-merge` use below, so an
+  # `open`/`merged`/`closed` vocabulary `host.change-request-view`/`-merge` use, so an
   # unmapped raw Azure status value fails closed with `BAD_OUTPUT` here too, never silently
   # passed through. `headBranch`/`baseBranch` still stay in Azure's raw, unprefixed
   # `refs/heads/`-carrying vocabulary: `trimPrefix` (like the top-level `statusMap`) only ever
@@ -264,7 +265,7 @@ capabilities:
               path: "$[2]"
               statusMap:
                 active: open
-                completed: closed
+                completed: merged
                 abandoned: closed
             headBranch: "$[3]"
             baseBranch: "$[4]"
@@ -335,8 +336,8 @@ capabilities:
   # was accepted still reports `active`, and the pull request becomes `completed` a moment
   # later. For THIS capability `active` therefore maps to `merging`, not `open`: the request was
   # accepted and the outcome is not known yet. A caller that needs the outcome reads
-  # `host.change-request-view` until it reports `closed`, and treats a pull request that is
-  # still `open` after a short wait as not merged. What the CLI returns when a pull request
+  # `host.change-request-view` until it reports `merged`, and treats a pull request that is
+  # still `open` after a short wait, or `closed` (abandoned), as not merged. What the CLI returns when a pull request
   # cannot complete (a conflict, an unmet policy) has not been observed; see SKILL.md "Known
   # limits".
   host.change-request-merge:
@@ -377,7 +378,7 @@ capabilities:
         state: "$[1]"
       statusMap:
         active: merging
-        completed: closed
+        completed: merged
         abandoned: closed
 
   # az repos pr work-item add --id <id> --work-items <workItemId>: Azure DevOps' own native

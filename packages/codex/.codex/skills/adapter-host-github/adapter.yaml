@@ -188,13 +188,16 @@ capabilities:
       - pr
       - list
       - "--json"
-      - "number,url,state,baseRefName,headRefName"
+      - "number,url,state,baseRefName,headRefName,headRepositoryOwner,headRepository"
       - "--jq"
-      - "[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName]]"
+      - '[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName, (.headRepositoryOwner.login // "") + "/" + (.headRepository.name // "")]]'
     # `headBranch` (issue #777): the pull requests in any state whose head is that branch,
     # newest first, which is `gh pr list`'s own order. `*` is the catch-all variant key: the
     # branch name is substituted as one argv element and goes through the same INVALID_ARG
-    # guard as any placeholder.
+    # guard as any placeholder. `--head` matches the branch NAME only, so a pull request from a
+    # fork's branch of the same name is returned too; each item's `headRepository` (`owner/name`)
+    # tells them apart. When the fork was deleted the missing part is empty (`/`), which equals no
+    # repository.
     variants:
       headBranch:
         "*":
@@ -206,9 +209,9 @@ capabilities:
           - "--state"
           - all
           - "--json"
-          - "number,url,state,baseRefName,headRefName"
+          - "number,url,state,baseRefName,headRefName,headRepositoryOwner,headRepository"
           - "--jq"
-          - "[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName]]"
+          - '[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName, (.headRepositoryOwner.login // "") + "/" + (.headRepository.name // "")]]'
     parse:
       format: json
       map:
@@ -227,6 +230,7 @@ capabilities:
                 MERGED: merged
             baseBranch: "$[3]"
             headBranch: "$[4]"
+            headRepository: "$[5]"
 
   # gh pr checks <id> --json name,state,bucket,description,link,completedAt,startedAt,event,
   # workflow: every field `gh pr checks --help`'s own "JSON FIELDS" section documents. Unlike

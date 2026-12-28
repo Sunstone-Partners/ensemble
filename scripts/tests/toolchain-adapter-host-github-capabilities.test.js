@@ -113,7 +113,8 @@ describe('TRD-036-TEST: other captured capabilities also normalize through the r
       url: 'https://github.com/Sunstone-Partners/ensemble/pull/190',
       state: 'merged',
       baseBranch: 'dev',
-      headBranch: 'docs/local-ci-runbook-stale-branch'
+      headBranch: 'docs/local-ci-runbook-stale-branch',
+      headRepository: 'Sunstone-Partners/ensemble'
     });
   });
 

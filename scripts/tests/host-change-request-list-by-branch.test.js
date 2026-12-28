@@ -92,17 +92,17 @@ describe.each([
 describe('what the lookup returns', () => {
   test('github: an open and a merged pull request for a branch, as the live command printed them', () => {
     const stdout = JSON.stringify([
-      ['783', 'https://github.com/example/repo/pull/783', 'OPEN', 'dev', 'feature/x'],
-      ['705', 'https://github.com/example/repo/pull/705', 'MERGED', 'dev', 'feature/x']
+      ['783', 'https://github.com/example/repo/pull/783', 'OPEN', 'dev', 'feature/x', 'example/repo'],
+      ['705', 'https://github.com/example/repo/pull/705', 'MERGED', 'dev', 'feature/x', 'example/repo']
     ]);
     const { items } = mapOutput(stdout, GITHUB.capabilities['host.change-request-list'].parse);
     expect(items.map((item) => [item.id, item.state, item.headBranch])).toEqual([['783', 'open', 'feature/x'], ['705', 'merged', 'feature/x']]);
   });
 
-  test('azure-devops: a completed pull request is returned as closed', () => {
+  test('azure-devops: a completed pull request is returned as merged', () => {
     const stdout = JSON.stringify([['42', 'https://dev.azure.com/o/p/_apis/git/repositories/r/pullRequests/42', 'completed', 'refs/heads/feature/x', 'refs/heads/main']]);
     const { items } = mapOutput(stdout, AZURE.capabilities['host.change-request-list'].parse);
-    expect(items).toEqual([expect.objectContaining({ id: '42', state: 'closed', headBranch: 'refs/heads/feature/x' })]);
+    expect(items).toEqual([expect.objectContaining({ id: '42', state: 'merged', headBranch: 'refs/heads/feature/x' })]);
   });
 
   test.each([['github', GITHUB], ['azure-devops', AZURE]])('%s: an unknown branch is an empty list, not an error', (_name, manifest) => {
