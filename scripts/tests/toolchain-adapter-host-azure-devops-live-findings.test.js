@@ -81,7 +81,7 @@ describe('#779: url is the pull request\'s page', () => {
 
   test('SKILL.md says where the web page is available and where it is not', () => {
     expect(SKILL).toMatch(/`az repos pr list` does not\s+return it/);
-    expect(SKILL).toMatch(/`az repos pr create` is\s+unconfirmed/);
+    expect(SKILL).toMatch(/`az repos pr create` returns\s+`webUrl` too/);
   });
 });
 
@@ -96,9 +96,9 @@ describe('#776: method=squash squashes', () => {
     expect(squash.indexOf('--squash')).toBeLessThan(squash.indexOf('--query'));
   });
 
-  test('an omitted method passes no strategy flag, and squash is the only method', () => {
+  test('an omitted method passes no strategy flag, and squash and merge are the only methods', () => {
     expect(merge.run).not.toContain('--squash');
-    expect(Object.keys(merge.variants.method)).toEqual(['squash']);
+    expect(Object.keys(merge.variants.method)).toEqual(['squash', 'merge']);
   });
 
   test('every flag the merge passes is in the help captured from the real CLI', () => {
@@ -121,7 +121,7 @@ describe('#776: method=squash squashes', () => {
       expect(text).not.toMatch(/no squash\/merge\/rebase flag/i);
       expect(text).not.toMatch(/NO squash/);
     }
-    expect(SKILL).toContain('has not been\n  observed against a live repository');
+    expect(SKILL).toMatch(/Confirmed live:\s+`squash` gives one single-parent commit/);
   });
 });
 
@@ -156,7 +156,8 @@ describe('#778: a merge that is still completing is not reported as open', () =>
 
   test('SKILL.md documents the state and what is unobserved', () => {
     expect(SKILL).toContain('reports `state: merging`, not the final state');
-    expect(SKILL).toMatch(/cannot complete \(a conflict, an unmet policy\) has not been observed/);
+    expect(SKILL).toMatch(/a zero exit does not mean merged/);
+    expect(SKILL).toMatch(/An unmet policy has not been observed/);
   });
 });
 

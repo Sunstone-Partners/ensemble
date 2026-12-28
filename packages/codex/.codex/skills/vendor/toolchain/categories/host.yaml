@@ -80,8 +80,10 @@ capabilities:
   host.change-request-merge:
     description: >-
       Merge a change request once its checks pass. `method` (optional, TRD-2026-8d825f54 PR 9
-      fix round, item 2) selects the normalized merge strategy (squash|merge|rebase); omitted
-      defaults to `squash`, preserving behavior from before this input existed. Not every
+      fix round, item 2) selects the normalized merge strategy (squash|merge|rebase). Omitted,
+      it is the repository's `adapters.<id>.mergeMethod` (`.ensemble/toolchain.yaml`), else the
+      adapter's own default: GitHub squashes, Azure DevOps leaves it to the pull request and the
+      repository's policy. Not every
       adapter supports every method -- an adapter without a given method declared in its own
       `variants.method` fails the call closed with `NOT_ALLOWED`, never silently falling back
       to a different strategy or passing the caller's value through unvalidated. When `state` is

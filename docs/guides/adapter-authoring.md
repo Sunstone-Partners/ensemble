@@ -43,6 +43,16 @@ host: azure-devops
 
 Keys are the 15 category names, values are manifest `adapter:` ids. Categories you do not set fall back to detection signals and then to the shipped defaults in `packages/development/toolchain/toolchain.default.yaml`.
 
+A project (not a user) can also adjust one adapter under `adapters:`, keyed by adapter id. For a host adapter, `mergeMethod` is the method `host.change-request-merge` uses when the caller passes none:
+
+```yaml
+adapters:
+  azure-devops:
+    mergeMethod: merge   # squash | merge | rebase
+```
+
+A method the adapter does not declare under `variants.method` fails with `NOT_ALLOWED` before anything runs. `rebase` is not available on Azure DevOps.
+
 ## Manifest fields
 
 `adapter.yaml` is validated against `packages/development/toolchain/schemas/adapter-manifest-schema.json`. No other top-level keys are allowed, and all of the following are required:

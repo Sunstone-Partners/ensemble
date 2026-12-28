@@ -919,6 +919,9 @@
     "mapping.js": [
       "packages/development/lib/toolchain/mapping.js"
     ],
+    "merge-method.js": [
+      "packages/development/lib/toolchain/merge-method.js"
+    ],
     "preflight.js": [
       "packages/development/lib/toolchain/preflight.js"
     ],
