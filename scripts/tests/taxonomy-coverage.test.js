@@ -27,7 +27,7 @@ function write(root, rel, content) {
   fs.writeFileSync(full, content);
 }
 
-/** A minimal valid tree: 15 categories, one adapter per category, matching defaults. */
+/** A minimal valid tree: one entry per category (16), one adapter per category, matching defaults. */
 function validRoot() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'taxonomy-'));
   roots.push(root);

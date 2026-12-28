@@ -36,6 +36,15 @@ const CATEGORIES_REL = 'packages/development/toolchain/categories';
 const DEFAULT_REL = 'packages/development/toolchain/toolchain.default.yaml';
 const BUILTIN_REL = 'packages/development/toolchain/builtin';
 
+/**
+ * Categories whose entry in toolchain.default.yaml is deliberately `null`: no default adapter ships,
+ * so with nothing selected a command resolves to no transport (`NO_TRANSPORT`) instead of a
+ * default. `interaction` is the only one: a planning command with no transport selected must halt
+ * on its `[NEEDS CLARIFICATION]` marker rather than post to a queue nobody reads. An explicit null
+ * is a resolved state for these; a category absent from the file at all still errors.
+ */
+const CATEGORIES_WITHOUT_DEFAULT_ADAPTER = new Set(['interaction']);
+
 const SHELL_LANGS = new Set(['bash', 'sh', 'shell', 'zsh', 'console']);
 const FENCE_RE = /^\s*```\s*([A-Za-z0-9_+-]*)/;
 const SEGMENT_SPLIT_RE = /&&|\|\||;|\||\$\(|`/;
@@ -130,11 +139,8 @@ function checkDefaults(root, categories) {
 
   for (const category of categories) {
     const value = defaults[category];
-    // `interaction` ships no default transport on purpose: a planning command with none selected
-    // must halt on its `[NEEDS CLARIFICATION]` marker rather than post to a queue nobody reads.
-    // An explicit null on that one category is therefore a resolved state; a category absent from
-    // the file at all still errors.
-    if (Object.prototype.hasOwnProperty.call(defaults, category) && value === null && category === 'interaction') continue;
+    // See CATEGORIES_WITHOUT_DEFAULT_ADAPTER: an explicit null on one of those is a resolved state.
+    if (Object.prototype.hasOwnProperty.call(defaults, category) && value === null && CATEGORIES_WITHOUT_DEFAULT_ADAPTER.has(category)) continue;
     if (typeof value !== 'string' || !value) {
       errors.push({
         class: 'MISSING_DEFAULT_ADAPTER', category,
@@ -233,4 +239,4 @@ function checkCoverage(root) {
   return { ok: errors.length === 0, errors, scanned: files.length };
 }
 
-module.exports = { checkCoverage, extractCommandTokens };
+module.exports = { checkCoverage, extractCommandTokens, CATEGORIES_WITHOUT_DEFAULT_ADAPTER };

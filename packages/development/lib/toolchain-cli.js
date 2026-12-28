@@ -904,11 +904,16 @@ const HANDLERS = {
  * @param {Record<string, {adapter: string, source: string}>} data
  * @returns {string}
  */
+/** What the text table prints for a category with no adapter selected. */
+const NO_ADAPTER_LABEL = '(none selected)';
+
 function renderTable(data) {
   const header = ['category', 'adapter', 'source'];
   const rows = CATEGORIES.filter((category) => data[category]).map((category) => [
     category,
-    data[category].adapter,
+    // A category the shipped default leaves unset (`interaction`) resolves to a null adapter: say so
+    // in words rather than printing the text "null". `--json` keeps the null.
+    data[category].adapter == null ? NO_ADAPTER_LABEL : data[category].adapter,
     data[category].source
   ]);
   const widths = header.map((heading, i) =>

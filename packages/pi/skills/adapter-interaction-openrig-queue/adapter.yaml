@@ -36,11 +36,9 @@ allowlist:
 # seat may refuse it, which is the behaviour the adapter must not work around.
 env:
   - OPENRIG_SESSION_NAME
-  - OPENRIG_WORK_ROOT
 
-# The category has no shipped adapter, so detection finds nothing. An empty list
-# means "this adapter is never auto-selected"; it is chosen by name in
-# `.ensemble/toolchain.yaml`.
+# An empty list means "this adapter is never auto-selected": the category ships
+# with no default, so it is chosen by name in `.ensemble/toolchain.yaml`.
 detect: []
 
 # The transport's own health. `rig --version` proves the CLI is present; the
@@ -127,7 +125,7 @@ capabilities:
     timeoutClass: short
 
   interaction.list-open:
-    run: ["rig", "queue", "list", "--state", "pending", "--json"]
+    run: ["rig", "queue", "list", "--state", "${filter}", "--json"]
     parse:
       format: json
       root: "$"

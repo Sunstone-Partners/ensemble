@@ -21,6 +21,7 @@ const { spawnSync } = require('child_process');
 const { run, preflight, confirmStatus, confirmRecord } = require('../lib/toolchain-cli');
 const { mapOutput } = require('../lib/toolchain/mapping');
 const { assertAdapterSelected } = require('../lib/toolchain/resolve-guard');
+const { CATEGORIES_WITHOUT_DEFAULT_ADAPTER } = require('../../../scripts/lib/taxonomy-coverage');
 
 const CLI = path.join(__dirname, '..', 'lib', 'toolchain-cli.js');
 const ADAPTER_FILE = path.join(__dirname, '..', 'skills', 'adapter-interaction-openrig-queue', 'adapter.yaml');
@@ -263,5 +264,90 @@ describe('finding 5: the contract header agrees with the required flags', () => 
     const skill = fs.readFileSync(path.join(__dirname, '..', 'skills', 'adapter-interaction-openrig-queue', 'SKILL.md'), 'utf8');
     expect(skill).toMatch(/NO_TRANSPORT/);
     expect(skill).not.toMatch(/required:\s*false/);
+  });
+});
+
+describe('round 3: the category count, and the review notes that cost nothing to fix', () => {
+  const ROOT = path.join(__dirname, '..', '..', '..');
+  const categoryFiles = fs.readdirSync(path.join(__dirname, '..', 'toolchain', 'categories')).filter((n) => n.endsWith('.yaml'));
+  const COUNT = categoryFiles.length;
+  const read = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
+
+  test('there are 16 categories, and the schema enum lists exactly those', () => {
+    const schema = JSON.parse(read('packages/development/toolchain/schemas/category-contract-schema.json'));
+    expect(COUNT).toBe(16);
+    expect([...schema.properties.category.enum].sort()).toEqual(categoryFiles.map((n) => n.replace(/\.yaml$/, '')).sort());
+  });
+
+  test('every category contract validates against the category contract schema', () => {
+    const Ajv = require('ajv');
+    const validate = new Ajv({ strict: false, allErrors: true }).compile(JSON.parse(read('packages/development/toolchain/schemas/category-contract-schema.json')));
+    for (const name of categoryFiles) {
+      const ok = validate(yaml.load(read('packages/development/toolchain/categories', name)));
+      expect({ name, errors: ok ? [] : validate.errors }).toEqual({ name, errors: [] });
+    }
+  });
+
+  test('no source states a different number of categories than exist', () => {
+    const files = [
+      'packages/development/toolchain/schemas/adapter-manifest-schema.json',
+      'packages/development/toolchain/schemas/category-contract-schema.json',
+      'packages/development/lib/toolchain/contracts.js',
+      'packages/development/lib/toolchain/detect.js',
+      'packages/development/lib/toolchain/resolve.js',
+      'packages/development/toolchain/categories/workflow.yaml',
+      'packages/development/tests/toolchain-cli.test.js',
+      'scripts/tests/taxonomy-coverage.test.js',
+      'scripts/tests/toolchain-detect.test.js',
+      'scripts/tests/toolchain-contracts.test.js',
+      'scripts/tests/toolchain-runtime-parity.test.js',
+      'scripts/tests/fixtures/toolchain/runtime-parity-fixture/.ensemble/toolchain.yaml',
+      'docs/guides/adapter-authoring.md'
+    ];
+    const stale = [];
+    for (const file of files) {
+      for (const m of read(file).matchAll(/\b(\d+)(?: toolchain| tool| taxonomy)?[ -]categor(?:y|ies)\b|\ball (\d+)\)/g)) {
+        const n = Number(m[1] || m[2]);
+        if (n >= 13 && n !== COUNT) stale.push(`${file}: ${m[0]}`);
+      }
+    }
+    expect(stale).toEqual([]);
+  });
+
+  test('the generated copies carry the same count as their sources', () => {
+    for (const dir of ['packages/pi/vendor', 'packages/codex/.codex/skills/vendor', 'packages/skills/ensemble/packages/development']) {
+      expect(read(dir, 'toolchain/schemas/category-contract-schema.json')).toContain(`one of the ${COUNT} tool categories`);
+      expect(read(dir, 'toolchain/schemas/adapter-manifest-schema.json')).toContain(`more of the ${COUNT} toolchain categories`);
+      expect(read(dir, 'lib/toolchain/contracts.js')).toContain(`one of the ${COUNT} tool categories`);
+    }
+  });
+
+  test('interaction.list-open promises no filter and no sort the adapter does not apply', () => {
+    const cap = contract.capabilities['interaction.list-open'];
+    expect(cap.inputs).toEqual(['filter']);
+    expect(cap.description).not.toMatch(/newest/i);
+    // The declared input is really used: it selects the queue state listed.
+    expect(adapter.capabilities['interaction.list-open'].run).toEqual(['rig', 'queue', 'list', '--state', '${filter}', '--json']);
+  });
+
+  test('adapter.yaml has no stale "no shipped adapter" comment and no unused env name', () => {
+    expect(fs.readFileSync(ADAPTER_FILE, 'utf8')).not.toMatch(/no shipped adapter/);
+    expect(adapter.env).toEqual(['OPENRIG_SESSION_NAME']);
+  });
+
+  test('resolve and explain print "(none selected)" in text, and null in JSON', () => {
+    const env = { PATH: process.env.PATH, XDG_CONFIG_HOME: xdg };
+    for (const sub of ['resolve', 'explain']) {
+      const text = spawnSync(process.execPath, [CLI, sub], { cwd: projectRoot, env, encoding: 'utf8' }).stdout;
+      const line = text.split('\n').find((l) => l.startsWith('interaction'));
+      expect(line).toMatch(/^interaction\s+\(none selected\)\s+default$/);
+      expect(text).not.toMatch(/\bnull\b/);
+      const json = JSON.parse(spawnSync(process.execPath, [CLI, sub, '--json'], { cwd: projectRoot, env, encoding: 'utf8' }).stdout);
+      expect(json.data.interaction.adapter).toBeNull();
+    }
+  });
+
+  test('the one category allowed a null default is a named constant', () => {
+    expect([...CATEGORIES_WITHOUT_DEFAULT_ADAPTER]).toEqual(['interaction']);
   });
 });

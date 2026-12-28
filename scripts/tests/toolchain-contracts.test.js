@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Tests for TRD-2026-8d825f54 TRD-001: the 15-category taxonomy, the skeleton category
+ * Tests for TRD-2026-8d825f54 TRD-001: the 16-category taxonomy, the skeleton category
  * contracts and `loadContracts()`/`validateContract()` in
  * packages/development/lib/toolchain/contracts.js (PRD REQ-001, REQ-002, AC-002-1).
  */

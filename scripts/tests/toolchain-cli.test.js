@@ -198,8 +198,8 @@ describe('TRD-004-TEST: explain output in human and machine-readable form', () =
     for (const category of CATEGORIES) {
       const { adapter, source } = parsed.data[category];
       expect(humanOutput).toContain(category);
-      // renderTable stringifies cells, so a null adapter (interaction) prints as "null".
-      expect(humanOutput).toContain(adapter === null ? 'null' : adapter);
+      // A null adapter (interaction ships unset) prints as "(none selected)", never the text "null".
+      expect(humanOutput).toContain(adapter === null ? '(none selected)' : adapter);
       expect(humanOutput).toContain(source);
     }
   });

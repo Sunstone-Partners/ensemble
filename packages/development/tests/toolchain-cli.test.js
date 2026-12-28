@@ -33,7 +33,7 @@ const {
 
 const CLI = path.join(__dirname, '..', 'lib', 'toolchain-cli.js');
 
-// Mirrors toolchain-cli.js's own CATEGORIES list (TRD-004); all 15 toolchain categories.
+// Mirrors toolchain-cli.js's own CATEGORIES list (TRD-004); all 16 toolchain categories.
 const CATEGORIES = [
   'host',
   'workflow',
@@ -238,7 +238,7 @@ describe('explain/resolve: full five-tier precedence chain', () => {
   const ctx = buildFullPrecedenceCtx();
   afterAll(() => cleanupPrecedenceCtx(ctx));
 
-  test('explain(ctx) resolves ok:true with all 15 categories present', () => {
+  test('explain(ctx) resolves ok:true with all 16 categories present', () => {
     const result = explain(ctx);
     expect(result.ok).toBe(true);
     expect(Object.keys(result.data).sort()).toEqual([...CATEGORIES].sort());
@@ -336,7 +336,7 @@ describe('executable smoke test (child_process): no config files -> every catego
     freshXdgConfigHome = fs.mkdtempSync(path.join(os.tmpdir(), 'toolchain-cli-smoke-xdg-'));
     // Deliberately no `.ensemble/toolchain.yaml`, no `$XDG_CONFIG_HOME/ensemble/toolchain.yaml`,
     // and no ENSEMBLE_PR_BACKEND/ENSEMBLE_BRANCHING_STRATEGY in the child env, so every one of
-    // the 15 categories must fall all the way through to the real shipped default.
+    // the 16 categories must fall all the way through to the real shipped default.
 
     const res = spawnSync('node', [CLI, 'explain', '--json'], {
       cwd: freshProjectRoot,
