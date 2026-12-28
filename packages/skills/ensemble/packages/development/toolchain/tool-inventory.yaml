@@ -1,5 +1,5 @@
 # Tool inventory (TRD-2026-8d825f54 TRD-047/TRD-048): every tool binary Ensemble knows maps to
-# EXACTLY ONE of the 14 toolchain categories. Shared command/agent/skill sources must reach
+# EXACTLY ONE of the toolchain categories. Shared command/agent/skill sources must reach
 # these tools through capabilities (`node "$TOOLCHAIN_CLI" run <category>.<capability>`), never
 # by naming the binary; `scripts/lint-provider-refs.js` flags a binary named in command
 # position and `scripts/check-taxonomy-coverage.js` fails on a tool mapped twice, on a
@@ -90,6 +90,9 @@ package-runner:
   - yay
   - scoop
   - nix-env
+
+# The shipped docs-site adapter runs `node` (package-runner, above); no distinct binary.
+docs-site: []
 
 # Generic shell words that belong to no category: never a lint violation and never an
 # UNMAPPED_TOOL. `cat` is also in the beads adapter's binaries[] but is a plain file reader.

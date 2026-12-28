@@ -44,7 +44,10 @@ async function hostInvoke(bridge, dir, command) {
 
 describe('OpenCode guard enforcement (TRD-003-TEST)', () => {
   let dir;
-  beforeEach(() => { dir = makeFixture(); });
+  let savedGuards;
+  // A developer's own ENSEMBLE_GUARDS=0 would switch the guards off and turn these deny tests green for the wrong reason.
+  beforeEach(() => { savedGuards = process.env.ENSEMBLE_GUARDS; delete process.env.ENSEMBLE_GUARDS; dir = makeFixture(); });
+  afterEach(() => { if (savedGuards === undefined) delete process.env.ENSEMBLE_GUARDS; else process.env.ENSEMBLE_GUARDS = savedGuards; });
   afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
   test('AC-001-1: protected-branch push is cancelled and the command never executes', async () => {
@@ -68,6 +71,70 @@ describe('OpenCode guard enforcement (TRD-003-TEST)', () => {
     // ...and an ordinary command is allowed when the guard crashes (REQ-006)
     const ok = await hostInvoke(bridge, dir, 'ls');
     expect(ok.cancel).toBe(false);
+  });
+
+  describe('a guard that fails does not let a trust-store write, or a commit, through (REQ-006 fail-closed set)', () => {
+    const trustStore = path.join(os.homedir(), '.ensemble', 'trusted-' + 'hooks.json');
+    const bridgeWith = (executor) => require(BRIDGE_SRC).createHookBridge({
+      config: { hooks: [{ point: 'PreToolUse', matcher: '*', command: 'guard', pluginRoot: dir }] },
+      pluginDir: dir,
+      executor,
+    });
+    const before = async (bridge, tool, args) => {
+      try { return { cancel: false, ...(await bridge['tool.execute.before']({ tool, args, cwd: dir }, {})) }; } catch (e) { return { cancel: true, reason: String(e && e.message) }; }
+    };
+    const patchText = `*** Begin Patch\n*** Update File: ${trustStore}\n@@\n-a\n+b\n*** End Patch`;
+    const writes = [
+      ['write', { filePath: trustStore, content: '{}' }],
+      ['edit', { filePath: trustStore, oldString: 'a', newString: 'b' }],
+      ['apply_patch', { patchText }],
+      ['patch', { patchText }],
+      ['bash', { command: `echo '{}' > ${trustStore}` }],
+    ];
+    const failures = {
+      crash: async () => ({ exitCode: 1, stdout: '', stderr: 'TypeError: boom' }),
+      timeout: async () => ({ exitCode: 143, stdout: '', stderr: 'spawnSync /bin/sh ETIMEDOUT' }),
+      'spawn failure (thrown)': async () => { throw new Error('spawn E2BIG'); },
+    };
+    for (const [kind, executor] of Object.entries(failures)) {
+      test.each(writes)(`a ${kind} blocks a trust-store write through %s`, async (tool, args) => {
+        const out = await before(bridgeWith(executor), tool, args);
+        expect(out.cancel || out.blocked).toBe(true);
+        expect(out.reason).toMatch(/guard error on a trust-store write/);
+      });
+      test(`a ${kind} blocks git commit and git push, and still allows an ordinary file edit and command`, async () => {
+        const b = bridgeWith(executor);
+        expect((await before(b, 'bash', { command: 'git commit -m x' })).reason).toMatch(/guard error on a git commit/);
+        expect((await before(b, 'bash', { command: 'git push origin feature' })).reason).toMatch(/guard error on a git push/);
+        expect((await before(b, 'write', { filePath: path.join(dir, 'a.txt'), content: 'x' })).cancel).toBe(false);
+        expect((await before(b, 'bash', { command: 'ls' })).cancel).toBe(false);
+      });
+    }
+
+    test('an oversized payload cannot fail the guard open: the real guard still denies a trust-store write', async () => {
+      // TOOL_INPUT used to carry the arguments in the environment; a few MB of content made the spawn fail with E2BIG
+      // and the failure allowed the write. The payload now goes to stdin only.
+      const bridge = makeBridge(require(BRIDGE_SRC), dir);
+      const huge = 'x'.repeat(6 * 1024 * 1024);
+      const out = await before(bridge, 'write', { filePath: trustStore, content: huge });
+      expect(out.cancel).toBe(true);
+      expect(out.reason).toMatch(/\[trust-self-accept\]/);
+      expect(out.reason).not.toMatch(/guard error/);
+      const ok = await before(bridge, 'write', { filePath: path.join(dir, 'big.txt'), content: huge });
+      expect(ok.cancel).toBe(false);
+    });
+
+    test('ENSEMBLE_GUARDS=0 still lifts the git fail-closed, and never reaches the trust-store rule', async () => {
+      const prev = process.env.ENSEMBLE_GUARDS;
+      process.env.ENSEMBLE_GUARDS = '0';
+      try {
+        const b = bridgeWith(failures.crash);
+        expect((await before(b, 'bash', { command: 'git commit -m x' })).cancel).toBe(false);
+        expect((await before(b, 'write', { filePath: trustStore, content: '{}' })).reason).toMatch(/trust-store write/);
+      } finally {
+        if (prev === undefined) delete process.env.ENSEMBLE_GUARDS; else process.env.ENSEMBLE_GUARDS = prev;
+      }
+    });
   });
 
   test('the shipped guards matcher reaches OpenCode\'s lower-case tool name: a push through it is blocked', async () => {

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
@@ -68,7 +69,10 @@ function ensembleEntry() {
   };
 }
 
-const isMarked = (h) => !!h && typeof h.command === 'string' && h.command.includes(HOOK_MARKER);
+// Exact: `node <path>/ensemble-codex-guard.js` (the path may be quoted). A command that merely mentions the name, such as
+// `echo ensemble-codex-guard` or another tool's `ensemble-codex-guard-wrapper`, is not ours and is never rewritten or removed.
+const MARKED_COMMAND = new RegExp(`^node\\s+['"]?(?:.*[\\\\/])?${HOOK_MARKER}\\.js['"]?$`);
+const isMarked = (h) => !!h && typeof h.command === 'string' && MARKED_COMMAND.test(h.command.trim());
 
 function isEnsembleEntry(group) {
   return !!group && Array.isArray(group.hooks) && group.hooks.some(isMarked);
@@ -113,9 +117,26 @@ function readHooksFile(file) {
 
 function writeHooksFile(file, doc) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.ensemble-tmp-${process.pid}`;
-  fs.writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`);
-  fs.renameSync(tmp, file);
+  // hooks.json may be a symlink (a dotfiles repository): write through it, so the link survives and the target is updated,
+  // and keep the file's mode. The temp name is random and created exclusively, so a planted file or link at a guessable
+  // name cannot redirect the write.
+  let target = file;
+  let mode = 0o644;
+  try {
+    target = fs.realpathSync(file);
+    mode = fs.statSync(target).mode & 0o7777;
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err;
+  }
+  const tmp = path.join(path.dirname(target), `.${path.basename(target)}.ensemble-${crypto.randomBytes(8).toString('hex')}.tmp`);
+  try {
+    fs.writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`, { flag: 'wx', mode });
+    fs.chmodSync(tmp, mode);
+    fs.renameSync(tmp, target);
+  } catch (err) {
+    try { fs.unlinkSync(tmp); } catch (_e) { /* already gone */ }
+    throw err;
+  }
 }
 
 function installCodexHook(file) {

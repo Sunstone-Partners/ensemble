@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- 10.7.6: bundles the cross-runtime guard parity changes: the Codex guard hook (`ensemble-codex` 6.0.36), the guard failure policy and the Pi definition-of-done row (`ensemble-guards` 5.3.2), and the OpenCode bridge (`ensemble-opencode` 5.4.6).
+- 10.7.6: bundles the guard fail-closed policy for a trust-store write and `git commit` (OpenCode and Pi adapters) and the Codex installer fixes (symlink, mode, exact marker). Earlier in this entry: bundles the cross-runtime guard parity changes: the Codex guard hook (`ensemble-codex` 6.0.36), the guard failure policy and the Pi definition-of-done row (`ensemble-guards` 5.3.2), and the OpenCode bridge (`ensemble-opencode` 5.4.6).
 - 10.7.4: bundles the rebuilt lifecycle hook bundle (ensemble-lifecycle 7.1.5) and the local CI gate test fixes (ensemble-development 7.12.3; the evals workdir guard also accepts a workdir under a HOME that is itself under the temp directory).
 - 10.7.3: bundles the `create-prd` fixes: the ask-tool wording per runtime and the `--from-meeting` extraction note and test (see the `ensemble-product` 7.2.1 entry).
 - 10.7.2: bundles the `create-prd` grill-me session (see the `ensemble-product` changelog).

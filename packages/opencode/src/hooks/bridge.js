@@ -112,7 +112,7 @@ function matchesExactly(matcher, toolName) {
  *
  * Maps OpenCode hook context to Ensemble's shell environment:
  * - input.tool -> TOOL_NAME
- * - JSON.stringify(input.args) -> TOOL_INPUT
+ * - (no TOOL_INPUT: the guard reads the call from its stdin payload, and a large argument in the environment makes the spawn fail with E2BIG)
  * - pluginRoot -> CLAUDE_PLUGIN_ROOT
  * - input.output -> TOOL_OUTPUT (PostToolUse only)
  *
@@ -126,7 +126,6 @@ function matchesExactly(matcher, toolName) {
 function buildHookEnv(input, pluginRoot) {
   const env = {
     TOOL_NAME: input.tool || '',
-    TOOL_INPUT: JSON.stringify(input.args || {}),
     CLAUDE_PLUGIN_ROOT: pluginRoot,
   };
 
@@ -150,6 +149,7 @@ const CLAUDE_TOOL_NAMES = {
   notebookedit: 'NotebookEdit',
   todowrite: 'TodoWrite',
   shell: 'Bash', // the name OpenCode's shell tool carries in newer releases
+  patch: 'Edit', // OpenCode's earlier patch tool; same `patchText` argument
   apply_patch: 'Edit', // the patch tool some models use instead of edit/write; it names its files inside `patchText`
 };
 
@@ -336,7 +336,7 @@ async function defaultExecutor(command, env, stdin) {
 
 // ---------------------------------------------------------------------------
 // TRD-007 (REQ-006): containment. Every internal error is converted to an explicit verdict here; nothing
-// is allowed to escape the handler. Ordinary command -> allow; command text mentioning `git push` -> block.
+// is allowed to escape the handler. Ordinary call -> allow; a trust-store write, or a command mentioning `git push` or `git commit` -> block.
 // ---------------------------------------------------------------------------
 
 /**
@@ -365,18 +365,50 @@ function safeCommandText(input) {
   }
 }
 
-/** True when an internal error must fail closed for this call (command mentions `git push`). */
-function failsClosed(input) {
+const TRUST_STORE_RE = /trusted-hook/i;
+
+/**
+ * True when the call names the trust store: a file tool whose target path does, a patch whose file headers do, or a shell
+ * command that mentions it. The trust-self-accept rule behind it is not disableable, so a guard that fails must not let
+ * such a call through. Never throws.
+ */
+function touchesTrustStore(input) {
+  try {
+    const args = input && input.args && typeof input.args === 'object' ? input.args : {};
+    for (const key of ['filePath', 'file_path', 'path', 'notebook_path']) {
+      if (typeof args[key] === 'string' && TRUST_STORE_RE.test(args[key])) return true;
+    }
+    if (typeof args.command === 'string' && TRUST_STORE_RE.test(args.command)) return true;
+    if (typeof args.patchText === 'string' && /^\*\*\* (?:Add File|Update File|Delete File|Move to):.*trusted-hook/im.test(args.patchText)) return true;
+  } catch (_e) { /* not readable: not provably a trust-store call */ }
+  return false;
+}
+
+/**
+ * What an internal guard error must fail closed for, or '' when the call is allowed (REQ-006: an error on an ordinary call
+ * allows it). A trust-store write is one (the rule is not disableable); a command that mentions `git push` or `git commit`
+ * is the other (those are what the protected-branch and bypass-flag rules guard), unless ENSEMBLE_GUARDS=0.
+ */
+function failClosedKind(input) {
+  if (touchesTrustStore(input)) return 'trust-store write';
   const command = safeCommandText(input);
-  if (!command) return false;
+  if (!command) return '';
   try {
-    if (process.env.ENSEMBLE_GUARDS === '0') return false;
+    if (process.env.ENSEMBLE_GUARDS === '0') return '';
   } catch (_e) { /* fall through */ }
+  let push;
   try {
-    return !!require('../../../guards/lib/shell').mentionsGitPush(command);
+    push = !!require('../../../guards/lib/shell').mentionsGitPush(command);
   } catch (_e) {
-    return /\bgit\b[\s\S]*\bpush\b/.test(command);
+    push = /\bgit\b[\s\S]*\bpush\b/.test(command);
   }
+  if (push) return 'git push';
+  return /\bgit\b[\s\S]*\bcommit\b/.test(command) ? 'git commit' : '';
+}
+
+/** True when an internal error must fail closed for this call. */
+function failsClosed(input) {
+  return failClosedKind(input) !== '';
 }
 
 // ---------------------------------------------------------------------------
@@ -442,14 +474,14 @@ function createHookBridge(options) {
           }
           if (result.exitCode !== 0) {
             // The hook failed (crash, timeout, bad exit); that is an error, not a deny. Same policy as a thrown
-            // error: allow, except a command mentioning git push fails closed (REQ-006).
+            // error: allow, except a trust-store write or a git push/commit fails closed (REQ-006).
             if (verbose) {
               console.error(
                 `[ensemble-opencode] PreToolUse hook error: ${hook.command} (exit=${result.exitCode})`
               );
             }
             if (failsClosed(input)) {
-              return { blocked: true, reason: `guard error on a git push (${hook.command}, exit=${result.exitCode})` };
+              return { blocked: true, reason: `guard error on a ${failClosedKind(input)} (${hook.command}, exit=${result.exitCode})` };
             }
           }
         } catch (err) {
@@ -459,9 +491,9 @@ function createHookBridge(options) {
               err && err.message
             );
           }
-          // Internal error: allow, except a command mentioning git push fails closed (REQ-006).
+          // Internal error: allow, except a trust-store write or a git push/commit fails closed (REQ-006).
           if (failsClosed(input)) {
-            return { blocked: true, reason: `guard error on a git push (${hook.command})` };
+            return { blocked: true, reason: `guard error on a ${failClosedKind(input)} (${hook.command})` };
           }
         }
       }

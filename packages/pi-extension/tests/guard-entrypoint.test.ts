@@ -67,6 +67,13 @@ describe("Pi entry point enforces the guard", () => {
     expect(existsSync(marker)).toBe(true);
   });
   test("AC-002-3: lowercase `bash` is evaluated as the guard's `Bash` (not passed through raw)", async () => {
+    const { guardToolName } = require("../src/guards/tool-call") as { guardToolName: (n: unknown) => string };
+    expect(guardToolName("bash")).toBe("Bash");
+    expect(guardToolName("powershell")).toBe("Bash");
+    expect(guardToolName("edit")).toBe("Edit");
+    expect(guardToolName("write")).toBe("Write");
+    expect(guardToolName("read")).toBe("read"); // an unmapped name passes through unchanged
+    expect(guardToolName(undefined)).toBe("");
     const call = loadHost();
     // Only a Bash-evaluated call can be denied here; a raw lowercase name makes the guard skip it.
     expect((await call("bash", { command: "git push origin main" })).executed).toBe(false);

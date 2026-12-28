@@ -1,6 +1,6 @@
 # ensemble-guards
 
-Hooks that enforce rules prompts only request. Any internal error fails open (exit 0).
+Hooks that enforce rules prompts only request. An internal error (a crash, a timeout, a guard that cannot start) allows an ordinary call (exit 0), with two exceptions that fail closed: a write to the trust store, and a command that mentions `git commit` or `git push`. The OpenCode and Pi adapters apply the same policy when their guard call fails.
 
 | Rule | Enforces |
 |---|---|

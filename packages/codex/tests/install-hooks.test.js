@@ -207,3 +207,37 @@ describe('an installed entry that no longer matches what the installer writes is
     expect(ensembleCount(read())).toBe(1);
   });
 });
+
+describe('codex hooks.json write and marker (review nits)', () => {
+  test('a symlinked hooks.json stays a link, its target is updated and its mode kept; no temp file is left', () => {
+    const real = path.join(home, 'dotfiles-hooks.json');
+    fs.writeFileSync(real, JSON.stringify({ hooks: { PreToolUse: [ATUIN] } }));
+    fs.chmodSync(real, 0o600);
+    fs.symlinkSync(real, file());
+    expect(run('--codex-hooks').status).toBe(0);
+    expect(fs.lstatSync(file()).isSymbolicLink()).toBe(true);
+    expect(ensembleCount(JSON.parse(fs.readFileSync(real, 'utf8')))).toBe(1);
+    expect(fs.statSync(real).mode & 0o777).toBe(0o600);
+    expect(fs.readdirSync(home).filter((n) => n.endsWith('.tmp'))).toEqual([]);
+  });
+
+  test('a planted file at the old predictable temp name is not written through', () => {
+    const victim = path.join(home, 'victim.txt');
+    fs.writeFileSync(victim, 'keep');
+    seed({ hooks: {} });
+    fs.symlinkSync(victim, `${file()}.ensemble-tmp-1`);
+    expect(run('--codex-hooks').status).toBe(0);
+    expect(fs.readFileSync(victim, 'utf8')).toBe('keep');
+  });
+
+  test('a command that only mentions the guard name is not ours: kept on install and on uninstall', () => {
+    const lookalike = { hooks: [{ type: 'command', command: 'echo ensemble-codex-guard' }] };
+    const wrapper = { hooks: [{ type: 'command', command: 'node /opt/ensemble-codex-guard-wrapper.js' }] };
+    seed({ hooks: { PreToolUse: [lookalike, wrapper] } });
+    expect(run('--codex-hooks').status).toBe(0);
+    expect(read().hooks.PreToolUse.slice(0, 2)).toEqual([lookalike, wrapper]);
+    expect(read().hooks.PreToolUse).toHaveLength(3); // the two look-alikes and ours
+    expect(run('--uninstall-codex-hooks').status).toBe(0);
+    expect(read().hooks.PreToolUse).toEqual([lookalike, wrapper]);
+  });
+});

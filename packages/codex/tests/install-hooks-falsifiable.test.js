@@ -14,19 +14,20 @@ const base = () => ({ hooks: { PermissionRequest: [ORCA], PreToolUse: [ATUIN], P
 
 const MUTANTS = {
   // clobber: replace the event array instead of appending
-  clobber: ['doc.hooks[HOOK_EVENT] = [...stripEnsemble(groups), ensembleEntry()];', 'doc.hooks[HOOK_EVENT] = [ensembleEntry()];'],
+  clobber: ['doc.hooks[HOOK_EVENT] = [...stripEnsemble(groups), ensembleEntry()];', 'doc.hooks[HOOK_EVENT] = [ensembleEntry()];', 'AC-005-1'],
   // an unchanged install is no longer reported as unchanged (the file is rewritten): only the AC-005-2 'unchanged' report goes red
-  unchangedReportDropped: ['if (ours.length === 1 && ours[0].matcher', 'if (false && ours[0].matcher'],
+  unchangedReportDropped: ['if (ours.length === 1 && ours[0].matcher', 'if (false && ours[0].matcher', 'AC-005-2'],
   // uninstall removes every PreToolUse entry
-  uninstallAll: ['const kept = stripEnsemble(groups);', 'const kept = [];'],
+  uninstallAll: ['const kept = stripEnsemble(groups);', 'const kept = [];', 'AC-005-3'],
   // a moved package keeps its stale path
-  staleKept: ['doc.hooks[HOOK_EVENT] = [...stripEnsemble(groups), ensembleEntry()];', 'doc.hooks[HOOK_EVENT] = [...groups, ensembleEntry()];'],
+  staleKept: ['doc.hooks[HOOK_EVENT] = [...stripEnsemble(groups), ensembleEntry()];', 'doc.hooks[HOOK_EVENT] = [...groups, ensembleEntry()];', 'AC-005-stale'],
   // absent file treated as fatal
-  absentAborts: ["if (err.code === 'ENOENT') return { doc: { hooks: {} }, existed: false };", ''],
+  absentAborts: ["if (err.code === 'ENOENT') return { doc: { hooks: {} }, existed: false };", '', 'AC-005-4'],
   // malformed content treated as empty and overwritten
   malformedOverwritten: [
     "throw new HooksFileError(`${file} is not valid JSON: ${err.message}`);",
     'return { doc: { hooks: {} }, existed: true };',
+    'AC-005-5',
   ],
 };
 
@@ -77,7 +78,7 @@ describe('TRD-006-TEST installer scenarios are falsifiable', () => {
     expect(battery(REAL)).toEqual([]);
   });
 
-  test.each(Object.entries(MUTANTS))('mutant %s goes red', (name, [from, to]) => {
+  test.each(Object.entries(MUTANTS))('mutant %s goes red, on the scenario it targets', (name, [from, to, scenario]) => {
     expect(SRC).toContain(from); // guards against the mutation silently not applying
     // The installer requires ./ensemble-codex-guard beside it after a merge; a copy without it would exit 1 and every
     // scenario would fail for that reason, not for the injected defect. Put the guard next to each mutant.
@@ -86,6 +87,6 @@ describe('TRD-006-TEST installer scenarios are falsifiable', () => {
     fs.copyFileSync(path.join(path.dirname(REAL), 'ensemble-codex-guard.js'), path.join(sub, 'ensemble-codex-guard.js'));
     const file = path.join(sub, 'install.js');
     fs.writeFileSync(file, SRC.replace(from, to));
-    expect(battery(file).length).toBeGreaterThan(0);
+    expect(battery(file)).toContain(scenario);
   });
 });

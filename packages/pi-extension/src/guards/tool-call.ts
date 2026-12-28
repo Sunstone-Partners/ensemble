@@ -50,11 +50,13 @@ export function evaluateToolCall(
   let toolName = "";
   let toolInput: object = {};
   let command = "";
+  let trustStore = false;
   try {
     toolName = guardToolName(event?.toolName);
     toolInput = event?.input && typeof event.input === "object" ? event.input : {};
     const rawCommand = toolName === "Bash" ? (toolInput as { command?: unknown }).command : undefined;
     command = typeof rawCommand === "string" ? rawCommand : "";
+    trustStore = namesTrustStore(toolInput, command);
   } catch {
     return undefined; // an event that cannot be read has no command to check, and must never escape
   }
@@ -72,14 +74,22 @@ export function evaluateToolCall(
     const res = g.checkBash(command, g.loadConfig(g.projectDir(input)), input.cwd);
     return res ? { block: true, reason: res.message } : undefined;
   } catch {
-    // With no guard engine (it could not be loaded) the config cannot be read, so a push fails closed; the
-    // environment off switch (ENSEMBLE_GUARDS=0, the one the engine's disabled() reads) is still honoured.
-    const off = process.env.ENSEMBLE_GUARDS === "0";
-    if (command && (g ? !safeDisabled(g) && safeGitPush(g, command) : !off && GIT_PUSH.test(command))) {
+    // The trust-store rule is not disableable, so neither the off switch nor a guard engine that failed lifts it.
+    if (trustStore) {
       return {
         block: true,
         reason:
-          "ensemble-guards [protected-branch]: internal error while analyzing a command that mentions git push; blocked (fail closed). Run the git command directly.",
+          "ensemble-guards [trust-self-accept]: internal error while checking a call that names the trust store; blocked (fail closed).",
+      };
+    }
+    // With no guard engine (it could not be loaded) the config cannot be read, so a push or a commit fails closed; the
+    // environment off switch (ENSEMBLE_GUARDS=0, the one the engine's disabled() reads) is still honoured.
+    const off = process.env.ENSEMBLE_GUARDS === "0";
+    if (command && (g ? !safeDisabled(g) && (safeGitPush(g, command) || GIT_COMMIT.test(command)) : !off && (GIT_PUSH.test(command) || GIT_COMMIT.test(command)))) {
+      return {
+        block: true,
+        reason:
+          "ensemble-guards [protected-branch]: internal error while analyzing a command that mentions git push or git commit; blocked (fail closed). Run the git command directly.",
       };
     }
     return undefined;
@@ -87,6 +97,15 @@ export function evaluateToolCall(
 }
 
 const GIT_PUSH = /\bgit\b[\s\S]*\bpush\b/;
+const GIT_COMMIT = /\bgit\b[\s\S]*\bcommit\b/;
+const TRUST_STORE = /trusted-hook/i;
+
+/** True when the call's target path, or its shell command, names the trust store. Never throws. */
+function namesTrustStore(input: object, command: string): boolean {
+  const o = input as Record<string, unknown>;
+  const paths = [o.path, o.file_path, o.filePath, o.notebook_path];
+  return TRUST_STORE.test(command) || paths.some((p) => typeof p === "string" && TRUST_STORE.test(p));
+}
 
 function safeDisabled(g: Guards): boolean {
   try { return g.disabled(); } catch { return false; }

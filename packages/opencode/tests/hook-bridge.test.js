@@ -282,10 +282,11 @@ describe('OC-S2-HK-005: Environment variable bridging', () => {
     expect(env.TOOL_NAME).toBe('Task');
   });
 
-  it('should set TOOL_INPUT as JSON string from input.args', () => {
-    const args = { prompt: 'hello', subagent_type: 'backend-developer' };
+  it('should not put the call arguments in the environment (the guard reads them from stdin; a large argument made the spawn fail with E2BIG)', () => {
+    const args = { prompt: 'hello', content: 'x'.repeat(4 * 1024 * 1024) };
     const env = buildHookEnv({ tool: 'Task', args }, '/my/plugin');
-    expect(env.TOOL_INPUT).toBe(JSON.stringify(args));
+    expect(env.TOOL_INPUT).toBeUndefined();
+    expect(Object.values(env).join('').length).toBeLessThan(1024);
   });
 
   it('should set CLAUDE_PLUGIN_ROOT to the plugin directory', () => {
@@ -307,7 +308,7 @@ describe('OC-S2-HK-005: Environment variable bridging', () => {
   it('should handle missing args gracefully', () => {
     const env = buildHookEnv({ tool: 'Bash' }, '/my/plugin');
     expect(env.TOOL_NAME).toBe('Bash');
-    expect(env.TOOL_INPUT).toBe('{}');
+    expect(env.TOOL_INPUT).toBeUndefined();
   });
 
   it('should handle missing output gracefully', () => {
@@ -592,13 +593,14 @@ describe('OC-S2-TEST-007: Comprehensive hook parsing and environment bridging', 
     it('should handle deeply nested args', () => {
       const args = { nested: { deep: { value: 42 } } };
       const env = buildHookEnv({ tool: 'Task', args }, '/p');
-      expect(JSON.parse(env.TOOL_INPUT)).toEqual(args);
+      expect(env.TOOL_NAME).toBe('Task');
+      expect(env.TOOL_INPUT).toBeUndefined();
     });
 
     it('should handle args with special characters', () => {
       const args = { prompt: 'say "hello" & goodbye' };
       const env = buildHookEnv({ tool: 'Bash', args }, '/p');
-      expect(JSON.parse(env.TOOL_INPUT)).toEqual(args);
+      expect(env.TOOL_INPUT).toBeUndefined();
     });
 
     it('should handle empty string tool name', () => {
@@ -655,10 +657,7 @@ describe('OC-S2-TEST-008: Integration test with mock tool execution', () => {
 
     expect(capturedEnvs).toHaveLength(1);
     expect(capturedEnvs[0].env.TOOL_NAME).toBe('Task');
-    expect(JSON.parse(capturedEnvs[0].env.TOOL_INPUT)).toEqual({
-      prompt: 'do work',
-      subagent_type: 'backend-developer',
-    });
+    expect(capturedEnvs[0].env.TOOL_INPUT).toBeUndefined();
     expect(capturedEnvs[0].env.CLAUDE_PLUGIN_ROOT).toBe('/plugin');
   });
 

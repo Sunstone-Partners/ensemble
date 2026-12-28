@@ -54,6 +54,20 @@ function battery(src: string): string[] {
   if (early.threw || early.r?.block !== true) v.push("AC-006-2: git push must fail closed when the crash is before the command check");
   const hostile = call({ get toolName() { throw new Error("getter"); }, input: {} });
   if (hostile.threw) v.push("AC-006-3: hostile input must not escape");
+  // The trust-store rule is not disableable, so a crash in the check itself must not let a write to the store through.
+  const selfCrash = { ...crashing, checkSelfAccept: boom };
+  const store = join("/home/u", ".ensemble", "trusted-" + "hooks.json");
+  const guarded = (e: unknown, g: unknown = selfCrash) => { try { return { r: evaluate(e, "/", g, contract), threw: false }; } catch { return { r: undefined, threw: true }; } };
+  for (const [tool, input] of [["write", { path: store, content: "{}" }], ["edit", { path: store, edits: [] }], ["bash", { command: `echo {} > ${store}` }]] as const) {
+    const w = guarded({ toolName: tool, input });
+    if (w.threw || w.r?.block !== true) v.push(`trust store: a crashing guard must block a ${tool} of the trust store`);
+  }
+  const offStore = (() => { const ev = load(src, { ENSEMBLE_GUARDS: "0" }); try { return ev({ toolName: "write", input: { path: store } }, "/", { ...selfCrash, disabled: () => true }, contract); } catch { return undefined; } })();
+  if ((offStore as { block?: boolean } | undefined)?.block !== true) v.push("trust store: the off switch must not lift the fail-closed block");
+  const plain = guarded({ toolName: "write", input: { path: "/work/a.txt", content: "x" } });
+  if (plain.threw || plain.r !== undefined) v.push("ordinary command: a crashing guard must not block an ordinary file write");
+  const commit = guarded(bash("git commit -m x"), crashing);
+  if (commit.threw || commit.r?.block !== true) v.push("git push must fail closed for git commit too");
   return v;
 }
 
@@ -71,6 +85,14 @@ function noEngineBattery(src: string): string[] {
     const push = run(cmd);
     if (push.threw || push.r?.block !== true) v.push(`no engine: ${JSON.stringify(cmd)} must fail closed`);
   }
+  const storeCall = (guardsEnv?: string) => {
+    const evaluate = load(withoutEngine(src), guardsEnv === undefined ? {} : { ENSEMBLE_GUARDS: guardsEnv });
+    try { return evaluate({ toolName: "write", input: { path: join("/home/u", ".ensemble", "trusted-" + "hooks.json") } }, "/"); } catch { return undefined; }
+  };
+  if (storeCall()?.block !== true) v.push("no engine: a write to the trust store must fail closed");
+  if (storeCall("0")?.block !== true) v.push("no engine: the off switch must not lift the trust store block");
+  const commitNoEngine = run("git commit -m x");
+  if (commitNoEngine.threw || commitNoEngine.r?.block !== true) v.push("no engine: git commit must fail closed");
   const off = run("git push origin main", "0");
   if (off.threw || off.r !== undefined) v.push("no engine: ENSEMBLE_GUARDS=0 must still be honoured");
   const notOff = run("git push origin main", "1");
@@ -84,11 +106,12 @@ const sub = (s: string, from: string, to: string) => {
 };
 const MUTANTS: Array<[string, (s: string) => string, RegExp]> = [
   ["catch rethrows: exception escapes", (s) => sub(s, "  } catch {\n", "  } catch (e) {\n    throw e;\n"), /ordinary command|fail closed|hostile/],
-  // The adapter has two catch blocks: the one around reading the event (first) and the main one that holds the git push
+  // The adapter has two catch blocks: the one around reading the event (first) and the main one that holds the fail-closed policy
   // fail-closed policy. `sub` replaces only the first match, so the main catch is anchored by the comment that opens it.
-  ["main catch rethrows: a guard crash escapes", (s) => sub(s, "  } catch {\n    // With no guard engine", "  } catch (e) {\n    throw e;\n    // With no guard engine"), /ordinary command|fail closed|hostile/],
-  ["git push no longer fails closed", (s) => sub(s, "if (command && (g ? !safeDisabled(g) && safeGitPush(g, command) : !off && GIT_PUSH.test(command))) {", "if (false) {"), /git push must fail closed/],
-  ["every internal error blocks", (s) => sub(s, "command && (g ? !safeDisabled(g) && safeGitPush(g, command) : !off && GIT_PUSH.test(command))) {", "true) {"), /ordinary command/],
+  ["main catch rethrows: a guard crash escapes", (s) => sub(s, "  } catch {\n    // The trust-store rule", "  } catch (e) {\n    throw e;\n    // The trust-store rule"), /ordinary command|fail closed|hostile/],
+  ["git push no longer fails closed", (s) => sub(s, "if (command && (g ? !safeDisabled(g) && (safeGitPush(g, command) || GIT_COMMIT.test(command)) : !off && (GIT_PUSH.test(command) || GIT_COMMIT.test(command)))) {", "if (false) {"), /git push must fail closed/],
+  ["the trust store no longer fails closed", (s) => sub(s, "if (trustStore) {", "if (false) {"), /trust store/],
+  ["every internal error blocks", (s) => sub(s, "command && (g ? !safeDisabled(g) && (safeGitPush(g, command) || GIT_COMMIT.test(command)) : !off && (GIT_PUSH.test(command) || GIT_COMMIT.test(command)))) {", "true) {"), /ordinary command/],
   ["command read only after the guard code ran (the old order)", (s) => sub(sub(s, "command = typeof rawCommand === \"string\" ? rawCommand : \"\";", "command = \"\";"), "if (!command) return undefined;\n    const res", "const late = (toolInput as { command?: unknown }).command;\n    if (typeof late !== \"string\" || !late) return undefined;\n    command = late;\n    const res"), /before the command check/],
 ];
 

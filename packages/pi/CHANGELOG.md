@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- 1.8.10: the guard adapter also fails closed on a guard error for a trust-store write (`path`/`file_path` or a command naming it) and for `git commit`, as for `git push`; an ordinary call is still allowed. Regenerated output.
 - 1.8.10: the README says the DoD stop gate is not enforced on Pi (no gate runs there), where it said degraded, and that tool-call guards are enforced only once the optional `ensemble-pi-extension` is installed from a checkout.
 - 1.8.9: command skills keep the words "AskUserQuestion in Claude Code" when they name Claude Code's own tool for the reader; every other `AskUserQuestion` still becomes `ask`. Regenerated the `create-prd` skill, whose Pi copy no longer says `ask_user`.
 - 1.8.8: regenerated the `create-prd` skill and prompt for the grill-me session.
