@@ -356,12 +356,6 @@ function untrackedFiles({ dir, deps }) {
   return String(r.stdout).split('\0').filter(Boolean);
 }
 
-/**
- * Is `rel` equal to, or inside, one of the allowed output paths? A directory entry matches `rel` or anything under it; a
- * file-pattern entry (one `*` in its last segment) matches one file name in its literal directory; an entry in `outputFiles`
- * matches `rel` by exact name or by the same one-`*` pattern, never as a directory prefix, so a planted file under a named
- * runtime file (`.beads/beads.db-wal/redirect`) is unexpected output.
- */
 /** Does `p` (a literal file entry, or a file pattern with one `*` in its last segment) allow `rel`? */
 function matchesOutputFile(rel, p) {
   if (!p.includes('*')) return rel === p;
@@ -373,17 +367,15 @@ function matchesOutputFile(rel, p) {
   return name.length >= head.length + tail.length && name.startsWith(head) && name.endsWith(tail) && !name.includes('/');
 }
 
+/**
+ * Is `rel` equal to, or inside, one of the allowed output paths? A plain `outputPaths` entry is a directory prefix: it
+ * matches `rel` or anything under it. A file-pattern entry (one `*` in its last segment) matches one file name in its
+ * literal directory. An entry in `outputFiles` matches `rel` by exact name or by the same one-`*` pattern, never as a
+ * directory prefix, so a planted file under a named runtime file (`.beads/beads.db-wal/redirect`) is unexpected output.
+ */
 function isAllowedOutput(rel, outputPaths, outputFiles) {
   if (Array.isArray(outputFiles) && outputFiles.some((p) => matchesOutputFile(rel, p))) return true;
-  return outputPaths.some((p) => {
-    if (!p.includes('*')) return rel === p || rel.startsWith(`${p}/`);
-    const slash = p.lastIndexOf('/');
-    const dir = slash < 0 ? '' : p.slice(0, slash + 1);
-    const [head, tail] = p.slice(slash + 1).split('*');
-    if (!rel.startsWith(dir)) return false;
-    const name = rel.slice(dir.length);
-    return name.length >= head.length + tail.length && name.startsWith(head) && name.endsWith(tail) && !name.includes('/');
-  });
+  return outputPaths.some((p) => (p.includes('*') ? matchesOutputFile(rel, p) : rel === p || rel.startsWith(`${p}/`)));
 }
 
 /**
@@ -1033,7 +1025,7 @@ function runGate(options, injected) {
           if (stray === null) {
             fail('clone-tampered', s.name, major, `could not inspect the clone for files left by step "${s.name}"; not counting the run`);
           } else if (stray.length > 0) {
-            fail('unexpected-output', s.name, major, `step "${s.name}" left untracked files outside output_paths (${outputPaths.join(', ')}): ${stray.slice(0, 5).join(', ')}${stray.length > 5 ? `, and ${stray.length - 5} more` : ''}; not counting the run`);
+            fail('unexpected-output', s.name, major, `step "${s.name}" left untracked files outside output_paths (${outputPaths.join(', ')}) and output_files (${outputFiles.join(', ')}): ${stray.slice(0, 5).join(', ')}${stray.length > 5 ? `, and ${stray.length - 5} more` : ''}; not counting the run`);
           }
         }
         node.ok = executedMatches(node.steps, steps) && node.steps.every((x) => x.status === 'PASS');

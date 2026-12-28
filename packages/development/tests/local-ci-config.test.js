@@ -316,6 +316,45 @@ describe('validateConfig', () => {
         ]);
       });
 
+      test.each([
+        ['an absolute path', ['/etc/passwd']],
+        ['a parent traversal', ['../x']],
+        ['a traversal in the middle', ['a/../b']],
+        ['a dot segment', ['a/./b']],
+        ['the git directory', ['.git']],
+        ['inside the git directory', ['a/.git/config']],
+        ['a bare star', ['*']],
+        ['a star as a whole segment', ['.beads/*']],
+        ['a star in a directory', ['*/x.lock']],
+        ['two stars', ['a/*x*']],
+        ['a double star', ['a/**']],
+        ['a question mark', ['a/x?']],
+        ['a bracket', ['a/x[ab]']],
+        ['a backslash', ['a\\b']],
+        ['an empty entry', ['']],
+        ['a doubled slash', ['a//b']],
+        ['a variable', ['$HOME']],
+        ['a space', ['a b']],
+        ['a non-string', [5]],
+        ['a duplicate once a trailing slash is normalised', ['a/x', 'a/x/']],
+      ])('output_files refuses %s', (_n, list) => {
+        const r = withOutputFiles(list, ['node_modules']);
+        expect(r.ok).toBe(false);
+        expect(r.approvalSet).toBeUndefined();
+        expect(r.problems.join(' ')).toMatch(/output_files\[\d+\]/);
+      });
+
+      test.each([
+        ['a string', '.beads/beads.db'],
+        ['a map', { a: 1 }],
+        ['a number', 5],
+      ])('output_files refuses a value that is %s instead of a list', (_n, value) => {
+        const r = withOutputFiles(value, ['node_modules']);
+        expect(r.ok).toBe(false);
+        expect(r.approvalSet).toBeUndefined();
+        expect(r.problems).toContain('output_files: must be a list of repo-relative files');
+      });
+
       test('output_files entries are matched exactly or by pattern, never as a directory prefix', () => {
         const paths = ['node_modules'];
         const files = ['.beads/beads.db', '.beads/.br-db-*.lock'];
