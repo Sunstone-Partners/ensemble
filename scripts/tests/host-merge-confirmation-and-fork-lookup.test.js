@@ -72,7 +72,7 @@ describe('a fork\'s pull request for a branch of the same name', () => {
 
   test('the contract and the fix-issue recovery step both compare it', () => {
     expect(HOST.capabilities['host.change-request-list'].description).toContain('`headRepository` (`owner/name`)');
-    expect(PHASE_4).toContain("keep items for <branch>; drop any whose headRepository is present but not origin's (`/` too); prefer open");
+    expect(PHASE_4).toContain("keep <branch> items with headRepository absent or origin's, never `/`; prefer open");
   });
 });
 
