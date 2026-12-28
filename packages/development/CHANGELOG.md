@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- 7.12.5: the staleness gate measures drift from git commit time instead of file mtime (br-dh5g3, ported from the FortiumPartners fork's fix for its #168). A fresh clone, checkout or worktree stamps every file with checkout time, so a TRD that was current reported every source file as newer and asked for a needless `/ensemble:refine-trd`. `implement resume` now takes one `git log` walk for the last-touching commit time of each clean tracked path (all parents, root commit included, paths relative to the project root); the TRD is read from the same walk, so a TRD committed with its source ties and is current. An untracked or dirty TRD falls back to its mtime, and an uncommitted source edit is still refused as `WORKTREE_DIRTY` before the gate runs. A shallow clone is reported as `SHALLOW_HISTORY` (fetch the full history) instead of guessed. The age half of the gate still reads the TRD's mtime. `staleness-gate/SKILL.md` drops its Known Limitation section.
+
 ### Fixed
 
 - 7.12.3: the local CI gate no longer fails the same seven tests on every PR. The tests that expect a scratch path under the OS temp directory to be refused now choose a home and a temp directory that are not nested (the gate puts `TMPDIR` inside its scratch `HOME`, where every temp path is allowed); a home under the temp directory is still allowed (#634). The kata harness test gives its child a TMPDIR short enough for kata's unix socket (103 characters at most on macOS), which the gate's long scratch HOME exceeded. The implement-verify test for the shipped npm adapter no longer waits for npm's `> name@version test` banner, which npm 12 prints to stderr, and asserts on a marker the project's own test script prints.
