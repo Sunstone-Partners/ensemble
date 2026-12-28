@@ -275,7 +275,8 @@ describe('validateConfig', () => {
       const { outputPaths, outputFiles } = validateConfig(repoYaml()).approvalSet;
       expect(outputPaths).not.toContain('.beads');
       const files = ['beads.db', 'beads.db-wal', 'beads.db-shm', 'daemon.lock', '.write.lock', '.sync.lock', 'sync-state.json',
-        '.br-db-openers-068aa75c9bbfb191b16260f5.lock', '.br-db-write-3ccfd706b756d701286a7312.lock', '.br-jsonl-write-356c88841f7b91f5eaaf34c1.lock'];
+        '.br-db-openers-068aa75c9bbfb191b16260f5.lock', '.br-db-write-3ccfd706b756d701286a7312.lock', '.br-jsonl-write-356c88841f7b91f5eaaf34c1.lock',
+        'beads.db-fsqlite-ns-gate', 'beads.db-fsqlite-ns-use', 'beads.db-wal-cert', 'beads.db-wal-cert-head', 'beads.db.fsqlite-migration-state'];
       for (const f of files) expect(isAllowedOutput(`.beads/${f}`, outputPaths, outputFiles)).toBe(true);
     });
 

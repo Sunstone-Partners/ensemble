@@ -157,3 +157,10 @@ output_files:
   - .beads/.br-db-openers-*.lock
   - .beads/.br-db-write-*.lock
   - .beads/.br-jsonl-write-*.lock
+  # SQLite backend (fsqlite) namespace markers, WAL certificates and the migration-state receipt: all
+  # local-only beads_rust runtime state, all already listed in .beads/.gitignore. The names carry a
+  # suffix, so they are patterns rather than fixed names.
+  - .beads/beads.db-fsqlite-ns-*
+  - .beads/beads.db-wal-cert
+  - .beads/beads.db-wal-cert-head
+  - .beads/beads.db.fsqlite-migration-state
