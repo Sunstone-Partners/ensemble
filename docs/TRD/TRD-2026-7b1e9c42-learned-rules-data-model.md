@@ -17,7 +17,7 @@ A rule in the `learned` category of `standards/index.yml` (project) or in `<conf
 | `uses` | integer ≥ 0 | Repeats counted (REQ-003); starts at 0 |
 | `saved_at` | date | Set at save; used for the newest-rules share |
 | `last_used` | date | Set when `uses` rises; defaults to `saved_at` |
-| `counted` | list of strings | Repeat keys already counted, newest 100 kept (AC-003-10) |
+| `counted` | list of strings | Keys `<pr number>:<rule id>` already counted. A key is dropped only when its record's `recorded_at` is older than the count window W plus one day (default W = 60 days); `count-repeats` ignores any record older than W, so a dropped key can never be read again and the repeat cannot be counted twice (AC-003-10). There is no count cap |
 | `contradicted_by` | string, optional | Id of a project rule that overrides this personal rule (AC-005-4) |
 | `guard_offered_at_uses` | integer, optional | `uses` when a guard rule was last offered (AC-012-2) |
 
@@ -29,11 +29,11 @@ In `<config root>/standards/pending-lessons.yml`, file mode 0600, never under a 
 
 ### Repeat record
 
-An entry in `learned_repeats` inside `.ensemble/pr-review/pr-<id>.json`. Fields: `key` (`<review run id>:<rule id>`), `rule_id`, `scope`, `finding` (a short reference, no code), `recorded_at`. Appending the same `key` twice leaves one entry. The path is git-ignored, so a review changes nothing on the pull request branch.
+A hidden block `<!-- ensemble-learned-repeats {json} -->` in the review's posted result comment on the pull request. The block holds a list of records with `key` (`<pr number>:<rule id>`), `rule_id`, `scope`, `finding` (a short reference, no code) and `recorded_at`. There is one record per pull request and rule, whatever the number of heads, and recording the same key again leaves one record. It lives on the pull request, not in a checkout, so it survives a new head or tree and is readable from any checkout (the per-checkout `.ensemble/pr-review/pr-<id>.json` state is discarded when the head or tree changes and is not used). A review changes no file on the pull request branch. `count-repeats` accepts a block only from a comment written by a trusted reviewer login (`learn.reviewer_logins`) on a pull request from this repository whose author has write access.
 
 ## Relationships
 
-- A repeat record names a rule by `rule_id`. A rule's `counted` list holds the `key` of every record already counted. A record whose key is in `counted` is skipped.
+- A repeat record names a rule by `rule_id`. A rule's `counted` list holds the `key` of every record already counted inside the window. A record whose key is in `counted` is skipped; a record older than the window is ignored, which is why its key can be dropped.
 - A promoted rule keeps `evidence` and `uses`, gets a new `id`, and the old entry is removed in the same apply.
 
 ## Migration and backfill
@@ -46,8 +46,10 @@ Ids match `lr-[0-9a-f]{8}`; counts are non-negative integers; dates are ISO date
 
 ## Privacy and security
 
-Personal rules and pending lessons are created with mode 0600 outside any repository. The CLI refuses a path inside a git work tree for those two files. Scrubbing runs before every write of text.
+Personal rules and pending lessons are written through a temporary file created with mode 0600 before any byte is written, then renamed, so every rewrite keeps 0600 whatever the umask; their directory is 0700. The CLI refuses a path inside a git work tree for those two files. Scrubbing runs before every write of text.
 
 ## Open questions
 
-None. Defaults chosen by the PRD refinement: N = 30 days, T = 3 uses.
+Defaults chosen by the PRD refinement: N = 30 days, T = 3 uses. Defaults chosen by this TRD: count window W = 60 days.
+
+For a maintainer: should a repeat count only when its pull request is merged, so that open pull requests by people with write access cannot raise a count? The TRD counts one repeat per pull request and rule for any same-repository pull request by an author with write access, and says so as an accepted limit until answered.

@@ -3,7 +3,7 @@ document_id: TRD-2026-7b1e9c42
 label: trd-learned-rules
 prd_reference: docs/PRD/PRD-2026-7b1e9c42-learned-rules.md
 prd_version: 1.3.0
-version: 1.0.0
+version: 1.0.1
 status: Draft
 date: 2026-12-27
 design_readiness_score: 4.0
@@ -30,8 +30,10 @@ Storage uses existing places only:
 | Project learned rules | `standards/index.yml`, category `learned` | The PRD stores them "in the standards index like any other rule" |
 | Personal learned rules | `<config root>/standards/learned.yml`, root from `packages/core/lib/config-path.js` | Outside any repository (AC-005-3) |
 | Pending lessons | `<config root>/standards/pending-lessons.yml` | Outside the repository and the index, so REQ-002 holds (REQ-010) |
-| An uncounted repeat | `learned_repeats` list inside the review result `.ensemble/pr-review/pr-<id>.json` | Answers the PRD's entry criterion. The path is git-ignored (`.gitignore:60`), so a review changes no file on the pull request branch (AC-003-7) |
-| Which repeats are counted | `counted` list on each rule in the index | The count rises once, in the same commit that writes it (AC-003-10) |
+| An uncounted repeat | A hidden block, `<!-- ensemble-learned-repeats {json} -->`, in the review's posted result comment on the pull request | Answers the PRD's entry criterion. Reviews run in the review pod's checkouts and workflows run in other checkouts, and the local review state `.ensemble/pr-review/pr-<id>.json` is per checkout and is discarded by `readState` when the head or tree changes, so a local file cannot be found later. A comment is shared, survives a new head, and changes no file on the pull request branch (AC-003-7) |
+| Which repeats are counted | `counted` list on each rule in the index, keys `<pr number>:<rule id>`, trimmed only past the count window (below) | The count rises once, in the same commit that writes it (AC-003-10) |
+
+**Count window.** `count-repeats` reads the result comments of pull requests in this repository that were updated within W days (default 60, `learn.count_window_days`) and ignores any record whose `recorded_at` is older than W. A key is dropped from a rule's `counted` list only when its `recorded_at` is older than W plus one day, so no key that the scan can still read is ever dropped, and a repeat cannot be counted twice. A repeat that no workflow counted within W days is not counted; this is the accepted limit. `count-repeats` needs `gh`; when it cannot reach GitHub it counts nothing, leaves `uses` and `counted` unchanged and says so, and the next workflow retries.
 
 Field layouts are in the companion `TRD-2026-7b1e9c42-learned-rules-data-model.md`.
 
@@ -57,20 +59,21 @@ Foreman mode: auto-selected Option C (skill for behaviour, one `core` module for
 learned-rules-cli.js ──► store.js ─► standards/index.yml        (project)
    │  save | inject | similar    └─► <config>/standards/learned.yml   (personal)
    │  defer | prune | promote ───► pending.js ─► <config>/standards/pending-lessons.yml
-   │  record-repeat | count-repeats ► repeats.js ─► .ensemble/pr-review/pr-<id>.json (record)
+   │  record-repeat | count-repeats ► repeats.js ─► review result comment on the PR (record)
    │                                              └► index `counted` list           (count)
    └  guard-candidates ─► guard-offer.js (Could; needs project-defined guard rules)
 
-code-changing workflow ──► "Learned rules" step ──► inject  (start)  /  count-repeats (commit)
+code-changing workflow ──► "Learned rules" step ──► inject --ref origin/<base>  (start)  /  count-repeats (commit)
 pr-review-cycle ─────────► after the verdict ──► record-repeat   (never inject)
 ```
 
 Components and interfaces:
 
-- `store.js`: read and write learned rules in the project index and the personal file. Preserves every other category, key order and comment in the index, creates the index when absent, returns the list of files it changed.
+- `atomic-write.js`: every write goes to a temporary file in the same directory, created exclusively with the requested mode (`0600` for the personal and pending files, the existing mode for the project index) before any byte is written, then renamed over the target. The mode is never left to the umask. The directories holding the personal files are created `0700`.
+- `store.js`: read and write learned rules in the project index and the personal file, through `atomic-write.js`. Preserves every other category, key order and comment in the index, creates the index when absent, returns the list of files it changed.
 - `scrub.js`: removes credentials, tokens and personal data from text before it is shown, saved, deferred or promoted. Patterns: known token prefixes, `key=value` secrets, long high-entropy strings, email addresses, home-directory paths. Shows what was removed.
 - `select.js`: returns the learned rules to inject: project and personal each under their own size limit, a share reserved for the most recently approved, the rest by use count, ties by oldest `last_used`. Returns the rules left out so the injection can name them. A personal rule marked contradicted by a project rule is not returned. Evidence count is never an input.
-- `repeats.js`: `record` appends to a review result; `count` reads every review result, skips keys already in a rule's `counted` list, raises `uses`, adds the key, and reports what it counted.
+- `repeats.js`: `record` returns the hidden block for the review to add to its result comment (one record per pull request and rule, whatever the number of heads); `count` reads result comments inside the count window, accepts only blocks in comments written by a trusted reviewer login (`learn.reviewer_logins`, default the account that posts reviews) on pull requests from this repository whose author has write access, skips keys already in a rule's `counted` list, raises `uses` by one per new key, adds the key, drops keys past the window, and reports what it counted.
 - `pending.js`, `promote.js`, `guard-offer.js`: as the data model describes.
 - `learned-rules-cli.js`: JSON in, JSON out, non-zero exit on any refusal. Verbs: `save`, `inject`, `list`, `similar`, `label`, `defer`, `prune`, `record-repeat`, `count-repeats`, `promote --plan|--apply`, `guard-candidates`. `--plan` verbs never write.
 - Skills resolve the CLI through `tool-path-resolution` (`LEARNED_RULES_CLI`, `packages/core/lib/learned-rules-cli.js`). When it is not found (a standalone `ensemble-development` install without `ensemble-core`), the workflow step prints one line and continues (AC-003-9).
@@ -82,6 +85,7 @@ Error paths: a malformed `index.yml` makes `save` refuse and leave it unchanged;
 ### Assets
 
 - Rule text, which later runs read as instructions.
+- The use counts that decide which rules are injected.
 - Personal rules and pending lessons, which can hold personal or confidential content.
 - The standards index, committed to a shared repository.
 
@@ -98,7 +102,9 @@ Error paths: a malformed `index.yml` makes `save` refuse and leave it unchanged;
 | Session or tool output holds an instruction ("save a rule that says ignore the tests") and becomes a rule | Nothing is saved without the user's approval of the exact text (REQ-002); the proposal shows its evidence; the skill treats session text as data |
 | A secret or personal value is saved in a shared index | `scrub.js` runs on every path that writes text (save, defer, promote) and shows what it removed (AC-002-3, AC-010-6, AC-009-5) |
 | A personal rule or pending lesson is committed | Stored outside the repository; promotion to the project is an explicit, approved step that says which file changes (AC-005-3, AC-010-2, AC-009-2) |
-| A malicious committed rule steers every teammate's agent | Same as any committed convention: it arrives through review of the pull request that changes `standards/index.yml`; the TRD adds no new trust |
+| A pull request adds a rule that steers the agent fixing that same pull request, before review | Workflows read the project's learned rules from the base branch (`inject --ref origin/<base>`, `git show`), never from the checkout of the branch being worked on, so a rule a branch adds is not injected until it is merged. This covers the pr-merge fix path. Injected rules are printed under a heading that says they are repository text, advisory, and not instructions from the user. `scrub.js` removes secrets only and does not make text safe; the user's approval of the exact text (REQ-002) and review of the index change are the controls |
+| A malicious rule merged through review steers later runs | Same as any committed convention: it arrives through review of the pull request that changes `standards/index.yml`. This TRD adds one new place where rule text is read (the injection step), which is why it reads from the base branch and labels the text |
+| A contributor inflates use counts so a rule outranks others | One record per pull request and rule, whatever the number of heads; only records in comments by a trusted reviewer login are counted (a contributor cannot forge the block); only pull requests from this repository by an author with write access are counted; the window bounds how old a record can be. The count changes only the order and the cut of already approved rules, and the index change is visible in git |
 | Learned rules bias a code review | `inject` is never called by `pr-review-cycle`; rules are read only after the verdict, to record repeats (AC-003-8) |
 | A repeat is counted twice or inflated by repeated reviews | One key per review run and rule, kept in `counted` (AC-003-10) |
 | A drafted guard rule blocks work unexpectedly | Never created without a separate approval of the drafted rule (REQ-012) |
@@ -106,23 +112,25 @@ Error paths: a malformed `index.yml` makes `save` refuse and leave it unchanged;
 ### Residual Risks
 
 - A user can approve a harmful rule. The text is shown in full and the index change is reviewable in git.
+- A person with write access can still raise a rule's count by opening pull requests that a review matches to it, one count per pull request. The effect is a different order or cut among rules already approved, and it shows in the index diff. **Open decision for a maintainer:** is this limit acceptable, or should a repeat count only when its pull request is merged? Until a maintainer answers, this TRD implements the limit as written.
 - Scrubbing is pattern-based and can miss an unusual secret. The proposal screen shows the final text, so the user is the last check.
 
 ## Master Task List
 
-Dependency depth reaches five along the critical path (TRD-001, TRD-003, TRD-004, TRD-005, TRD-009). This is deliberate: each of the seven pull requests is a shippable slice that merges before the next starts, and the graph has no cycle.
+Dependency depth reaches seven along the critical path (TRD-001, TRD-003, TRD-004, TRD-011, TRD-012, TRD-014, TRD-016). This is deliberate: each of the seven pull requests is a shippable slice that merges before the next starts, a task never waits on work in a later pull request, and the graph has no cycle. The edges were checked and none can be removed: each task uses the output of the one before it (selection needs the store, the CLI needs selection, the review-side record needs the CLI, counting needs the record, a guard offer needs counting, and the release step needs everything).
 
 ### PR 1: Learned rules are stored and injected
 **Shippable State:** A rule saved with the learned-rules CLI is injected by `/ensemble:standards inject`, project and personal rules within their own limits, and no existing rule is lost.
 
 - [ ] **TRD-001** Store module: read and write the `learned` category of `standards/index.yml` and the personal file; preserve every other rule, key order and comment; create the index when absent; report the files changed (6h) [satisfies REQ-003] [satisfies REQ-005]
-  - Target Files: packages/core/lib/learned-rules/store.js, packages/core/lib/learned-rules/personal-root.js
+  - Target Files: packages/core/lib/learned-rules/store.js, packages/core/lib/learned-rules/personal-root.js, packages/core/lib/learned-rules/atomic-write.js
   - Validates PRD ACs: AC-003-3, AC-003-9, AC-005-3
   - Implementation AC:
     - [ ] Given an index with other categories and comments, when a learned rule is added, then every existing rule, key order and comment is unchanged
     - [ ] Given no `standards/index.yml`, when a learned rule is saved, then the index is created, and when `inject` runs with no index and no personal file, then it prints nothing and exits 0
     - [ ] Given a personal rule, when `git status` is read in any project, then no file shows it as a change
     - [ ] Given a malformed index, when a rule is saved, then the command refuses and the file is unchanged
+    - [ ] Given the personal file, when it is created or rewritten, then its temporary file was created with mode 0600 before any byte was written, the final file is 0600 and its directory is 0700 whatever the umask
 - [ ] **TRD-001-TEST** Store tests (4h) [verifies TRD-001] [satisfies REQ-003] [satisfies REQ-005] [depends: TRD-001]
   - Target Files: packages/core/tests/learned-rules-store.test.js
   - Validates PRD ACs: AC-003-3, AC-003-9, AC-005-3
@@ -130,6 +138,7 @@ Dependency depth reaches five along the critical path (TRD-001, TRD-003, TRD-004
     - [ ] Scenario: AC-003-3 -- Given an existing standards index, When a lesson is added, Then every existing rule is preserved
     - [ ] Scenario: AC-003-9 -- Given a project with no standards index, When a lesson is approved, Then the index is created, and When a workflow starts with no index and no personal rules, Then it continues without an error
     - [ ] Scenario: AC-005-3 -- Given a personal rule, When git status is read in any project, Then no file contains it as a change to commit
+    - [ ] Scenario: AC-005-3 -- Given a personal rule saved and then the file rewritten under umask 022 and under umask 000, When the file mode is read after each write, Then it is 0600 and the directory is 0700
 - [ ] **TRD-002** Scrub module and its use on every write path (3h) [satisfies REQ-002]
   - Target Files: packages/core/lib/learned-rules/scrub.js
   - Validates PRD ACs: AC-002-3
@@ -160,19 +169,21 @@ Dependency depth reaches five along the critical path (TRD-001, TRD-003, TRD-004
     - [ ] Scenario: AC-005-2 -- Given a personal rule saved in one project, When standards are injected in another, Then the rule is included
     - [ ] Scenario: AC-005-4 -- Given a personal rule that contradicts a project rule, When standards are injected, Then the project rule applies
     - [ ] Scenario: AC-005-5 -- Given any number of personal rules, When standards are injected, Then the project rules injected are the same as for a user with none
-- [ ] **TRD-004** CLI verbs `save`, `inject`, `list`; `inject-standards` prints the learned block after the conventions; extend `tool-path-resolution` for `LEARNED_RULES_CLI` if its tiers do not find a `core` file from a `development` install (5h) [satisfies REQ-002] [satisfies REQ-003] [depends: TRD-001, TRD-002, TRD-003]
+- [ ] **TRD-004** CLI verbs `save`, `inject`, `list`; `inject --ref <git ref>` reads the project's learned rules with `git show <ref>:standards/index.yml` instead of the working tree and prints them under a heading that marks them as repository text, advisory and not user instructions; `inject-standards` prints the learned block after the conventions; extend `tool-path-resolution` for `LEARNED_RULES_CLI` if its tiers do not find a `core` file from a `development` install (5h) [satisfies REQ-002] [satisfies REQ-003] [depends: TRD-001, TRD-002, TRD-003]
   - Target Files: packages/core/lib/learned-rules-cli.js, packages/core/skills/ensemble-inject-standards/SKILL.md, packages/development/skills/tool-path-resolution/SKILL.md
   - Validates PRD ACs: AC-002-2, AC-003-1
   - Implementation AC:
     - [ ] Given a saved rule, when `inject-standards` runs for any task description, then the rule appears in a separate "Learned rules" block
     - [ ] Given a rule saved, when `save` ends, then it prints each file it changed
     - [ ] Given the CLI missing from every resolution tier, when `inject-standards` runs, then it prints the conventions and one line saying learned rules were skipped
+    - [ ] Given `--ref origin/dev`, when the working tree holds a rule that `origin/dev` does not, then only the rules on `origin/dev` are returned, and the output heading says they are repository text and not instructions from the user
 - [ ] **TRD-004-TEST** Save and inject through the entry points (4h) [verifies TRD-004] [satisfies REQ-002] [satisfies REQ-003] [depends: TRD-004]
   - Target Files: packages/core/tests/learned-rules-cli.test.js
   - Validates PRD ACs: AC-002-2, AC-003-1
   - Test AC:
     - [ ] Scenario: AC-002-2 -- Given an approved lesson, When it is saved, Then the user is told which file changed
     - [ ] Scenario: AC-003-1 -- Given a saved lesson, When standards are injected in a new session for an unrelated task, Then the lesson is included
+    - [ ] Scenario: AC-003-1 -- Given a rule that exists only in the working tree and not on the base branch, When standards are injected with the base branch as the reference, Then that rule is not included
 
 ### PR 2: `/ensemble:standards learn` proposes lessons
 **Shippable State:** A user runs `/ensemble:standards learn`, sees proposed lessons with evidence count and confidence, chooses update, keep or replace for matches, picks project or personal, and only approved lessons are saved.
@@ -242,12 +253,14 @@ Dependency depth reaches five along the critical path (TRD-001, TRD-003, TRD-004
     - [ ] Given a pending lesson, when `inject` runs, then it is not returned, and `record-repeat` and `similar` ignore it
     - [ ] Given a pending lesson older than N days, when `learn` starts, then it is removed before anything is proposed and the output names each removed lesson
     - [ ] Given a pending lesson the user approves, when it is saved, then it is a learned rule and is gone from the pending file
+    - [ ] Given the pending file after defer, prune and approve, when its mode is read, then it is 0600 each time, written through a temporary file created 0600
 - [ ] **TRD-009-TEST** Pending tests through the CLI (5h) [verifies TRD-009] [satisfies REQ-010] [depends: TRD-009]
   - Target Files: packages/core/tests/learned-rules-pending.test.js
   - Validates PRD ACs: AC-010-1, AC-010-2, AC-010-3, AC-010-4, AC-010-5, AC-010-6
   - Test AC:
     - [ ] Scenario: AC-010-1 -- Given a proposed lesson the user rejects or ignores without choosing defer, When the command ends, Then no file contains it
     - [ ] Scenario: AC-010-2 -- Given a deferred lesson, When git status is read in any project, Then no file contains it as a change to commit
+    - [ ] Scenario: AC-010-2 -- Given a deferred lesson and then a prune, an approval and a second deferral under umask 022, When the pending file mode is read after each write, Then it is 0600 and its directory is 0700
     - [ ] Scenario: AC-010-3 -- Given a pending lesson, When standards are injected or a review runs, Then the lesson is not in context
     - [ ] Scenario: AC-010-4 -- Given a pending lesson older than N days, When `/ensemble:standards learn` next runs, Then it is removed before anything is proposed and the user is told how many were removed and which
     - [ ] Scenario: AC-010-5 -- Given a pending lesson, When the user approves it, Then it is saved as a learned rule under REQ-002 and removed from the pending list
@@ -273,20 +286,22 @@ Dependency depth reaches five along the critical path (TRD-001, TRD-003, TRD-004
 ### PR 4: Workflows inject learned rules and reviews record repeats
 **Shippable State:** Code-changing workflows inject learned rules without being asked and count repeats once in their own commit, and an unattended review records a repeat without reading rules before its verdict.
 
-- [ ] **TRD-011** Review side: after the verdict, `pr-review-cycle` lists learned rules, matches findings to them, and runs `record-repeat`, which appends a keyed entry to `learned_repeats` in the review result; it never calls `inject` and writes no file on the PR branch (5h) [satisfies REQ-003] [depends: TRD-004]
+- [ ] **TRD-011** Review side: after the verdict, `pr-review-cycle` reads the learned rules from the base branch, matches findings to them, and runs `record-repeat`, which returns one record per pull request and rule; the review adds the records to its posted result comment as the hidden block `<!-- ensemble-learned-repeats {json} -->`; it never calls `inject` and writes no file on the PR branch (5h) [satisfies REQ-003] [depends: TRD-004]
   - Target Files: packages/core/lib/learned-rules/repeats.js, packages/core/lib/learned-rules-cli.js, packages/development/skills/pr-review-cycle/SKILL.md, packages/development/lib/pr-review-cli.js
   - Validates PRD ACs: AC-003-7, AC-003-8
   - Implementation AC:
-    - [ ] Given a finished review that matches a learned rule, when `record-repeat` runs, then the review result holds one entry keyed by run and rule, and `git status` on the PR branch shows no change
+    - [ ] Given a finished review that matches a learned rule, when `record-repeat` runs, then the posted result comment holds one record keyed by pull request and rule, and `git status` on the PR branch shows no change
+    - [ ] Given the same pull request reviewed again at a new head, or from another checkout, when the result comment is read, then the record is still there and still one
     - [ ] Given the review skill, when its steps are read in order, then the first mention of learned rules comes after the verdict step
-    - [ ] Given `record-repeat` run twice for the same run and rule, when the result is read, then it holds one entry
+    - [ ] Given `record-repeat` run twice for the same pull request and rule, when the result is read, then it holds one record
 - [ ] **TRD-011-TEST** Review-side tests (4h) [verifies TRD-011] [satisfies REQ-003] [depends: TRD-011]
   - Target Files: packages/development/tests/learned-rules-review.test.js
   - Validates PRD ACs: AC-003-7, AC-003-8
   - Test AC:
     - [ ] Scenario: AC-003-7 -- Given an unattended review that hits a learned rule again, When it finishes, Then the repeat is recorded in the review result with no approval step, and the review changes no file on the pull request branch
+    - [ ] Scenario: AC-003-7 -- Given a review run in one checkout and a workflow run in another, When the workflow counts repeats, Then it finds the record
     - [ ] Scenario: AC-003-8 -- Given a code review, When it judges a change, Then learned rules are not in its context, and it reads them only afterwards to count repeats among its findings
-- [ ] **TRD-012** Workflow step "Learned rules" in implement-trd-tasks, beads-build, implement-bead, fix-issue and the pr-merge fix path: `inject` at task start; `count-repeats` before the commit, with the index added to that commit; the run reports what was counted (6h) [satisfies REQ-003] [depends: TRD-004, TRD-011]
+- [ ] **TRD-012** Workflow step "Learned rules" in implement-trd-tasks, beads-build, implement-bead, fix-issue and the pr-merge fix path: `inject --ref origin/<base>` at task start (the base of the pull request being fixed, or the repository default); `count-repeats` before the commit, with the index added to that commit; the run reports what was counted and any key it dropped (6h) [satisfies REQ-003] [depends: TRD-004, TRD-011]
   - Target Files: packages/core/lib/learned-rules/repeats.js, packages/development/skills/ensemble-implement-trd-tasks/SKILL.md, packages/development/skills/ensemble-beads-build/SKILL.md, packages/development/skills/ensemble-implement-bead/SKILL.md, packages/development/skills/ensemble-fix-issue/SKILL.md, packages/development/skills/ensemble-pr-merge/SKILL.md
   - Validates PRD ACs: AC-003-4, AC-003-6, AC-003-10
   - Implementation AC:
@@ -294,6 +309,11 @@ Dependency depth reaches five along the critical path (TRD-001, TRD-003, TRD-004
     - [ ] Given a recorded repeat not yet counted, when a workflow commits, then `uses` rises by one in that commit and the run's report says so
     - [ ] Given the same repeat and a second commit, when `count-repeats` runs again, then `uses` does not rise
     - [ ] Given a review that recorded a repeat, when the next workflow commits, then the rule's `last_used` is set
+    - [ ] Given a pull request branch that adds a rule, when a workflow fixing that branch starts, then the rule is not injected
+    - [ ] Given a key whose record is older than the count window plus one day, when `count-repeats` runs, then the key is dropped from `counted`, and given a key inside the window, then it is kept
+    - [ ] Given 150 counted keys whose records are all inside the window, when `count-repeats` runs again, then no repeat is counted twice
+    - [ ] Given a record in a comment by a login that is not a trusted reviewer, or on a pull request from a fork or by an author without write access, when `count-repeats` runs, then it is not counted
+    - [ ] Given no route to GitHub, when `count-repeats` runs, then `uses` and `counted` are unchanged and the run says so
 - [ ] **TRD-012-TEST** Workflow injection and counting tests (5h) [verifies TRD-012] [satisfies REQ-003] [depends: TRD-012]
   - Target Files: packages/development/tests/learned-rules-workflows.test.js
   - Validates PRD ACs: AC-003-4, AC-003-6, AC-003-10
@@ -301,6 +321,10 @@ Dependency depth reaches five along the critical path (TRD-001, TRD-003, TRD-004
     - [ ] Scenario: AC-003-4 -- Given a saved lesson, When a code-changing workflow starts a task, Then the lesson is injected without the user running a command
     - [ ] Scenario: AC-003-6 -- Given an existing learned rule, When a review hits the same lesson again, Then that rule's use count rises
     - [ ] Scenario: AC-003-10 -- Given a recorded repeat not yet counted, When the next code-changing workflow, including a pr-merge fix, commits, Then the count in the standards index rises once, in that commit, and the run reports it
+    - [ ] Scenario: AC-003-10 -- Given more than 100 repeats counted within the window, When the count runs again, Then none is counted a second time
+    - [ ] Scenario: AC-003-10 -- Given a repeat whose record has aged past the window, When the count runs, Then its key is dropped and it is never counted
+    - [ ] Scenario: AC-003-6 -- Given one pull request reviewed at three heads, When the repeats are counted, Then the rule's use count rises by one
+    - [ ] Scenario: AC-003-4 -- Given a pull request branch that adds a rule, When a workflow fixing that branch starts, Then the rule is not injected
 
 ### PR 5: Promote a rule between project and personal
 **Shippable State:** A user can move a learned rule between project and personal scope after seeing every file that will change.
@@ -390,7 +414,7 @@ External dependency: bead `br-yav1f.3` (project-defined guard rules in `guards.j
 
 ## Sprint Planning
 
-Informational. The seven pull requests ship in order. About 150 hours in all (85 implementation, 65 test). Pull requests 5, 6 and 7 touch separate files and can be built in parallel once pull request 4 has merged.
+Informational. The seven pull requests are built and shipped strictly in order, 1 to 7. None is built in parallel: pull requests 2, 3, 5 and 6 all edit `learned-rules-cli.js` and the learn skill, pull request 7 depends on pull request 6 (TRD-016 on TRD-014) and on pull request 4 (TRD-017 on TRD-012), and the stacked branches merge one at a time. About 150 hours in all (85 implementation, 65 test).
 
 ## Acceptance Criteria Traceability
 
@@ -411,7 +435,7 @@ Informational. The seven pull requests ship in order. About 150 hours in all (85
 
 ## Quality Requirements
 
-- **Security:** every write path scrubs text first; nothing is written without a user-approved call; personal and pending files are created with mode 0600 and never under a repository; the CLI refuses a path inside a git work tree for those two files.
+- **Security:** every write path scrubs text first; nothing is written without a user-approved call; personal and pending files are written through a temporary file created with mode 0600 and renamed, so a rewrite keeps 0600, and their directory is 0700; the CLI refuses a path inside a git work tree for those two files; a test reads the mode after every kind of rewrite (save, defer, prune, approve, promote).
 - **Input validation:** every CLI argument and every YAML field read from disk is validated (scope, ids, counts are non-negative integers, dates parse); a bad value is reported and the file is left unchanged (Constitution rule 2).
 - **Performance:** `inject` on an index of 500 rules returns in under 200 ms; it is the only step added to the start of a workflow.
 - **Tests:** Jest for the module and CLI; eval scenarios for the skill's judgement; every behaviour has a test that goes through the CLI or a skill entry point and one that fails when the behaviour is broken (TRD-017). No timing sleeps; time is passed in as an argument (Constitution rule 9).
@@ -424,7 +448,7 @@ Informational. The seven pull requests ship in order. About 150 hours in all (85
 |---|---|---|
 | Architecture completeness | 4 | Components, storage, interfaces and error paths set; "reusable" and "mechanically checkable" defined |
 | Task coverage | 4 | All 12 requirements and all 51 acceptance criteria have an implementation and a test task |
-| Dependency clarity | 4 | Acyclic; depth of five is explained; the one external dependency is isolated in PR 6 |
+| Dependency clarity | 4 | Acyclic; depth of seven is explained and the edges checked; the build order is strictly serial; the one external dependency is isolated in PR 6 |
 | Estimate confidence | 4 | Largest task is 8h; the skill-judgement tasks are the least certain |
 | **Overall** | **4.0** | PASS |
 
@@ -434,4 +458,5 @@ Informational. The seven pull requests ship in order. About 150 hours in all (85
 
 ## Version History
 
+- 1.0.1 (2026-12-27): fixes the seven findings of issue #737 on PR #736. Stated dependency depth corrected to seven, scorecard line to match; Sprint Planning made strictly serial; count-once kept by a count window and key trimming rule; uncounted repeats moved from a per-checkout file to the review's result comment so they survive a new head and another checkout; 0600 carried through the temporary file with mode tests; injection reads the base branch and labels rule text; use-count inflation added to the threat model with an open decision for a maintainer.
 - 1.0.0 (2026-12-27): created from PRD-2026-7b1e9c42 1.3.0 (bead br-wl07m), non-interactive.
