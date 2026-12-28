@@ -20,6 +20,7 @@ const TIMEOUT_MS = 30000;
 const CANNOT_ATTEST = 'cannot attest';
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SHA_RE = /^[0-9a-fA-F]{7,64}$/;
+const TARGET_URL_RE = /^https:\/\/[^\s]{1,292}$/;
 
 // PEM and JWT redaction are kept as defense in depth (secret_names redaction relies on this module).
 const PEM_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;
@@ -71,7 +72,7 @@ function defaultRun(cmd, argv, opts) {
 }
 
 /** Post a commit status as the maintainer's gh login on the exact head SHA. Never throws. */
-function postStatus({ repo, sha, state, context, description, run = defaultRun, env = process.env } = {}) {
+function postStatus({ repo, sha, state, context, description, targetUrl, run = defaultRun, env = process.env } = {}) {
   const refuse = (reason) => ({ published: false, reason: redact(String(reason), env) });
   if (typeof repo !== 'string' || !REPO_RE.test(repo)) return refuse('repo must be owner/name');
   if (typeof sha !== 'string' || !SHA_RE.test(sha)) return refuse('sha must be 7-64 hex characters');
@@ -80,7 +81,11 @@ function postStatus({ repo, sha, state, context, description, run = defaultRun, 
   if (typeof description !== 'string' || description.length > MAX_DESCRIPTION) {
     return refuse(`description must be text of at most ${MAX_DESCRIPTION} characters`);
   }
+  if (targetUrl !== undefined && (typeof targetUrl !== 'string' || !TARGET_URL_RE.test(targetUrl))) {
+    return refuse('targetUrl must be an https:// URL of at most 300 characters without whitespace');
+  }
   const argv = ['api', '-X', 'POST', `repos/${repo}/statuses/${sha}`, '-f', `state=${state}`, '-f', `context=${context}`, '-f', `description=${description}`];
+  if (targetUrl !== undefined) argv.push('-f', `target_url=${targetUrl}`);
   let result;
   try {
     result = run('gh', argv, { env, encoding: 'utf8', timeout: TIMEOUT_MS });
