@@ -105,7 +105,7 @@ describe('run', () => {
     expect(l.out.join('\n')).toContain('#7');
     expect(calls.find((c) => c[0] === 'gh')).toEqual(expect.arrayContaining(['pr', 'list', '--base', 'dev', '--json']));
     // The range and --no-renames matter: a file moved out of a package must list its old path too.
-    expect(calls).toContainEqual(['git', 'diff', '--name-only', '--no-renames', 'origin/dev...HEAD']);
+    expect(calls).toContainEqual(['git', '-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', 'origin/dev...HEAD']);
   });
 
   test('says no overlap when none', () => {

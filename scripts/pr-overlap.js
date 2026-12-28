@@ -96,7 +96,7 @@ function run({ exec = defaultExec, log = console.log } = {}) {
   let mine;
   try {
     branch = exec('git', ['rev-parse', '--abbrev-ref', 'HEAD']).trim();
-    mine = exec('git', ['diff', '--name-only', '--no-renames', `origin/${BASE}...HEAD`]).split('\n').filter(Boolean);
+    mine = exec('git', ['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', `origin/${BASE}...HEAD`]).split('\n').filter(Boolean);
   } catch {
     log(`Cannot check for overlapping PRs: git could not diff against origin/${BASE} (try: git fetch origin ${BASE}). This does not block your PR.`);
     return 0;

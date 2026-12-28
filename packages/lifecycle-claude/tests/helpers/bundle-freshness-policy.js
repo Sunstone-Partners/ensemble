@@ -7,11 +7,13 @@
  *
  * Setting: environment variable ENSEMBLE_BUNDLE_FRESHNESS
  *   always   Compare on every run. This is the DEFAULT and today's behaviour.
- *   release  Compare only on:
- *              - a push (merge) to `dev` or `main`
- *              - a pull_request / pull_request_target whose base is `main`
- *            A PR into `dev` does not compare, so it need not rebuild the bundle
- *            when another PR merged first.
+ *   release  Compare on:
+ *              - a push to `dev` or `main`
+ *              - a pull_request / pull_request_target whose base is not `dev`
+ *                (a PR into `main`, onto any other base, or with no base)
+ *            Skip the comparison on a PR into `dev` and on a push to any other
+ *            branch, so a PR into `dev` need not rebuild the bundle when another
+ *            PR merged first.
  *
  * Unset or empty means `always`. An unrecognised value also means `always`
  * (fail closed: a typo never relaxes the guard). Under `release`, anything that is

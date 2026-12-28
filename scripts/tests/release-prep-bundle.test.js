@@ -121,11 +121,13 @@ function commit(root, files, msg) {
 function freshBundle(root) {
   const copy = `${root}.fresh`;
   fs.cpSync(root, copy, { recursive: true });
-  sh(copy, 'node', ['packages/agent-core/scripts/build.js']);
-  sh(copy, 'node', ['packages/lifecycle-claude/scripts/build.js']);
-  const out = read(copy, BUNDLE);
-  fs.rmSync(copy, { recursive: true, force: true });
-  return out;
+  try {
+    sh(copy, 'node', ['packages/agent-core/scripts/build.js']);
+    sh(copy, 'node', ['packages/lifecycle-claude/scripts/build.js']);
+    return read(copy, BUNDLE);
+  } finally {
+    fs.rmSync(copy, { recursive: true, force: true });
+  }
 }
 
 const roots = [];
