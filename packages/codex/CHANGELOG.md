@@ -1,8 +1,12 @@
 # Changelog
 
-## 6.0.36
+## 6.0.37
 
 - Regenerated the `docs-site` folder adapter (`adapter-docs-site-folder/docs-folder.js`): a `constructor` key, symlinked folders and `.`/`.git` as the configured folder (see the ensemble-development 7.12.4 entry).
+
+## 6.0.36
+
+- Regenerated the local-ci-gate bundle for the `output_paths` file-pattern support and the exact-match fix (#731).
 
 ## 6.0.35
 
