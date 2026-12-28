@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.0.36
+
+- Regenerated the local-ci-gate bundle for the `output_paths` file-pattern support and the exact-match fix (#731).
+
 ## 6.0.35
 
 - Regenerated output for the `create-prd` ask-tool wording (`ask` in Pi and OMP, not `ask_user`).

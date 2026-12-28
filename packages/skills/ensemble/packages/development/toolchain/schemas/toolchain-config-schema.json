@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Ensemble Toolchain Config",
-  "description": "Schema for both the project-level (.ensemble/toolchain.yaml) and user-level ($XDG_CONFIG_HOME/ensemble/toolchain.yaml) toolchain adapter-selection files (TRD-2026-8d825f54 TRD-003, PRD REQ-009). Each of the 14 toolchain categories may optionally select an adapter by name; a config file need not set every category.",
+  "description": "Schema for both the project-level (.ensemble/toolchain.yaml) and user-level ($XDG_CONFIG_HOME/ensemble/toolchain.yaml) toolchain adapter-selection files (TRD-2026-8d825f54 TRD-003, PRD REQ-009). Each of the 15 toolchain categories may optionally select an adapter by name; a config file need not set every category.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -19,6 +19,7 @@
     "iac": { "type": "string" },
     "platform-cloud": { "type": "string" },
     "package-runner": { "type": "string" },
+    "docs-site": { "type": "string" },
     "timeouts": {
       "type": "object",
       "additionalProperties": false,

@@ -34,6 +34,7 @@
     "source-issue-reference": "skills/source-issue-reference/SKILL.md",
     "trd-external-claims": "skills/trd-external-claims/SKILL.md",
     "trd-task-check-families": "skills/trd-task-check-families/SKILL.md",
+    "adapter-docs-site-folder": "skills/adapter-docs-site-folder/SKILL.md",
     "adapter-dotnet": "skills/adapter-dotnet/SKILL.md",
     "adapter-lint-reviewdog": "skills/adapter-lint-reviewdog/SKILL.md",
     "adapter-test-runner-default": "skills/adapter-test-runner-default/SKILL.md",
@@ -1220,6 +1221,10 @@
       "optional": []
     },
     "trd-task-check-families": {
+      "required": [],
+      "optional": []
+    },
+    "adapter-docs-site-folder": {
       "required": [],
       "optional": []
     },
