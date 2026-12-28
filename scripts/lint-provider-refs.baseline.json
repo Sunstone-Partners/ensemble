@@ -428,6 +428,12 @@
       "count": 4
     },
     {
+      "file": "packages/development/skills/local-ci-gate/RUNBOOK.md",
+      "class": "BINARY_IN_SKILL",
+      "binary": "npm",
+      "count": 2
+    },
+    {
       "file": "packages/development/skills/local-ci-gate/SKILL.md",
       "class": "BINARY_IN_SKILL",
       "binary": "gh",
