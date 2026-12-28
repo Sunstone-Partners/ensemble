@@ -20,6 +20,9 @@ binaries:
 allowlist:
   - bin: rig
     sub:
+      # Health probe. The validator cross-checks every health check's run argv
+      # against this list, so a binary a health check calls must appear here too.
+      - "--version"
       # Ask: post a row addressed to the operator.
       - "queue create"
       # Resume path: has this been answered?
@@ -128,10 +131,3 @@ capabilities:
 #     name of its own. If OPENRIG_SESSION_NAME is unset it reports failure rather
 #     than guessing.
 
-notes: >-
-  Selected by setting `interaction: openrig-queue` in the project's
-  `.ensemble/toolchain.yaml`. With no entry, `resolveCategory('interaction')`
-  finds nothing in user config, environment, detection or the shipped default, and
-  returns null: a command that needs a decision writes its marker and halts, with
-  no announcement. That is the correct default — announcing to a queue nobody
-  reads is worse than not announcing, because it looks like it was delivered.

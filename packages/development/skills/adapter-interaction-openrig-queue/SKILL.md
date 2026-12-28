@@ -28,6 +28,17 @@ run by an unattended seat halts, and nobody notices for a day.
 
 This adapter gives the same halt a second audience.
 
+## Vocabulary
+
+- `interaction.ask`: post a decision request to the operator's queue
+  (`rig queue create --human-intent decision --gate human ...`); returns without
+  waiting for an answer
+- `interaction.status`: report whether one previously asked question has been
+  answered (`rig queue show <qitemId> --full`); reads `humanAnswers`, never
+  invents one
+- `interaction.list-open`: every question currently awaiting a decision
+  (`rig queue list --state pending --json`), newest first
+
 ## What the adapter does
 
 `interaction.ask` posts one queue row addressed to the operator:

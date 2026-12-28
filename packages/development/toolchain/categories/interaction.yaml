@@ -30,8 +30,11 @@ capabilities:
       Announce a decision the command needs from the operator, and record that it
       was asked. Must not block for an answer, and must not alter the document
       under construction.
-    inputs: [question, context, document, severity]
-    outputs: [id, delivered]
+    # `destination` is the operator's session id. It is an input rather than
+    # something the adapter infers, because guessing a recipient is how a
+    # question meant for one person reaches a seat that cannot answer it.
+    inputs: [destination, tags, summary, bodyFile]
+    outputs: [id, delivered, destination, summary, humanIntent]
     required: true
     sideEffect: true
 
@@ -40,7 +43,7 @@ capabilities:
       Report whether a previously asked question has been answered, without
       waiting. Used by a resuming command to decide whether to re-ask.
     inputs: [id]
-    outputs: [answered, answer]
+    outputs: [answered, answer, state, humanIntent, humanAnswers]
     required: false
     sideEffect: false
 
