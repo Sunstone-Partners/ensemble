@@ -125,7 +125,7 @@ describe('ReDoS safety', () => {
     expect(unsafePattern(p)).toBeNull();
   });
   test('a nested alternation under a repeated group is rejected, so the rule never blocks every call by timing out', () => {
-    for (const p of ['((a|aa))+b', '(?:(?:a|aa))+b']) {
+    for (const p of ['((a|aa))+b', '(?:(?:a|aa))+b']) { // codeql[js/redos] -- fixtures for the ReDoS detector, not patterns a command uses
       expect(unsafePattern(p)).toBeTruthy();
       expect(testPattern(p, 'a'.repeat(40) + 'c')).toBe('unknown'); // refused outright, not run to a time-out
     }
@@ -133,7 +133,7 @@ describe('ReDoS safety', () => {
   });
   test('catastrophic input does not hang: unsafe pattern never matches', () => {
     const t0 = Date.now();
-    expect(safeTest('(a+)+$', 'a'.repeat(40) + 'b')).toBe(false);
+    expect(safeTest('(a+)+$', 'a'.repeat(40) + 'b')).toBe(false); // codeql[js/redos] -- fixture for the ReDoS detector
     expect(Date.now() - t0).toBeLessThan(1000);
   });
   test('a polynomial pattern that passes the static check is cut off by the time limit', () => {

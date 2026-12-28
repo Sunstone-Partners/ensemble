@@ -115,6 +115,8 @@ describe('destructive-commands', () => {
     const h = (cmd) => checkBash(cmd, {}, home, home);
     test('the project is not under a temp root, so the allowed cases depend on the worktree comparison', () => {
       for (const t of ['/tmp', '/private/tmp', '/var/folders', '/private/var/folders', os.tmpdir()]) {
+        // A root that does not exist on this platform (macOS-only paths on Linux) has no realpath to compare.
+        if (!fs.existsSync(t)) continue;
         expect(path.relative(fs.realpathSync(t), home).startsWith('..')).toBe(true);
       }
     });
