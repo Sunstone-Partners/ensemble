@@ -7,7 +7,7 @@
  * REQ-011).
  *
  * Subcommands:
- *   resolve [--json]   Resolve every one of the 14 tool categories to its selected adapter
+ *   resolve [--json]   Resolve every one of the 15 tool categories to its selected adapter
  *                      and the precedence tier (`project`|`user`|`env-compat`|`detection`|
  *                      `default`) that selected it, via `resolveCategory()` in
  *                      `./toolchain/config.js`. A `project`/`user`-tier selection naming an
