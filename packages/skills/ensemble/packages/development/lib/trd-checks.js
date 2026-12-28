@@ -451,11 +451,15 @@ function findOpenMarkers(markdown, file) {
       line = line.slice(end + 3);
       inComment = false;
     }
-    line = line.replace(/<!--.*?-->/g, '');
-    const open = line.indexOf('<!--');
-    if (open !== -1) {
-      line = line.slice(0, open);
-      inComment = true;
+    // Drop each complete comment, then an unclosed opener and everything after it (the comment runs on to a later line).
+    for (let open = line.indexOf('<!--'); open !== -1; open = line.indexOf('<!--')) {
+      const close = line.indexOf('-->', open + 4);
+      if (close === -1) {
+        line = line.slice(0, open);
+        inComment = true;
+        break;
+      }
+      line = line.slice(0, open) + line.slice(close + 3);
     }
     for (const m of line.matchAll(OPEN_MARKER_RE)) {
       if (TEMPLATE_PLACEHOLDER_RE.test(m[0])) continue;
