@@ -14,8 +14,11 @@
  * that gap by bumping the patch version automatically whenever content
  * changes are detected and no human already changed the version themselves.
  *
- * Wired up as `postgenerate:pi` (see root package.json) so it runs
- * automatically after every `npm run generate:pi`.
+ * This is a release-prep step: it only acts when ENSEMBLE_RELEASE_PREP=1 (set
+ * by scripts/release-prep.js, `npm run release:prep`). It is still wired up as
+ * `postgenerate:pi` (see root package.json), but a plain `npm run generate:pi`
+ * now exits 0 immediately without fetching or writing anything, so concurrent
+ * PRs no longer collide on Pi version bumps.
  *
  * Deliberately dependency-free (fs/path/child_process only), matching the
  * convention of the other scripts/*.js files in this repo (see
@@ -103,7 +106,17 @@ function readAtRef(ref, relativePath) {
 }
 
 function main() {
-  // Optional escape hatch: `node scripts/bump-pi-version-if-changed.js <ref>`
+  // Release-prep only (TRD-005): never bump on a plain `npm run generate:pi`.
+  if (process.env.ENSEMBLE_RELEASE_PREP !== '1') {
+    console.error(
+      'bump-pi-version-if-changed: skipping Pi version bump; it only runs under ' +
+      'ENSEMBLE_RELEASE_PREP=1 (set by `npm run release:prep`).'
+    );
+    process.exit(0);
+  }
+
+  // Optional escape hatch (still needs ENSEMBLE_RELEASE_PREP=1, checked at the top of main):
+  // `ENSEMBLE_RELEASE_PREP=1 node scripts/bump-pi-version-if-changed.js <ref>`
   // compares against an explicit ref instead of computing the merge-base with
   // origin/main. Not used by the postgenerate:pi wiring (which always calls
   // this with no args, i.e. the spec'd merge-base behavior) -- this exists so

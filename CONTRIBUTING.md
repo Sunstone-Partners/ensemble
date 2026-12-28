@@ -229,10 +229,31 @@ Every package carries its version in **three** places that must always match:
 | `packages/<name>/.claude-plugin/plugin.json` | the Claude Code plugin installer |
 | `marketplace.json` (that plugin's entry) | the marketplace catalog |
 
-Bump all three together. `plugin.json` is the one that matters most: `claude plugin
+**Contributors do not bump versions in a PR into `dev`.** Change content and leave
+every version field alone. Versions are computed once, at release time, by a
+maintainer running `npm run release:prep` on a branch from `dev`. That one run also
+rebuilds the `lifecycle-claude` bundle when anything it is built from changed. Doing
+it once per release is what stops concurrent PRs colliding on the same version
+fields. The bundle freshness check still defaults to `always`, so a PR into `dev`
+that changes bundle sources must still commit a rebuilt bundle until a maintainer
+sets `ENSEMBLE_BUNDLE_FRESHNESS=release`; see
+[docs/guides/release-prep.md](docs/guides/release-prep.md) for the details.
+
+Before you open a PR, `npm run pr:overlap` lists open PRs into `dev` that touch the
+same files as your branch. It is informational and never fails.
+
+A PR into `main` (a release) must carry the bumps, because the release-bump gate
+checks them there. The release gate only accepts a PR into `main` whose head branch is
+`dev` itself, so the maintainer runs `release:prep` on a branch from `dev`, merges that
+branch into `dev` with a PR, and then opens the `dev` to `main` release PR. Contributors
+do not prepare it. A PR that already carries a bump from
+the old flow still passes.
+
+`plugin.json` is the version that matters most: `claude plugin
 install/update` gates on its version *string*, not on content or commit hash. If it
 lags behind a real change, consumers who already installed that version string never
-re-sync — they silently keep running stale plugin content with no error.
+re-sync; they silently keep running stale plugin content with no error. That is why
+the release PR must bump every changed package.
 
 `npm run validate` fails on any mismatch.
 
@@ -436,7 +457,8 @@ Follow semantic versioning:
 
 Maintainers only:
 
-1. Update version in `package.json` and `plugin.json`
+1. Run `npm run release:prep` to bump every changed package and the release set
+   (see [docs/guides/release-prep.md](docs/guides/release-prep.md))
 2. Update `CHANGELOG.md`
 3. Commit: `chore(release): bump version to x.y.z`
 4. Create tag: `git tag vx.y.z`
