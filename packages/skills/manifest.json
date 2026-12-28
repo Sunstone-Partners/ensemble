@@ -785,7 +785,7 @@
     "ensemble/packages/rspec/skills/rspec/generate-test.rb": "922aeafacb6c7519d422086ab21e6b8c34bb841d15debf73117a3efac4c736e7",
     "ensemble/packages/rspec/skills/rspec/run-test.rb": "c59554d2572e1a7fb94fadcb49987cb2e2f350da6fbfef5bdbdf68e5f50251c8",
     "ensemble/packages/rspec/package.json": "590e53c5e82134447e0a586f2a9b1e217c10226fcbe7ca4de65e50d49a6fb41a",
-    "ensemble/packages/telemetry/package.json": "cc508e5ea061921dbfb8881ed50b4385b4d06a7718144840f26f81a2ca4e3d52",
+    "ensemble/packages/telemetry/package.json": "7340816c884ed4227d290efb82beab07a4427f862a021ce1db73955e72b1acbd",
     "ensemble/packages/xunit/lib/generate-test.cs": "d30cff35911183c25738e48648248396185659b27a491c6b18befce9cbf4d50b",
     "ensemble/packages/xunit/lib/index.js": "171e33d3aef9003cc86900d8a1c202b918b02c93a27df069797eb42890c3131f",
     "ensemble/packages/xunit/lib/run-test.sh": "b64dda7f671690d38f30da2c6f3b648ee5b4540fcbbbb8d802ba6d5f9cac4583",
