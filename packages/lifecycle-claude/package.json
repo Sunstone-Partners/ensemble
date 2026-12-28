@@ -1,6 +1,6 @@
 {
   "name": "@sunstone-partners/ensemble-lifecycle",
-  "version": "7.1.4",
+  "version": "7.1.5",
   "description": "Run .ensemble/hooks.yaml command.start / command.end lifecycle hooks in Claude Code",
   "author": {
     "name": "Sunstone Partners",
@@ -32,6 +32,7 @@
     "test": "jest --runInBand"
   },
   "devDependencies": {
+    "bun": "1.4.5",
     "jest": "^30.5.2"
   },
   "files": [
