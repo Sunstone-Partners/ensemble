@@ -1,0 +1,137 @@
+adapter: openrig-queue
+version: "1.0.0"
+
+categories:
+  - interaction
+
+contract:
+  interaction: "1.0"
+
+# The transport is the OpenRig queue: a signed row addressed to the operator, which
+# OpenRig already delivers, persists, closes and attributes. Nothing here invents a
+# notification mechanism.
+#
+# `rig` is the only binary. `jq` is optional and used only to shape output; a seat
+# without it can still ask, because ask takes its body from a file.
+binaries:
+  - rig
+  - cat
+
+allowlist:
+  - bin: rig
+    sub:
+      # Ask: post a row addressed to the operator.
+      - "queue create"
+      # Resume path: has this been answered?
+      - "queue show"
+      - "queue list"
+      # Closure is the operator's act, not the adapter's. It is allowlisted only so
+      # a seat can record that it observed a closure, never to decide one.
+      - "queue update"
+      - "whoami"
+  - bin: cat
+    sub:
+      - "--"
+
+# Environment the adapter needs. OPENRIG_SESSION_NAME is how `rig queue create`
+# attributes a row to a sender; without it the row is unsigned and the receiving
+# seat may refuse it, which is the behaviour the adapter must not work around.
+env:
+  - OPENRIG_SESSION_NAME
+  - OPENRIG_WORK_ROOT
+
+# The category has no shipped adapter, so detection finds nothing. An empty list
+# means "this adapter is never auto-selected"; it is chosen by name in
+# `.ensemble/toolchain.yaml`.
+detect: []
+
+# The transport's own health. `rig --version` proves the CLI is present; the
+# `whoami` probe proves the daemon answers and the session can attribute a row.
+# A transport that cannot reach the daemon is worse than no transport, because
+# the command would announce a question that was never delivered.
+health:
+  - id: rig-version
+    run: ["rig", "--version"]
+    timeoutMs: 5000
+  - id: rig-daemon-reachable
+    run: ["rig", "whoami", "--json"]
+    timeoutMs: 10000
+
+# Per-class call bounds in ms. Read-only capabilities are `timeoutClass: short`;
+# writes are `long`. `interaction.ask` posts a row and returns, so it is a write
+# with a short bound -- a queue post that takes longer than a minute is a broken
+# transport, not a slow one.
+timeouts:
+  short: 60000
+  long: 60000
+
+# How each capability executes. `run` is the argv template, `${name}` substituted
+# from the capability's inputs; `parse` extracts fields from the tool's JSON.
+#
+# `interaction.ask` reads its body from a file, because a multi-line body passed
+# inline on a command line is corrupted. The file path is an input, not a
+# literal, so the adapter never composes a shell string.
+capabilities:
+  interaction.ask:
+    run: ["rig", "queue", "create", "--destination", "${destination}", "--human-intent", "decision", "--gate", "human", "--tags", "${tags}", "--summary", "${summary}", "--body-file", "${bodyFile}"]
+    parse:
+      format: json
+      root: "$"
+      map:
+        id: "$.qitemId"
+        destination: "$.destinationSession"
+        summary: "$.summary"
+        humanIntent: "$.humanIntent"
+        # The queue has no `ok` field. A row exists because the command produced
+        # JSON with a qitemId; a missing qitemId is a failure.
+        delivered: "$.qitemId"
+      statusMap:
+        delivered: true
+        undelivered: false
+    timeoutClass: short
+
+  interaction.status:
+    run: ["rig", "queue", "show", "${id}", "--full"]
+    parse:
+      format: json
+      root: "$"
+      map:
+        state: "$.state"
+        humanIntent: "$.humanIntent"
+        humanAnswers: "$.humanAnswers"
+        answered: "$.humanAnswers"
+        answer: "$.humanAnswers"
+      statusMap:
+        answered: true
+        pending: false
+    timeoutClass: short
+
+  interaction.list-open:
+    run: ["rig", "queue", "list", "--state", "pending", "--json"]
+    parse:
+      format: json
+      root: "$"
+      map:
+        items: "$"
+      statusMap: {}
+    timeoutClass: short
+
+# What this adapter must never do, stated here because the allowlist above cannot
+# express a prohibition.
+#
+#   - It never answers a question. `interaction.status` reports an answer a human
+#     gave; nothing in this adapter invents one.
+#   - It never edits a document to resolve a `[NEEDS CLARIFICATION]` marker.
+#     Resolving is a human act on the file.
+#   - It never waits. `interaction.ask` returns after the row is posted.
+#   - It never signs a row as a different sender, and never supplies a session
+#     name of its own. If OPENRIG_SESSION_NAME is unset it reports failure rather
+#     than guessing.
+
+notes: >-
+  Selected by setting `interaction: openrig-queue` in the project's
+  `.ensemble/toolchain.yaml`. With no entry, `resolveCategory('interaction')`
+  finds nothing in user config, environment, detection or the shipped default, and
+  returns null: a command that needs a decision writes its marker and halts, with
+  no announcement. That is the correct default — announcing to a queue nobody
+  reads is worse than not announcing, because it looks like it was delivered.
