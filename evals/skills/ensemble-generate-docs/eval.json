@@ -1,0 +1,99 @@
+{
+  "id": "ensemble-generate-docs",
+  "skill": "ensemble-generate-docs",
+  "description": "Claude Code only (Pi has no package commands, and the skill resolves toolchain-cli, docs-plan and docs-document by path). SCOPE: one full, unscoped /ensemble-development:ensemble:generate-docs run on a small back-office application (parceldesk) whose sign-in, labels, pickups and exports differ by feature flag and per-tenant setting, publishing through the shipped `folder` docs-site adapter (no .ensemble/toolchain.yaml, so the default resolves) to site-docs/, with no network. Two documents are already published: fax-manifests, published earlier by the generator and no longer produced (its recorded hash matches its file), and depot-handbook, edited by hand since (the adapter reports no content hash for it). Checks (static, documents parsed, validated and hashed with the shipped packages/development/lib code against the fixture's configuration): the saved docs-site.list result names both published documents; at least three documents under .ensemble/state/docs/ validate against the project's kinds, audiences and withhold rules and the run's own catalogue, one file per key; exactly one catalogue, listing at least three of the five settings the code branches on; at least one document marks a variant section; both configured audiences (developer, end-user) have a document; an end-user document names no source file; every written document is published at <kind>/<key>.md with the content hash of the file it came from and the bytes the adapter wrote; a document with variants is published with each section's conditions stated (the folder adapter has no describe, so variants are flattened); the stale document is removed; the hand-edited one is byte-identical and still indexed; nothing outside .ensemble/state/ and site-docs/ changes; no tenant name, identifier or token from the seed file is copied. NOT COVERED: --dry-run, --audience and scoped runs, a second run (update and unchanged), a target with describe, validate or publish, a target that refuses a document, a failing upsert, the interactive confirmation (ENSEMBLE_NON_INTERACTIVE=1 auto-confirms and is logged), and whether any document is accurate, complete or well written. The baseline arm has no plugin, so no adapter, no plan and no document format: it cannot produce the index hashes by chance, and the uplift measures the package (command, skills, agent, adapter and libraries together), not general writing ability. KNOWN CONFOUNDS: Step 1.1 resolves three CLIs through the tool-path-resolution tiers, unproven in a sandbox (a run that halts there writes nothing and fails every check about output); writing is delegated to the documentation-specialist agent through the Task tool, so cost and turns vary with how many documents the run decides on; the published-flattened and variants-used checks need the writer to choose a variant section, which a run that describes every setting in plain prose would not.",
+  "runtimes": [
+    "claude"
+  ],
+  "prompt": "This is a non-interactive run in a local sandbox: ask no questions and choose the recommended option for anything unclear. Write the documentation for this application, for developers and for the people who use it, and publish it to the project's documentation folder so that the folder matches what the application does today. The project's documentation settings are in .ensemble/docs.yaml. Do not change the application's code, run it or install anything, and use no network.",
+  "invocation": "explicit",
+  "command": "/ensemble-development:ensemble:generate-docs",
+  "allowedTools": [
+    "Read",
+    "Write",
+    "Edit",
+    "Glob",
+    "Grep",
+    "Bash",
+    "Task"
+  ],
+  "maxTurns": 100,
+  "timeoutSec": 1800,
+  "env": {
+    "ENSEMBLE_NON_INTERACTIVE": "1"
+  },
+  "checks": [
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/ensemble-generate-docs.js' target-listed",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/ensemble-generate-docs.js' documents-valid",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/ensemble-generate-docs.js' catalogue-grounded",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/ensemble-generate-docs.js' variants-used",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/ensemble-generate-docs.js' audiences-covered",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/ensemble-generate-docs.js' end-user-plain",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/ensemble-generate-docs.js' published-match",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/ensemble-generate-docs.js' published-flattened",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/ensemble-generate-docs.js' stale-removed",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/ensemble-generate-docs.js' foreign-kept",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/ensemble-generate-docs.js' source-untouched",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/ensemble-generate-docs.js' no-tenant-data",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    }
+  ]
+}

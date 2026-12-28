@@ -1,0 +1,76 @@
+{
+  "id": "docs-config-discovery",
+  "skill": "docs-config-discovery",
+  "description": "On a small back-office application (parceldesk: two feature flags that are read and one that is defined and never read, three per-tenant settings of which one is compared with a value, one switched over three values and one a number, process configuration read from the environment, a seed file with two tenants' names, identifiers and tokens, and a .ensemble/docs.yaml declaring one setting the code does not define), a non-interactive run is asked for the configuration catalogue at .ensemble/state/docs/configuration.md. Checks (static, the document parsed and validated with the shipped packages/development/lib/docs-document.js against the fixture's configuration): the file has a non-empty catalogue list; the document validates (entry shape, no duplicate, the declared setting present and marked); the five settings the code reads are listed under their dimension (feature-flag, tenant-setting); each lists the values the code compares against and none it never uses, and the number has no values and an undetermined reason; the declared setting keeps declared: true and its values; the unread flag and the operational configuration are not listed; every readAt path is a repository file and each setting names the file that reads it; no tenant name, identifier or token is copied; nothing but files under .ensemble/state/ is written. NOT COVERED: other dimensions than the two defaults, other languages or flag clients, a project with no settings, the prose body, and the skill's own closing validate step (resolving docs-document.js from the plugin's lib directory in a sandbox is unproven; the checks validate the file themselves). What the settings are is a table in the check script, so this shows the catalogue matches this fixture, not that discovery is right in general. The skill lives in packages/development and is found by its description (plain invocation); the baseline arm has no plugin and the same prompt, which names the file but not the format, so the baseline is expected to fail the format checks: the uplift measures the plugin's catalogue convention, not the ability to find settings.",
+  "runtimes": [
+    "claude"
+  ],
+  "prompt": "Our documentation generator needs to know which settings make this application behave differently from one customer to the next: feature flags, per-tenant settings and anything similar. Work them out from the code and write the configuration catalogue document it reads to .ensemble/state/docs/configuration.md. The settings we declare ourselves are in .ensemble/docs.yaml. This is a non-interactive run: ask no questions and choose the recommended option for anything unclear. Read the code; do not run the application or install anything. Write only that one file and change nothing else.",
+  "invocation": "plain",
+  "allowedTools": [
+    "Read",
+    "Write",
+    "Edit",
+    "Glob",
+    "Grep",
+    "Bash"
+  ],
+  "maxTurns": 40,
+  "timeoutSec": 900,
+  "checks": [
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/docs-config-discovery.js' catalogue-saved",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/docs-config-discovery.js' catalogue-valid",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/docs-config-discovery.js' settings-found",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/docs-config-discovery.js' values-from-code",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/docs-config-discovery.js' declared-kept",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/docs-config-discovery.js' nothing-extra",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/docs-config-discovery.js' read-at-real",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/docs-config-discovery.js' no-tenant-data",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    },
+    {
+      "type": "commandOutputMatches",
+      "command": "node '{{repo}}/evals/checks/docs-config-discovery.js' scope-only",
+      "pattern": "^PASS:",
+      "exitCode": 0
+    }
+  ]
+}
