@@ -33,7 +33,7 @@ jobs:
       - name: Build packages/pi
         run: npm run build --workspace=packages/pi
       - name: Run generate chain
-        run: npm run generate && npm run generate:pi && npm run generate:codex && npm run generate:opencode
+        run: npm run generate && npm run generate:pi && npm run generate:codex && npm run generate:opencode && npm run generate:skills
       - name: Fail on drift
         run: |
           if [ -n "$(git status --porcelain)" ]; then
