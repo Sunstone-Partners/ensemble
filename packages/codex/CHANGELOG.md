@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.0.37
+
+- Regenerated output for the local CI gate `output_paths` fix (patterns are refused there; use `output_files`).
+
 ## 6.0.36
 
 - Regenerated the local-ci-gate bundle for the `output_paths` file-pattern support and the exact-match fix (#731).
