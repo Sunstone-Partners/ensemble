@@ -89,7 +89,7 @@ const fixture = () => {
 afterAll(() => roots.forEach((r) => fs.rmSync(r, { recursive: true, force: true })));
 
 const node = (root, script, args = []) => {
-  const r = spawnSync('node', [abs(root, `scripts/${script}`), ...args], { cwd: root, encoding: 'utf8' });
+  const r = spawnSync('node', [abs(root, `scripts/${script}`), ...args], { cwd: root, encoding: 'utf8', env: CLEAN_ENV });
   return { code: r.status, out: r.stdout, err: r.stderr };
 };
 const prep = (root, ...extra) => node(root, 'release-prep.js', ['--base', 'base', ...extra]);

@@ -152,6 +152,8 @@ describe('bundleNeedsRebuild', () => {
     'packages/agent-core/src/new-feature/types.ts',
     'packages/agent-core/src/lifecycle-hooks/config.ts',
     'packages/pi-extension/src/lifecycle/adapter.ts',
+    'package-lock.json',
+    'packages/agent-core/package.json',
   ])('%s -> true', (f) => expect(bundleNeedsRebuild([f])).toBe(true));
 
   test.each([
@@ -197,6 +199,9 @@ describe('release-prep bundle rebuild', () => {
     expect(read(root, 'packages/agent-core/dist/index.js')).toBe('guards v2 (new core source)\n');
     expect(read(root, BUNDLE)).toContain('guards v2 (new core source)');
     expect(read(root, BUNDLE)).not.toContain('guards v1');
+    // the rebuild changed the bundle, so lifecycle-claude is bumped although none of its own files changed
+    expect(read(root, 'packages/lifecycle-claude/package.json')).toContain('"version": "1.0.1"');
+    expect(read(root, 'packages/lifecycle-claude/.claude-plugin/plugin.json')).toContain('"version": "1.0.1"');
   });
 
   test('an agent-core build failure exits 1, skips the bundle build and leaves every version file byte-identical', () => {

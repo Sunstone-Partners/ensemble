@@ -28,9 +28,12 @@ function listPackages(root) {
     .sort();
 }
 
-/** Files changed between baseRef and HEAD (merge-base diff). Throws if git cannot diff. */
+/**
+ * Files changed between baseRef and HEAD (merge-base diff). Throws if git cannot diff. --no-renames lists both the old
+ * and the new path of a moved file, so the package a file moved out of is seen as touched.
+ */
 function changedFiles(root, baseRef) {
-  return git(root, ['diff', '--name-only', `${baseRef}...HEAD`]).split('\n').filter(Boolean);
+  return git(root, ['diff', '--name-only', '--no-renames', `${baseRef}...HEAD`]).split('\n').filter(Boolean);
 }
 
 // A package's own version files only: nested files such as packages/<name>/tests/fixtures/package.json or

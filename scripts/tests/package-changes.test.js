@@ -118,6 +118,15 @@ describe('against a real git repo', () => {
     expect(lib.contentChangedPackages({ root, baseRef: 'main' })).toEqual([]);
   });
 
+  test('a file moved from one package to another reports both packages as content-changed', () => {
+    const root = repo();
+    fs.mkdirSync(path.join(root, 'packages/full/agents'), { recursive: true });
+    git(root, 'mv', 'packages/core/agents/a.md', 'packages/full/agents/a.md');
+    commitAll(root);
+    expect(lib.changedFiles(root, 'main')).toEqual(['packages/core/agents/a.md', 'packages/full/agents/a.md']);
+    expect(lib.contentChangedPackages({ root, baseRef: 'main' })).toEqual(['core', 'full']);
+  });
+
   test('changedFiles throws for an unknown base ref', () => {
     expect(() => lib.changedFiles(repo(), 'no-such-ref')).toThrow();
   });
@@ -129,7 +138,7 @@ describe('validate-release-bump.js is unchanged in behaviour', () => {
     for (const f of ['validate-release-bump.js', 'lib/package-changes.js']) {
       fs.copyFileSync(path.join(REAL_ROOT, 'scripts', f), path.join(root, 'scripts', f));
     }
-    return spawnSync('node', ['scripts/validate-release-bump.js', ...args], { cwd: root, encoding: 'utf8' });
+    return spawnSync('node', ['scripts/validate-release-bump.js', ...args], { cwd: root, encoding: 'utf8', env: CLEAN_ENV });
   };
 
   test('no package content changed: exit 0, same message', () => {

@@ -115,7 +115,8 @@ function main() {
     process.exit(0);
   }
 
-  // Optional escape hatch: `node scripts/bump-pi-version-if-changed.js <ref>`
+  // Optional escape hatch (still needs ENSEMBLE_RELEASE_PREP=1, checked at the top of main):
+  // `ENSEMBLE_RELEASE_PREP=1 node scripts/bump-pi-version-if-changed.js <ref>`
   // compares against an explicit ref instead of computing the merge-base with
   // origin/main. Not used by the postgenerate:pi wiring (which always calls
   // this with no args, i.e. the spec'd merge-base behavior) -- this exists so

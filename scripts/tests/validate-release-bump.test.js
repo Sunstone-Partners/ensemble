@@ -60,7 +60,7 @@ function gate(root, ...args) {
   for (const f of ['validate-release-bump.js', 'lib/package-changes.js']) {
     fs.copyFileSync(path.join(REAL_ROOT, 'scripts', f), path.join(root, 'scripts', f));
   }
-  return spawnSync('node', ['scripts/validate-release-bump.js', ...args], { cwd: root, encoding: 'utf8' });
+  return spawnSync('node', ['scripts/validate-release-bump.js', ...args], { cwd: root, encoding: 'utf8', env: CLEAN_ENV });
 }
 
 afterAll(() => { for (const r of repos) fs.rmSync(r, { recursive: true, force: true }); });
