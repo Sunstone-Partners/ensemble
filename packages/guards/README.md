@@ -1,6 +1,6 @@
 # ensemble-guards
 
-Hooks that enforce rules prompts only request. Any internal error fails open (exit 0).
+Hooks that enforce rules prompts only request. An internal error (a crash, a timeout, a guard that cannot start) allows an ordinary call (exit 0), with two exceptions that fail closed: a write to the trust store, and a command that mentions `git commit` or `git push`. The OpenCode and Pi adapters apply the same policy when their guard call fails.
 
 | Rule | Enforces |
 |---|---|
@@ -12,7 +12,7 @@ Hooks that enforce rules prompts only request. Any internal error fails open (ex
 | `destructive-commands` | `rm -r` on a path outside the project/worktree (temp directories allowed), `git reset --hard`, `git clean -f` (not `-n`), `git checkout -- .` / `git checkout .` / `git restore .`, and `DROP`/`TRUNCATE` SQL sent to `psql`, `mysql`, `sqlite3` and similar clients. Disable with `{"disable": ["destructive-commands"]}`. |
 | `project-rules` | Rules you define in `.ensemble/guards.json` under `"rules"` (see below). Pattern rules block or warn on matching `Bash` commands, `Edit`/`Write`/`MultiEdit` paths and user prompts. Each is disabled with `{"disable": ["project-rule:<id>"]}`; `"project-rules"` disables all. |
 | `dod` | Stop/SubagentStop: an unaccepted Definition-of-Done command is not run — a visible warning is printed and the stop proceeds (exit 0). Opt-in. |
-| `trust-self-accept` | An agent accepting a command for itself or writing the trust store (`~/.ensemble/trusted-hooks.json`). Not disableable: neither a repository `disable` entry nor `ENSEMBLE_GUARDS=0` applies. |
+| `trust-self-accept` | An agent accepting a command for itself or writing the trust store (`~/.ensemble/trusted-hooks.json`). Not disableable: neither a repository `disable` entry nor `ENSEMBLE_GUARDS=0` applies. On Codex the hook matches `Bash` only, so a file write there is not seen. |
 
 Configure `.ensemble/guards.json`:
 
@@ -60,6 +60,6 @@ The `dod` rule guards a Definition-of-Done command configured in `.ensemble/guar
 
 The engine close report (`implement-close`) surfaces any unverified checks recorded during the run.
 
-**Runtime coverage.** Guards run on Claude Code only; they are not supported on Pi, Codex or OpenCode, where the rules remain prompt-only. Not supported on other runtimes: see [`docs/guides/runtime-coverage.md`](../../docs/guides/runtime-coverage.md).
+**Runtime coverage.** Tool-call guards (`protected-branch`, `bypass-flags`, `br-close-reason`) are enforced on Claude Code, OpenCode (the plugin API with `tool.execute.before`; not verified on OpenCode 2, see the coverage guide), Pi (once the optional `ensemble-pi-extension` is installed from a checkout; `pi install` of `ensemble-pi` does not install it) and, once installed with `ensemble-codex-install --codex-hooks`, Codex (the Codex package does not ship the guards engine: without it the hook blocks only a command that mentions `git push`, see the guide), each through its own adapter and each shown by its parity suite (mechanism and result per runtime in the guide). The `dod` stop gate is enforced on Claude Code only: Pi is not enforced (no gate runs there, and its stop boundary cannot deny a stop), OpenCode is not enforced (DoD parity deferred), and Codex is not claimed. A runtime is stated as enforcing only where its parity suite demonstrates it. See [`docs/guides/runtime-coverage.md`](../../docs/guides/runtime-coverage.md).
 
 `ENSEMBLE_GUARDS=0` disables all guards except `trust-self-accept`, which is never disabled. Not implemented: test-first guard.

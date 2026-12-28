@@ -228,7 +228,7 @@ describe("inert without a hooks file", () => {
 
     expect([...commands.keys()]).toEqual([]);
     expect(tools).toEqual([]);
-    expect(events).toEqual([SPAWN_EVENT]);
+    expect(events).toEqual([SPAWN_EVENT, "tool_call"]);
     expect(printed).toEqual([]);
   });
 
@@ -242,7 +242,7 @@ describe("inert without a hooks file", () => {
 
     expect([...commands.keys()]).toEqual([]);
     expect(tools).toEqual([]);
-    expect(events).toEqual([SPAWN_EVENT]);
+    expect(events).toEqual([SPAWN_EVENT, "tool_call"]);
     expect(printed).toEqual([]);
   });
 
