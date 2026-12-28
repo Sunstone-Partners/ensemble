@@ -29,7 +29,7 @@ In `<config root>/standards/pending-lessons.yml`, file mode 0600, never under a 
 
 ### Repeat record
 
-A hidden block `<!-- ensemble-learned-repeats {json} -->` in the review's posted result comment on the pull request. The block holds a list of records with `key` (`<pr number>:<rule id>`), `rule_id`, `scope`, `finding` (a short reference, no code) and `recorded_at`. There is one record per pull request and rule, whatever the number of heads, and recording the same key again leaves one record. It lives on the pull request, not in a checkout, so it survives a new head or tree and is readable from any checkout (the per-checkout `.ensemble/pr-review/pr-<id>.json` state is discarded when the head or tree changes and is not used). A review changes no file on the pull request branch. `count-repeats` accepts a block only from a comment written by a trusted reviewer login (`learn.reviewer_logins`) on a pull request from this repository whose author has write access.
+A hidden block `<!-- ensemble-learned-repeats {json} -->` in the review's posted result comment on the pull request. The block holds a list of records with `key` (`<pr number>:<rule id>`), `rule_id`, `scope`, `finding` (a short reference, no code) and `recorded_at`. There is one record per pull request and rule, whatever the number of heads. A record keeps every field, `recorded_at` included, for its whole life: recording the same key again changes nothing in the existing record. This is what lets a key be dropped from `counted` once `recorded_at` is past the window, because a re-review cannot move `recorded_at` forward and make the record readable again. It lives on the pull request, not in a checkout, so it survives a new head or tree and is readable from any checkout (the per-checkout `.ensemble/pr-review/pr-<id>.json` state is discarded when the head or tree changes and is not used). A review changes no file on the pull request branch. `count-repeats` accepts a block only if it is the single block that ends the comment body, the marker occurs nowhere else in the comment, the comment was written by a login in the `reviewer_logins` setting on a pull request from this repository whose author has write access, and each record's key names that pull request and a rule id that exists in the index. Text the review quotes from the pull request is neutralised (`<!--` and the marker name are rewritten) before it goes into the comment, so quoted text cannot form the marker.
 
 ## Relationships
 
@@ -47,6 +47,10 @@ Ids match `lr-[0-9a-f]{8}`; counts are non-negative integers; dates are ISO date
 ## Privacy and security
 
 Personal rules and pending lessons are written through a temporary file created with mode 0600 before any byte is written, then renamed, so every rewrite keeps 0600 whatever the umask; their directory is 0700. The CLI refuses a path inside a git work tree for those two files. Scrubbing runs before every write of text.
+
+## Settings
+
+File `learn.yml`, keys `reviewer_logins` (list of logins), `count_window_days` (integer, default 60), `guard_threshold` (integer, default 3) and `pending_days` (integer, default 30). Read from `<config root>/standards/learn.yml` (personal, outside any repository) and, except `pending_days`, from `standards/learn.yml` on the base branch with `git show origin/<base>:standards/learn.yml`. The personal value wins. A `learn.yml` in the working tree or on a pull request branch is never read. With no value set, `reviewer_logins` is the login of the authenticated `gh` account.
 
 ## Open questions
 
