@@ -175,8 +175,11 @@ step counts as `baseline`, and does not block, only when it also fails at the ba
 with the same exit status, EVERY failing test at the head is failing there too, the
 failure blocks add up to the `Tests: N failed` total jest printed (summed over every
 workspace's run, so a title two workspaces share is not classifiable), and every
-non-jest failure signal in the output (`npm error` lines, `Jest:` coverage lines, a
-linter's `✖` summary) also appears at the base. A test the head adds (even in a file
+output line that jest's own report does not account for (unindented lines other than
+`PASS`/`FAIL`, the summary and npm's `> ` echo: `npm error` lines, `Jest:` coverage
+lines, a linter's `✖` summary, any other shape) also appears at the base, with run
+timestamps, clone paths and, outside the `npm error`/`Jest:`/`✖` lines, numbers
+normalised. A test the head adds (even in a file
 that is already red), a step that passes at the base, a timeout, output that is not
 jest's, a suite that failed to run, or any other failure kind in the same run (a
 tampered clone, an unexpected output file, an unmirrored step) blocks as before. The

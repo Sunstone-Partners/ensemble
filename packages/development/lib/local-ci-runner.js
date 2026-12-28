@@ -590,18 +590,37 @@ function failingTestIds(text) {
 }
 
 /**
- * Lines of a failed step's output that are not jest's own test report but still say something failed: npm's error lines,
- * jest's `Jest:` lines (coverage thresholds) and a linter's `✖` summary. Jest failure blocks cannot account for these, so
- * the baseline comparison requires every one at the head to be present at the base too. A clone path (the commit SHA is in
- * it) is normalised away. Input must already be redacted; never throws.
+ * Jest's own report, and the npm wrapper around it, as lines: anything indented (failure blocks, code frames, stack traces,
+ * console output), blank lines, `PASS`/`FAIL`/`RUNS` headers, the end summary, npm's `> pkg@1 test` echo and its warn/notice
+ * lines. Every other line of a failed step's output is something the jest failure blocks do not account for.
+ */
+const ACCOUNTED_LINE = /^(?:\s|PASS\b|FAIL\b|RUNS\b|(?:Test Suites|Tests|Snapshots|Time):|Ran all test suites|Summary of all failing tests|> |npm (?:warn|notice)\b)/i;
+const STRONG_SIGNAL = /^(?:npm (?:ERR!|error)\b|Jest:|✖)/;
+
+/**
+ * The lines of a failed step's output that the jest failure blocks do NOT account for, for the baseline comparison: the
+ * caller requires every one at the head to be present at the base too, so a failure the parser does not recognise (a workspace
+ * whose command died, a linter, a coverage threshold, any other line shape) is the head's own. Fail closed by construction:
+ * it does not look for known-bad shapes, it takes every line that is not known jest report. Two kinds, both normalised so
+ * that two runs of the same failure compare equal: a clone path (the commit SHA), a run timestamp (npm names its debug log by
+ * one) and whitespace in both; and, for the lines that are not an `npm error`, `Jest:` or `✖` line, digit runs too (a count,
+ * a duration, a port). The strong lines keep their digits, because "2 problems" and "5 problems" are different failures.
+ * Input must already be redacted; never throws.
  */
 function residualSignals(text) {
   try {
     const src = String(text || '').replace(/\u001b\[[0-9;]*m/g, '');
     const out = new Set();
-    for (const line of src.split('\n')) {
-      const t = line.trim();
-      if (/^npm (?:ERR!|error)\b/.test(t) || /^Jest:/.test(t) || /^✖/.test(t)) out.add(t.replace(/[0-9a-f]{40}/gi, '<sha>').replace(/\s+/g, ' '));
+    for (const raw of src.split('\n')) {
+      const strong = STRONG_SIGNAL.test(raw.trim());
+      if (!strong && ACCOUNTED_LINE.test(raw)) continue;
+      let line = raw
+        .trim()
+        .replace(/[0-9a-f]{40}/gi, '<sha>')
+        .replace(/\d{4}-\d{2}-\d{2}[T_ ][0-9_:.\-]*Z?/g, '<time>')
+        .replace(/\s+/g, ' ');
+      if (!strong) line = line.replace(/\d+/g, '#');
+      if (line !== '') out.add(line);
     }
     return [...out].sort();
   } catch {
@@ -948,9 +967,9 @@ function classifyBaseline({ result, steps, opts, sha, stepInfo, injected, stepKe
     const baseIds = new Set(b && b.ids ? b.ids : []);
     const baseResidual = new Set(b && b.residual ? b.residual : []);
     const newResidual = (h.residual || []).filter((l) => !baseResidual.has(l));
-    // A failing test the base does not share, and any failure signal that is not a jest test block (a lint error, a coverage
-    // threshold, a workspace whose script died) that the base does not show, is the head's own.
-    const introduced = b && b.ids && b.exit === h.exit ? [...h.ids.filter((id) => !baseIds.has(id)), ...newResidual.map((l) => `(not a jest test) ${l}`)] : h.ids;
+    // A failing test the base does not share, and any output line the jest failure blocks do not account for (a lint error, a
+    // coverage threshold, a workspace whose script died, any other line shape) that the base does not show, is the head's own.
+    const introduced = b && b.ids && b.exit === h.exit ? [...h.ids.filter((id) => !baseIds.has(id)), ...newResidual.map((l) => `(not part of a jest failure) ${l}`)] : h.ids;
     report.push({ step: f.step, node: f.node, failing: h.ids.length, introduced: introduced.slice(0, 20), baselineLog: b ? b.log : null });
     if (introduced.length === 0) baselineFailures.push({ ...f, kind: 'baseline-failure', failing: h.ids, baselineLog: b.log, log: h.log });
     else remaining.push(f);

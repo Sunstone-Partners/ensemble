@@ -86,6 +86,33 @@ describe('gate: baseline-aware run (tolerate_baseline_failures)', () => {
     expect(plain.post.calls[1].description).toMatch(/^ci-local [0-9a-f]{12} \| set:[0-9a-f]{8} \| log:[0-9a-f]{12}$/);
   });
 
+  describe('the merge side honours a baseline marker only under a config that allows it', () => {
+    const allowed = maintainer(`${TRUSTED_TEXT}\ntolerate_baseline_failures: true\n`);
+    const marked = buildRecord({ runnerBlobSha: allowed.short, workflowSet: WORKFLOW_SET, log: 'run', baseline: 1 });
+    const status = () => ({ context: CONTEXT, state: 'success', description: marked.description, sha: allowed.sha });
+    const mergeUnder = (repo, statuses = [status()]) =>
+      cli.runMerge(
+        { headSha: allowed.sha, baseRef: repo.baseRef, statuses, repoRoot: repo.dir, repo: REPO, pr: PR },
+        { ...cli.defaultDeps(), prInfo: prInfoFor(repo), ghApi: statusesApi(asGithub(statuses)) }
+      );
+    const cfgOf = (tolerate) => {
+      const c = cli.runConfig({ repoRoot: allowed.dir, baseRef: allowed.baseRef }, cli.defaultDeps());
+      return { configBlobSha: allowed.blob, approvalSet: { ...c.approvalSet, tolerateBaselineFailures: tolerate } };
+    };
+    const verdict = (cfg) => cli.localRunVerdict({ ghApi: statusesApi(asGithub([status()])) }, { repo: REPO, headSha: allowed.sha, cfg });
+
+    it('runMerge: a baseline-marked success is merge-ready when tolerate_baseline_failures is true', () => {
+      expect(mergeUnder(allowed)).toMatchObject({ ok: true, mergeReady: true, record: { baseline: 1 } });
+    });
+
+    it('localRunVerdict: the marked success clears when the config allows it, and vetoes when it does not', () => {
+      expect(verdict(cfgOf(true)).kind).toBe('verified');
+      const refused = verdict(cfgOf(false));
+      expect(refused.kind).toBe('veto');
+      expect(refused.reason).toMatch(/tolerate_baseline_failures/);
+    });
+  });
+
   it('merge refuses a baseline-marked success when the base-ref config does not allow tolerating baseline failures', async () => {
     const allowed = maintainer(`${TRUSTED_TEXT}\ntolerate_baseline_failures: true\n`);
     const { deps, post } = makeDeps((o) => tolerated(o.headSha), allowed);

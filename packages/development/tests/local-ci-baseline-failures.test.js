@@ -165,13 +165,39 @@ describe('failingTestIds', () => {
 });
 
 describe('residualSignals', () => {
-  test('keeps npm error lines, jest: lines and a linter summary, and normalises a clone path', () => {
+  test('keeps every line jest does not account for, and drops jest\'s own report and the npm wrapper', () => {
     const sha = 'a'.repeat(40);
-    expect(residualSignals(`ok line\nnpm error path /runs/${sha}/packages/x\nJest: "global" coverage threshold for lines (90%) not met\n✖ 3 problems (3 errors, 0 warnings)\n`)).toEqual([
+    const out = [
+      '> pkg@1.0.0 test',
+      '> jest',
+      '',
+      'FAIL tests/a.test.js (5.2 s)',
+      '  ● a › old',
+      '',
+      '    expect(received).toBe(expected)',
+      '      at Object.<anonymous> (tests/a.test.js:3:9)',
+      'Test Suites: 1 failed, 1 total',
+      'Tests:       1 failed, 3 passed, 4 total',
+      `npm error path /runs/${sha}/packages/x`,
+      'Jest: "global" coverage threshold for lines (90%) not met',
+      '✖ 3 problems (3 errors, 0 warnings)',
+      'workspace foo exited with 3 after 12ms',
+    ].join('\n');
+    expect(residualSignals(out)).toEqual([
       'Jest: "global" coverage threshold for lines (90%) not met',
       'npm error path /runs/<sha>/packages/x',
+      'workspace foo exited with # after #ms',
       '✖ 3 problems (3 errors, 0 warnings)',
     ]);
+  });
+
+  test('a per-run timestamp in npm\'s debug-log line does not make two runs of one failure differ', () => {
+    const line = (t) => `npm error A complete log of this run can be found in: /home/u/.npm/_logs/${t}-debug-0.log`;
+    expect(residualSignals(line('2026-12-28T10_11_23_123Z'))).toEqual(residualSignals(line('2026-12-28T11_59_01_987Z')));
+  });
+
+  test('the strong lines keep their digits: 2 problems and 5 problems are different failures', () => {
+    expect(residualSignals('✖ 2 problems')).not.toEqual(residualSignals('✖ 5 problems'));
   });
 });
 
@@ -186,7 +212,20 @@ describe('runGate with tolerate_baseline_failures', () => {
     const lint = (extra) => ({ status: 1, stdout: `${jestOutput([A])}\n${extra}\n`, stderr: '' });
     const { result } = gate({ tolerate: true, at: { head: lint('✖ 2 problems (2 errors, 0 warnings)'), base: red([A]) } });
     expect(result.ok).toBe(false);
-    expect(result.baseline.steps[0].introduced).toEqual(['(not a jest test) ✖ 2 problems (2 errors, 0 warnings)']);
+    expect(result.baseline.steps[0].introduced).toEqual(['(not part of a jest failure) ✖ 2 problems (2 errors, 0 warnings)']);
+  });
+
+  test('a line shape nobody listed (a workspace whose command died) blocks, even when every jest failure is baseline', () => {
+    const died = (out) => ({ status: 1, stdout: `${jestOutput([A])}\n${out}\n`, stderr: '' });
+    const { result } = gate({ tolerate: true, at: { head: died('workspace packages/foo: command "build" exited with code 3'), base: red([A]) } });
+    expect(result.ok).toBe(false);
+    expect(result.baseline.steps[0].introduced).toEqual(['(not part of a jest failure) workspace packages/foo: command "build" exited with code #']);
+  });
+
+  test('the same unlisted line at the base, with different numbers and a different timestamp, is baseline', () => {
+    const died = (n, t) => ({ status: 1, stdout: `${jestOutput([A])}\nworkspace packages/foo: command "build" exited with code ${n}\nnpm error A complete log of this run can be found in: /h/_logs/${t}-debug-0.log\n`, stderr: '' });
+    const { result } = gate({ tolerate: true, at: { head: died(3, '2026-12-28T10_11_23_123Z'), base: died(3, '2026-12-28T09_00_00_000Z') } });
+    expect(result.ok).toBe(true);
   });
 
   test('the same non-jest line at the base is baseline too', () => {
