@@ -20,19 +20,34 @@ describe('the loop runs against the real engine', () => {
     const fx = widgetRepo();
     const env = runMain(['--non-interactive', 'implement', 'env', '--preflight'], makeCtx({ cwd: fx.root, env: fx.env }));
     const runId = env.envelope.data.PREFLIGHT.RUN_ID;
-    // Every stamp below comes from ONE base, read once, never from a Date.now() taken after a slow call: the gate
-    // compares whole-second mtimes of tracked files with the TRD's, so a loaded machine that takes 7 s or 7 minutes
-    // between these lines must not change which is newer. The TRD is a day ahead (its age is then negative, never
-    // stale by age), every tracked file sits a minute before it, and the later change a minute after it.
+    // Every stamp below comes from ONE base, read once, never from a Date.now() taken after a slow call. The gate
+    // orders tracked files against the TRD by CONTENT time -- a clean file's last-touching commit -- because a
+    // fresh checkout writes every file at checkout time, so mtime ordering inside a new tree says nothing about
+    // which content is newer. So the fixture's single commit is re-dated, the TRD then arrives in its own commit a
+    // minute later, and the later change lands a minute after that. The mtime stamp stays because the age half of
+    // the gate still reads mtime: the TRD is a day ahead (its age is then negative, never stale by age).
     const base = Math.floor(Date.now() / 1000) + 24 * 3600;
     const at = offsetSec => new Date((base + offsetSec) * 1000);
+    const dated = offsetSec => ({
+      ...fx.env,
+      GIT_AUTHOR_DATE: at(offsetSec).toISOString(),
+      GIT_COMMITTER_DATE: at(offsetSec).toISOString(),
+    });
+    const git = (args, date) => execFileSync('git', args, { cwd: fx.root, env: date === undefined ? fx.env : dated(date), encoding: 'utf8' });
     fs.utimesSync(path.join(fx.root, TRD_PATH), at(0), at(0));
-    const tracked = execFileSync('git', ['ls-files'], { cwd: fx.root, encoding: 'utf8' }).split('\n').filter(Boolean);
-    for (const file of tracked.filter(name => name !== TRD_PATH)) fs.utimesSync(path.join(fx.root, file), at(-60), at(-60));
+    // One commit carries the whole tree, so re-date it: every tracked file now shares one content time.
+    git(['commit', '--amend', '--no-edit'], -60);
+    // The TRD arrives in a commit of its own, a minute later, and is therefore the newest thing in the tree.
+    fs.appendFileSync(path.join(fx.root, TRD_PATH), '\n');
+    git(['add', '--', TRD_PATH]);
+    git(['commit', '--quiet', '--message', 'trd'], 0);
     const fresh = ask(fx, runId);
     expect({ error: fresh.envelope.error, status: fresh.envelope.status }).toEqual({ error: undefined, status: 'OK' });
 
-    fs.utimesSync(path.join(fx.root, 'README.md'), at(60), at(60));
+    // A real later change: a commit that touches README.md after the TRD's own commit.
+    fs.appendFileSync(path.join(fx.root, 'README.md'), '\n');
+    git(['add', '--', 'README.md']);
+    git(['commit', '--quiet', '--message', 'readme'], 60);
     const stale = ask(fx, runId);
     expect(stale.envelope.status).toBe('REFUSED');
     expect(stale.envelope.error.code).toBe('TRD_STALE');

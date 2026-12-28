@@ -51,6 +51,7 @@
     "ensemble-create-trd": "skills/ensemble-create-trd/SKILL.md",
     "ensemble-feature": "skills/ensemble-feature/SKILL.md",
     "ensemble-fix-issue": "skills/ensemble-fix-issue/SKILL.md",
+    "ensemble-generate-docs": "skills/ensemble-generate-docs/SKILL.md",
     "ensemble-implement-bead": "skills/ensemble-implement-bead/SKILL.md",
     "ensemble-implement-trd-tasks": "skills/ensemble-implement-trd-tasks/SKILL.md",
     "ensemble-issue": "skills/ensemble-issue/SKILL.md",
@@ -164,6 +165,8 @@
     "ensemble:feature": "ensemble-feature",
     "fix-issue": "ensemble-fix-issue",
     "ensemble:fix-issue": "ensemble-fix-issue",
+    "generate-docs": "ensemble-generate-docs",
+    "ensemble:generate-docs": "ensemble-generate-docs",
     "implement-bead": "ensemble-implement-bead",
     "ensemble:implement-bead": "ensemble-implement-bead",
     "implement-trd-tasks": "ensemble-implement-trd-tasks",
@@ -410,6 +413,9 @@
     ],
     "docs-document.js": [
       "packages/development/lib/docs-document.js"
+    ],
+    "docs-plan.js": [
+      "packages/development/lib/docs-plan.js"
     ],
     "edit-check-state.js": [
       "packages/development/lib/edit-check-state.js"
@@ -1340,6 +1346,18 @@
         "workflow.push"
       ],
       "optional": []
+    },
+    "ensemble-generate-docs": {
+      "required": [
+        "docs-site.list",
+        "docs-site.upsert"
+      ],
+      "optional": [
+        "docs-site.describe",
+        "docs-site.publish",
+        "docs-site.remove",
+        "docs-site.validate"
+      ]
     },
     "ensemble-implement-bead": {
       "required": [
