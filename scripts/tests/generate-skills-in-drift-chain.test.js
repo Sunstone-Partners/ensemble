@@ -36,17 +36,35 @@ test('generate:validate checks the skills mirror', () => {
   expect(pkg.scripts['generate:validate']).toMatch(/generate-skills\/index\.js --check/);
 });
 
-test('a stale skills mirror fails the check and the committed mirror passes it', () => {
-  expect(generate({ check: true }).changed).toBe(0);
+// The bundle carries a vendored copy of the runtime dependencies under
+// ensemble/node_modules/, which .gitignore excludes: a fresh checkout has none, so
+// generate({ check: true }) reads every vendored file as missing. That tree is
+// reproduced on demand by vendor-bundle-deps, not committed, so the check must not
+// depend on it. Assert against a freshly generated mirror instead, and check the
+// committed mirror's own non-vendored files separately.
+test('a stale skills mirror fails the check and a fresh mirror passes it', () => {
   const base = path.join(os.homedir(), '.omp');
   fs.mkdirSync(base, { recursive: true });
   const out = fs.mkdtempSync(path.join(base, 'skills-drift-'));
   try {
     generate({ output: out });
+    expect(generate({ output: out, check: true }).changed).toBe(0);
     const manifest = path.join(out, 'manifest.json');
     fs.appendFileSync(manifest, ' ');
     expect(() => generate({ output: out, check: true })).toThrow(/Skills bundle is stale/);
   } finally {
     fs.rmSync(out, { recursive: true, force: true });
   }
+});
+
+test('the committed mirror matches its sources outside the vendored tree', () => {
+  const committed = path.join(ROOT, 'packages', 'skills');
+  const { plan } = require('../generate-skills');
+  const changed = [...plan()].filter(([rel, bytes]) => {
+    if (rel === 'package.json' || rel === 'manifest.json') return false;
+    if (rel.startsWith('ensemble/node_modules/')) return false;
+    const dest = path.join(committed, rel);
+    return !fs.existsSync(dest) || !fs.readFileSync(dest).equals(bytes);
+  });
+  expect(changed.map(([rel]) => rel)).toEqual([]);
 });
