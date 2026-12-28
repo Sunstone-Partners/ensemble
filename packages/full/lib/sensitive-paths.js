@@ -1,0 +1,1 @@
+../../guards/lib/sensitive-paths.js

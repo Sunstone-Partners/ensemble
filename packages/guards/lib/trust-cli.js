@@ -84,7 +84,17 @@ function readCheckCommand(project, name) {
   try {
     const c = JSON.parse(fs.readFileSync(path.join(project, '.ensemble', 'checks.json'), 'utf8'));
     const hit = c && Array.isArray(c.checks) ? c.checks.find(x => x && x.name === name) : null;
-    return hit && Array.isArray(hit.run) && hit.run.length && hit.run.every(a => typeof a === 'string') ? hit.run.join(' ') : null;
+    if (hit) return Array.isArray(hit.run) && hit.run.length && hit.run.every(a => typeof a === 'string') ? hit.run.join(' ') : null;
+  } catch { /* no checks.json: fall through to project rules */ }
+  return name.startsWith('guard-') ? readRuleCommand(project, name.slice('guard-'.length)) : null;
+}
+
+/** The `run` command of project rule `id` in .ensemble/guards.json (accepted as `check:guard-<id>`). */
+function readRuleCommand(project, id) {
+  try {
+    const c = JSON.parse(fs.readFileSync(path.join(project, '.ensemble', 'guards.json'), 'utf8'));
+    const hit = c && Array.isArray(c.rules) ? c.rules.find(x => x && x.id === id) : null;
+    return hit && typeof hit.run === 'string' && hit.run.trim() ? hit.run : null;
   } catch { return null; }
 }
 
@@ -152,7 +162,7 @@ function main(argv, ctx = {}) {
     if (command === undefined && id === 'dod') command = readGuardsCommand(project);
     if (command === undefined && id.startsWith('check:')) {
       command = readCheckCommand(project, id.slice('check:'.length));
-      if (command === null) return fail(`no check named "${id.slice('check:'.length)}" in ${path.join(project, '.ensemble', 'checks.json')}; pass --command to accept a command by hand`);
+      if (command === null) return fail(`no check named "${id.slice('check:'.length)}" in ${path.join(project, '.ensemble', 'checks.json')} (and no project rule with that run command in guards.json); pass --command to accept a command by hand`);
     }
     if (command === undefined || command === null || command.trim() === '') return fail('--command is required (a dod command is read from .ensemble/guards.json, a check command from .ensemble/checks.json, when present)');
     const digest = acceptance.computeDigest(command, project);

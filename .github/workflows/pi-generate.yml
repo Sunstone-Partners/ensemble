@@ -51,13 +51,12 @@ jobs:
       #
       # packages/pi/package.json and packages/pi/.claude-plugin/plugin.json are
       # also included: `npm run generate:pi` above runs the postgenerate:pi hook
-      # (scripts/bump-pi-version-if-changed.js), which auto-bumps the patch
-      # version when content changed since origin/main and nobody manually
-      # bumped it. If that produces a diff here, the contributor forgot to run
-      # `npm run generate:pi` locally and commit its full output (including the
-      # version bump) -- without this, a version bump could be silently missed
-      # and `pi install` would gate on an unchanged version, serving stale
-      # content forever.
+      # (scripts/bump-pi-version-if-changed.js), which since TRD-2026-07eb21b0 only
+      # bumps the patch version when ENSEMBLE_RELEASE_PREP=1, which only
+      # `npm run release:prep` sets. A PR into dev therefore carries no version
+      # diff here; the bump is made once, at release time, and the release-gate
+      # workflow still fails a PR into main whose changed packages were not bumped,
+      # so `pi install` cannot gate on an unchanged version and serve stale content.
       #
       # A self-contained Pi package (SELF_CONTAINED_PI_PACKAGES in
       # packages/pi/src/self-contained-packages.ts, today `assessment`) gets its
@@ -68,7 +67,7 @@ jobs:
         run: |
           PATHS="packages/pi/prompts packages/pi/agents packages/pi/skills packages/pi/AGENTS.md packages/pi/package.json packages/pi/.claude-plugin/plugin.json packages/assessment/prompts packages/assessment/skills/ensemble-assess"
           git diff --exit-code $PATHS || {
-            echo "ERROR: Generated Pi artifacts (or version files) are stale. Run 'npm run generate:pi' and commit the results (including the version bump)."
+            echo "ERROR: Generated Pi artifacts (or version files) are stale. Run 'npm run generate:pi' and commit the results. A version diff here means a release-prep bump is missing from a release branch."
             echo "If you already did and still see this: your packages/pi/dist/ was a stale local build. dist/ is gitignored and 'generate' now builds first, so re-run on an up-to-date checkout."
             echo ""
             echo "Changed files:"

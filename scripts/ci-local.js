@@ -32,7 +32,7 @@ const STEPS = [
   {
     name: 'generated-drift',
     cmd:
-      'npm run build --workspace=packages/pi && npm run generate && npm run generate:pi && npm run generate:codex && npm run generate:opencode' +
+      'npm run build --workspace=packages/pi && npm run generate && npm run generate:pi && npm run generate:codex && npm run generate:opencode && npm run generate:skills' +
       ' && if [ -n "$(git status --porcelain)" ]; then echo "Generated output differs from committed files:"; git status --porcelain; exit 1; fi',
   },
   { name: 'test', cmd: 'npm test' },
