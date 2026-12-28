@@ -450,7 +450,11 @@ function findOpenMarkers(markdown, file) {
     }
     for (const m of line.matchAll(OPEN_MARKER_RE)) {
       if (/^\[NEEDS CLARIFICATION:\s*<[^>]*>\s*\]?$/i.test(m[0])) continue;
-      found.push({ file: file || null, line: i + 1, marker: m[0].replace(/^\[NEEDS CLARIFICATION\b.*$/i, '[NEEDS CLARIFICATION]'), text: raw.trim().slice(0, 200) });
+      const entry = { file: file || null, line: i + 1, marker: m[0].replace(/^\[NEEDS CLARIFICATION\b.*$/i, '[NEEDS CLARIFICATION]'), text: raw.trim().slice(0, 200) };
+      // The question comes from THIS match, so it can never belong to another marker: text after `NEEDS CLARIFICATION` and an
+      // optional `:`, up to the closing `]`; a bare marker has none.
+      if (entry.marker === '[NEEDS CLARIFICATION]') entry.question = m[0].replace(/^\[NEEDS CLARIFICATION\b:?\s*/i, '').replace(/\]$/, '').trim() || null;
+      found.push(entry);
     }
   });
   return found;
@@ -467,21 +471,9 @@ function findOpenMarkers(markdown, file) {
  * @returns {Array<{file:string|null, line:number, question:string|null, text:string}>}
  */
 function findOpenClarifications(markdown, file) {
-  const lines = String(markdown || '').split(/\r?\n/);
-  const seen = new Map();
   return findOpenMarkers(markdown, file)
     .filter((m) => m.marker === '[NEEDS CLARIFICATION]')
-    .map((m) => {
-      // A line may hold more than one marker; take them in order from the line with code spans and comments removed,
-      // the same text findOpenMarkers matched.
-      const nth = seen.get(m.line) || 0;
-      seen.set(m.line, nth + 1);
-      const prose = stripCodeSpans(lines[m.line - 1]).replace(/<!--.*?-->/g, '');
-      const hits = [...prose.matchAll(/\[NEEDS CLARIFICATION\b:?\s*([^\]]*)\]?/gi)]
-        .filter((h) => !/^\s*<[^>]*>\s*$/.test(h[1]));
-      const raw = hits[nth] ? hits[nth][1].trim() : '';
-      return { file: m.file, line: m.line, question: raw || null, text: m.text };
-    });
+    .map((m) => ({ file: m.file, line: m.line, question: m.question, text: m.text }));
 }
 
 /**

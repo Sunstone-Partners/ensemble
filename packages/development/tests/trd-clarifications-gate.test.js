@@ -61,6 +61,17 @@ describe('findOpenClarifications', () => {
     expect(findOpenClarifications(md, 'a.md')).toEqual([]);
   });
 
+  test.each([
+    ['a marker inside a URL', 'see https://x.io/[NEEDS CLARIFICATION: ignored] [NEEDS CLARIFICATION: real]', ['real']],
+    ['a marker in the tail of an open comment', '<!--\nold [NEEDS CLARIFICATION: hidden] --> [NEEDS CLARIFICATION: real]', ['real']],
+    ['a lower-case look-alike (not a marker)', '[needs clarification: lower] [NEEDS CLARIFICATION: real]', ['real']],
+    ['a colon-less marker before a real one', '[NEEDS CLARIFICATION <x>] [NEEDS CLARIFICATION: real]', ['<x>', 'real']],
+    ['a bare marker between two questions', '[NEEDS CLARIFICATION: one] [NEEDS CLARIFICATION] [NEEDS CLARIFICATION: three]', ['one', null, 'three']],
+    ['a code span and a comment before the marker', '`[NEEDS CLARIFICATION: code]` <!-- [NEEDS CLARIFICATION: c] --> [NEEDS CLARIFICATION: real]', ['real']],
+  ])('each marker reports its own question: %s', (_name, md, questions) => {
+    expect(findOpenClarifications(md, 'a.md').map((m) => m.question)).toEqual(questions);
+  });
+
   test('a --> straight after a URL does not hide the clarification that follows the comment', () => {
     const md = '<!-- spec: https://x.io/a-->\nOwner [NEEDS CLARIFICATION: who?]';
     expect(findOpenClarifications(md, 'a.md').map((m) => [m.line, m.question])).toEqual([[2, 'who?']]);
@@ -160,6 +171,40 @@ describe('trd-cli clarifications', () => {
 
     expect(status).toBe(0);
     expect(json).toMatchObject({ ok: true, prdUnresolved: null });
+  });
+
+  test('a docs/PRD path that only appears in prose does not outrank the frontmatter reference', () => {
+    write('prd.md', 'valid-prd.md');
+    const trd = write('trd.md', 'valid.md', (s) => `---\nprd_reference: prd.md\n---\nSee e.g. docs/PRD/old-example.md for the old layout.\n${s}`);
+
+    const { status, json } = cli(trd);
+
+    expect(status).toBe(0);
+    expect(json).toMatchObject({ ok: true, prdUnresolved: null });
+    expect(path.basename(json.prdPath)).toBe('prd.md');
+  });
+
+  test('the PRD the frontmatter names is the one scanned, whatever the prose mentions', () => {
+    write('prd.md', 'valid-prd.md', (s) => `${s}\nScope [NEEDS CLARIFICATION: Mobile too?]\n`);
+    const trd = write('trd.md', 'valid.md', (s) => `---\nprd_reference: prd.md\n---\nSee docs/PRD/old-example.md\n${s}`);
+
+    const { status, json } = cli(trd);
+
+    expect(status).toBe(1);
+    expect(json.markers.map((m) => m.question)).toEqual(['Mobile too?']);
+    expect(json.prdUnresolved).toBeNull();
+  });
+
+  test('a "PRD:" line outranks a prose path too, and an unresolved one is the reference that is refused', () => {
+    const trd = write('trd.md', 'valid.md', (s) => `See docs/PRD/old-example.md\nPRD: gone/real-prd.md\n${s}`);
+
+    expect(cli(trd).json).toMatchObject({ ok: false, prdUnresolved: 'gone/real-prd.md' });
+  });
+
+  test('with no deliberate reference, a docs/PRD path in the body is still used and still refused when missing', () => {
+    const trd = write('trd.md', 'valid.md', (s) => `${s}\nDerived from docs/PRD/never-written.md\n`);
+
+    expect(cli(trd).json).toMatchObject({ ok: false, prdUnresolved: 'docs/PRD/never-written.md' });
   });
 
   test('a PRD the reference does resolve is not flagged', () => {

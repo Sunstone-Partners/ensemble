@@ -53,6 +53,7 @@ const {
   extractDesignReadinessScore,
   getFrontmatterField,
   PRD_REFERENCE_KEYS,
+  PRD_PATH_KEYS,
 } = require('./trd-parser');
 const {
   buildPhaseTaskIds,
@@ -1506,6 +1507,28 @@ function runValidate(argv) {
 }
 
 /**
+ * The PRD the TRD deliberately names, for the clarification gate. The parser's own reference (`parsed.prdReference`) takes the
+ * FIRST `docs/PRD/*.md` path anywhere in the body, so prose like "see e.g. docs/PRD/old-example.md" outranks the frontmatter. The
+ * gate must not refuse a build over such an incidental mention, so it asks in this order: the frontmatter reference
+ * (`prd_reference`, `prd`, `source_prd`, then `prd_path` when the reference is a document id), a `Based on PRD:` line, a `PRD:`
+ * line, and only then the parser's reference (a path that appears nowhere else). A value counts when it looks like a path.
+ * @returns {string|null}
+ */
+function gatePrdReference(trdMarkdown, parsed) {
+  const looksLikePath = (v) => typeof v === 'string' && v !== '' && (v.includes('/') || /\.md$/i.test(v));
+  const { frontmatter, body } = scanFrontmatter(trdMarkdown);
+  const fm = getFrontmatterField(frontmatter, ...PRD_REFERENCE_KEYS);
+  if (fm && looksLikePath(String(fm))) return String(fm);
+  const fmPath = getFrontmatterField(frontmatter, ...PRD_PATH_KEYS);
+  if (fmPath && looksLikePath(String(fmPath))) return String(fmPath);
+  const basedOn = body.match(/Based on PRD:\s*\[?([^\]\s)>'"]+)/i);
+  if (basedOn && looksLikePath(basedOn[1])) return basedOn[1];
+  const prdLine = body.match(/(?:^|\n)\s*PRD:\s*\[?([^\]\s)>'"]+)/i);
+  if (prdLine && looksLikePath(prdLine[1])) return prdLine[1];
+  return parsed.prdReference ? String(parsed.prdReference) : null;
+}
+
+/**
  * `clarifications <trd-path> [--prd <path>] [--allow-open-clarifications]` -> the build gate on open questions.
  * Scans the TRD and the PRD it names (or --prd gives) for unresolved `[NEEDS CLARIFICATION ...]` markers.
  * `ok` is false, and the process exits 1, when any is found, unless `--allow-open-clarifications` says to build
@@ -1514,10 +1537,19 @@ function runValidate(argv) {
  */
 function runClarifications(argv) {
   const { positionals, flags } = parseArgs(argv, new Set(['prd']));
-  const { trdPath, trdMarkdown, prdPath, prdMarkdown, parsed } = loadWithPrd(positionals, flags);
+  const loaded = loadWithPrd(positionals, flags);
+  const { trdPath, trdMarkdown, parsed } = loaded;
+  let { prdPath, prdMarkdown } = loaded;
   // A TRD that names a PRD which cannot be found would otherwise be scanned alone and pass, hiding every open question in the
   // PRD. An explicit --prd that cannot be read already throws; this is the same refusal for the reference the TRD carries.
-  const prdUnresolved = !flags.prd && parsed.prdReference && !prdPath ? String(parsed.prdReference) : null;
+  // The reference is the one the TRD deliberately names (see gatePrdReference), not a docs/PRD path that happens to appear in prose.
+  let prdUnresolved = null;
+  if (!flags.prd) {
+    const ref = gatePrdReference(trdMarkdown, parsed);
+    prdPath = ref ? resolvePrd(ref, trdPath) : null;
+    prdMarkdown = prdPath ? fs.readFileSync(prdPath, 'utf8') : '';
+    if (ref && !prdPath) prdUnresolved = String(ref);
+  }
   const markers = [
     ...findOpenClarifications(trdMarkdown, trdPath),
     ...(prdMarkdown ? findOpenClarifications(prdMarkdown, prdPath) : []),
