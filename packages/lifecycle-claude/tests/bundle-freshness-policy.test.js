@@ -159,7 +159,35 @@ const buildScratch = (initialRoot) => {
   const repoPackages = fs.realpathSync(path.join(PKG, '..'));
   const bundled = new Set();
   for (const m of fs.readFileSync(path.join(PKG, 'bundle', 'lifecycle.cjs'), 'utf8').matchAll(/node_modules\/((?:@[^/\s]+\/)?[^/\s]+)\//g)) bundled.add(m[1]);
+  // The child needs a real bun to rebuild the bundle, and bun's own tree is never named in the bundle's comments, so
+  // the copy would have no bun at all and the freshness assertion would skip as `pending` -- which the control check
+  // reads as a failed control rather than a missing tool. The binary is placed under node_modules/@oven/<pkg>/bin/,
+  // which is the only candidate the child resolves with a platform exe name: its node_modules/bun/bin path is spelled
+  // with bun.exe on every platform, so a Linux child never finds a binary placed there.
+  const placeBun = () => {
+    const exeName = process.platform === 'win32' ? 'bun.exe' : 'bun';
+    const recorded = fs.readFileSync(path.join(PKG, 'bundle', 'BUN_VERSION'), 'utf8').trim();
+    const versionOf = (exe) => {
+      const r = spawnSync(exe, ['--version'], { encoding: 'utf8' });
+      return r.status === 0 ? r.stdout.trim() : null;
+    };
+    const candidates = [];
+    for (const modules of [path.join(PKG, 'node_modules'), repoModules]) {
+      const scope = path.join(modules, '@oven');
+      if (!fs.existsSync(scope)) continue;
+      for (const pkg of fs.readdirSync(scope)) candidates.push(path.join(scope, pkg, 'bin', exeName));
+    }
+    const exe = candidates.find((c) => fs.existsSync(c) && versionOf(c) === recorded);
+    if (!exe) return;
+    // Mirror the layout the child scans: node_modules/@oven/<pkg>/bin/<exeName>, whatever package the real binary
+    // came from and whether it was found under the package or the root node_modules.
+    const pkgName = path.basename(path.dirname(path.dirname(exe))); // <exe> sits in <pkg>/bin
+    const to = path.join(scratchModules, '@oven', pkgName, 'bin', exeName);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(fs.realpathSync(exe), to);
+  };
   const scratchModules = path.join(root, 'node_modules');
+  fs.mkdirSync(scratchModules);
   const place = (name) => {
     const from = path.join(repoModules, name);
     const to = path.join(scratchModules, name);
@@ -169,7 +197,6 @@ const buildScratch = (initialRoot) => {
     if (real.startsWith(repoPackages + path.sep)) fs.symlinkSync(path.join(packages, path.relative(repoPackages, real)), to, 'dir');
     else if (bundled.has(name)) fs.cpSync(real, to, { recursive: true, filter: (src) => path.basename(src) !== 'node_modules' });
   };
-  fs.mkdirSync(scratchModules);
   for (const name of fs.readdirSync(repoModules)) {
     if (name.startsWith('@')) {
       for (const child of fs.readdirSync(path.join(repoModules, name))) place(`${name}/${child}`);
@@ -177,6 +204,7 @@ const buildScratch = (initialRoot) => {
       place(name);
     }
   }
+  placeBun();
   return { root, pkgCopy };
 };
 
