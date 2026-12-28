@@ -14,6 +14,14 @@
   "mergeStatus": "succeeded",
   "isDraft": false,
   "url": "https://dev.azure.com/sunstone-partners/ensemble/_apis/git/repositories/ensemble/pullRequests/42",
+  "repository": {
+    "id": "00000000-0000-0000-0000-0000000000aa",
+    "name": "ensemble",
+    "webUrl": "https://dev.azure.com/sunstone-partners/ensemble/_git/ensemble",
+    "project": {
+      "name": "ensemble"
+    }
+  },
   "supportsIterations": true,
   "reviewers": [
     {

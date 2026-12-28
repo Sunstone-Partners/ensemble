@@ -1,0 +1,48 @@
+WARNING: This command is from the following extension: azure-devops
+
+Command
+    az repos pr update : Update a pull request.
+
+Arguments
+    --id         [Required] : ID of the pull request.
+    --auto-complete         : Set the pull request to complete automatically when all policies have
+                              passed and the source branch can be merged into the target branch.
+                              Allowed values: false, true.
+    --bypass-policy         : Bypass required policies (if any) and completes the pull request once
+                              it can be merged.  Allowed values: false, true.
+    --bypass-policy-reason  : Reason for bypassing the required policies.
+    --delete-source-branch  : Delete the source branch after the pull request has been completed and
+                              merged into the target branch.  Allowed values: false, true.
+    --description -d        : New description for the pull request.  Can include markdown.  Each
+                              value sent to this arg will be a new line. For example: --description
+                              "First Line" "Second Line".
+    --detect                : Automatically detect organization.  Allowed values: false, true.
+    --draft                 : Publish the PR or convert to draft mode.  Allowed values: false, true.
+    --merge-commit-message  : Message displayed when commits are merged.
+    --org --organization    : Azure DevOps organization URL. You can configure the default
+                              organization using az devops configure -d organization=ORG_URL.
+                              Required if not configured as default or picked up via git config.
+                              Example: `https://dev.azure.com/MyOrganizationName/`.
+    --squash                : Squash the commits in the source branch when merging into the target
+                              branch.  Allowed values: false, true.
+    --status                : Set the new state of pull request.  Allowed values: abandoned, active,
+                              completed.
+    --title                 : New title for the pull request.
+    --transition-work-items : Transition any work items linked to the pull request into the next
+                              logical state. (e.g. Active -> Resolved).  Allowed values: false,
+                              true.
+
+Global Arguments
+    --debug                 : Increase logging verbosity to show all debug logs.
+    --help -h               : Show this help message and exit.
+    --only-show-errors      : Only show errors, suppressing warnings.
+    --output -o             : Output format.  Allowed values: json, jsonc, none, table, tsv, yaml,
+                              yamlc.  Default: json.
+    --query                 : JMESPath query string. See http://jmespath.org/ for more information
+                              and examples.
+    --subscription          : Name or ID of subscription. You can configure the default subscription
+                              using `az account set -s NAME_OR_ID`.
+    --verbose               : Increase logging verbosity. Use --debug for full debug logs.
+
+To search AI knowledge base for examples, use: az find "az repos pr update"
+
