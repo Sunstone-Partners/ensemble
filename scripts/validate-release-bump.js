@@ -16,7 +16,9 @@
  *
  * Two rules, both derived from how this repo is actually laid out:
  *
- *   1. Any package with changed files must have a changed version.
+ *   1. Any package with changed files must have a changed version. Only a package's own top-level
+ *      package.json and .claude-plugin/plugin.json count as version files (scripts/lib/package-changes.js);
+ *      a nested package.json or plugin.json is content and still demands a bump.
  *
  *   2. If ANY package changed, ensemble-full must also be bumped, even when
  *      nothing under packages/full/ was touched. packages/full/ is built from

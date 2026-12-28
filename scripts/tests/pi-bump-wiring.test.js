@@ -84,7 +84,7 @@ const changePiContent = (work) =>
 const snapshot = (work) => VERSION_FILES.map((f) => fs.readFileSync(path.join(work, f), 'utf8'));
 
 function run(work, script, { prep, args = [] } = {}) {
-  const env = { ...process.env };
+  const env = { ...CLEAN_ENV };
   delete env.ENSEMBLE_RELEASE_PREP;
   if (prep !== undefined) env.ENSEMBLE_RELEASE_PREP = prep;
   return spawnSync('node', [path.join(work, 'scripts', script), ...args], {

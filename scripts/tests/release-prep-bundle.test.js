@@ -41,6 +41,9 @@ fs.writeFileSync(path.join(__dirname, '..', 'bundle', 'lifecycle.cjs'),
   ['${INPUT_FILES.main}', 'packages/agent-core/dist/index.js', '${INPUT_FILES.gate}'].map(read).join('\\n'));
 `;
 
+// An inherited GIT_DIR or GIT_INDEX_FILE (jest run from a git hook) would point the fixture's git at the real
+// checkout, in the child processes and in the in-process main() call alike, so drop every GIT_* variable first.
+for (const key of Object.keys(process.env)) if (key.startsWith('GIT_')) delete process.env[key];
 const sh = (cwd, cmd, args) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const git = (root, ...args) => sh(root, 'git', args);
 const put = (root, rel, text) => {

@@ -234,7 +234,9 @@ every version field alone. Versions are computed once, at release time, by a
 maintainer running `npm run release:prep` on a branch from `dev`. That one run also
 rebuilds the `lifecycle-claude` bundle when anything it is built from changed. Doing
 it once per release is what stops concurrent PRs colliding on the same version
-fields and on the same generated bundle. See
+fields. The bundle freshness check still defaults to `always`, so a PR into `dev`
+that changes bundle sources must still commit a rebuilt bundle until a maintainer
+sets `ENSEMBLE_BUNDLE_FRESHNESS=release`; see
 [docs/guides/release-prep.md](docs/guides/release-prep.md) for the details.
 
 Before you open a PR, `npm run pr:overlap` lists open PRs into `dev` that touch the
