@@ -36,6 +36,7 @@
  *   resolve-bdd  [--bdd | --no-bdd] [--trd <path>]   (create-trd and implement-trd-tasks: is the Reqnroll/BDD path on? --trd must be a readable file, as given or under the repo root; otherwise {error}, never the default)
  *   validate     <trd-path> [--prd path] [--strict]
  *   analyze      <trd-path> [--prd path]
+ *   clarifications <trd-path> [--prd path] [--allow-open-clarifications]   (build gate: exits 1 on an unresolved [NEEDS CLARIFICATION] in the TRD or its PRD)
  *   req-status   <trd-path> [--prd path] [--issues-json file] [--verified REQ-001,...] [--comments-json file]
  *   verify       <trd-path> [--prd path] [--mode m] [--beads-evidence file] [--run-tests] [--report-path p]
  */
@@ -59,7 +60,7 @@ const {
   isPhaseComplete,
   selectNextTasks,
 } = require('./phase-tracker');
-const { validateTrd, analyzeTrd, findOpenMarkers, requirementStatus, evidenceFromComments, isChecked } = require('./trd-checks');
+const { validateTrd, analyzeTrd, findOpenMarkers, findOpenClarifications, requirementStatus, evidenceFromComments, isChecked } = require('./trd-checks');
 const { buildChain } = require('./verify-requirements-evidence');
 const { buildScaffoldPlan, buildScaffoldCalls, buildDepArgs } = require('./scaffold-planner');
 const { checkPlanCoverage, formatPlanRefusal } = require('./plan-coverage');
@@ -1503,6 +1504,50 @@ function runValidate(argv) {
 }
 
 /**
+ * `clarifications <trd-path> [--prd <path>] [--allow-open-clarifications]` -> the build gate on open questions.
+ * Scans the TRD and the PRD it names (or --prd gives) for unresolved `[NEEDS CLARIFICATION ...]` markers.
+ * `ok` is false, and the process exits 1, when any is found, unless `--allow-open-clarifications` says to build
+ * anyway; the markers are reported either way so an override is never silent.
+ * -> { ok, allowed, trdPath, prdPath, count, markers: [{file, line, question, text}], message }
+ */
+function runClarifications(argv) {
+  const { positionals, flags } = parseArgs(argv, new Set(['prd']));
+  const { trdPath, trdMarkdown, prdPath, prdMarkdown } = loadWithPrd(positionals, flags);
+  const markers = [
+    ...findOpenClarifications(trdMarkdown, trdPath),
+    ...(prdMarkdown ? findOpenClarifications(prdMarkdown, prdPath) : []),
+  ];
+  const allowed = flags['allow-open-clarifications'] === true;
+  return {
+    ok: markers.length === 0 || allowed,
+    allowed: markers.length > 0 && allowed,
+    trdPath,
+    prdPath,
+    count: markers.length,
+    markers,
+    message: formatClarifications(markers, { allowed, trdPath }),
+  };
+}
+
+/**
+ * The text a build prints for the clarification gate: one line per open question, naming file, line and question.
+ * @param {Array<{file:string|null, line:number, question:string|null}>} markers
+ * @param {{allowed:boolean, trdPath:string}} opts
+ * @returns {string}
+ */
+function formatClarifications(markers, { allowed, trdPath }) {
+  if (markers.length === 0) return 'Clarification check: no unresolved [NEEDS CLARIFICATION] markers';
+  const lines = [`${markers.length} unresolved [NEEDS CLARIFICATION] marker(s):`];
+  for (const m of markers) lines.push(`  - ${m.file}:${m.line}: ${m.question || '(no question text)'}`);
+  lines.push(
+    allowed
+      ? 'Continuing because --allow-open-clarifications was given.'
+      : `Resolve them (/ensemble:refine-prd or /ensemble:refine-trd ${trdPath}), or re-run with --allow-open-clarifications to build anyway.`
+  );
+  return lines.join('\n');
+}
+
+/**
  * `analyze <trd-path> [--prd <path>]` -> consistency/coverage statistics + verdict.
  */
 function runAnalyze(argv) {
@@ -1755,6 +1800,7 @@ const HANDLERS = {
   'migrate-frontmatter': (argv) => runMigrateFrontmatter(argv),
   validate: (argv) => runValidate(argv),
   analyze: (argv) => runAnalyze(argv),
+  clarifications: (argv) => runClarifications(argv),
   'req-status': (argv) => runReqStatus(argv),
   verify: (argv) => runVerify(argv),
 };
@@ -1776,7 +1822,7 @@ function main(argv) {
     process.stdout.write(
       JSON.stringify({
         error:
-          'Missing subcommand. Usage: trd-cli <parse|check-plan|scaffold-plan|scaffold-calls|scaffold-dep-args|bead-context|phase-status|next-task|pr-plan|resolve-sdlc|resolve-bdd|validate-workstream|create-workstream-trd|workstream-plan|workstream-status|beads-label|beads-stage|quickstart|list|status|migrate-frontmatter|choices-read|choices-write|validate|analyze|req-status|verify> <trd-path> [...]   (bead-context takes --bead <id> [--trd <path>] [--issue-json <file>] instead of <trd-path>)',
+          'Missing subcommand. Usage: trd-cli <parse|check-plan|scaffold-plan|scaffold-calls|scaffold-dep-args|bead-context|phase-status|next-task|pr-plan|resolve-sdlc|resolve-bdd|validate-workstream|create-workstream-trd|workstream-plan|workstream-status|beads-label|beads-stage|quickstart|list|status|migrate-frontmatter|choices-read|choices-write|validate|analyze|clarifications|req-status|verify> <trd-path> [...]   (bead-context takes --bead <id> [--trd <path>] [--issue-json <file>] instead of <trd-path>)',
       }) + '\n'
     );
     return 1;
@@ -1802,7 +1848,7 @@ function main(argv) {
     if (subcommand === 'validate' && result && result.strict && result.ok === false) return 1;
     // `bead-context` reports an unusable bead as a full JSON object with ok:false; that must
     // also fail the process so shell callers (`|| stop`) cannot miss it.
-    return (subcommand === 'bead-context' || subcommand === 'check-plan') && result && result.ok === false ? 1 : 0;
+    return (subcommand === 'bead-context' || subcommand === 'check-plan' || subcommand === 'clarifications') && result && result.ok === false ? 1 : 0;
   } catch (err) {
     const message = err && err.message ? err.message : String(err);
     process.stdout.write(JSON.stringify({ error: message }) + '\n');
@@ -1837,6 +1883,7 @@ module.exports = {
   runMigrateFrontmatter,
   runValidate,
   runAnalyze,
+  runClarifications,
   runReqStatus,
   runVerify,
   // exported for unit testing of the helpers

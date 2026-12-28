@@ -1,0 +1,133 @@
+'use strict';
+
+/**
+ * FAC.0.1 build gate: `trd-cli clarifications` stops a build on an unresolved [NEEDS CLARIFICATION]
+ * in the TRD or the PRD it names, reporting file, line and question; `--allow-open-clarifications`
+ * lets the build go on and still reports what it found. TODO, TBD and ??? never stop a build.
+ */
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const { runClarifications } = require('../lib/trd-cli');
+const { findOpenClarifications } = require('../lib/trd-checks');
+
+const FX = path.join(__dirname, 'fixtures', 'trd-checks');
+const CLI = path.join(__dirname, '..', 'lib', 'trd-cli.js');
+
+let dir;
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clarifications-gate-'));
+});
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+/** Copy a fixture into the temp dir, transformed, and return its path. */
+function write(name, fixture, transform = (s) => s) {
+  const out = path.join(dir, name);
+  fs.writeFileSync(out, transform(fs.readFileSync(path.join(FX, fixture), 'utf8')));
+  return out;
+}
+
+function cli(...args) {
+  const r = spawnSync(process.execPath, [CLI, 'clarifications', ...args], { encoding: 'utf8' });
+  return { status: r.status, json: JSON.parse(r.stdout) };
+}
+
+describe('findOpenClarifications', () => {
+  test('reports file, line and the question of each [NEEDS CLARIFICATION] marker', () => {
+    const md = [
+      '# Doc',
+      'Limit is 10MB [NEEDS CLARIFICATION: configurable per tenant?]',
+      'Owner [NEEDS CLARIFICATION] and region [NEEDS CLARIFICATION: EU only?]',
+    ].join('\n');
+    expect(findOpenClarifications(md, 'a.md').map((m) => [m.file, m.line, m.question])).toEqual([
+      ['a.md', 2, 'configurable per tenant?'],
+      ['a.md', 3, null],
+      ['a.md', 3, 'EU only?'],
+    ]);
+  });
+
+  test('ignores TODO, TBD, ???, code, comments and the create-prd placeholder', () => {
+    const md = [
+      'TODO: later. Owner TBD. Really???',
+      'Use `[NEEDS CLARIFICATION: in code]` here <!-- [NEEDS CLARIFICATION: hidden] -->',
+      '```',
+      '[NEEDS CLARIFICATION: fenced]',
+      '```',
+      'Template: [NEEDS CLARIFICATION: <specific question>]',
+    ].join('\n');
+    expect(findOpenClarifications(md, 'a.md')).toEqual([]);
+  });
+
+  test('a code span before a real marker on the same line does not shift the question', () => {
+    const md = '`[NEEDS CLARIFICATION: code]` then [NEEDS CLARIFICATION: real one?]';
+    expect(findOpenClarifications(md, 'a.md').map((m) => m.question)).toEqual(['real one?']);
+  });
+});
+
+describe('trd-cli clarifications', () => {
+  test('a TRD and PRD with markers fail with file, line and question for each', () => {
+    const prd = write('prd.md', 'valid-prd.md', (s) =>
+      s.replace('- AC-001-1:', '- Retention [NEEDS CLARIFICATION: How long are widgets kept?]\n- AC-001-1:'));
+    const trd = write('trd.md', 'valid.md', (s) =>
+      s.replace('# TRD: Widget', '# TRD: Widget\n\nStorage engine [NEEDS CLARIFICATION: Postgres or SQLite?]'));
+
+    const { status, json } = cli(trd, '--prd', prd);
+
+    expect(status).toBe(1);
+    expect(json.ok).toBe(false);
+    expect(json.allowed).toBe(false);
+    expect(json.count).toBe(2);
+    expect(json.markers.map((m) => [path.basename(m.file), m.line, m.question])).toEqual([
+      ['trd.md', 3, 'Postgres or SQLite?'],
+      ['prd.md', 10, 'How long are widgets kept?'],
+    ]);
+    expect(json.message).toContain(`${trd}:3: Postgres or SQLite?`);
+    expect(json.message).toContain(`${prd}:10: How long are widgets kept?`);
+    expect(json.message).toContain('--allow-open-clarifications');
+  });
+
+  test('the PRD is found from the TRD reference when --prd is not given', () => {
+    write('prd.md', 'valid-prd.md', (s) => `${s}\nScope [NEEDS CLARIFICATION: Mobile too?]\n`);
+    const trd = write('trd.md', 'valid.md', (s) => `---\nprd_reference: prd.md\n---\n${s}`);
+
+    const { status, json } = cli(trd);
+
+    expect(status).toBe(1);
+    expect(json.markers.map((m) => m.question)).toEqual(['Mobile too?']);
+  });
+
+  test('a clean TRD and PRD pass, even with TODO/TBD prose', () => {
+    const prd = write('prd.md', 'valid-prd.md');
+    const trd = write('trd.md', 'valid.md', (s) => `${s}\nOwner TBD. TODO: tidy.\n`);
+
+    const { status, json } = cli(trd, '--prd', prd);
+
+    expect(status).toBe(0);
+    expect(json.ok).toBe(true);
+    expect(json.count).toBe(0);
+    expect(json.message).toBe('Clarification check: no unresolved [NEEDS CLARIFICATION] markers');
+  });
+
+  test('--allow-open-clarifications passes but still reports every marker', () => {
+    const prd = write('prd.md', 'valid-prd.md');
+    const trd = write('trd.md', 'valid.md', (s) => `${s}\nQueue [NEEDS CLARIFICATION: SQS or Kafka?]\n`);
+
+    const { status, json } = cli(trd, '--prd', prd, '--allow-open-clarifications');
+
+    expect(status).toBe(0);
+    expect(json.ok).toBe(true);
+    expect(json.allowed).toBe(true);
+    expect(json.markers.map((m) => m.question)).toEqual(['SQS or Kafka?']);
+    expect(json.message).toContain('SQS or Kafka?');
+    expect(json.message).toContain('Continuing because --allow-open-clarifications was given.');
+  });
+
+  test('runClarifications is the same result in process', () => {
+    const prd = write('prd.md', 'valid-prd.md');
+    const trd = write('trd.md', 'valid.md');
+    expect(runClarifications([trd, '--prd', prd])).toMatchObject({ ok: true, count: 0, markers: [] });
+  });
+});
