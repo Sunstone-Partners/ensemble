@@ -331,8 +331,8 @@ describe('runCapability vs runCapabilitySync: identical envelopes for every guar
       const mutantRoot = makeMutantToolchainRoot();
       try {
         const needle =
-          'stdout = execFileSync(argv[0], argv.slice(1), {\n' + '      maxBuffer: DEFAULT_MAX_BUFFER_BYTES,';
-        const replacement = 'stdout = execFileSync(argv[0], argv.slice(1), {';
+          'stdout = execFileSync(launch.file, launch.args, {\n' + '      maxBuffer: DEFAULT_MAX_BUFFER_BYTES,';
+        const replacement = 'stdout = execFileSync(launch.file, launch.args, {';
         const mutated = mutateAndRequire(mutantRoot.runnerPath, needle, replacement);
 
         const result = mutated.runCapabilitySync(adapter(), 'test.largeOutput', {}, {});
