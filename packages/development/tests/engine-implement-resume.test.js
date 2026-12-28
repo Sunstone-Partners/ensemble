@@ -1048,6 +1048,60 @@ describe('the staleness gate', () => {
     expect(envelope.data.STALENESS.staleDrift).toBe(false);
   });
 
+  // `git ls-files` names paths relative to the CURRENT DIRECTORY while `git log` and `git diff` name them relative to
+  // the repository TOPLEVEL; `readContentTimes` passes `--relative` to both so the two agree when the project root is
+  // below the git root (a monorepo package, a project inside a larger checkout). Every other fixture here runs with the
+  // git root as the project root, where the flag changes nothing, so only this scenario fails if it is dropped: every
+  // clean path would then be missing from the commit-time map and the run would refuse with TRD_CONTENT_TIME_UNREADABLE.
+  describe('a project root below the git root', () => {
+    /** The git root is `fx.root`; the project (its TRD, README and package.json) is `fx.root/app`. */
+    function nestedRepo() {
+      const fx = makeRepo({
+        files: {
+          'app/README.md': 'fixture\n',
+          'app/package.json': '{"name":"fixture","private":true}\n',
+          'app/docs/TRD/widget-engine.md': trdDoc(),
+          'outside.txt': 'outside the project\n',
+        },
+        init: false,
+      });
+      const tracker = fixtureTracker(fx.root, { issues: [] });
+      // The tracker adapter is found from the project root, so it lives under `app` as well.
+      fs.cpSync(path.join(fx.root, 'packages'), path.join(fx.root, 'app', 'packages'), { recursive: true });
+      if (fs.existsSync(path.join(fx.root, '.ensemble'))) fs.cpSync(path.join(fx.root, '.ensemble'), path.join(fx.root, 'app', '.ensemble'), { recursive: true });
+      initRepo(fx);
+      return { ...fx, tracker, app: path.join(fx.root, 'app') };
+    }
+
+    const runFromApp = fx => run({ ...fx, root: fx.app }, [], { now: NOW });
+
+    test('a current TRD is not refused for having no commit time', () => {
+      const fx = nestedRepo();
+      // The premise: the project really is below the git root.
+      expect(trackedPaths(fx.app)).toContain('docs/TRD/widget-engine.md');
+      expect(trackedPaths(fx.app)).not.toContain('outside.txt');
+
+      const { envelope, exitCode } = runFromApp(fx);
+
+      expect(
+        `${exitCode} ${envelope.status} ${envelope.error ? envelope.error.code : ''}`.trim()
+      ).toBe('0 OK');
+      expect(envelope.data.STALENESS.staleDrift).toBe(false);
+    });
+
+    test('drift is still found, and the file is named as the project sees it', () => {
+      const fx = nestedRepo();
+      fs.writeFileSync(path.join(fx.app, 'README.md'), 'fixture: edited after the TRD\n');
+      commitAt({ ...fx, root: fx.app }, daysAhead(1).toISOString(), ['README.md']);
+
+      const { envelope, exitCode } = runFromApp(fx);
+
+      expect(`${exitCode} ${envelope.error ? envelope.error.code : envelope.status}`).toBe('1 TRD_STALE');
+      expect(envelope.error.details.STALE_DRIFT).toBe(true);
+      expect(envelope.error.message).toContain('README.md');
+    });
+  });
+
   // A TRD committed in the same commit as source is a tie, and `staleness.js` compares with a
   // strict `>` so a tie is current. Moving to commit time makes ties the COMMON case rather than
   // a corner one, because one commit stamps every path it touches identically.
