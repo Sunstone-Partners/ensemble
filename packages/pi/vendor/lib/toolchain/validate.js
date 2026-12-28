@@ -441,6 +441,19 @@ function validateAllowlist(manifest) {
  * @param {string[]} files absolute paths to adapter.yaml, SKILL.md or toolchain config files
  * @returns {{valid: true, errors: []} | {valid: false, errors: string[]}}
  */
+/**
+ * The first credential-shaped key among `lines` that is set to a literal value, or null.
+ *
+ * @param {string[]} lines
+ * @returns {string|null} the key as written
+ */
+function findLiteralCredentialKey(lines) {
+  const offendingLine = lines
+    .map((line) => CREDENTIAL_KEY_LINE.exec(line))
+    .find((match) => match && !isEnvReference(match[2]));
+  return offendingLine ? offendingLine[1] : null;
+}
+
 function scanCredentials(files) {
   const errors = [];
   for (const filePath of files) {
@@ -460,12 +473,10 @@ function scanCredentials(files) {
     const linesToScan = YAML_FILE_PATTERN.test(filePath)
       ? content.split(/\r?\n/)
       : extractFencedCodeBlockLines(content);
-    const offendingLine = linesToScan
-      .map((line) => CREDENTIAL_KEY_LINE.exec(line))
-      .find((match) => match && !isEnvReference(match[2]));
-    if (offendingLine) {
+    const offendingKey = findLiteralCredentialKey(linesToScan);
+    if (offendingKey) {
       errors.push(
-        `${filePath}: '${offendingLine[1]}' is set to a literal value; use an environment variable name instead`
+        `${filePath}: '${offendingKey}' is set to a literal value; use an environment variable name instead`
       );
     }
   }
@@ -870,6 +881,7 @@ module.exports = {
   checkVocabularyBlock,
   validateAllowlist,
   scanCredentials,
+  findLiteralCredentialKey,
   validateConformance,
   validateCoverage,
   validateAdapterDir,
