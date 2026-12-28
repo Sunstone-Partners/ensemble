@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- 7.12.5: the staleness gate measures drift from git commit time instead of file mtime (br-dh5g3, ported from the FortiumPartners fork's fix for its #168). A fresh clone, checkout or worktree stamps every file with checkout time, so a TRD that was current reported every source file as newer and asked for a needless `/ensemble:refine-trd`. `implement resume` now takes one `git log` walk for the last-touching commit time of each clean tracked path (all parents, root commit included, paths relative to the project root); the TRD is read from the same walk, so a TRD committed with its source ties and is current. An untracked or dirty TRD falls back to its mtime, and an uncommitted source edit is still refused as `WORKTREE_DIRTY` before the gate runs. A shallow clone is reported as `SHALLOW_HISTORY` (fetch the full history) instead of guessed. The age half of the gate still reads the TRD's mtime. `staleness-gate/SKILL.md` drops its Known Limitation section.
+
 ### Fixed
 
 - 7.12.5: the local CI gate's `output_paths` takes directory prefixes only, as the `local-ci-gate` skill says; a file pattern there is now refused with a message pointing to `output_files` (the validator used to accept one, and the runner matched it). The matcher no longer has a pattern branch for `output_paths`, the unused `isOutputPattern` is gone, and a test plants a file under `.beads/beads.db-fsqlite-ns-x/`. The toolchain docs and schema comments say 15 categories, as there are 15 category files.

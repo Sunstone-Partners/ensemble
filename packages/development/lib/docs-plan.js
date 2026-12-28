@@ -6,7 +6,7 @@
  * REQ-014, REQ-015, REQ-016).
  *
  *   node docs-plan.js --dir <folder> --published <list.json> [--describe <describe.json>]
- *                     [--project-root <dir>]
+ *                     [--scoped] [--project-root <dir>]
  *
  * `--dir` holds the document files a run produced. `--published` is the saved output of
  * `docs-site.list`, and `--describe` of `docs-site.describe` when the adapter has it; each may
@@ -24,7 +24,12 @@
  * A key the target holds and this run did not produce is `remove` only when the target
  * returned a content hash for it: only a `docs-site.upsert` records one, so it marks a
  * document this tool published. Without one the document is `foreign` and is left alone.
- * A document whose regeneration failed validation is never removed.
+ * A document whose regeneration failed is never removed, whether it failed validation or could
+ * not be parsed at all: a file that cannot be parsed stands for the key in its name, `<key>.md`.
+ *
+ * With `--scoped` the run covered only part of the project (a path, a subject or one audience),
+ * so a key it did not produce says nothing about that document. Those keys are listed under
+ * `outOfScope` and `remove` is empty.
  */
 
 const fs = require('fs');
@@ -79,10 +84,11 @@ function refusalReason(frontMatter, describe) {
  * @param {string} options.dir folder of produced document files
  * @param {object[]} options.published `documents` from `docs-site.list`
  * @param {object} [options.describe] output of `docs-site.describe`; absent when unsupported
+ * @param {boolean} [options.scoped] the run covered only part of the project; nothing is removed
  * @param {string} [options.projectRoot]
  * @returns {object} the plan; see the module comment
  */
-function buildPlan({ dir, published, describe, projectRoot = process.cwd() }) {
+function buildPlan({ dir, published, describe, scoped = false, projectRoot = process.cwd() }) {
   if (!Array.isArray(published)) throw new Error("the published list must be the 'documents' array returned by docs-site.list");
   const target = describe && typeof describe === 'object' ? describe : {};
   const relative = (file) => toPosix(path.relative(projectRoot, file));
@@ -93,12 +99,15 @@ function buildPlan({ dir, published, describe, projectRoot = process.cwd() }) {
   const catalogueFile = catalogues.length === 1 ? catalogues[0].file : undefined;
 
   const publishedByKey = new Map(published.filter((entry) => entry && typeof entry.key === 'string').map((entry) => [entry.key, entry]));
-  const plan = { documents: [], remove: [], foreign: [], omitted: [], invalid: [], warnings: [] };
+  const plan = { documents: [], remove: [], outOfScope: [], foreign: [], omitted: [], invalid: [], warnings: [] };
   const produced = new Set();
   const seen = new Map();
 
   for (const item of read) {
     const file = relative(item.file);
+    // Before anything can fail: the file's name is its key, so a broken regeneration still
+    // counts as produced and the published copy is kept.
+    produced.add(path.basename(item.file, '.md'));
     if (item.error) {
       plan.invalid.push({ file, errors: [item.error] });
       continue;
@@ -143,8 +152,11 @@ function buildPlan({ dir, published, describe, projectRoot = process.cwd() }) {
 
   for (const [key, entry] of publishedByKey) {
     if (produced.has(key)) continue;
-    (entry.contentHash ? plan.remove : plan.foreign).push({ key });
+    if (!entry.contentHash) plan.foreign.push({ key });
+    else if (scoped) plan.outOfScope.push({ key });
+    else plan.remove.push({ key });
   }
+  if (!scoped) delete plan.outOfScope;
 
   const count = (action) => plan.documents.filter((document) => document.action === action).length;
   plan.summary = {
@@ -167,7 +179,7 @@ function main(argv) {
   const dir = flag('--dir');
   const publishedFile = flag('--published');
   if (!dir || !publishedFile) {
-    process.stderr.write('Usage: docs-plan --dir <folder> --published <list.json> [--describe <describe.json>] [--project-root <dir>]\n');
+    process.stderr.write('Usage: docs-plan --dir <folder> --published <list.json> [--describe <describe.json>] [--scoped] [--project-root <dir>]\n');
     return 2;
   }
   const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -176,6 +188,7 @@ function main(argv) {
     dir: path.resolve(dir),
     published: unwrap(readJson(publishedFile), 'documents'),
     describe: describeFile ? unwrap(readJson(describeFile)) : undefined,
+    scoped: argv.includes('--scoped'),
     projectRoot: path.resolve(flag('--project-root') || process.cwd())
   });
   process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
