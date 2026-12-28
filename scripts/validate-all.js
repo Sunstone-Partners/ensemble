@@ -84,6 +84,7 @@ const FULL_LIB_MIRROR_OWNERS = new Map([
   ['dedupe.js', 'guards'],
   ['guards.js', 'guards'],
   ['self-accept.js', 'guards'],
+  ['config-protection.js', 'guards'],
   ['delegation-contract.js', 'e2e-testing'],
   ['test-runner-mode.js', 'e2e-testing'],
   ['grounded-marker-checker.js', 'e2e-testing'],

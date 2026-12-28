@@ -1,0 +1,122 @@
+'use strict';
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { checkConfigEdit } = require('../lib/config-protection');
+
+const PRE = path.join(__dirname, '..', 'hooks', 'pre-bash.js');
+let proj;
+beforeEach(() => { proj = fs.mkdtempSync(path.join(os.tmpdir(), 'cfgprot-')); });
+afterEach(() => { fs.rmSync(proj, { recursive: true, force: true }); });
+
+const edit = (file, oldS, newS) => ({ tool_name: 'Edit', tool_input: { file_path: path.join(proj, file), old_string: oldS, new_string: newS } });
+const run = (input, env = {}) => {
+  const e = { ...process.env, ...env };
+  delete e.CLAUDE_PROJECT_DIR;
+  if (!('ENSEMBLE_GUARDS' in env)) delete e.ENSEMBLE_GUARDS;
+  return spawnSync(process.execPath, [PRE], { cwd: proj, env: e, input: JSON.stringify({ cwd: proj, hook_event_name: 'PreToolUse', ...input }), encoding: 'utf8' });
+};
+
+describe('checkConfigEdit (weakening detection)', () => {
+  const blocked = (file, o, n) => checkConfigEdit('Edit', { file_path: path.join(proj, file), old_string: o, new_string: n });
+  test.each([
+    ['.eslintrc.json', '"no-console": "error"', '"no-console": "off"'],
+    ['eslint.config.js', "'no-unused-vars': 'error'", "'no-unused-vars': 0"],
+    ['eslint.config.mjs', 'rules: {}', 'rules: { "x": ["off"] }'],
+    ['biome.json', '"noExplicitAny": "error"', '"noExplicitAny": "off"'],
+    ['.prettierrc', '{}', '{ "requirePragma": true }'],
+    ['tsconfig.json', '"strict": true', '"strict": false'],
+    ['tsconfig.build.json', '"strict": true,\n', ''],
+    ['tsconfig.json', '"noImplicitAny": true', '"noImplicitAny": false'],
+    ['ruff.toml', 'ignore = ["E501"]', 'ignore = ["E501", "F401"]'],
+    ['.rubocop.yml', 'Style/Foo:\n  Enabled: true', 'Style/Foo:\n  Enabled: false'],
+    ['jest.config.js', 'branches: 80', 'branches: 50'],
+    ['jest.config.js', 'coverageThreshold: { global: { lines: 90 } }', 'coverageThreshold: {}'],
+    ['vitest.config.ts', 'lines: 80', 'lines: 10'],
+    ['.coveragerc', 'fail_under = 90', 'fail_under = 40'],
+    ['jest.config.js', 'testPathIgnorePatterns: []', 'testPathIgnorePatterns: ["/tests/"]'],
+  ])('blocks weakening %s', (file, o, n) => {
+    const r = blocked(file, o, n);
+    expect(r).toBeTruthy();
+    expect(r.reasons.length).toBeGreaterThan(0);
+  });
+
+  test.each([
+    ['.eslintrc.json', '"no-console": "off"', '"no-console": "error"'],
+    ['tsconfig.json', '"strict": false', '"strict": true'],
+    ['jest.config.js', 'branches: 50', 'branches: 80'],
+    ['ruff.toml', 'ignore = ["E501", "F401"]', 'ignore = ["E501"]'],
+    ['tsconfig.json', '"target": "es2020"', '"target": "es2022"'],
+    ['src/app.ts', 'strict: true', 'strict: false'],
+    ['README.md', 'a', 'b'],
+  ])('allows %s', (file, o, n) => { expect(blocked(file, o, n)).toBeNull(); });
+
+  test('MultiEdit is checked across all edits', () => {
+    const r = checkConfigEdit('MultiEdit', { file_path: path.join(proj, 'tsconfig.json'), edits: [
+      { old_string: 'a', new_string: 'b' }, { old_string: '"strict": true', new_string: '"strict": false' }] });
+    expect(r).toBeTruthy();
+  });
+
+  test('Write compares against the file on disk; creating a new config is allowed', () => {
+    const f = path.join(proj, 'tsconfig.json');
+    expect(checkConfigEdit('Write', { file_path: f, content: '{"compilerOptions":{"strict":false}}' })).toBeNull();
+    fs.writeFileSync(f, '{"compilerOptions":{"strict":true}}');
+    expect(checkConfigEdit('Write', { file_path: f, content: '{"compilerOptions":{"strict":false}}' })).toBeTruthy();
+    expect(checkConfigEdit('Write', { file_path: f, content: '{"compilerOptions":{"strict":true,"target":"es2022"}}' })).toBeNull();
+  });
+
+  test('malformed input fails open', () => {
+    expect(checkConfigEdit('Edit', null)).toBeNull();
+    expect(checkConfigEdit('Edit', { file_path: 5 })).toBeNull();
+    expect(checkConfigEdit('Edit', { file_path: '/x/tsconfig.json', old_string: {}, new_string: 7 })).toBeNull();
+  });
+});
+
+describe('pre-bash hook, config-protection', () => {
+  const weak = () => edit('tsconfig.json', '"strict": true', '"strict": false');
+
+  test('blocks with exit 2, steers to fix the code, names rule and off switch', () => {
+    const r = run(weak());
+    expect(r.status).toBe(2);
+    expect(r.stderr).toMatch(/\[config-protection\]/);
+    expect(r.stderr).toMatch(/fix the code/i);
+    expect(r.stderr).toContain('{"disable": ["config-protection"]}');
+    expect(r.stderr).toContain('ENSEMBLE_GUARDS=0');
+  });
+
+  test('disable list in .ensemble/guards.json turns it off', () => {
+    fs.mkdirSync(path.join(proj, '.ensemble'));
+    fs.writeFileSync(path.join(proj, '.ensemble', 'guards.json'), JSON.stringify({ disable: ['config-protection'] }));
+    expect(run(weak()).status).toBe(0);
+  });
+
+  test('ENSEMBLE_GUARDS=0 turns it off', () => {
+    expect(run(weak(), { ENSEMBLE_GUARDS: '0' }).status).toBe(0);
+  });
+
+  test('an unrelated disable does not turn it off', () => {
+    fs.mkdirSync(path.join(proj, '.ensemble'));
+    fs.writeFileSync(path.join(proj, '.ensemble', 'guards.json'), JSON.stringify({ disable: ['bypass-flags'] }));
+    expect(run(weak()).status).toBe(2);
+  });
+
+  test('non-weakening edit and non-config file pass', () => {
+    expect(run(edit('tsconfig.json', '"strict": false', '"strict": true')).status).toBe(0);
+    expect(run(edit('src/a.ts', 'strict: true', 'strict: false')).status).toBe(0);
+  });
+
+  test('fails open on internal error (malformed guards.json and garbage stdin)', () => {
+    fs.mkdirSync(path.join(proj, '.ensemble'));
+    fs.writeFileSync(path.join(proj, '.ensemble', 'guards.json'), '{not json');
+    expect(run(edit('tsconfig.json', 1, 2)).status).toBe(0);
+    const r = spawnSync(process.execPath, [PRE], { cwd: proj, input: 'not json', encoding: 'utf8' });
+    expect(r.status).toBe(0);
+  });
+
+  test('fails open when the check itself throws', () => {
+    // existing path is a directory: readFileSync throws inside the check
+    fs.mkdirSync(path.join(proj, 'tsconfig.json'));
+    expect(run({ tool_name: 'Write', tool_input: { file_path: path.join(proj, 'tsconfig.json'), content: '{"strict":false}' } }).status).toBe(0);
+  });
+});

@@ -7,6 +7,7 @@ Hooks that enforce rules prompts only request. Any internal error fails open (ex
 | `protected-branch` | `git commit`/`push` on main, master, production (including after `git checkout`/`switch` earlier in the same command); force push to them |
 | `bypass-flags` | `--no-verify`, `--no-gpg-sign` on git commands |
 | `br-close-reason` | `br close` without non-empty `--reason` |
+| `config-protection` | `Edit`/`Write`/`MultiEdit` that weakens lint, format, type-check or test config: rules turned off, `strict` flags disabled, coverage thresholds lowered or removed, new ignore/exclude entries (`.eslintrc*`, `eslint.config.*`, `biome.json`, `.prettierrc*`, `tsconfig*.json`, `ruff.toml`, `.rubocop.yml`, jest/vitest/nyc/pytest configs). Fix the code instead. Disable with `{"disable": ["config-protection"]}`. |
 | `dod` | Stop/SubagentStop: an unaccepted Definition-of-Done command is not run — a visible warning is printed and the stop proceeds (exit 0). Opt-in. |
 | `trust-self-accept` | An agent accepting a command for itself or writing the trust store (`~/.ensemble/trusted-hooks.json`). Not disableable: neither a repository `disable` entry nor `ENSEMBLE_GUARDS=0` applies. |
 

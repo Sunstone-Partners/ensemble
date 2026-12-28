@@ -4,6 +4,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { commandsOf, mentionsGitPush, INERT, MAX_BYTES } = require('./shell');
 const { checkSelfAccept } = require('./self-accept');
+const { checkConfigEdit } = require('./config-protection');
 
 const DEFAULT_PROTECTED = ['main', 'master', 'production'];
 // git global options that take a separate value argument. `--exec-path`, `--html-path`, ... take
@@ -272,4 +273,12 @@ function checkStop(input, cfg, dir) {
   return block('dod', `Definition-of-Done command \`${dod.command}\` ${why}. Fix the failures before finishing.\n--- output tail ---\n${tail((r.stdout || '') + (r.stderr || ''))}`);
 }
 
-module.exports = { mentionsGitPush, checkBash, checkStop, checkSelfAccept, loadConfig, readInput, projectDir, disabled };
+// PreToolUse Edit|Write|MultiEdit: rule `config-protection`.
+function checkEdit(toolName, toolInput, cfg) {
+  if (!ruleOn(cfg || {}, 'config-protection')) return null;
+  const r = checkConfigEdit(toolName, toolInput);
+  if (!r) return null;
+  return block('config-protection', `${path.basename(r.file)}: this edit weakens quality configuration (${r.reasons.join('; ')}). Fix the code so it satisfies the existing lint, format, type and test settings instead of loosening them.`);
+}
+
+module.exports = { checkEdit, mentionsGitPush, checkBash, checkStop, checkSelfAccept, loadConfig, readInput, projectDir, disabled };
