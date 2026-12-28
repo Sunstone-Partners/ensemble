@@ -10,6 +10,12 @@ function say(input, msg) {
   try { first = require('../lib/dedupe').claim(input); } catch { /* evaluate normally */ }
   if (first) process.stderr.write(msg + '\n');
 }
+// `ask` rules do not block: they hand the user a confirmation prompt (exit 0 + JSON on stdout).
+function ask(input, reason) {
+  let first = true;
+  try { first = require('../lib/dedupe').claim(input); } catch { /* evaluate normally */ }
+  if (first) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: reason } }) + '\n');
+}
 try {
   g = require('../lib/guards');
   const input = g.readInput();
@@ -17,14 +23,17 @@ try {
   const self = g.checkSelfAccept(input && input.tool_name, input && input.tool_input);
   if (self) { say(input, self.message); process.exit(2); }
   if (!g.disabled() && input && (input.tool_name === 'Write' || input.tool_name === 'Edit' || input.tool_name === 'MultiEdit')) {
-    const res = g.checkEdit(input.tool_name, input.tool_input, g.loadConfig(g.projectDir(input)), input.cwd);
+    const root = g.projectDir(input);
+    const res = g.checkEdit(input.tool_name, input.tool_input, g.loadConfig(root), input.cwd, root);
+    if (res && res.ask) { ask(input, res.message); process.exit(0); }
     if (res) { say(input, res.message); process.exit(2); }
   }
   if (!g.disabled() && input && input.tool_name !== 'Write' && input.tool_name !== 'Edit' && input.tool_name !== 'MultiEdit') {
     command = input && input.tool_input && input.tool_input.command;
     if (typeof command === 'string' && command) {
       const cwd = input.cwd || process.cwd();
-      const res = g.checkBash(command, g.loadConfig(g.projectDir(input)), cwd);
+      const root = g.projectDir(input);
+      const res = g.checkBash(command, g.loadConfig(root), cwd, root);
       if (res) { say(input, res.message); process.exit(2); }
     }
   }

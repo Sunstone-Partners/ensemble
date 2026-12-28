@@ -5,6 +5,8 @@ const { spawnSync } = require('child_process');
 const { commandsOf, mentionsGitPush, INERT, MAX_BYTES } = require('./shell');
 const { checkSelfAccept } = require('./self-accept');
 const { checkConfigEdit } = require('./config-protection');
+const { checkSensitivePath } = require('./sensitive-paths');
+const { checkDestructiveWords, checkDestructiveGit } = require('./destructive-commands');
 
 const DEFAULT_PROTECTED = ['main', 'master', 'production'];
 // git global options that take a separate value argument. `--exec-path`, `--html-path`, ... take
@@ -130,7 +132,7 @@ function switchedBranch(sub, args, dir, prot) {
   return branch;
 }
 
-function checkBash(command, cfg, cwd) {
+function checkBash(command, cfg, cwd, root) {
   const prot = protectedBranches(cfg);
   let dir = cwd;
   const sim = new Map(); // dir -> simulated branch (null = unknown)
@@ -151,6 +153,12 @@ function checkBash(command, cfg, cwd) {
   for (const w of cmds) {
     const base = w[0].split('/').pop();
     if (base === 'cd' && w[1]) { dir = path.resolve(dir, w[1]); continue; }
+
+    // destructive-commands (non-git): rm -r outside the worktree, destructive SQL.
+    if (ruleOn(cfg, 'destructive-commands')) {
+      const why = checkDestructiveWords(w, dir, root || cwd, command);
+      if (why) return block('destructive-commands', why);
+    }
 
     if (base === 'br' && ruleOn(cfg, 'br-close-reason')) {
       const sub = w.slice(1).find((x) => !x.startsWith('-'));
@@ -187,6 +195,10 @@ function checkBash(command, cfg, cwd) {
       if (long || shortN) {
         return block('bypass-flags', `git ${sub} with ${long || '-n (--no-verify)'} bypasses hooks/signing. Fix the failing hook or signing problem instead of skipping it.`);
       }
+    }
+    if (ruleOn(cfg, 'destructive-commands')) {
+      const why = checkDestructiveGit(sub, args);
+      if (why) return block('destructive-commands', why);
     }
     if (sub === 'checkout' || sub === 'switch') {
       const sb = switchedBranch(sub, args, g.dir, prot);
@@ -273,12 +285,29 @@ function checkStop(input, cfg, dir) {
   return block('dod', `Definition-of-Done command \`${dod.command}\` ${why}. Fix the failures before finishing.\n--- output tail ---\n${tail((r.stdout || '') + (r.stderr || ''))}`);
 }
 
-// PreToolUse Edit|Write|MultiEdit: rule `config-protection`.
-function checkEdit(toolName, toolInput, cfg, cwd) {
-  if (!ruleOn(cfg || {}, 'config-protection')) return null;
-  const r = checkConfigEdit(toolName, toolInput, cwd);
-  if (!r) return null;
-  return block('config-protection', `${path.basename(r.file)}: this edit weakens quality configuration (${r.reasons.join('; ')}). Fix the code so it satisfies the existing lint, format, type and test settings instead of loosening them.`);
+// PreToolUse Edit|Write|MultiEdit. Each rule is [id, check(toolName, toolInput, cfg, cwd, root) -> result|null];
+// add a rule by appending one entry. `level: 'ask'` asks the user instead of blocking.
+const EDIT_RULES = [
+  ['config-protection', (tool, ti, cfg, cwd) => {
+    const r = checkConfigEdit(tool, ti, cwd);
+    return r && { message: `${path.basename(r.file)}: this edit weakens quality configuration (${r.reasons.join('; ')}). Fix the code so it satisfies the existing lint, format, type and test settings instead of loosening them.` };
+  }],
+  ['sensitive-paths', (tool, ti, cfg, cwd, root) => {
+    const r = checkSensitivePath(ti, cfg, root, cwd);
+    return r && { level: r.level, message: `${path.relative(root || cwd || process.cwd(), r.file) || r.file} matches the sensitive path "${r.pattern}" (secrets, keys, credentials, CI workflows, migrations). ${r.level === 'ask' ? 'Confirm with the user before editing it.' : 'Do not write secrets or keys from an agent session; ask the user to make this change.'}` };
+  }],
+];
+
+function checkEdit(toolName, toolInput, cfg, cwd, root) {
+  for (const [rule, fn] of EDIT_RULES) {
+    if (!ruleOn(cfg || {}, rule)) continue;
+    let r = null;
+    try { r = fn(toolName, toolInput, cfg || {}, cwd, root); } catch { r = null; }
+    if (!r) continue;
+    const b = block(rule, r.message);
+    return r.level === 'ask' ? { ...b, ask: true } : b;
+  }
+  return null;
 }
 
 module.exports = { checkEdit, mentionsGitPush, checkBash, checkStop, checkSelfAccept, loadConfig, readInput, projectDir, disabled };
