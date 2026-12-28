@@ -261,12 +261,12 @@ function readEpic(call, slug) {
 
 /**
  * The clarification gate: `trd-cli clarifications` over the TRD and the PRD it names. An unresolved
- * `[NEEDS CLARIFICATION ...]` refuses a fresh run unless `--allow-open-clarifications` was given; a
- * resume skips it, as it skips the staleness gate, because the first run already passed or overrode it.
- * @param {{allow: boolean, call: object, isResume: boolean, trdPath: string}} input
+ * `[NEEDS CLARIFICATION ...]` is reported as a warning on a fresh run and never refuses it; a
+ * resume skips it, as it skips the staleness gate, because the first run already reported it.
+ * @param {{call: object, isResume: boolean, trdPath: string}} input
  * @returns {{allowed: boolean, checked: boolean, markers: object[], message: string}|object}
  */
-function readClarifications({ allow, call, isResume, trdPath }) {
+function readClarifications({ call, isResume, trdPath }) {
   if (isResume) {
     return {
       allowed: false,
@@ -276,7 +276,6 @@ function readClarifications({ allow, call, isResume, trdPath }) {
     };
   }
   const argv = ['clarifications', trdPath];
-  if (allow) argv.push('--allow-open-clarifications');
   const result = runTrd(call, argv);
   if (!result.json) {
     return unavailable(
@@ -294,11 +293,8 @@ function readClarifications({ allow, call, isResume, trdPath }) {
     line: m.line,
     question: m.question == null ? null : String(m.question),
   }));
-  if (result.json.ok !== true) {
-    return refused('OPEN_CLARIFICATIONS', String(result.json.message), { MARKERS: markers });
-  }
   return {
-    allowed: result.json.allowed === true,
+    allowed: result.json.warned === true,
     checked: true,
     markers,
     message: String(result.json.message),
@@ -438,7 +434,6 @@ function handler(call) {
   }
 
   const clarifications = readClarifications({
-    allow: call.input['allow-open-clarifications'] === true,
     call,
     isResume,
     trdPath,

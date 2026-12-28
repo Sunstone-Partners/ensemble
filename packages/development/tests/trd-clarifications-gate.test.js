@@ -1,9 +1,9 @@
 'use strict';
 
 /**
- * FAC.0.1 build gate: `trd-cli clarifications` stops a build on an unresolved [NEEDS CLARIFICATION]
- * in the TRD or the PRD it names, reporting file, line and question; `--allow-open-clarifications`
- * lets the build go on and still reports what it found. TODO, TBD and ??? never stop a build.
+ * FAC.0.1 build gate: `trd-cli clarifications` warns, and lets the build go on, over an unresolved
+ * [NEEDS CLARIFICATION] in the TRD or the PRD it names, reporting file, line and question. It never refuses
+ * (exit 0, ok true); `--allow-open-clarifications` is a retired no-op. TODO, TBD and ??? never warn.
  */
 
 const fs = require('fs');
@@ -80,12 +80,13 @@ describe('findOpenClarifications', () => {
     expect(findOpenClarifications('[NEEDS CLARIFICATION: <specific question>]', 'a.md')).toEqual([]);
   });
 
-  test('an end-to-end run refuses a TRD whose only open question sits after a comment with a fence line', () => {
+  test('an end-to-end run warns about a TRD whose only open question sits after a comment with a fence line', () => {
     const trd = write('trd.md', 'valid.md', (s) => `${s}\n<!--\n\`\`\`\n-->\nQueue [NEEDS CLARIFICATION: <SQS or Kafka?>]\n`);
 
     const { status, json } = cli(trd);
 
-    expect(status).toBe(1);
+    expect(status).toBe(0);
+    expect(json.ok).toBe(true);
     expect(json.markers.map((m) => m.question)).toEqual(['<SQS or Kafka?>']);
   });
 
@@ -101,7 +102,7 @@ describe('findOpenClarifications', () => {
 });
 
 describe('trd-cli clarifications', () => {
-  test('a TRD and PRD with markers fail with file, line and question for each', () => {
+  test('a TRD and PRD with markers warn (exit 0) with file, line and question for each', () => {
     const prd = write('prd.md', 'valid-prd.md', (s) =>
       s.replace('- AC-001-1:', '- Retention [NEEDS CLARIFICATION: How long are widgets kept?]\n- AC-001-1:'));
     const trd = write('trd.md', 'valid.md', (s) =>
@@ -109,9 +110,9 @@ describe('trd-cli clarifications', () => {
 
     const { status, json } = cli(trd, '--prd', prd);
 
-    expect(status).toBe(1);
-    expect(json.ok).toBe(false);
-    expect(json.allowed).toBe(false);
+    expect(status).toBe(0);
+    expect(json.ok).toBe(true);
+    expect(json.warned).toBe(true);
     expect(json.count).toBe(2);
     expect(json.markers.map((m) => [path.basename(m.file), m.line, m.question])).toEqual([
       ['trd.md', 3, 'Postgres or SQLite?'],
@@ -119,7 +120,8 @@ describe('trd-cli clarifications', () => {
     ]);
     expect(json.message).toContain(`${trd}:3: Postgres or SQLite?`);
     expect(json.message).toContain(`${prd}:10: How long are widgets kept?`);
-    expect(json.message).toContain('--allow-open-clarifications');
+    expect(json.message).toContain('Continuing anyway');
+    expect(json.message).not.toContain('--allow-open-clarifications');
   });
 
   test('the PRD is found from the TRD reference when --prd is not given', () => {
@@ -128,7 +130,7 @@ describe('trd-cli clarifications', () => {
 
     const { status, json } = cli(trd);
 
-    expect(status).toBe(1);
+    expect(status).toBe(0);
     expect(json.markers.map((m) => m.question)).toEqual(['Mobile too?']);
   });
 
@@ -141,44 +143,33 @@ describe('trd-cli clarifications', () => {
     expect(status).toBe(0);
     expect(json.ok).toBe(true);
     expect(json.count).toBe(0);
+    expect(json.warned).toBe(false);
     expect(json.message).toBe('Clarification check: no unresolved [NEEDS CLARIFICATION] markers');
   });
 
-  test('--allow-open-clarifications passes but still reports every marker', () => {
+  test('the retired --allow-open-clarifications flag changes nothing', () => {
     const prd = write('prd.md', 'valid-prd.md');
     const trd = write('trd.md', 'valid.md', (s) => `${s}\nQueue [NEEDS CLARIFICATION: SQS or Kafka?]\n`);
 
-    const { status, json } = cli(trd, '--prd', prd, '--allow-open-clarifications');
+    const plain = cli(trd, '--prd', prd);
+    const flagged = cli(trd, '--prd', prd, '--allow-open-clarifications');
 
-    expect(status).toBe(0);
-    expect(json.ok).toBe(true);
-    expect(json.allowed).toBe(true);
-    expect(json.markers.map((m) => m.question)).toEqual(['SQS or Kafka?']);
-    expect(json.message).toContain('SQS or Kafka?');
-    expect(json.message).toContain('Continuing because --allow-open-clarifications was given.');
+    expect(flagged.status).toBe(0);
+    expect(flagged.json).toEqual(plain.json);
+    expect(flagged.json.markers.map((m) => m.question)).toEqual(['SQS or Kafka?']);
+    expect(flagged.json.message).toContain('SQS or Kafka?');
   });
 
-  test('a prd_reference that names no file is REFUSED: the PRD was not checked, so the gate does not pass', () => {
+  test('a prd_reference that names no file WARNS that the PRD was not checked, and continues', () => {
     const trd = write('trd.md', 'valid.md', (s) => `---\nprd_reference: no-such-prd.md\n---\n${s}`);
 
     const { status, json } = cli(trd);
 
-    expect(status).toBe(1);
-    expect(json).toMatchObject({ ok: false, allowed: false, prdPath: null, prdUnresolved: 'no-such-prd.md', count: 0 });
+    expect(status).toBe(0);
+    expect(json).toMatchObject({ ok: true, warned: true, prdPath: null, prdUnresolved: 'no-such-prd.md', count: 0 });
     expect(json.message).toContain("prd_reference 'no-such-prd.md'");
     expect(json.message).toContain('NOT checked');
-    expect(json.message).toContain('--allow-open-clarifications');
-  });
-
-  test('--allow-open-clarifications overrides an unresolved prd_reference, and says so', () => {
-    const trd = write('trd.md', 'valid.md', (s) => `---\nprd_reference: no-such-prd.md\n---\n${s}`);
-
-    const { status, json } = cli(trd, '--allow-open-clarifications');
-
-    expect(status).toBe(0);
-    expect(json).toMatchObject({ ok: true, allowed: true, prdUnresolved: 'no-such-prd.md' });
-    expect(json.message).toContain('NOT checked');
-    expect(json.message).toContain('Continuing because --allow-open-clarifications was given.');
+    expect(json.message).toContain('Continuing anyway');
   });
 
   test('a TRD that names no PRD at all is not an unresolved reference', () => {
@@ -207,21 +198,21 @@ describe('trd-cli clarifications', () => {
 
     const { status, json } = cli(trd);
 
-    expect(status).toBe(1);
+    expect(status).toBe(0);
     expect(json.markers.map((m) => m.question)).toEqual(['Mobile too?']);
     expect(json.prdUnresolved).toBeNull();
   });
 
-  test('a "PRD:" line outranks a prose path too, and an unresolved one is the reference that is refused', () => {
+  test('a "PRD:" line outranks a prose path too, and an unresolved one is the reference that is warned about', () => {
     const trd = write('trd.md', 'valid.md', (s) => `See docs/PRD/old-example.md\nPRD: gone/real-prd.md\n${s}`);
 
-    expect(cli(trd).json).toMatchObject({ ok: false, prdUnresolved: 'gone/real-prd.md' });
+    expect(cli(trd).json).toMatchObject({ ok: true, prdUnresolved: 'gone/real-prd.md' });
   });
 
-  test('with no deliberate reference, a docs/PRD path in the body is still used and still refused when missing', () => {
+  test('with no deliberate reference, a docs/PRD path in the body is still used and still warned about when missing', () => {
     const trd = write('trd.md', 'valid.md', (s) => `${s}\nDerived from docs/PRD/never-written.md\n`);
 
-    expect(cli(trd).json).toMatchObject({ ok: false, prdUnresolved: 'docs/PRD/never-written.md' });
+    expect(cli(trd).json).toMatchObject({ ok: true, prdUnresolved: 'docs/PRD/never-written.md' });
   });
 
   test('a PRD the reference does resolve is not flagged', () => {
