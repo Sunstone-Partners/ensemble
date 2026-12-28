@@ -363,10 +363,143 @@ function prdStructure(prdMarkdown, prdContext) {
 }
 
 /**
+ * The create-prd template text, `[NEEDS CLARIFICATION: <specific question>]`, and nothing else in angle brackets: a real
+ * question can be written inside them (`[NEEDS CLARIFICATION: <which auth provider, OAuth or SAML?>]`) and must still stop a build.
+ */
+const TEMPLATE_PLACEHOLDER_RE = /^\[NEEDS CLARIFICATION:\s*<specific question>\s*\]?$/i;
+
+const OPEN_MARKER_RE = /\[NEEDS CLARIFICATION\b[^\]]*\]?|(?<![\w-])TODO(?![\w-])|(?<![\w-])TBD(?![\w-])|\?\?\?/g;
+
+/**
+ * Remove inline code spans from one line by the CommonMark rule: a run of N backticks opens a span that a later run of
+ * exactly N backticks closes. A run with no matching closer stays literal text. Spans that continue onto the next line
+ * are not joined (the scan is per line).
+ */
+function stripCodeSpans(line) {
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== '`') {
+      out += line[i++];
+      continue;
+    }
+    let n = 0;
+    while (line[i + n] === '`') n++;
+    let j = i + n;
+    let close = -1;
+    while (j < line.length) {
+      if (line[j] !== '`') {
+        j++;
+        continue;
+      }
+      let m = 0;
+      while (line[j + m] === '`') m++;
+      if (m === n) {
+        close = j;
+        break;
+      }
+      j += m;
+    }
+    if (close === -1) {
+      out += line.slice(i, i + n);
+      i += n;
+    } else {
+      // Blank the span to spaces rather than deleting it: columns stay aligned with the raw line, so a marker found in the
+      // blanked line can be read back, whole, from the raw one.
+      out += ' '.repeat(close + n - i);
+      i = close + n;
+    }
+  }
+  return out;
+}
+
+/**
+ * Unresolved-question markers left in a PRD or TRD: `[NEEDS CLARIFICATION ...]`, TODO, TBD and `???`
+ * (case-sensitive, so prose like "to do" never matches). Deterministic text scan only. Ignored:
+ * fenced code blocks, inline code spans, HTML comments, and the create-prd template placeholder form
+ * `[NEEDS CLARIFICATION: <specific question>]` (that exact template text, not a real open question; any other question in
+ * angle brackets is real).
+ *
+ * @param {string} markdown
+ * @param {string} [file] reported back on each finding
+ * @returns {Array<{file:string|null, line:number, marker:string, text:string}>}
+ */
+function findOpenMarkers(markdown, file) {
+  const found = [];
+  let fence = null;
+  let inComment = false;
+  String(markdown || '').split(/\r?\n/).forEach((raw, i) => {
+    // A fence may sit at any indentation: inside a list item it is indented relative to the item content (4, 8, ... spaces).
+    // A backtick fence's info string cannot hold a backtick, so "```TODO``` text" is an inline span, not a fence.
+    const f = raw.match(/^\s*(`{3,}|~{3,})(.*)$/);
+    const opensFence = f && !(f[1][0] === '`' && f[2].includes('`'));
+    if (fence) {
+      // A closing fence is the same character, at least as long, with nothing after it (CommonMark): a line like ```js
+      // inside the block does not close it.
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length && f[2].trim() === '') fence = null;
+      return;
+    }
+    // A line inside a multi-line HTML comment is comment text: a fence marker there opens nothing, or the unclosed "fence" would
+    // hide every later marker (the gate failing open). Comment state is tracked first; a fence is only looked for outside one.
+    if (opensFence && !inComment) {
+      fence = f[1];
+      return;
+    }
+    // Code spans and URLs are not prose: `TODO` in code, or `???` in a query string, is not an open question.
+    // A URL ends before a comment close: `<!-- spec: https://x.io/a-->` must still close the comment, or every later line is skipped.
+    let line = stripCodeSpans(raw).replace(/https?:\/\/(?:(?!-->)\S)+/g, (url) => ' '.repeat(url.length));
+    if (inComment) {
+      const end = line.indexOf('-->');
+      if (end === -1) return;
+      line = ' '.repeat(end + 3) + line.slice(end + 3);
+      inComment = false;
+    }
+    // Drop each complete comment, then an unclosed opener and everything after it (the comment runs on to a later line).
+    for (let open = line.indexOf('<!--'); open !== -1; open = line.indexOf('<!--')) {
+      const close = line.indexOf('-->', open + 4);
+      if (close === -1) {
+        line = line.slice(0, open) + ' '.repeat(line.length - open);
+        inComment = true;
+        break;
+      }
+      line = line.slice(0, open) + ' '.repeat(close + 3 - open) + line.slice(close + 3);
+    }
+    for (const found1 of line.matchAll(OPEN_MARKER_RE)) {
+      // Detection ran on the blanked line; the marker text itself is read from the raw one at the same columns, so a code span
+      // or URL inside a question is kept in what is reported.
+      const m = [raw.slice(found1.index, found1.index + found1[0].length)];
+      if (TEMPLATE_PLACEHOLDER_RE.test(m[0])) continue;
+      const entry = { file: file || null, line: i + 1, marker: m[0].replace(/^\[NEEDS CLARIFICATION\b.*$/i, '[NEEDS CLARIFICATION]'), text: raw.trim().slice(0, 200) };
+      // The question comes from THIS match, so it can never belong to another marker: text after `NEEDS CLARIFICATION` and an
+      // optional `:`, up to the closing `]`; a bare marker has none.
+      if (entry.marker === '[NEEDS CLARIFICATION]') entry.question = m[0].replace(/^\[NEEDS CLARIFICATION\b:?\s*/i, '').replace(/\]$/, '').trim() || null;
+      found.push(entry);
+    }
+  });
+  return found;
+}
+
+/**
+ * The build gate's subset of {@link findOpenMarkers}: only `[NEEDS CLARIFICATION ...]` markers, each
+ * with the question it asks. TODO, TBD and `???` stay analyze warnings and never stop a build.
+ * The question is the text after `NEEDS CLARIFICATION` and an optional `:`, up to the closing `]`;
+ * a bare `[NEEDS CLARIFICATION]` has no question and reports `null`.
+ *
+ * @param {string} markdown
+ * @param {string} [file] reported back on each finding
+ * @returns {Array<{file:string|null, line:number, question:string|null, text:string}>}
+ */
+function findOpenClarifications(markdown, file) {
+  return findOpenMarkers(markdown, file)
+    .filter((m) => m.marker === '[NEEDS CLARIFICATION]')
+    .map((m) => ({ file: m.file, line: m.line, question: m.question, text: m.text }));
+}
+
+/**
  * Consistency / coverage statistics. Contradiction detection (semantic) is NOT
  * computed here; callers must review PRD vs TRD prose for that.
  */
-function analyzeTrd(parsed, prdContext, prdMarkdown) {
+function analyzeTrd(parsed, prdContext, prdMarkdown, opts) {
   const validation = validateTrd(parsed, prdContext);
   const tasks = realTasks(parsed);
   const tasksById = parsed.tasksById || {};
@@ -404,8 +537,15 @@ function analyzeTrd(parsed, prdContext, prdMarkdown) {
     if (!prd.hasConstraints) prdWarnings.push('PRD has no Constraints / Assumptions / Dependencies section');
   }
 
+  const o = opts || {};
+  const openMarkers = [
+    ...(o.trdMarkdown != null ? findOpenMarkers(o.trdMarkdown, o.trdPath || 'TRD') : []),
+    ...(prdMarkdown ? findOpenMarkers(prdMarkdown, o.prdPath || 'PRD') : []),
+  ];
+  const markerWarnings = openMarkers.map((m) => `${m.file}:${m.line} unresolved ${m.marker}: ${m.text}`);
+
   const errorCount = validation.errors.length;
-  const warningCount = validation.warnings.length + prdWarnings.length;
+  const warningCount = validation.warnings.length + prdWarnings.length + markerWarnings.length;
   let verdict;
   if (errorCount > 0) verdict = 'NOT READY';
   else if (warningCount > 5) verdict = 'CAUTION';
@@ -418,6 +558,8 @@ function analyzeTrd(parsed, prdContext, prdMarkdown) {
     warningCount,
     validation,
     prdWarnings,
+    openMarkers,
+    markerWarnings,
     prd,
     phases,
     dependencies: {
@@ -599,6 +741,8 @@ function requirementStatus(parsed, opts) {
 module.exports = {
   validateTrd,
   analyzeTrd,
+  findOpenMarkers,
+  findOpenClarifications,
   requirementStatus,
   evidenceFromComments,
   traceabilityFindings,

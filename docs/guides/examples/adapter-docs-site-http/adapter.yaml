@@ -1,0 +1,65 @@
+# Worked example for docs/guides/adapter-authoring.md: a docs-site adapter for a
+# documentation site that is reached over HTTP. Copy the directory to
+# .ensemble/adapters/docs-http/ and change docs-api.js to match your site's API.
+adapter: docs-http
+version: "1.0.0"
+
+categories:
+  - docs-site
+
+contract:
+  docs-site: "1.0"
+
+binaries:
+  - node
+
+allowlist:
+  - bin: node
+    sub:
+      - "${ADAPTER_DIR}/docs-api.js"
+      - "--version"
+
+# Names only. The values come from the environment of whoever runs the command.
+env:
+  - DOCS_API_URL
+  - DOCS_API_TOKEN
+
+health:
+  - id: node-installed
+    run: ["node", "--version"]
+    timeoutMs: 5000
+  - id: site-reachable
+    run: ["node", "${ADAPTER_DIR}/docs-api.js", "ping"]
+    timeoutMs: 10000
+
+detect: []
+
+capabilities:
+  docs-site.list:
+    run:
+      - node
+      - "${ADAPTER_DIR}/docs-api.js"
+      - list
+      - "${project}"
+    parse:
+      format: json
+      map:
+        documents: "$.documents"
+
+  docs-site.upsert:
+    run:
+      - node
+      - "${ADAPTER_DIR}/docs-api.js"
+      - upsert
+      - "${project}"
+      - "${key}"
+      - "${kind}"
+      - "${contentHash}"
+      - "${file}"
+    parse:
+      format: json
+      map:
+        status: "$.status"
+        key: "$.key"
+        action: "$.action"
+        url: "$.url"

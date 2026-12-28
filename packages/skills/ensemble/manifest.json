@@ -41,6 +41,7 @@
     "adapter-tracker-beads": "skills/adapter-tracker-beads/SKILL.md",
     "adapter-tracker-kata": "skills/adapter-tracker-kata/SKILL.md",
     "completion-verification": "skills/completion-verification/SKILL.md",
+    "docs-config-discovery": "skills/docs-config-discovery/SKILL.md",
     "ensemble-analyze-complexity": "skills/ensemble-analyze-complexity/SKILL.md",
     "ensemble-analyze-requirements": "skills/ensemble-analyze-requirements/SKILL.md",
     "ensemble-beads-build": "skills/ensemble-beads-build/SKILL.md",
@@ -50,6 +51,7 @@
     "ensemble-create-trd": "skills/ensemble-create-trd/SKILL.md",
     "ensemble-feature": "skills/ensemble-feature/SKILL.md",
     "ensemble-fix-issue": "skills/ensemble-fix-issue/SKILL.md",
+    "ensemble-generate-docs": "skills/ensemble-generate-docs/SKILL.md",
     "ensemble-implement-bead": "skills/ensemble-implement-bead/SKILL.md",
     "ensemble-implement-trd-tasks": "skills/ensemble-implement-trd-tasks/SKILL.md",
     "ensemble-issue": "skills/ensemble-issue/SKILL.md",
@@ -163,6 +165,8 @@
     "ensemble:feature": "ensemble-feature",
     "fix-issue": "ensemble-fix-issue",
     "ensemble:fix-issue": "ensemble-fix-issue",
+    "generate-docs": "ensemble-generate-docs",
+    "ensemble:generate-docs": "ensemble-generate-docs",
     "implement-bead": "ensemble-implement-bead",
     "ensemble:implement-bead": "ensemble-implement-bead",
     "implement-trd-tasks": "ensemble-implement-trd-tasks",
@@ -403,6 +407,15 @@
     ],
     "doc-maintenance.js": [
       "packages/development/lib/doc-maintenance.js"
+    ],
+    "docs-catalogue.js": [
+      "packages/development/lib/docs-catalogue.js"
+    ],
+    "docs-document.js": [
+      "packages/development/lib/docs-document.js"
+    ],
+    "docs-plan.js": [
+      "packages/development/lib/docs-plan.js"
     ],
     "edit-check-state.js": [
       "packages/development/lib/edit-check-state.js"
@@ -1042,6 +1055,12 @@
     "run-test.exs": [
       "packages/exunit/lib/run-test.exs"
     ],
+    "adapter-contract.js": [
+      "packages/guards/lib/adapter-contract.js"
+    ],
+    "dod-status.js": [
+      "packages/guards/lib/dod-status.js"
+    ],
     "guards.js": [
       "packages/guards/lib/guards.js"
     ],
@@ -1252,6 +1271,10 @@
       "required": [],
       "optional": []
     },
+    "docs-config-discovery": {
+      "required": [],
+      "optional": []
+    },
     "ensemble-analyze-complexity": {
       "required": [
         "tracker.show"
@@ -1329,6 +1352,18 @@
         "workflow.push"
       ],
       "optional": []
+    },
+    "ensemble-generate-docs": {
+      "required": [
+        "docs-site.list",
+        "docs-site.upsert"
+      ],
+      "optional": [
+        "docs-site.describe",
+        "docs-site.publish",
+        "docs-site.remove",
+        "docs-site.validate"
+      ]
     },
     "ensemble-implement-bead": {
       "required": [

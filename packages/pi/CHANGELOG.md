@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- 1.8.12: regenerated the vendor mirror for the clarification build gate warning (development 7.12.6).
+- 1.8.11: regenerated the vendor mirror for the commit-time staleness gate (development 7.12.5).
+- 1.8.11: regenerated output for the local CI gate `output_paths` fix (patterns are refused there; use `output_files`).
+- 1.8.11: regenerated the vendor mirror and skills for the TRD open-marker gate (development 7.12.5).
 - 1.8.10: regenerated the vendor mirror for the local CI runner export (development 7.12.4).
 - 1.8.9: command skills keep the words "AskUserQuestion in Claude Code" when they name Claude Code's own tool for the reader; every other `AskUserQuestion` still becomes `ask`. Regenerated the `create-prd` skill, whose Pi copy no longer says `ask_user`.
 - 1.8.8: regenerated the `create-prd` skill and prompt for the grill-me session.

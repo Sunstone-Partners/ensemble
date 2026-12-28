@@ -81,7 +81,12 @@ function derive(call, trdPath, { closed }) {
     ['env', 'env', { execute, plan: planOnly, 'pr-backend': f['pr-backend'] }],
     // A closed epic is past every start-of-run gate: `resume` would call it a fresh run and
     // refuse the dirty tree the closure and the checkbox sync legitimately leave behind.
-    ['resume', 'resume', { execute, strategy: f.strategy, trd: trdPath }],
+    ['resume', 'resume', {
+      'allow-open-clarifications': f['allow-open-clarifications'] === true ? true : undefined,
+      execute,
+      strategy: f.strategy,
+      trd: trdPath,
+    }],
     ['team', 'team', { builder: f.builder, trd: trdPath }],
     ['branch', 'branch', {
       branch: f.branch,

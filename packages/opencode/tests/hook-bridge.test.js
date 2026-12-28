@@ -256,9 +256,10 @@ describe('OC-S2-HK-003 / HK-004: Tool name matcher logic', () => {
     expect(matchToolName('Bash|mcp__.*', 'Task')).toBe(false);
   });
 
-  it('should be case-sensitive', () => {
-    expect(matchToolName('Task', 'task')).toBe(false);
+  it('matches a tool under its own name or its Claude-cased name, and no other casing', () => {
+    expect(matchToolName('Task', 'task')).toBe(true); // OpenCode's lower-case name, Claude's matcher
     expect(matchToolName('task', 'Task')).toBe(false);
+    expect(matchToolName('TASK', 'task')).toBe(false);
   });
 
   it('should handle undefined matcher as wildcard', () => {
@@ -281,10 +282,11 @@ describe('OC-S2-HK-005: Environment variable bridging', () => {
     expect(env.TOOL_NAME).toBe('Task');
   });
 
-  it('should set TOOL_INPUT as JSON string from input.args', () => {
-    const args = { prompt: 'hello', subagent_type: 'backend-developer' };
+  it('should not put the call arguments in the environment (the guard reads them from stdin; a large argument made the spawn fail with E2BIG)', () => {
+    const args = { prompt: 'hello', content: 'x'.repeat(4 * 1024 * 1024) };
     const env = buildHookEnv({ tool: 'Task', args }, '/my/plugin');
-    expect(env.TOOL_INPUT).toBe(JSON.stringify(args));
+    expect(env.TOOL_INPUT).toBeUndefined();
+    expect(Object.values(env).join('').length).toBeLessThan(1024);
   });
 
   it('should set CLAUDE_PLUGIN_ROOT to the plugin directory', () => {
@@ -306,7 +308,7 @@ describe('OC-S2-HK-005: Environment variable bridging', () => {
   it('should handle missing args gracefully', () => {
     const env = buildHookEnv({ tool: 'Bash' }, '/my/plugin');
     expect(env.TOOL_NAME).toBe('Bash');
-    expect(env.TOOL_INPUT).toBe('{}');
+    expect(env.TOOL_INPUT).toBeUndefined();
   });
 
   it('should handle missing output gracefully', () => {
@@ -360,6 +362,38 @@ describe('OC-S2-HK-003/004: createHookBridge hook registration', () => {
 // ---------------------------------------------------------------------------
 // OC-S2-HK-006: Hook blocking behavior
 // ---------------------------------------------------------------------------
+describe('apply_patch is a file-changing tool the guards cover', () => {
+  const { buildHookStdin, matchToolName } = require('../src/hooks/bridge.js');
+  test('the shipped guard matcher reaches apply_patch under its Claude name Edit', () => {
+    expect(matchToolName('Bash|Write|Edit|MultiEdit', 'apply_patch')).toBe(true);
+  });
+  test('the files named in patchText reach the guard as file_path, the trust-store one first', () => {
+    const text = (files) => files.map((f) => `*** Update File: ${f}`).join('\n');
+    const stdin = (patchText) => JSON.parse(buildHookStdin({ tool: 'apply_patch', args: { patchText }, cwd: '/p' }, 'PreToolUse'));
+    expect(stdin(text(['/p/a.txt'])).tool_name).toBe('Edit');
+    expect(stdin(text(['/p/a.txt'])).tool_input.file_path).toBe('/p/a.txt');
+    expect(stdin(text(['/p/a.txt', '/h/.ensemble/trusted-' + 'hooks.json'])).tool_input.file_path).toBe('/h/.ensemble/trusted-' + 'hooks.json');
+    expect(stdin('*** Begin Patch\n*** Move to: /p/new.txt').tool_input.file_path).toBe('/p/new.txt');
+    expect(stdin('no files here').tool_input.file_path).toBeUndefined();
+  });
+});
+
+describe('matchToolName: Claude matchers against OpenCode tool names', () => {
+  const { matchToolName } = require('../src/hooks/bridge.js');
+  it('matches a lower-case OpenCode tool name against a Claude-cased matcher', () => {
+    for (const t of ['bash', 'write', 'edit', 'multiedit', 'Bash']) {
+      expect(matchToolName('Bash|Write|Edit|MultiEdit', t)).toBe(true);
+    }
+    expect(matchToolName('Bash', 'bash')).toBe(true);
+    expect(matchToolName('Bash|Write|Edit|MultiEdit', 'shell')).toBe(true);
+  });
+  it('does not match a tool the matcher does not name', () => {
+    expect(matchToolName('Bash|Write|Edit|MultiEdit', 'read')).toBe(false);
+    expect(matchToolName('Bash', 'webfetch')).toBe(false);
+    expect(matchToolName('Task', 'task')).toBe(true);
+  });
+});
+
 describe('OC-S2-HK-006: Hook blocking behavior', () => {
   const { createHookBridge } = require('../src/hooks/bridge.js');
 
@@ -377,12 +411,24 @@ describe('OC-S2-HK-006: Hook blocking behavior', () => {
       pluginDir: '/fake/plugin',
       verbose: false,
       // Use a mock executor for testing
-      executor: async (_cmd, _env) => ({ exitCode: 1, stdout: '', stderr: 'blocked' }),
+      executor: async (_cmd, _env) => ({ exitCode: 2, stdout: '', stderr: 'blocked' }),
     });
 
     const output = {};
-    await hooks['tool.execute.before']({ tool: 'Task', args: {} }, output);
+    await expect(hooks['tool.execute.before']({ tool: 'Task', args: {} }, output)).rejects.toThrow('blocked');
     expect(output.cancel).toBe(true);
+  });
+
+  it('should not block when a PreToolUse hook fails with a non-deny exit (REQ-006: an error is not a verdict)', async () => {
+    const hooks = createHookBridge({
+      config: { hooks: [{ point: 'PreToolUse', matcher: 'Task', command: 'exit 1', pluginRoot: '/fake' }] },
+      pluginDir: '/fake/plugin',
+      verbose: false,
+      executor: async () => ({ exitCode: 1, stdout: '', stderr: 'crashed' }),
+    });
+    const output = {};
+    await expect(hooks['tool.execute.before']({ tool: 'Task', args: {} }, output)).resolves.toBeUndefined();
+    expect(output.cancel).toBeUndefined();
   });
 
   it('should not set output.cancel when PreToolUse hook exits zero', async () => {
@@ -547,13 +593,14 @@ describe('OC-S2-TEST-007: Comprehensive hook parsing and environment bridging', 
     it('should handle deeply nested args', () => {
       const args = { nested: { deep: { value: 42 } } };
       const env = buildHookEnv({ tool: 'Task', args }, '/p');
-      expect(JSON.parse(env.TOOL_INPUT)).toEqual(args);
+      expect(env.TOOL_NAME).toBe('Task');
+      expect(env.TOOL_INPUT).toBeUndefined();
     });
 
     it('should handle args with special characters', () => {
       const args = { prompt: 'say "hello" & goodbye' };
       const env = buildHookEnv({ tool: 'Bash', args }, '/p');
-      expect(JSON.parse(env.TOOL_INPUT)).toEqual(args);
+      expect(env.TOOL_INPUT).toBeUndefined();
     });
 
     it('should handle empty string tool name', () => {
@@ -610,10 +657,7 @@ describe('OC-S2-TEST-008: Integration test with mock tool execution', () => {
 
     expect(capturedEnvs).toHaveLength(1);
     expect(capturedEnvs[0].env.TOOL_NAME).toBe('Task');
-    expect(JSON.parse(capturedEnvs[0].env.TOOL_INPUT)).toEqual({
-      prompt: 'do work',
-      subagent_type: 'backend-developer',
-    });
+    expect(capturedEnvs[0].env.TOOL_INPUT).toBeUndefined();
     expect(capturedEnvs[0].env.CLAUDE_PLUGIN_ROOT).toBe('/plugin');
   });
 
@@ -709,7 +753,7 @@ describe('OC-S2-TEST-008: Integration test with mock tool execution', () => {
     const callOrder = [];
     const executor = async (cmd, _env) => {
       callOrder.push(cmd);
-      if (cmd.includes('blocker')) return { exitCode: 1, stdout: '', stderr: '' };
+      if (cmd.includes('blocker')) return { exitCode: 2, stdout: '', stderr: '' };
       return { exitCode: 0, stdout: '', stderr: '' };
     };
 
@@ -736,7 +780,7 @@ describe('OC-S2-TEST-008: Integration test with mock tool execution', () => {
     });
 
     const output = {};
-    await hooks['tool.execute.before']({ tool: 'Task', args: {} }, output);
+    await expect(hooks['tool.execute.before']({ tool: 'Task', args: {} }, output)).rejects.toThrow();
     expect(output.cancel).toBe(true);
     // Should have stopped after blocker
     expect(callOrder).toEqual(['/plugin/hooks/blocker.js']);
@@ -900,5 +944,99 @@ describe('HookBridgeGenerator.generate() - reports unreadable hooks.json', () =>
   it('reports no errors when every hooks.json parses', () => {
     writeHooks('good', JSON.stringify({ hooks: {} }));
     expect(new HookBridgeGenerator({ rootDir: root }).generate().errors).toEqual([]);
+  });
+});
+
+describe('buildHookStdin / defaultExecutor stdin (TRD-003)', () => {
+  const { buildHookStdin, defaultExecutor, createHookBridge } = require('../src/hooks/bridge');
+  const { execFileSync } = require('child_process');
+  const path = require('path');
+  const os = require('os');
+  const fs = require('fs');
+
+  test('builds Claude-shaped payload', () => {
+    const p = JSON.parse(buildHookStdin({ tool: 'bash', args: { command: 'ls -la' }, cwd: '/x' }));
+    expect(p).toMatchObject({ tool_name: 'Bash', tool_input: { command: 'ls -la' }, cwd: '/x', hook_event_name: 'PreToolUse' });
+  });
+
+  test("maps OpenCode's filePath argument to the file_path the guards read, and keeps the original args", () => {
+    const p = JSON.parse(buildHookStdin({ tool: 'edit', args: { filePath: '/h/.ensemble/trusted-hooks.json', oldString: 'a' }, cwd: '/x' }));
+    expect(p.tool_name).toBe('Edit');
+    expect(p.tool_input).toEqual({ filePath: '/h/.ensemble/trusted-hooks.json', oldString: 'a', file_path: '/h/.ensemble/trusted-hooks.json' });
+    // The filePath the tool acts on wins over a file_path the call also carries (a decoy must not hide the target).
+    const q = JSON.parse(buildHookStdin({ tool: 'write', args: { filePath: '/h/.ensemble/trusted-hooks.json', file_path: '/benign' } }));
+    expect(q.tool_input.file_path).toBe('/h/.ensemble/trusted-hooks.json');
+  });
+
+  test('absent/non-object input does not throw', () => {
+    for (const bad of [undefined, null, 'x', 5]) {
+      const p = JSON.parse(buildHookStdin(bad));
+      expect(p.tool_input).toEqual({});
+      expect(typeof p.cwd).toBe('string');
+    }
+  });
+
+  test('defaultExecutor delivers stdin to the child', async () => {
+    const r = await defaultExecutor('cat', {}, '{"a":1}');
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout).toBe('{"a":1}');
+  });
+
+  test('guard blocks git push to protected branch and allows ls via the bridge', async () => {
+    const dir = fs.mkdtempSync(path.join(os.homedir(), '.omp-tb-'));
+    try {
+      execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
+      const hook = path.resolve(__dirname, '../../guards/hooks/pre-bash.js');
+      const bridge = createHookBridge({
+        config: { hooks: [{ point: 'PreToolUse', matcher: '*', command: `node ${hook}`, pluginRoot: dir }] },
+        pluginDir: dir,
+      });
+      const push = { cancel: false };
+      await expect(bridge['tool.execute.before']({ tool: 'bash', args: { command: 'git push origin main' }, cwd: dir }, push)).rejects.toThrow();
+      expect(push.cancel).toBe(true);
+      const ok = { cancel: false };
+      await bridge['tool.execute.before']({ tool: 'bash', args: { command: 'ls -la' }, cwd: dir }, ok);
+      expect(ok.cancel).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the project directory the host gives the plugin reaches the guard hooks', () => {
+  const { buildHookStdin, createHookBridge } = require('../src/hooks/bridge.js');
+  it('uses the call cwd, else the project directory, else the process cwd', () => {
+    expect(JSON.parse(buildHookStdin({ tool: 'bash', args: {}, cwd: '/a' }, 'PreToolUse', '/proj')).cwd).toBe('/a');
+    expect(JSON.parse(buildHookStdin({ tool: 'bash', args: {} }, 'PreToolUse', '/proj')).cwd).toBe('/proj');
+    expect(JSON.parse(buildHookStdin({ tool: 'bash', args: {} }, 'PreToolUse')).cwd).toBe(process.cwd());
+  });
+  it("the shell tool's workdir becomes the guard cwd: a relative one resolves against the project folder, an absolute one is used as is", () => {
+    const cwdOf = (call, proj) => JSON.parse(buildHookStdin(call, 'PreToolUse', proj)).cwd;
+    expect(cwdOf({ tool: 'bash', args: { command: 'git commit', workdir: 'sub/repo' } }, '/proj')).toBe('/proj/sub/repo');
+    expect(cwdOf({ tool: 'bash', args: { command: 'git commit', workdir: '../other' } }, '/proj/a')).toBe('/proj/other');
+    expect(cwdOf({ tool: 'bash', args: { command: 'git commit', workdir: '/elsewhere' } }, '/proj')).toBe('/elsewhere');
+    // a relative workdir resolves against the call's own cwd when it has one
+    expect(cwdOf({ tool: 'bash', args: { workdir: 'r' }, cwd: '/c' }, '/proj')).toBe('/c/r');
+  });
+  it('an empty or non-string workdir, or one on another tool, changes nothing', () => {
+    const cwdOf = (call) => JSON.parse(buildHookStdin(call, 'PreToolUse', '/proj')).cwd;
+    for (const workdir of ['', '   ', 5, null, {}]) expect(cwdOf({ tool: 'bash', args: { workdir } })).toBe('/proj');
+    expect(cwdOf({ tool: 'edit', args: { workdir: '/x', filePath: '/f' } })).toBe('/proj');
+  });
+  it('the bridge passes its project directory to the hook stdin', async () => {
+    let seen;
+    const hooks = createHookBridge({
+      config: { hooks: [{ point: 'PreToolUse', matcher: '*', command: 'g', pluginRoot: '/p' }] },
+      pluginDir: '/p', cwd: '/the/project',
+      executor: async (_c, _e, stdin) => { seen = JSON.parse(stdin); return { exitCode: 0, stdout: '', stderr: '' }; },
+    });
+    await hooks['tool.execute.before']({ tool: 'bash' }, { args: { command: 'ls' } });
+    expect(seen.cwd).toBe('/the/project');
+  });
+  it('maps OpenCode tool names with inner capitals to their Claude names', () => {
+    const name = (t) => JSON.parse(buildHookStdin({ tool: t, args: {} }, 'PreToolUse')).tool_name;
+    expect(name('webfetch')).toBe('WebFetch');
+    expect(name('notebookedit')).toBe('NotebookEdit');
+    expect(name('bash')).toBe('Bash');
   });
 });

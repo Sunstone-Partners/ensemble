@@ -1,0 +1,57 @@
+# Fixture for packages/development/tests/docs-site-minimal-target.test.js (issue #703, REQ-022).
+#
+# The least a documentation target can be: a flat set of pages addressed by key. It implements
+# only the two required capabilities and has no notion of project, kind, audience, status,
+# variants or content hashes. It exists to prove the `docs-site` contract asks nothing more.
+adapter: minimal-target
+version: "1.0.0"
+
+categories:
+  - docs-site
+
+contract:
+  docs-site: "1.0"
+
+binaries:
+  - node
+
+allowlist:
+  - bin: node
+    sub:
+      - "${ADAPTER_DIR}/minimal-target.js"
+      - "--version"
+
+env: []
+
+health:
+  - id: node-installed
+    run: ["node", "--version"]
+    timeoutMs: 5000
+
+detect: []
+
+capabilities:
+  # `project` is unreferenced: this target holds one flat set of pages.
+  docs-site.list:
+    run:
+      - node
+      - "${ADAPTER_DIR}/minimal-target.js"
+      - list
+    parse:
+      format: json
+      map:
+        documents: "$.documents"
+
+  # `project`, `kind` and `contentHash` are unreferenced: this target stores none of them.
+  docs-site.upsert:
+    run:
+      - node
+      - "${ADAPTER_DIR}/minimal-target.js"
+      - upsert
+      - "${key}"
+      - "${file}"
+    parse:
+      format: json
+      map:
+        status: "$.status"
+        key: "$.key"

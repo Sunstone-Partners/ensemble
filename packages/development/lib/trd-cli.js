@@ -34,8 +34,9 @@
  *   quickstart <trd-path> --out <path> [--json]
  *   resolve-sdlc --git-town-exit-code <0-4> --remote-url <url>
  *   resolve-bdd  [--bdd | --no-bdd] [--trd <path>]   (create-trd and implement-trd-tasks: is the Reqnroll/BDD path on? --trd must be a readable file, as given or under the repo root; otherwise {error}, never the default)
- *   validate     <trd-path> [--prd path]
+ *   validate     <trd-path> [--prd path] [--strict]
  *   analyze      <trd-path> [--prd path]
+ *   clarifications <trd-path> [--prd path]   (build gate: warns, exit 0, on an unresolved [NEEDS CLARIFICATION] in the TRD or its PRD)
  *   req-status   <trd-path> [--prd path] [--issues-json file] [--verified REQ-001,...] [--comments-json file]
  *   verify       <trd-path> [--prd path] [--mode m] [--beads-evidence file] [--run-tests] [--report-path p]
  */
@@ -52,6 +53,7 @@ const {
   extractDesignReadinessScore,
   getFrontmatterField,
   PRD_REFERENCE_KEYS,
+  PRD_PATH_KEYS,
 } = require('./trd-parser');
 const {
   buildPhaseTaskIds,
@@ -59,7 +61,7 @@ const {
   isPhaseComplete,
   selectNextTasks,
 } = require('./phase-tracker');
-const { validateTrd, analyzeTrd, requirementStatus, evidenceFromComments, isChecked } = require('./trd-checks');
+const { validateTrd, analyzeTrd, findOpenMarkers, findOpenClarifications, requirementStatus, evidenceFromComments, isChecked } = require('./trd-checks');
 const { buildChain } = require('./verify-requirements-evidence');
 const { buildScaffoldPlan, buildScaffoldCalls, buildDepArgs } = require('./scaffold-planner');
 const { checkPlanCoverage, formatPlanRefusal } = require('./plan-coverage');
@@ -1458,7 +1460,9 @@ function runChoicesWrite(argv) {
 /**
  * Load the TRD and its PRD. `--prd <path>` wins over the TRD's own PRD
  * reference; an explicit `--prd` that cannot be read is an error, an
- * unresolvable TRD reference degrades to "no PRD" (prdPath null).
+ * unresolvable TRD reference degrades to "no PRD" (prdPath null). `parsed.prdReference` still
+ * names it, so a caller that must not pass silently (the clarification gate) can tell a TRD with
+ * no PRD from one whose PRD could not be found.
  */
 function loadWithPrd(positionals, flags) {
   const trdPath = positionals[0];
@@ -1475,7 +1479,7 @@ function loadWithPrd(positionals, flags) {
   const prdContext = prdPath
     ? extractPrdContext(prdMarkdown)
     : { requirements: {}, acs: {} };
-  return { trdPath, slug: deriveSlug(trdPath), parsed, prdPath, prdMarkdown, prdContext };
+  return { trdPath, trdMarkdown: markdown, slug: deriveSlug(trdPath), parsed, prdPath, prdMarkdown, prdContext };
 }
 
 /**
@@ -1484,12 +1488,105 @@ function loadWithPrd(positionals, flags) {
  */
 function runValidate(argv) {
   const { positionals, flags } = parseArgs(argv, new Set(['prd']));
-  const { slug, parsed, prdPath, prdContext } = loadWithPrd(positionals, flags);
+  const { slug, parsed, prdPath, prdContext, trdPath, trdMarkdown, prdMarkdown } = loadWithPrd(positionals, flags);
   // The PRD the TRD names (or --prd gave) is passed on so that a PRD that cannot be found, or
   // that yields no requirements, is reported as an error instead of silently skipping every
   // PRD-dependent check and returning ok.
   const prdReference = flags.prd ? String(flags.prd) : parsed.prdReference || '';
-  return Object.assign({ slug, prdPath }, validateTrd(parsed, prdContext, { prdReference, prdPath }));
+  const result = Object.assign({ slug, prdPath }, validateTrd(parsed, prdContext, { prdReference, prdPath }));
+  // Default behavior is unchanged; only an explicit --strict turns unresolved markers into errors.
+  if (flags.strict) {
+    const markers = [...findOpenMarkers(trdMarkdown, trdPath), ...(prdMarkdown ? findOpenMarkers(prdMarkdown, prdPath) : [])];
+    for (const m of markers) {
+      result.errors.push({ code: 'OPEN_MARKER', message: `${m.file}:${m.line} unresolved ${m.marker}`, file: m.file, line: m.line, marker: m.marker });
+    }
+    result.strict = true;
+    if (markers.length) result.ok = false;
+  }
+  return result;
+}
+
+/**
+ * The PRD the TRD deliberately names, for the clarification gate. The parser's own reference (`parsed.prdReference`) takes the
+ * FIRST `docs/PRD/*.md` path anywhere in the body, so prose like "see e.g. docs/PRD/old-example.md" outranks the frontmatter. The
+ * gate must not refuse a build over such an incidental mention, so it asks in this order: the frontmatter reference
+ * (`prd_reference`, `prd`, `source_prd`, then `prd_path` when the reference is a document id), a `Based on PRD:` line, a `PRD:`
+ * line, and only then the parser's reference (a path that appears nowhere else). A value counts when it looks like a path.
+ * @returns {string|null}
+ */
+function gatePrdReference(trdMarkdown, parsed) {
+  // A placeholder such as `N/A`, `none`, `-` or `TBD` declares no PRD; it is not a path just because it holds a slash.
+  const isPlaceholder = (v) => /^(?:n\/?a|none|nil|tbd|-+)$/i.test(String(v).trim());
+  const looksLikePath = (v) => typeof v === 'string' && v !== '' && !isPlaceholder(v) && (v.includes('/') || /\.md$/i.test(v));
+  const { frontmatter, body } = scanFrontmatter(trdMarkdown);
+  const fm = getFrontmatterField(frontmatter, ...PRD_REFERENCE_KEYS);
+  if (fm && looksLikePath(String(fm))) return String(fm);
+  const fmPath = getFrontmatterField(frontmatter, ...PRD_PATH_KEYS);
+  if (fmPath && looksLikePath(String(fmPath))) return String(fmPath);
+  const basedOn = body.match(/Based on PRD:\s*\[?([^\]\s)>'"]+)/i);
+  if (basedOn && looksLikePath(basedOn[1])) return basedOn[1];
+  const prdLine = body.match(/(?:^|\n)\s*PRD:\s*\[?([^\]\s)>'"]+)/i);
+  if (prdLine && looksLikePath(prdLine[1])) return prdLine[1];
+  return parsed.prdReference && !isPlaceholder(parsed.prdReference) ? String(parsed.prdReference) : null;
+}
+
+/**
+ * `clarifications <trd-path> [--prd <path>]` -> the build check on open questions.
+ * Scans the TRD and the PRD it names (or --prd gives) for unresolved `[NEEDS CLARIFICATION ...]` markers.
+ * It only warns: `ok` is always true and the process exits 0; `message` lists every open question so the build
+ * proceeds with them in view. `warned` is true when there is something to report. The retired
+ * `--allow-open-clarifications` flag is still accepted and does nothing.
+ * -> { ok, warned, allowed, trdPath, prdPath, count, markers: [{file, line, question, text}], message }
+ */
+function runClarifications(argv) {
+  const { positionals, flags } = parseArgs(argv, new Set(['prd']));
+  const loaded = loadWithPrd(positionals, flags);
+  const { trdPath, trdMarkdown, parsed } = loaded;
+  let { prdPath, prdMarkdown } = loaded;
+  // A TRD that names a PRD which cannot be found would otherwise be scanned alone and pass, hiding every open question in the
+  // PRD. An explicit --prd that cannot be read already throws; this is the same refusal for the reference the TRD carries.
+  // The reference is the one the TRD deliberately names (see gatePrdReference), not a docs/PRD path that happens to appear in prose.
+  let prdUnresolved = null;
+  if (!flags.prd) {
+    const ref = gatePrdReference(trdMarkdown, parsed);
+    prdPath = ref ? resolvePrd(ref, trdPath) : null;
+    prdMarkdown = prdPath ? fs.readFileSync(prdPath, 'utf8') : '';
+    if (ref && !prdPath) prdUnresolved = String(ref);
+  }
+  const markers = [
+    ...findOpenClarifications(trdMarkdown, trdPath),
+    ...(prdMarkdown ? findOpenClarifications(prdMarkdown, prdPath) : []),
+  ];
+  const warned = markers.length > 0 || prdUnresolved !== null;
+  return {
+    ok: true,
+    warned,
+    allowed: warned,
+    trdPath,
+    prdPath,
+    prdUnresolved,
+    count: markers.length,
+    markers,
+    message: formatClarifications(markers, { trdPath, prdUnresolved }),
+  };
+}
+
+/**
+ * The text a build prints for the clarification gate: one line per open question, naming file, line and question.
+ * @param {Array<{file:string|null, line:number, question:string|null}>} markers
+ * @param {{trdPath:string, prdUnresolved?:string|null}} opts
+ * @returns {string}
+ */
+function formatClarifications(markers, { trdPath, prdUnresolved = null }) {
+  if (markers.length === 0 && prdUnresolved === null) return 'Clarification check: no unresolved [NEEDS CLARIFICATION] markers';
+  const lines = [];
+  if (prdUnresolved !== null) {
+    lines.push(`The TRD's prd_reference '${prdUnresolved}' does not resolve to a PRD file, so the PRD was NOT checked for open questions.`);
+  }
+  if (markers.length > 0) lines.push(`${markers.length} unresolved [NEEDS CLARIFICATION] marker(s):`);
+  for (const m of markers) lines.push(`  - ${m.file}:${m.line}: ${m.question || '(no question text)'}`);
+  lines.push(`Continuing anyway. To resolve them: /ensemble:refine-prd, or /ensemble:refine-trd ${trdPath}.`);
+  return lines.join('\n');
 }
 
 /**
@@ -1497,8 +1594,8 @@ function runValidate(argv) {
  */
 function runAnalyze(argv) {
   const { positionals, flags } = parseArgs(argv, new Set(['prd']));
-  const { slug, parsed, prdPath, prdMarkdown, prdContext } = loadWithPrd(positionals, flags);
-  return Object.assign({ ok: true, slug, prdPath }, analyzeTrd(parsed, prdContext, prdMarkdown));
+  const { slug, parsed, trdPath, trdMarkdown, prdPath, prdMarkdown, prdContext } = loadWithPrd(positionals, flags);
+  return Object.assign({ ok: true, slug, prdPath }, analyzeTrd(parsed, prdContext, prdMarkdown, { trdMarkdown, trdPath, prdPath }));
 }
 
 /** Read a `br list --json` result (bare array or {issues:[...]}) into task id -> status. */
@@ -1745,6 +1842,7 @@ const HANDLERS = {
   'migrate-frontmatter': (argv) => runMigrateFrontmatter(argv),
   validate: (argv) => runValidate(argv),
   analyze: (argv) => runAnalyze(argv),
+  clarifications: (argv) => runClarifications(argv),
   'req-status': (argv) => runReqStatus(argv),
   verify: (argv) => runVerify(argv),
 };
@@ -1766,7 +1864,7 @@ function main(argv) {
     process.stdout.write(
       JSON.stringify({
         error:
-          'Missing subcommand. Usage: trd-cli <parse|check-plan|scaffold-plan|scaffold-calls|scaffold-dep-args|bead-context|phase-status|next-task|pr-plan|resolve-sdlc|resolve-bdd|validate-workstream|create-workstream-trd|workstream-plan|workstream-status|beads-label|beads-stage|quickstart|list|status|migrate-frontmatter|choices-read|choices-write|validate|analyze|req-status|verify> <trd-path> [...]   (bead-context takes --bead <id> [--trd <path>] [--issue-json <file>] instead of <trd-path>)',
+          'Missing subcommand. Usage: trd-cli <parse|check-plan|scaffold-plan|scaffold-calls|scaffold-dep-args|bead-context|phase-status|next-task|pr-plan|resolve-sdlc|resolve-bdd|validate-workstream|create-workstream-trd|workstream-plan|workstream-status|beads-label|beads-stage|quickstart|list|status|migrate-frontmatter|choices-read|choices-write|validate|analyze|clarifications|req-status|verify> <trd-path> [...]   (bead-context takes --bead <id> [--trd <path>] [--issue-json <file>] instead of <trd-path>)',
       }) + '\n'
     );
     return 1;
@@ -1788,9 +1886,11 @@ function main(argv) {
       throw new Error('Result was not JSON-serializable');
     }
     process.stdout.write(json + '\n');
+    // `validate --strict` fails the process when it found unresolved open markers; plain `validate` keeps exiting 0.
+    if (subcommand === 'validate' && result && result.strict && result.ok === false) return 1;
     // `bead-context` reports an unusable bead as a full JSON object with ok:false; that must
     // also fail the process so shell callers (`|| stop`) cannot miss it.
-    return (subcommand === 'bead-context' || subcommand === 'check-plan') && result && result.ok === false ? 1 : 0;
+    return (subcommand === 'bead-context' || subcommand === 'check-plan' || subcommand === 'clarifications') && result && result.ok === false ? 1 : 0;
   } catch (err) {
     const message = err && err.message ? err.message : String(err);
     process.stdout.write(JSON.stringify({ error: message }) + '\n');
@@ -1825,6 +1925,7 @@ module.exports = {
   runMigrateFrontmatter,
   runValidate,
   runAnalyze,
+  runClarifications,
   runReqStatus,
   runVerify,
   // exported for unit testing of the helpers

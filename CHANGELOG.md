@@ -9,8 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Codex guard hook: `ensemble-codex` installs a `PreToolUse` hook that runs the guards on Codex shell calls (`node packages/codex/bin/install.js --codex-hooks` merges it into `~/.codex/hooks.json` beside other tools' hooks; `--uninstall-codex-hooks` removes only Ensemble's entry). It needs the guard engine (`packages/guards`); without it only a command that mentions `git push` is blocked.
+- OpenCode and Pi guard adapters fail closed on a guard error for a trust-store write and for `git commit` as well as `git push`; an ordinary call is still allowed. The OpenCode bridge no longer puts the call arguments in `TOOL_INPUT` (a large argument made the guard spawn fail with E2BIG), and maps its `patch` tool as well as `apply_patch` to Edit.
 - `create-prd` opens its interview with a self-contained grill-me session: one question at a time, each with a recommended answer, repository facts read instead of asked, and no drafting until problem, users, scope and non-goals, success measures, constraints, failure cases and open risks are answered or deferred (deferred and early-ended areas become `[NEEDS CLARIFICATION]` markers). It folds the old Problem Space questions, uses the runtime ask tool with a stated plain-text fallback, and leaves `--foreman` and `--from-meeting` non-interactive and unchanged.
 - Inline enforcement and session handoff (TRD-2026-4550f62d): `ensemble-guards` hooks bundled into `ensemble-full`, post-edit checks with trusted commands, and a per-worktree session handoff record restored at `SessionStart`. See the `ensemble-guards` and `ensemble-development` changelogs and `docs/guides/runtime-coverage.md` for per-runtime coverage.
+
+### Fixed
+
+- OpenCode guards judge a shell call in the directory it runs in: the shell tool's `workdir` (relative to the project folder) is now the guard's cwd, so a `git commit` or `git push` aimed at a protected-branch repository elsewhere is no longer judged against the project folder. The coverage guide, the guards README and the root README now say the OpenCode guard is not verified on OpenCode 2 (porting is #725). `guardEnv` reads the `ENSEMBLE_GUARDS` off switch from the host environment only.
 
 ## [10.6.0] - 2026-12-24
 

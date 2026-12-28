@@ -14,13 +14,13 @@
  *   checks:[{workflow, job, matrix}], excluded:[{workflow, job, reason}],
  *   excludedSteps:[{workflow, job, step, reason}], steps:[{name, cmd}],
  *   equivalents:[{workflowStep, runs}], secretNames:[envVarName], outputPaths:[repoRelativePath], outputFiles:[repoRelativeFile],
- *   statusContext, botReview:{ skipped, logins } }
+ *   statusContext, tolerateBaselineFailures:boolean, botReview:{ skipped, logins } }
  */
 
 const yaml = require('js-yaml');
 
 const TOP_REQUIRED = ['workflows', 'steps', 'status_context'];
-const TOP_ALLOWED = ['workflows', 'steps', 'excluded', 'excluded_steps', 'equivalents', 'secret_names', 'output_paths', 'output_files', 'status_context', 'bot_reviewers', 'hosted_reuse'];
+const TOP_ALLOWED = ['workflows', 'steps', 'excluded', 'excluded_steps', 'equivalents', 'secret_names', 'output_paths', 'output_files', 'status_context', 'bot_reviewers', 'hosted_reuse', 'tolerate_baseline_failures'];
 
 function isObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -204,16 +204,15 @@ function validateSecretNames(value, problems) {
 
 // Paths a trusted step is allowed to leave behind as UNTRACKED files (install and build output). Anything else a step
 // creates fails the run, because an untracked file is the one thing a step can plant that a later command, or its own
-// test, reads as permission to pass. Each entry is a repo-relative directory (covers everything under it), one exact
-// file, or one file pattern: a single `*` in the LAST segment, between literal text, which stands for any run of name
-// characters (never `/`), so it names files in one literal directory and nothing else. No other glob, no `..`, no
-// absolute paths, so the matcher has nothing to misparse. A pattern exists for files whose names carry a hash.
+// test, reads as permission to pass. An `output_paths` entry is a repo-relative directory (covers everything under it)
+// or one exact path: no glob, no `..`, no absolute paths, so the matcher has nothing to misparse. Named files go in
+// `output_files`, which also takes one file pattern: a single `*` in the LAST segment, between literal text, which stands
+// for any run of name characters (never `/`), so it names files in one literal directory and nothing else. A pattern
+// exists for files whose names carry a hash. It is refused in `output_paths`, where it would sit beside directory prefixes.
 const DEFAULT_OUTPUT_PATHS = ['node_modules', 'coverage', '.cache', 'dist'];
 const OUTPUT_PATH_RE = /^[A-Za-z0-9._@+-]+(\/[A-Za-z0-9._@+-]+)*$/;
 // One `*` in the last segment, with literal text on at least one side, after a fully literal directory.
 const OUTPUT_PATTERN_RE = /^([A-Za-z0-9._@+-]+\/)*[A-Za-z0-9._@+-]*\*[A-Za-z0-9._@+-]*$/;
-/** Does this validated output_paths entry contain the one allowed `*`? */
-function isOutputPattern(p) { return typeof p === 'string' && p.includes('*'); }
 function validateOutputPaths(value, problems) {
   if (value === undefined || value === null) return [...DEFAULT_OUTPUT_PATHS];
   if (!Array.isArray(value)) {
@@ -223,10 +222,11 @@ function validateOutputPaths(value, problems) {
   const out = [];
   value.forEach((raw, i) => {
     const p = typeof raw === 'string' ? raw.replace(/\/+$/, '') : raw;
-    const shapeOk = typeof p === 'string' && (OUTPUT_PATH_RE.test(p) || (OUTPUT_PATTERN_RE.test(p) && /[A-Za-z0-9._@+-]/.test(p.slice(p.lastIndexOf('/') + 1).replace(/\*/g, ''))));
-    const bad = !shapeOk || p.split('/').some((seg) => seg === '.' || seg === '..' || seg === '.git');
-    if (bad) {
-      problems.push(`output_paths[${i}]: must be a plain repo-relative path (letters, digits, . _ @ + - and /), or a file pattern with one * in the last segment between literal text; not absolute, not containing "..", "." or ".git", and no other glob`);
+    const bad = typeof p !== 'string' || !OUTPUT_PATH_RE.test(p) || p.split('/').some((seg) => seg === '.' || seg === '..' || seg === '.git');
+    if (typeof p === 'string' && p.includes('*') && OUTPUT_PATTERN_RE.test(p)) {
+      problems.push(`output_paths[${i}]: "${p}" is a pattern; output_paths entries are plain repo-relative directories or paths, so list a file pattern under output_files`);
+    } else if (bad) {
+      problems.push(`output_paths[${i}]: must be a plain repo-relative path (letters, digits, . _ @ + - and /); not absolute, not containing "..", "." or ".git", and no glob`);
     } else if (out.includes(p)) {
       problems.push(`output_paths[${i}]: duplicate path "${p}"`);
     } else {
@@ -343,6 +343,9 @@ function validateConfig(source) {
   if ('status_context' in config && !isText(config.status_context)) {
     problems.push('status_context: must be non-empty text');
   }
+  if ('tolerate_baseline_failures' in config && typeof config.tolerate_baseline_failures !== 'boolean') {
+    problems.push('tolerate_baseline_failures: must be true or false');
+  }
   if ('app_id' in config) {
     problems.push('app_id: the GitHub App was removed; the gate posts the status with the maintainer\'s own gh login, so delete the app_id key');
   }
@@ -390,6 +393,9 @@ function validateConfig(source) {
       outputPaths,
       outputFiles,
       statusContext: config.status_context.trim(),
+      // Opt-in, from the BASE-ref config only: a step that fails at the head only on tests that also fail at the base
+      // commit does not block (see runner baseline classification). Absent -> false: every red step blocks.
+      tolerateBaselineFailures: config.tolerate_baseline_failures === true,
       botReview,
       hostedReuse,
     },
