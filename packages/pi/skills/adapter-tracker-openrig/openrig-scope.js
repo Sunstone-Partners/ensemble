@@ -11,11 +11,13 @@
  * verb prints one JSON document on stdout and exits 0, or prints the reason on stderr and exits 1.
  * `work-graph-module.js` requires this file for the in-process plan/graph-health capabilities.
  *
- * Where `rig scope` has no verb, this file edits the slice's own files:
+ * Where `rig scope` has no verb, the adapter keeps its own state outside SPEC.md (a plan-approved slice locks
+ * SPEC.md, `approved-spec-by` / `locked-artifacts`, so a routine label must never rewrite it):
  *   - comments   -> `## Comments` section of PROGRESS.md (via `rig scope slice progress --add`)
- *   - labels     -> `labels:` in SPEC.md frontmatter
- *   - in_progress -> `ensemble_status: in_progress` in SPEC.md frontmatter
- *   - title / description -> `intent:` frontmatter and the `## Intent` section of SPEC.md
+ *   - labels, in_progress, type, priority, owner, a changed title or description
+ *                -> `tracker.json` in the slice folder, written whole to a temp file and renamed, under a lock file
+ *                   so two seats cannot lose each other's update
+ * `rig scope` reads stay the base: a label written in SPEC.md frontmatter by rig or a person is still shown.
  *
  * Environment (names only): ENSEMBLE_OPENRIG_BIN (the rig binary, default `rig`),
  * ENSEMBLE_OPENRIG_WORKSPACE (passed as `rig scope --workspace`), OPENRIG_WORK_ROOT (read by rig
@@ -129,20 +131,6 @@ function section(markdown, heading) {
   return lines.slice(start + 1, end).join('\n').trim();
 }
 
-/**
- * `section()` ends a section at the first `## ` line or `---` line, so a description holding one would be cut short
- * on read. On write such a line gets a leading backslash (`\## Notes`, `\---`), which Markdown renders as the
- * literal text; on read one backslash is removed again. A line that already starts with backslashes before one of
- * those shapes gets one more, so the two directions are exact inverses.
- */
-const BODY_SPECIAL = /^(\\*)(## |---\s*$)/;
-function escapeBody(text) {
-  return String(text).split('\n').map((l) => (BODY_SPECIAL.test(l) ? `\\${l}` : l)).join('\n');
-}
-function unescapeBody(text) {
-  return String(text).split('\n').map((l) => (/^\\+(## |---\s*$)/.test(l) ? l.slice(1) : l)).join('\n');
-}
-
 /** Comment rows of a PROGRESS.md `## Comments` section: `- [ ] text` / `- [x] text` / `- text`. */
 function parseComments(progressMarkdown) {
   const body = section(progressMarkdown, 'Comments');
@@ -175,61 +163,83 @@ function statusOf(frontmatter, slicePath) {
   return 'open';
 }
 
-function toItem(slice, dependsOn, markdown) {
+function toItem(slice, dependsOn, markdown, sidecar = {}) {
   const fm = slice.frontmatter || {};
+  const pick = (key, fmKey) => (sidecar[key] !== undefined ? sidecar[key] : fm[fmKey || key]);
+  const labels = [...(Array.isArray(fm.labels) ? fm.labels : []), ...(Array.isArray(sidecar.labels) ? sidecar.labels : [])].map(String);
+  const status = statusOf(fm, slice.path);
   const item = {
     id: slice.id,
-    title: String(fm.intent || slice.name || slice.id),
-    type: typeof fm.ensemble_type === 'string' && fm.ensemble_type ? fm.ensemble_type : 'task',
-    priority: fm.priority === undefined ? null : fm.priority,
-    owner: fm.owner === undefined ? null : fm.owner,
-    status: statusOf(fm, slice.path),
-    labels: Array.isArray(fm.labels) ? fm.labels.map(String) : [],
+    title: String(sidecar.title || fm.intent || slice.name || slice.id),
+    type: String(pick('type', 'ensemble_type') || 'task'),
+    priority: pick('priority') === undefined ? null : pick('priority'),
+    owner: pick('owner') === undefined ? null : pick('owner'),
+    status: status === 'open' && sidecar.status === 'in_progress' ? 'in_progress' : status,
+    labels: [...new Set(labels)],
     dependencies: dependsOn.map((id) => ({ id, type: 'blocks' })),
   };
-  const description = section(markdown, 'Intent');
-  if (description) item.description = unescapeBody(description);
+  const description = sidecar.description !== undefined ? sidecar.description : section(markdown, 'Intent');
+  if (description) item.description = description;
   return item;
 }
 
-/** Replace or insert `key: value` inside the leading `---` frontmatter block. */
-function setFrontmatterLine(text, key, rendered) {
-  const crlf = /\r\n/.test(String(text));
-  const lines = String(text).split(/\r?\n/);
-  if (lines[0] !== '---') throw new ScopeError('SPEC.md has no frontmatter block', 'BAD_SPEC');
-  const close = lines.indexOf('---', 1);
-  if (close === -1) throw new ScopeError('SPEC.md frontmatter is not closed', 'BAD_SPEC');
-  const keyRe = new RegExp(`^${key}:`);
-  const at = lines.slice(1, close).findIndex((l) => keyRe.test(l)) + 1;
-  // A key written as a block list (`labels:` then `  - a` lines) owns those lines too.
-  let span = 1;
-  if (at > 0) while (at + span < close && /^\s+-\s|^\s+-$/.test(lines[at + span])) span += 1;
-  if (rendered === null) {
-    if (at > 0) lines.splice(at, span);
-  } else if (at > 0) {
-    lines.splice(at, span, `${key}: ${rendered}`);
-  } else {
-    lines.splice(close, 0, `${key}: ${rendered}`);
+/** One slice's adapter-owned state file. Absent means empty; a file that is not a JSON object is a hard error. */
+const SIDECAR = 'tracker.json';
+
+function readSidecar(dir) {
+  let text;
+  try {
+    text = fs.readFileSync(path.join(dir, SIDECAR), 'utf8');
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return {};
+    throw new ScopeError(`cannot read ${SIDECAR} in '${dir}': ${(err && err.message) || err}`, 'UNREADABLE');
   }
-  return lines.join(crlf ? '\r\n' : '\n');
+  let doc;
+  try {
+    doc = JSON.parse(text);
+  } catch (err) {
+    throw new ScopeError(`${SIDECAR} in '${dir}' is not valid JSON: ${err.message}`, 'UNREADABLE');
+  }
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new ScopeError(`${SIDECAR} in '${dir}' is not a JSON object`, 'UNREADABLE');
+  return doc;
 }
 
-/** Replace the body of `## Intent`, keeping the heading and everything after it. */
-function setIntentSection(text, description) {
-  const lines = String(text).split('\n');
-  const start = lines.findIndex((l) => l.trim() === '## Intent');
-  if (start === -1) {
-    // No Intent heading: add one rather than drop the description silently.
-    return `${String(text).replace(/\s*$/, '')}\n\n## Intent\n\n${escapeBody(String(description).trim())}\n`;
-  }
-  let end = lines.length;
-  for (let i = start + 1; i < lines.length; i++) {
-    if (/^## /.test(lines[i]) || /^---\s*$/.test(lines[i])) {
-      end = i;
-      break;
+/**
+ * Read-modify-write of the sidecar under an exclusive lock file (`tracker.json.lock`, created with `wx`), written to a
+ * temp file and renamed so a reader never sees half a file. A lock older than 30 s is taken over (a crashed writer).
+ */
+function updateSidecar(dir, edit) {
+  const lock = path.join(dir, `${SIDECAR}.lock`);
+  const deadline = Date.now() + 10000;
+  let held = false;
+  while (!held) {
+    try {
+      fs.closeSync(fs.openSync(lock, 'wx'));
+      held = true;
+    } catch (err) {
+      if (!err || err.code !== 'EEXIST') throw err;
+      let age;
+      try {
+        age = Date.now() - fs.statSync(lock).mtimeMs;
+      } catch {
+        continue; // released between the open and the stat
+      }
+      if (age > 30000) {
+        fs.rmSync(lock, { force: true });
+        continue;
+      }
+      if (Date.now() > deadline) throw new ScopeError(`timed out waiting for ${lock}`, 'LOCKED');
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
     }
   }
-  return [...lines.slice(0, start + 1), '', escapeBody(String(description).trim()), '', ...lines.slice(end)].join('\n');
+  try {
+    const next = edit(readSidecar(dir));
+    const tmp = path.join(dir, `${SIDECAR}.${process.pid}.tmp`);
+    fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`);
+    fs.renameSync(tmp, path.join(dir, SIDECAR));
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
 }
 
 // ---- the backend ------------------------------------------------------------------------------
@@ -262,7 +272,14 @@ function makeBackend(env = process.env, exec = execFileSync) {
       if (!err || err.code !== 'ENOENT') unreadable = `cannot read slice.yaml of '${entry.id}': ${(err && err.message) || err}`;
     }
     if (unreadable && strict) throw new ScopeError(unreadable, 'UNREADABLE');
-    const item = toItem(slice, parseDependsOn(yamlText), slice.readme);
+    let sidecar = {};
+    try {
+      sidecar = readSidecar(entry.path);
+    } catch (err) {
+      if (strict) throw err;
+      unreadable = unreadable || err.message;
+    }
+    const item = toItem(slice, parseDependsOn(yamlText), slice.readme, sidecar);
     if (unreadable) item.unreadable = unreadable;
     return { item, slice };
   }
@@ -291,16 +308,16 @@ function makeBackend(env = process.env, exec = execFileSync) {
     if (!title) throw new ScopeError('a title is required', 'INVALID_ARG');
     const doc = rig(['slice', 'create', m, slugify(title), '--title', title, '--intent', title]);
     const entry = { path: doc.slice.path, id: doc.slice.id };
-    if (description) writeSpec(entry, (t) => setIntentSection(t, description));
-    // `rig scope` has no type; keep the requested one (bug, feature, ...) in the slice so show reports it back.
-    if (type && type !== 'task') writeSpec(entry, (t) => setFrontmatterLine(t, 'ensemble_type', JSON.stringify(String(type))));
+    // SPEC.md is left alone (a plan-approved slice locks it); the description and the requested type (bug, feature, ...)
+    // live in the adapter's own file, which show reads back.
+    const extra = {};
+    if (description) extra.description = String(description);
+    if (type && type !== 'task') extra.type = String(type);
+    if (Object.keys(extra).length > 0) updateSidecar(entry.path, (doc) => ({ ...doc, ...extra }));
     return { id: doc.slice.id };
   }
 
-  function writeSpec(entry, edit) {
-    const file = path.join(entry.path, 'SPEC.md');
-    fs.writeFileSync(file, edit(fs.readFileSync(file, 'utf8')));
-  }
+  const UPDATABLE = ['title', 'description', 'priority', 'owner'];
 
   function update(id, fields) {
     const entry = findSlice(id);
@@ -311,12 +328,13 @@ function makeBackend(env = process.env, exec = execFileSync) {
     } catch {
       // plain text: the new description
     }
-    writeSpec(entry, (t) => {
-      let out = t;
-      if (patch.title) out = setFrontmatterLine(out, 'intent', JSON.stringify(String(patch.title)));
-      if (patch.description) out = setIntentSection(out, patch.description);
-      return out;
-    });
+    const unknown = Object.keys(patch).filter((k) => !UPDATABLE.includes(k));
+    if (unknown.length > 0) {
+      throw new ScopeError(`tracker.update cannot set ${unknown.join(', ')}; the fields it keeps are ${UPDATABLE.join(', ')}`, 'INVALID_ARG');
+    }
+    const changes = {};
+    for (const key of UPDATABLE) if (patch[key] !== undefined && patch[key] !== null && patch[key] !== '') changes[key] = patch[key];
+    if (Object.keys(changes).length > 0) updateSidecar(entry.path, (doc) => ({ ...doc, ...changes }));
     return { id };
   }
 
@@ -374,10 +392,13 @@ function makeBackend(env = process.env, exec = execFileSync) {
   function labelOne(id, label) {
     if (!label) throw new ScopeError('a label is required', 'INVALID_ARG');
     const entry = findSlice(id);
-    const current = readItem(entry).item.labels;
-    const next = current.includes(label) ? current : [...current, label];
-    writeSpec(entry, (t) => setFrontmatterLine(t, 'labels', JSON.stringify(next)));
-    return { id, label, labels: next };
+    let next = [];
+    updateSidecar(entry.path, (doc) => {
+      const mine = Array.isArray(doc.labels) ? doc.labels : [];
+      next = mine.includes(label) ? mine : [...mine, label];
+      return { ...doc, labels: next };
+    });
+    return { id, label, labels: [...new Set([...readItem(entry).item.labels, ...next])] };
   }
 
   /**
@@ -391,9 +412,10 @@ function makeBackend(env = process.env, exec = execFileSync) {
     if (labelList.length === 0) throw new ScopeError('a label is required', 'INVALID_ARG');
     const entries = idList.map(findSlice);
     for (const entry of entries) {
-      const current = readItem(entry).item.labels;
-      const next = [...current, ...labelList.filter((l) => !current.includes(l))];
-      if (next.length !== current.length) writeSpec(entry, (t) => setFrontmatterLine(t, 'labels', JSON.stringify(next)));
+      updateSidecar(entry.path, (doc) => {
+        const mine = Array.isArray(doc.labels) ? doc.labels : [];
+        return { ...doc, labels: [...mine, ...labelList.filter((l) => !mine.includes(l))] };
+      });
     }
     return { id: idList[0], label: labelList[0], ids: idList, labels: labelList };
   }
@@ -406,7 +428,12 @@ function makeBackend(env = process.env, exec = execFileSync) {
       throw new ScopeError(`'${id}' is closed and rig scope has no reopen verb`, 'INVALID_ARG');
     }
     if (status !== 'open' && status !== 'in_progress') throw new ScopeError(`unknown status '${status}'`, 'INVALID_ARG');
-    writeSpec(entry, (t) => setFrontmatterLine(t, 'ensemble_status', status === 'in_progress' ? 'in_progress' : null));
+    updateSidecar(entry.path, (doc) => {
+      const next = { ...doc };
+      if (status === 'in_progress') next.status = 'in_progress';
+      else delete next.status;
+      return next;
+    });
     return { id, status };
   }
 
@@ -480,8 +507,6 @@ module.exports = {
   section,
   statusOf,
   toItem,
-  setFrontmatterLine,
-  setIntentSection,
-  escapeBody,
-  unescapeBody,
+  readSidecar,
+  updateSidecar,
 };

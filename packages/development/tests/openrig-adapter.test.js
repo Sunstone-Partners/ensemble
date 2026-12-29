@@ -261,8 +261,8 @@ describe('openrig backend: closed statuses (every word rig scope reads as finish
   });
 });
 
-describe('openrig backend: a description round-trips through the Intent section', () => {
-  const tricky = 'Step one\n\n## Notes\n\nmore\n---\ntail';
+describe('openrig backend: a description round-trips exactly, and SPEC.md is never written', () => {
+  const tricky = 'Step one\n\n## Notes\n\nmore\n---\ntail\n\\## literal';
 
   test('the reviewer\'s exact string reads back unchanged after create and after update', () => {
     const b = backend();
@@ -274,18 +274,70 @@ describe('openrig backend: a description round-trips through the Intent section'
     expect(b.show(id).description).toBe(tricky);
   });
 
-  test('lines that already start with a backslash before a heading or rule survive too', () => {
+  test('a SPEC.md with no Intent heading still keeps the description', () => {
     const b = backend();
-    const text = 'a\n\\## literal\n\\\\---\n## real heading\n---  \nplain \\ backslash';
-    const id = b.create('Backslashes', text).id;
-    expect(b.show(id).description).toBe(text);
+    const id = b.create('No heading', 'kept').id;
+    const spec = path.join(slicePath(b, id), 'SPEC.md');
+    fs.writeFileSync(spec, fs.readFileSync(spec, 'utf8').replace(/## Intent[\s\S]*?(?=\n## |$)/, ''));
+    expect(b.show(id).description).toBe('kept');
   });
 
-  test('the text after the Intent section is untouched and escaping is exactly reversible', () => {
+  test('create, update, label, label-one and set-status leave SPEC.md byte-for-byte alone (a plan-approved slice locks it)', () => {
     const b = backend();
-    const id = b.create('Keeps the rest', tricky).id;
-    expect(fs.readFileSync(path.join(slicePath(b, id), 'SPEC.md'), 'utf8')).toMatch(/## Status\n\n- TODO/);
-    for (const t of ['x', '## h', '---', '\\## h', '\\\\---', 'a\n## b\n---\nc']) expect(SCOPE.unescapeBody(SCOPE.escapeBody(t))).toBe(t);
+    const id = b.create('Locked', 'first', 'bug').id;
+    const spec = path.join(slicePath(b, id), 'SPEC.md');
+    fs.appendFileSync(spec, '\napproved-spec-by: someone\nlocked-artifacts: [SPEC.md]\n');
+    fs.chmodSync(spec, 0o444); // a write would throw
+    const before = fs.readFileSync(spec, 'utf8');
+    b.update(id, JSON.stringify({ title: 'Locked, renamed', description: 'second', priority: 1, owner: 'sam' }));
+    b.labelOne(id, 'a');
+    b.labelMany(id, 'b,c');
+    b.setStatus(id, 'in_progress');
+    expect(fs.readFileSync(spec, 'utf8')).toBe(before);
+    expect(b.show(id)).toMatchObject({ title: 'Locked, renamed', description: 'second', priority: 1, owner: 'sam', type: 'bug', status: 'in_progress', labels: ['a', 'b', 'c'] });
+    b.setStatus(id, 'open');
+    expect(b.show(id).status).toBe('open');
+  });
+
+  test('tracker.update refuses a field it does not keep instead of reporting success', () => {
+    const b = backend();
+    const id = b.create('Strict').id;
+    expect(() => b.update(id, JSON.stringify({ status: 'closed', title: 'x' }))).toThrow(/cannot set status/);
+    expect(b.show(id).title).toBe('Strict');
+  });
+
+  test('two seats writing at once do not lose each other\'s update (real processes on one slice)', async () => {
+    const b = backend();
+    const id = b.create('Race').id;
+    const dir = slicePath(b, id);
+    const script = path.join(ADAPTER_DIR, 'openrig-scope.js');
+    const code = (tag) => `const s=require(${JSON.stringify(script)});for(let n=0;n<15;n++)s.updateSidecar(${JSON.stringify(dir)},(d)=>({...d,labels:[...(d.labels||[]),'${tag}'+n]}));`;
+    const run = (tag) => new Promise((resolve, reject) => {
+      const child = require('child_process').spawn(process.execPath, ['-e', code(tag)], { stdio: 'inherit' });
+      child.on('exit', (c) => (c === 0 ? resolve() : reject(new Error(`writer ${tag} exited ${c}`))));
+    });
+    await Promise.all([run('a'), run('b'), run('c')]);
+    const labels = SCOPE.readSidecar(dir).labels;
+    expect(labels).toHaveLength(45);
+    expect(new Set(labels).size).toBe(45);
+    expect(fs.existsSync(path.join(dir, 'tracker.json.lock'))).toBe(false);
+    expect(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+  });
+
+  test('a stale lock from a crashed writer is taken over, and a sidecar that is not JSON fails loudly', () => {
+    const b = backend();
+    const id = b.create('Crash').id;
+    const dir = slicePath(b, id);
+    const lock = path.join(dir, 'tracker.json.lock');
+    fs.writeFileSync(lock, '');
+    const old = new Date(Date.now() - 60000);
+    fs.utimesSync(lock, old, old);
+    b.labelOne(id, 'ok');
+    expect(b.show(id).labels).toEqual(['ok']);
+    fs.writeFileSync(path.join(dir, 'tracker.json'), '{not json');
+    expect(() => b.show(id)).toThrow(/not valid JSON/);
+    expect(() => b.labelOne(id, 'x')).toThrow(/not valid JSON/);
+    expect(b.allItems('trd-a').find((i) => i.id === id).unreadable).toMatch(/not valid JSON/);
   });
 });
 
@@ -445,34 +497,115 @@ describe('openrig backend: work-graph', () => {
     expect(b.ready().items.map((i) => i.id)).toEqual([D]);
   });
 
-  test('parity: work-graph.ready through the beads adapter (stub bv) and through this adapter give the same ready set in the same shape', async () => {
-    const { b, A } = graph();
-    const expectedReady = ['A']; // the fixture graph's ready set by title: only the root is unblocked
+  // One fixture graph drives both legs: the nodes below are created in this adapter's fake workspace, and the
+  // same nodes, with the same edges and priorities, produce the stub `bv` answer for the beads leg. The stub
+  // only formats; readiness is computed from the fixture, not from either adapter.
+  const FIXTURE = [
+    { key: 'A', title: 'A', priority: 1, deps: [] },
+    { key: 'B', title: 'B', priority: 2, deps: ['A'] },
+    { key: 'C', title: 'C', priority: 2, deps: ['A'] },
+    { key: 'D', title: 'D', priority: 3, deps: ['B', 'C'] },
+  ];
+  const fixtureOpen = (closed) => FIXTURE.filter((n) => !closed.has(n.key));
+  const fixtureReady = (closed) => fixtureOpen(closed).filter((n) => n.deps.every((d) => closed.has(d)));
+  const fixtureOrder = (closed) => {
+    const done = new Set(closed);
+    const order = [];
+    while (order.length < fixtureOpen(closed).length) {
+      const next = fixtureOpen(done).filter((n) => !order.includes(n) && n.deps.every((d) => done.has(d)));
+      order.push(...next);
+      next.forEach((n) => done.add(n.key));
+    }
+    return order;
+  };
+  // `bv --robot-plan`: one track per ready item (independent items are parallel tracks), each item with its priority.
+  const bvAnswer = (closed) => JSON.stringify({
+    plan: { tracks: fixtureReady(closed).map((n) => ({ items: [{ id: `bd-${n.key}`, title: n.title, status: 'open', priority: n.priority }] })) },
+  });
 
-    // Beads leg: the real beads manifest and parse mapping, a stub `bv` that answers with the plan
-    // track bv would print for this graph (only the root is unblocked).
+  async function beadsLeg(closed, capability) {
     const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-parity-bin-'));
-    const plan = { plan: { tracks: [{ items: [{ id: 'bd-1', title: 'A', status: 'open' }] }] } };
-    fs.writeFileSync(path.join(bin, 'bv'), `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify(plan)}\nEOF\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'bv'), `#!/bin/sh\ncat <<'EOF'\n${bvAnswer(closed)}\nEOF\n`, { mode: 0o755 });
     const beads = yaml.load(fs.readFileSync(path.resolve(__dirname, '..', 'skills', 'adapter-tracker-beads', 'adapter.yaml'), 'utf8'));
     const savedPath = process.env.PATH;
     process.env.PATH = `${bin}${path.delimiter}${savedPath}`;
-    let beadsReady;
     try {
-      beadsReady = await runCapability(beads, 'work-graph.ready', {}, { source: 'test' });
+      return await runCapability(beads, capability, {}, { source: 'test' });
     } finally {
       process.env.PATH = savedPath;
     }
-    expect(beadsReady.ok).toBe(true);
+  }
 
-    const ours = b.ready().items;
-    expect(ours.map((i) => i.title)).toEqual(expectedReady);
-    expect(beadsReady.data.items.map((i) => i.title)).toEqual(expectedReady);
-    expect(ours[0].id).toBe(A);
-    // the same normalized keys on both sides: id, title, status
-    const keys = (item) => ['id', 'title', 'status'].filter((k) => item[k] !== undefined);
-    expect(keys(ours[0])).toEqual(keys(beadsReady.data.items[0]));
-    expect(Object.keys(manifest.capabilities['work-graph.ready'].parse.arrayMap.items.item)).toEqual(['id', 'title', 'status']);
+  function fixtureBackend() {
+    const b = backend();
+    const ids = {};
+    for (const n of FIXTURE) {
+      ids[n.key] = b.create(n.title).id;
+      b.update(ids[n.key], JSON.stringify({ priority: n.priority }));
+    }
+    for (const n of FIXTURE) for (const d of n.deps) b.depAdd(ids[n.key], ids[d]);
+    return { b, ids };
+  }
+
+  test('parity: work-graph.ready on the same fixture graph, at every stage of the run, in both adapters', async () => {
+    const { b, ids } = fixtureBackend();
+    const closed = new Set();
+    const manifestItem = manifest.capabilities['work-graph.ready'].parse.arrayMap.items.item;
+    expect(Object.keys(manifestItem)).toEqual(['id', 'title', 'status', 'priority']);
+    for (const step of [null, 'A', 'B', 'C', 'D']) {
+      if (step) {
+        closed.add(step);
+        b.close(ids[step]);
+      }
+      const expected = fixtureReady(closed).map((n) => n.title);
+      const keep = Object.keys(manifestItem); // what the runner's arrayMap lets through
+      const ours = b.ready().items.map((i) => Object.fromEntries(keep.filter((k) => i[k] !== undefined).map((k) => [k, i[k]])));
+      const beads = await beadsLeg(closed, 'work-graph.ready');
+      expect(beads.ok).toBe(true);
+      // ours is every ready item; beads reads bv's first track, so it is a prefix of the ready set (documented limit)
+      expect(ours.map((i) => i.title)).toEqual(expected);
+      expect(beads.data.items.map((i) => i.title)).toEqual(expected.slice(0, beads.data.items.length));
+      expect(beads.data.items.length).toBe(expected.length ? 1 : 0);
+      for (const [o, bd] of [[ours[0], beads.data.items[0]]].filter(([x]) => x)) {
+        expect(Object.keys(o).sort()).toEqual(Object.keys(bd).sort()); // the same normalized keys, priority included
+        expect(o.priority).toBe(bd.priority);
+        expect(o.status).toBe(bd.status);
+      }
+    }
+  });
+
+  test('parity: work-graph.plan on the same fixture graph orders dependency-first; beads returns its first track, a prefix of it', async () => {
+    const { b, ids } = fixtureBackend();
+    const closed = new Set();
+    for (const step of [null, 'A', 'B']) {
+      if (step) {
+        closed.add(step);
+        b.close(ids[step]);
+      }
+      const expected = fixtureOrder(closed).map((n) => n.title);
+      const ours = await GRAPH.run('work-graph.plan', {}, { manifest, fetchItems: async () => b.allItems('trd-a') });
+      const beads = await beadsLeg(closed, 'work-graph.plan');
+      expect(ours.ok).toBe(true);
+      expect(beads.ok).toBe(true);
+      expect(ours.data.items.map((i) => i.title)).toEqual(expected);
+      expect(beads.data.items.map((i) => i.title)).toEqual(fixtureReady(closed).map((n) => n.title).slice(0, 1));
+      // ours is a superset of the beads fields callers read
+      expect(ours.data.items[0]).toMatchObject({ id: expect.any(String), title: expect.any(String), status: 'open' });
+      expect(beads.data.items[0]).toMatchObject({ id: expect.any(String), title: expect.any(String), status: 'open' });
+      expect(ours.data).toMatchObject({ dependencyAware: true, orderingSource: 'openrig' });
+    }
+  });
+
+  test('plan and graph-health read the same mission scope that ready does', async () => {
+    const b = backend({ ENSEMBLE_OPENRIG_MISSION: 'trd-a' });
+    b.create('In A');
+    const seen = [];
+    const spyBackend = (args) => {
+      seen.push(args && args.scope);
+      return [];
+    };
+    await GRAPH.run('work-graph.plan', { scope: 'trd-other' }, { manifest, fetchItems: async (a) => spyBackend(a) });
+    expect(seen).toEqual(['trd-other']);
   });
 
   test('dep-add is idempotent and dep-remove undoes it', () => {
@@ -528,19 +661,6 @@ describe('openrig helpers', () => {
     expect(SCOPE.statusOf({ status: 'shaped' }, '/w/missions/m/closed/01-x')).toBe('closed');
   });
 
-  test('review round: a description is added with a new heading when SPEC.md has no Intent section', () => {
-    const out = SCOPE.setIntentSection('---\nid: 1\n---\n\n# S\n', 'Do the thing.');
-    expect(out).toContain('## Intent\n\nDo the thing.');
-    expect(SCOPE.toItem({ id: 'A.1', frontmatter: {}, name: 'n' }, [], out).description).toBe('Do the thing.');
-  });
-
-  test('review round: setFrontmatterLine replaces a block list whole and keeps CRLF', () => {
-    const t = '---\nid: 1\nlabels:\n  - a\n  - b\nowner: x\n---\nbody';
-    expect(SCOPE.setFrontmatterLine(t, 'labels', '["c"]')).toBe('---\nid: 1\nlabels: ["c"]\nowner: x\n---\nbody');
-    expect(SCOPE.setFrontmatterLine(t, 'labels', null)).toBe('---\nid: 1\nowner: x\n---\nbody');
-    expect(SCOPE.setFrontmatterLine(t.replace(/\n/g, '\r\n'), 'labels', '["c"]')).toBe('---\r\nid: 1\r\nlabels: ["c"]\r\nowner: x\r\n---\r\nbody');
-  });
-
   test('slugify, parseDependsOn, section and parseComments', () => {
     expect(SCOPE.slugify('Build the Widget, now!')).toBe('build-the-widget-now');
     expect(SCOPE.slugify('!!!')).toBe('task');
@@ -549,13 +669,6 @@ describe('openrig helpers', () => {
     expect(SCOPE.parseDependsOn('kind: slice\n')).toEqual([]);
     expect(SCOPE.section('## A\nx\n## B\ny\n', 'B')).toBe('y');
     expect(SCOPE.parseComments('## Comments\n\n- [ ] one\n- [x] two\n- three\n\n## Other\n- no\n')).toEqual([{ text: 'one' }, { text: 'two' }, { text: 'three' }]);
-  });
-
-  test('setFrontmatterLine replaces, inserts and removes a key', () => {
-    const t = '---\nid: 1\nlabels: ["a"]\n---\nbody';
-    expect(SCOPE.setFrontmatterLine(t, 'labels', '["b"]')).toBe('---\nid: 1\nlabels: ["b"]\n---\nbody');
-    expect(SCOPE.setFrontmatterLine(t, 'extra', 'y')).toBe('---\nid: 1\nlabels: ["a"]\nextra: y\n---\nbody');
-    expect(SCOPE.setFrontmatterLine(t, 'labels', null)).toBe('---\nid: 1\n---\nbody');
   });
 
   test('a rig failure surfaces rig\'s own words', () => {
@@ -568,13 +681,54 @@ describe('openrig helpers', () => {
   });
 });
 
+// ---- 2b. the fake rig against JSON recorded from a real `rig scope` (rig 0.8.5) ----------------------------
+
+describe('the fake rig used above answers in the shape the real rig scope does', () => {
+  const fixtureDir = path.join(__dirname, 'fixtures', 'openrig-scope');
+  const real = (name) => JSON.parse(fs.readFileSync(path.join(fixtureDir, name), 'utf8'));
+  // Every key the adapter reads from a `rig scope --json` answer.
+  const READ = {
+    'slice-create.json': { at: (d) => d.slice, keys: ['id', 'path'] },
+    'slice-ls.json': { at: (d) => d.slices[0], keys: ['id', 'path', 'mission', 'name', 'status'] },
+    'slice-show.json': { at: (d) => d.slice, keys: ['id', 'path', 'mission', 'name', 'frontmatter', 'readme'] },
+  };
+
+  test('the recorded real answers carry every key the adapter reads', () => {
+    for (const [file, { at, keys }] of Object.entries(READ)) {
+      const sample = at(real(file));
+      for (const k of keys) expect(Object.keys(sample)).toContain(k);
+    }
+    expect(Object.keys(real('slice-show.json').slice.frontmatter)).toEqual(expect.arrayContaining(['id', 'status', 'intent']));
+  });
+
+  test('the fake answers create, ls and show with the keys the adapter reads, and no key the real rig lacks', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-shape-'));
+    const exec = fakeRig(root);
+    const run = (...args) => JSON.parse(exec('rig', ['scope', ...args, '--json']));
+    const created = run('slice', 'create', 'trd-a', 'probe', '--title', 'Probe', '--intent', 'Probe');
+    const ls = run('slice', 'ls', '--state', 'all');
+    const show = run('slice', 'show', created.slice.path);
+    const fake = { 'slice-create.json': created, 'slice-ls.json': ls, 'slice-show.json': show };
+    for (const [file, { at, keys }] of Object.entries(READ)) {
+      const got = at(fake[file]);
+      for (const k of keys) expect(Object.keys(got)).toContain(k);
+      for (const k of Object.keys(got)) expect(Object.keys(at(real(file)))).toContain(k);
+    }
+    // a frontmatter key the fake invents would hide a bug the real rig shows
+    for (const k of Object.keys(show.slice.frontmatter)) expect(Object.keys(real('slice-show.json').slice.frontmatter)).toContain(k);
+  });
+});
+
 // ---- 3. the real rig, through the runner (guarded) ---------------------------------------------
 
 const rigPresent = spawnSync('rig', ['--version'], { encoding: 'utf8' }).status === 0;
 const describeReal = rigPresent ? describe : describe.skip;
 if (!rigPresent) {
-  console.warn('openrig-adapter real-rig suite SKIPPED: `rig` is not on PATH');
+  console.warn('openrig-adapter real-rig suite SKIPPED: `rig` is not on PATH (set ENSEMBLE_REQUIRE_REAL_RIG=1 to fail instead)');
 }
+test('the real-rig suite runs where ENSEMBLE_REQUIRE_REAL_RIG=1 says it must', () => {
+  if (process.env.ENSEMBLE_REQUIRE_REAL_RIG === '1') expect(rigPresent).toBe(true);
+});
 
 describeReal('openrig adapter through the runner, real rig, no beads', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-real-'));
