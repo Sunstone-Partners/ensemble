@@ -283,6 +283,30 @@ posix('which rows count as open', () => {
   });
 });
 
+// The command a planning skill runs, taken from the skill text itself and run through a shell against the fake rig, so a skill
+// that names a variable nobody defines (or a command the CLI does not have) fails here (reviewer on PRs #814 and #817).
+posix('the command each planning skill runs reaches the CLI and posts a row', () => {
+  const REPO = path.join(__dirname, '..', '..', '..');
+  const SKILL_FILES = {
+    'create-prd': 'packages/product/skills/ensemble-create-prd/references/phase-7-output-management.md',
+    'refine-prd': 'packages/product/skills/ensemble-refine-prd/references/phase-6-output-management.md'
+  };
+  const commandIn = (file) => {
+    const text = fs.readFileSync(path.join(REPO, file), 'utf8');
+    const hit = text.match(/run `(node "\$INTERACTION_CLI" ask-clarifications "<(?:PRD|TRD) path>")`/);
+    if (!hit) throw new Error(`${file} has no ask-clarifications command`);
+    return hit[1];
+  };
+
+  test.each(Object.entries(SKILL_FILES))('%s: its command, with INTERACTION_CLI resolved and the path filled in, posts one row', (name, file) => {
+    const command = commandIn(file).replace(/<(?:PRD|TRD) path>/, doc);
+    const result = spawnSync('sh', ['-c', command], { cwd: projectDir, env: env({ INTERACTION_CLI: CLI }), encoding: 'utf8', timeout: 60000 });
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout).status).toBe('posted');
+    expect(creates()).toHaveLength(2);
+  });
+});
+
 posix('scope and working directory', () => {
   const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
   const askFrom = (cwd, docArg) => {

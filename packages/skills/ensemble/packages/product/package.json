@@ -25,6 +25,12 @@
     "jest": "^30.5.2"
   },
   "peerDependencies": {
-    "@sunstone-partners/ensemble-core": "^6.0.0"
+    "@sunstone-partners/ensemble-core": "^6.0.0",
+    "@sunstone-partners/ensemble-development": "^7.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@sunstone-partners/ensemble-development": {
+      "optional": true
+    }
   }
 }
