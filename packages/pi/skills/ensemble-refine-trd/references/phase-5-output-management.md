@@ -5,10 +5,10 @@
 
 Write the refined TRD with version history and changelog
 
-- Bump the patch version in frontmatter. Preserve the Document ID and Label unchanged -- never regenerate them on refine (correlation uses the stable micro UUID).
-- Refresh the Acceptance Criteria Traceability matrix from current task annotations, add a changelog entry at the bottom (date, version, changes), and overwrite the file.
-- Print: changes, new version, task and hour deltas. If the task count changed by more than 20%, include a line recommending /ensemble-configure-team be re-run. This is the only place that recommendation is emitted.
-- If a `[NEEDS CLARIFICATION]` marker remains, run `node "$INTERACTION_CLI" ask-clarifications "<TRD path>"` (`lib/interaction-cli.js`; skip if absent) and print its `message`.
+- Bump the patch version. Preserve the Document ID and Label unchanged -- never regenerate them on refine (correlation uses the stable micro UUID).
+- Refresh the Acceptance Criteria Traceability matrix from task annotations, add a changelog entry (date, version, changes); overwrite the file.
+- Print: changes, version, task and hour deltas. If the task count changed by more than 20%, include a line recommending /ensemble-configure-team be re-run. This is the only place that recommendation is emitted.
+- If a `[NEEDS CLARIFICATION]` marker remains, run `node "$INTERACTION_CLI" ask-clarifications "<TRD path>"` (INTERACTION_CLI via tool-path-resolution, RELATIVE_PATH packages/development/lib/interaction-cli.js; else print "Open questions not announced: interaction-cli unavailable") and print its `message`.
 
 #### Step 5.2: Implementation Go / No-Go
 

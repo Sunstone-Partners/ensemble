@@ -15,6 +15,10 @@ const SKILLS = [
   'packages/pi/skills/ensemble-refine-prd/references/phase-6-output-management.md',
   'packages/codex/.codex/skills/commands/ensemble-create-prd/references/phase-7-output-management.md',
   'packages/codex/.codex/skills/commands/ensemble-refine-prd/references/phase-6-output-management.md',
+  'packages/development/skills/ensemble-create-trd/references/phase-6-output-management.md',
+  'packages/development/skills/ensemble-refine-trd/references/phase-5-output-management.md',
+  'packages/pi/skills/ensemble-create-trd/references/phase-6-output-management.md',
+  'packages/pi/skills/ensemble-refine-trd/references/phase-5-output-management.md',
   'packages/skills/ensemble/packages/product/skills/ensemble-create-prd/references/phase-7-output-management.md',
   'packages/skills/ensemble/packages/product/skills/ensemble-refine-prd/references/phase-6-output-management.md'
 ].filter((file) => fs.existsSync(path.join(REPO, file)));

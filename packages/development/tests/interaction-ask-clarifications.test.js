@@ -289,7 +289,9 @@ posix('the command each planning skill runs reaches the CLI and posts a row', ()
   const REPO = path.join(__dirname, '..', '..', '..');
   const SKILL_FILES = {
     'create-prd': 'packages/product/skills/ensemble-create-prd/references/phase-7-output-management.md',
-    'refine-prd': 'packages/product/skills/ensemble-refine-prd/references/phase-6-output-management.md'
+    'refine-prd': 'packages/product/skills/ensemble-refine-prd/references/phase-6-output-management.md',
+    'create-trd': 'packages/development/skills/ensemble-create-trd/references/phase-6-output-management.md',
+    'refine-trd': 'packages/development/skills/ensemble-refine-trd/references/phase-5-output-management.md'
   };
   const commandIn = (file) => {
     const text = fs.readFileSync(path.join(REPO, file), 'utf8');
