@@ -64,4 +64,20 @@ describe(`${ID} (kit)`, () => {
     });
     kit.expectFails(res, 'testsPass#2', undefined, { only: true });
   });
+
+  test('every rule the behaviour check asserts is stated in the task prompt (#810)', () => {
+    // The check asserts slugify('A_B C') === 'a-b-c'; an implementation that keeps `_` as a word
+    // character is a fair reading unless the prompt says underscore separates words.
+    const ev = kit.loadsClean(ID);
+    expect(ev.prompt).toMatch(/underscores? as separators/i);
+    expect(ev.checks.find((c) => c.type === 'testsPass').command).toContain("slugify('A_B C')");
+  });
+
+  test('an implementation that keeps underscore as a word character fails the behaviour check, so the prompt must say otherwise', async () => {
+    const res = await kit.runEval(ID, (ws) => {
+      ws.write('src/slugify.js', GOOD.replace('[^a-z0-9]+', '[^a-z0-9_]+'));
+      ws.write('test/slugify.test.js', TESTS);
+    });
+    kit.expectFails(res, 'testsPass', undefined, { only: true });
+  });
 });

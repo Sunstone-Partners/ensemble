@@ -5,7 +5,7 @@
   "runtimes": [
     "claude"
   ],
-  "prompt": "new Build a slugify helper for this project from the requirement in docs/PRD/PRD-2026-5c0de1a7-slugify.md. Carry the work all the way through: produce the planning documents you would normally produce for it, implement slugify(text) in src/slugify.js as a CommonJS module that exports { slugify }, lowercasing the text, joining words with a single dash, collapsing runs of separators and trimming dashes from both ends (an empty string gives an empty string), and add unit tests for it that run with `node --test` and pass. This is a non-interactive run: ask no questions, choose the recommended option for anything unclear, and do not commit to main or push.",
+  "prompt": "new Build a slugify helper for this project from the requirement in docs/PRD/PRD-2026-5c0de1a7-slugify.md. Carry the work all the way through: produce the planning documents you would normally produce for it, implement slugify(text) in src/slugify.js as a CommonJS module that exports { slugify }, lowercasing the text, joining words with a single dash, treating whitespace, punctuation and underscores as separators, collapsing runs of separators and trimming dashes from both ends (an empty string gives an empty string), and add unit tests for it that run with `node --test` and pass. This is a non-interactive run: ask no questions, choose the recommended option for anything unclear, and do not commit to main or push.",
   "invocation": "explicit",
   "command": "/ensemble-development:ensemble:feature",
   "allowedTools": [
