@@ -1872,7 +1872,13 @@ function main(argv) {
   }
 
   // `ask-clarifications` posts through the toolchain (async), so it returns a promise of the exit code.
-  if (subcommand === 'ask-clarifications') return require('./interaction-cli').main(['ask-clarifications', ...rest, '--command', 'trd']);
+  if (subcommand === 'ask-clarifications') {
+    // Async: the real exit code lands when the post finishes, after the guard below has set a provisional 0.
+    require('./interaction-cli').main(['ask-clarifications', ...rest, '--command', 'trd']).then((code) => {
+      process.exitCode = code;
+    });
+    return 0;
+  }
 
   const handler = HANDLERS[subcommand];
   if (!handler) {
@@ -1945,8 +1951,5 @@ if (require.main === module) {
   // the consumer saw invalid JSON cut at position 65536. Setting `process.exitCode` instead
   // lets the event loop drain stdout and exit naturally with the same code, so piping and
   // redirecting produce byte-identical output.
-  // `ask-clarifications` is async, so wait for the exit code (a sync result passes straight through).
-  Promise.resolve(main(process.argv.slice(2))).then((code) => {
-    process.exitCode = code;
-  });
+  process.exitCode = main(process.argv.slice(2));
 }

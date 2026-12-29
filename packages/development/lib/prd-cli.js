@@ -364,7 +364,12 @@ function main(argv) {
   }
 
   // `ask-clarifications` posts through the toolchain (async), so it returns a promise of the exit code.
-  if (subcommand === 'ask-clarifications') return require('./interaction-cli').main(['ask-clarifications', ...rest, '--command', 'prd']);
+  if (subcommand === 'ask-clarifications') {
+    require('./interaction-cli').main(['ask-clarifications', ...rest, '--command', 'prd']).then((code) => {
+      process.exitCode = code;
+    });
+    return null; // the guard below must not exit before the post finishes
+  }
 
   const handler = HANDLERS[subcommand];
   if (!handler) {
@@ -388,8 +393,6 @@ function main(argv) {
 module.exports = { runList, runStatus, runMigrateFrontmatter, main };
 
 if (require.main === module) {
-  // `ask-clarifications` is async, so set the exit code instead of exiting before its output drains.
-  Promise.resolve(main(process.argv.slice(2))).then((code) => {
-    process.exitCode = code;
-  });
+  const code = main(process.argv.slice(2));
+  if (code !== null) process.exit(code);
 }
