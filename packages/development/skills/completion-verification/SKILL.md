@@ -24,7 +24,7 @@ Completion logic that trusts self-reported state (bead status, checkbox ticks, `
 | `TRACKING_MODE`   | string | `'beads'` or `'checkbox'` |
 | `ROOT_EPIC_ID`    | string | **Required when `TRACKING_MODE == 'beads'`.** The TRD's root epic bead id |
 | `TRD_TO_BEAD_MAP` | object | **Required when `TRACKING_MODE == 'beads'`.** Map of `taskId -> beadId` built during Scaffold |
-| `SKIP_AC_CHECK`   | boolean | Optional, default `false` (a caller's `--skip-ac-check`). Skips Step 3b; the report is unchanged |
+| `SKIP_AC_CHECK`   | boolean | Optional, default `false` (the caller maps its `--skip-ac-check`). Skips Step 3b; the report is unchanged |
 
 ---
 
@@ -156,7 +156,7 @@ Skipped if `trd.prdReference` is empty/null (no PRD to cross-check).
 Skipped with no report change when `SKIP_AC_CHECK` is true, Step 1 forced a `PARSE-FAILURE`, the PRD did not
 resolve, or no Must REQ has ACs. Read-only: edits no TRD, bead or source and appends no tasks. (Step 3 cannot see an unimplemented AC.)
 
-1. Plan (Must REQs only), with `$AC_UNMET_CLI` = `ac-unmet.js` beside `$TRD_CLI`; add `--skip` when `SKIP_AC_CHECK` is true:
+1. Plan (Must REQs only), with `$AC_UNMET_CLI` = `ac-unmet.js` beside `$TRD_CLI`; when `SKIP_AC_CHECK` is true, do not run this step:
 
    ```bash
    node "$AC_UNMET_CLI" plan "<resolved PRD path>" "<TRD_FILE_PATH>"
@@ -172,7 +172,7 @@ resolve, or no Must REQ has ACs. Read-only: edits no TRD, bead or source and app
        GAP: class=AC-UNMET, req=<REQ-NNN>, ac=<AC-NNN-N>, evidence=<file:line>, reason=<one line>
    ```
 
-   Each gap counts in `gapCount`, so the verdict is `INCOMPLETE`. It is a judgment: clear a false positive with the Step 6 override or `--skip-ac-check`.
+   Each gap counts, so the verdict is `INCOMPLETE`. Clear a false positive with the Step 6 override.
 
 ---
 
@@ -268,7 +268,7 @@ or, when gaps exist:
 **VERDICT: INCOMPLETE (<N> gaps found)**
 ```
 
-The `### AC-UNMET` section appears only when Step 3b emitted gaps (`applyToGapSummary` adds it and the count).
+With Step 3b gaps, `node "$AC_UNMET_CLI" apply <gapSummary.txt> <count> <gaps.json>` prints the new `{gapSummary, gapCount}`; with none, or skipped, change nothing.
 
 The verdict line is always the final line of the report, printed verbatim by the calling command.
 

@@ -113,7 +113,7 @@ function applyToGapSummary(gapSummary, gapCount, gaps) {
 }
 
 /**
- * CLI (JSON on stdout): `plan <prd.md> <trd.md> [--skip]` and `validate <plan.json> <findings.json> <root>`.
+ * CLI (JSON on stdout): `plan <prd.md> <trd.md> [--skip]` and `validate <plan.json> <findings.json> <root>`, `apply <gapSummary.txt> <count> <gaps.json>`.
  * @param {string[]} argv
  * @returns {object}
  */
@@ -130,7 +130,10 @@ function run(argv) {
   if (cmd === 'validate' && a && b && c) {
     return validateFindings(JSON.parse(fs.readFileSync(a, 'utf8')), JSON.parse(fs.readFileSync(b, 'utf8')), { root: c });
   }
-  throw new Error('usage: ac-unmet.js plan <prd.md> <trd.md> [--skip] | validate <plan.json> <findings.json> <root>');
+  if (cmd === 'apply' && a && b && c) {
+    return applyToGapSummary(fs.readFileSync(a, 'utf8'), Number(b), JSON.parse(fs.readFileSync(c, 'utf8')));
+  }
+  throw new Error('usage: ac-unmet.js plan <prd.md> <trd.md> [--skip] | validate <plan.json> <findings.json> <root> | apply <gapSummary.txt> <count> <gaps.json>');
 }
 
 if (require.main === module) {

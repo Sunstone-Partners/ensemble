@@ -131,6 +131,16 @@ describe('CLI the skill calls', () => {
     expect(out.gaps.map((g) => g.ac)).toEqual(['AC-001-2']);
     expect(out.rejected).toHaveLength(1);
   });
+  it('apply folds gaps in and leaves the summary alone when there are none', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-unmet-'));
+    const sum = path.join(dir, 's.txt');
+    const g = path.join(dir, 'g.json');
+    fs.writeFileSync(sum, BASE_SUMMARY);
+    fs.writeFileSync(g, JSON.stringify([{ req: 'REQ-001', ac: 'AC-001-2', evidence: 'src/report.js:6', reason: 'r' }]));
+    expect(JSON.parse(cli('apply', sum, '2', g).stdout).gapCount).toBe(3);
+    fs.writeFileSync(g, '[]');
+    expect(JSON.parse(cli('apply', sum, '2', g).stdout)).toEqual({ gapSummary: BASE_SUMMARY, gapCount: 2 });
+  });
   it('exits non-zero on bad usage', () => {
     expect(cli('bogus').status).toBe(1);
   });
