@@ -8,7 +8,7 @@ Detect the framework and test command, run the suite, and parse pass/fail. On fa
 
 #### Step 4.2: Local Review and Batch Fix
 
-Independent local review of the complete diff, triage, and one batched fix pass -- before any commit, push, or PR creation. Invoke the shared pr-review-cycle skill, located at
+Local review and one batched fix pass before any commit, push, or PR. Invoke the shared pr-review-cycle skill, located at
 packages/development/skills/pr-review-cycle/SKILL.md (via tool-path-resolution),
 in pre-publication (local) mode; it composes pr-review-remediation for the fixes.
 
@@ -27,8 +27,6 @@ Body gate (REQ-002): hand PR_BODY to the pr-review-cycle skill (packages/develop
 
 #### Step 4.4: Remote Review Disposition
 
-After the PR exists, evaluate the head-bound CodeRabbit review and decide whether the run may report success.
-
 PR_URL is the URL PR Creation extracted, or on resume the last `pr:` beadRefs[] entry with the prefix stripped; only a value matching ^https?://\S+/(pull|pullrequest|pullRequests)/[0-9]+$ counts, anything else is "no PR URL". Never proceed with an undefined URL, write `pr:undefined`, or re-run PR Creation.
 
 No PR URL under --foreman: recover it. Find the branch's PR in any state (node $TOOLCHAIN_CLI run host.change-request-list --arg headBranch=<branch>; prefer an open item for <branch>; empty means none), else retry host.change-request-create once with the same body (rebuilt after a resume); either URL continues as With a PR URL. Both fail: REVIEW_STATUS is REVIEW_BLOCKED; write the Foreman artifact below, mutate with setStageOutcome kind failure, detail "no PR URL recorded: create retried", and HALT (Phase 1 retries it).
@@ -45,4 +43,4 @@ Only exactly REVIEW_COMPLETE proceeds to Record Stage Checkpoint (which alone ma
 
 #### Step 4.5: Record Stage Checkpoint
 
-Only reached when Remote Review Disposition's status is REVIEW_COMPLETE or, under --foreman, a PR URL is recorded; a pending or blocked outcome otherwise halts there. Call ISSUE_RUN_INDEX_CLI complete to mark the run completed and release active.lock. On a not-ok result halt and report it.
+Call ISSUE_RUN_INDEX_CLI complete to mark the run completed and release active.lock. On a not-ok result halt and report it.
