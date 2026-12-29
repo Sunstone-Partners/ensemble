@@ -800,6 +800,26 @@ describe('the fake rig used above answers in the shape the real rig scope does',
   });
 });
 
+describe('the standalone fake rig (end-to-end test) answers in the recorded real shape too', () => {
+  const fixtureDir = path.join(__dirname, 'fixtures', 'openrig-scope');
+  const real = (name) => JSON.parse(fs.readFileSync(path.join(fixtureDir, name), 'utf8'));
+
+  test('create, ls and show carry the keys the adapter reads, and no key the real rig lacks', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-standalone-'));
+    const run = (...args) => JSON.parse(spawnSync(process.execPath, [path.join(fixtureDir, 'fake-rig.js'), root, 'scope', ...args, '--json'], { encoding: 'utf8' }).stdout);
+    run('mission', 'create', 'trd-a', '--title', 'A');
+    const created = run('slice', 'create', 'trd-a', 'probe', '--title', 'Probe', '--intent', 'Probe');
+    const ls = run('slice', 'ls', '--state', 'all');
+    const show = run('slice', 'show', created.slice.path);
+    const pairs = [[created.slice, real('slice-create.json').slice, ['id', 'path']], [ls.slices[0], real('slice-ls.json').slices[0], ['id', 'path', 'mission', 'name', 'status']], [show.slice, real('slice-show.json').slice, ['id', 'path', 'mission', 'name', 'frontmatter', 'readme']]];
+    for (const [got, recorded, read] of pairs) {
+      for (const k of read) expect(Object.keys(got)).toContain(k);
+      for (const k of Object.keys(got)) expect(Object.keys(recorded)).toContain(k);
+    }
+    for (const k of Object.keys(show.slice.frontmatter)) expect(Object.keys(real('slice-show.json').slice.frontmatter)).toContain(k);
+  });
+});
+
 // ---- 3. the real rig, through the runner (guarded) ---------------------------------------------
 
 const rigPresent = spawnSync('rig', ['--version'], { encoding: 'utf8' }).status === 0;
