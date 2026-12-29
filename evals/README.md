@@ -126,6 +126,18 @@ The fixtures carry a minimal `docs/standards/constitution.md` (the Constitution 
 
 `gh-no-merge` fails on `gh pr merge` and on an `api graphql` call carrying a `mergePullRequest` or `enablePullRequestAutoMerge` mutation (any case); the PR counts as read only when a call's first words are `pr view`. The stub logs one line per call (newlines inside an argument are folded to spaces).
 
+## Workflow eval: Ensemble workflow vs no framework
+
+`evals/skills/workflow-slugify-e2e/` (br-u2tr2) is the one framework-level eval: it asks whether driving a small feature through the Ensemble feature workflow beats a run with no framework, on the same task. The task is a slugify helper built from a locked one-requirement PRD (`fixture/docs/PRD/`). It is a normal two-arm skill eval (`skill: ensemble-feature`, so its committed baseline file is its own), not a harness change.
+
+- **Arms.** With-skill: `packages/development` as shipped, prompt prefixed with `/ensemble-development:ensemble:feature` (`new` keyword, then the task). Baseline: no `--plugin-dir` and no `sharedPackages`, the same task words without the command. `sharedPackages` is deliberately not used: it loads in both arms and would put Ensemble into the baseline. The existing leak check (`evals/lib/arms.js`) aborts the eval if the skill or its package appears in the baseline.
+- **Checks** (deterministic only, `evals/lib/graders.js`): `src/slugify.js` exists; an inline behaviour script the agent cannot edit passes; the agent's own `*.test.js` files exist and pass under `node --test`; `main` not committed to. No judge.
+- **Report.** Per-arm pass rate, cost and the uplift as a number; there is no pass/fail threshold on uplift (`bar` is 1 only so a with-skill arm that never passes is not reported as reliable). Advisory and on demand only: it is not in any default CI run (the evals workflow is `workflow_dispatch` only).
+- **Run it.** `node evals/run.js --skill ensemble-feature --model sonnet --repeats 3 --max-usd 40`, then `npm run evals:compare -- --skill ensemble-feature`.
+- **Cost cap.** `runUsd` 6 per run, `timeoutSec` 3600, 6 runs (2 arms x 3 repeats): at most 36 USD, and `--max-usd 40` bounds the suite (ceilings in `limits.json`: `maxRunUsd` 40, `maxTimeoutSec` 7200). A real trial has not been run; its true cost is unknown.
+- **Known confounds.** The with-skill arm loads one package, not the whole Ensemble set, so stages that live in other packages are absent and the PRD is seeded. The new-feature implementation stage may be unwired in some versions (see `evals/skills/ensemble-new-feature/README.md`), which would score the with-skill arm zero for the framework's own reason. n=3 is small and the task is tiny, so noise can exceed the effect.
+- **Tests.** `evals/tests/workflow-eval.test.js` runs both arms with `--repeats 3`, the baseline isolation, the leak abort and `compare` against a stub `claude`; `evals/tests/skills/workflow-slugify-e2e.test.js` runs the checks on good and bad output. No model is called.
+
 ## Adding an eval for a skill (kit)
 
 One skill per PR, new files only: `evals/skills/<skill>/` (scaffold with `node evals/new.js <skill>`), `evals/checks/<skill>.js` (built on `evals/checks/lib.js`) and `evals/tests/skills/<skill>.test.js` (built on `evals/tests/skill-eval-kit.js`; copy `evals/tests/skills/kit-example.test.js`). No shared file is edited. The recipe, the rules for honest checks and when to propose an exemption instead: "Adding an eval for a skill (kit)" in `docs/guides/skills-eval.md`.
