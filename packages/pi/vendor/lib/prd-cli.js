@@ -15,6 +15,7 @@
  *   list [--type prd|trd] [--dir <path>]
  *   status <slug> [--type prd|trd] [--dir <path>]
  *   migrate-frontmatter <dir>
+ *   ask-clarifications <doc-path>   (post one needs-you row per open [NEEDS CLARIFICATION] through the `interaction` category; see interaction-cli.js)
  */
 
 const fs = require('fs');
@@ -362,6 +363,9 @@ function main(argv) {
     return 1;
   }
 
+  // `ask-clarifications` posts through the toolchain (async), so it returns a promise of the exit code.
+  if (subcommand === 'ask-clarifications') return require('./interaction-cli').main(['ask-clarifications', ...rest, '--command', 'prd']);
+
   const handler = HANDLERS[subcommand];
   if (!handler) {
     process.stdout.write(JSON.stringify({ error: `Unknown subcommand '${subcommand}'` }) + '\n');
@@ -384,5 +388,8 @@ function main(argv) {
 module.exports = { runList, runStatus, runMigrateFrontmatter, main };
 
 if (require.main === module) {
-  process.exit(main(process.argv.slice(2)));
+  // `ask-clarifications` is async, so set the exit code instead of exiting before its output drains.
+  Promise.resolve(main(process.argv.slice(2))).then((code) => {
+    process.exitCode = code;
+  });
 }

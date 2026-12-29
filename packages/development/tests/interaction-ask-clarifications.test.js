@@ -1,0 +1,240 @@
+/**
+ * OPR.99.0.1 slices 2 and 3: a planning command that finishes with unresolved
+ * `[NEEDS CLARIFICATION]` markers announces them through the `interaction` category.
+ *
+ * Every test runs `interaction-cli ask-clarifications` against a stand-in `rig` on PATH that records
+ * its calls and keeps the queue rows it was asked to create, so "one row per marker", "no row without a
+ * transport" and "no duplicate on rerun" are read off what `rig` was actually asked to do.
+ */
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawnSync } = require('child_process');
+
+const { askClarifications, markerId } = require('../lib/interaction-cli');
+
+const CLI = path.join(__dirname, '..', 'lib', 'interaction-cli.js');
+const posix = process.platform === 'win32' ? describe.skip : describe;
+
+const FAKE_RIG = `#!/usr/bin/env node
+const fs = require('fs');
+const dir = __FAKE_DIR__; // the runner passes an adapter only its declared env, so the dir is baked in
+const args = process.argv.slice(2);
+const rowsFile = dir + '/rows.json';
+const rows = fs.existsSync(rowsFile) ? JSON.parse(fs.readFileSync(rowsFile, 'utf8')) : [];
+fs.appendFileSync(dir + '/calls.log', JSON.stringify({ args, session: process.env.OPENRIG_SESSION_NAME || null }) + '\\n');
+const flag = (name) => { const i = args.indexOf(name); return i === -1 ? null : args[i + 1]; };
+if (args[0] === '--version') { console.log('rig 0.0.0'); process.exit(0); }
+if (args[0] === 'whoami') { console.log('{"sessionName":"seat@rig"}'); process.exit(0); }
+if (args[0] === 'queue' && args[1] === 'create') {
+  const row = { qitemId: 'qitem-' + (rows.length + 1), destinationSession: flag('--destination'), summary: flag('--summary'),
+    humanIntent: flag('--human-intent'), tags: String(flag('--tags') || '').split(','), state: 'pending', body: fs.readFileSync(flag('--body-file'), 'utf8') };
+  rows.push(row);
+  fs.writeFileSync(rowsFile, JSON.stringify(rows));
+  console.log(JSON.stringify(row));
+  process.exit(0);
+}
+if (args[0] === 'queue' && args[1] === 'list') { console.log(JSON.stringify(rows.filter((r) => r.state === 'pending'))); process.exit(0); }
+console.error('fake rig: unexpected ' + args.join(' '));
+process.exit(2);
+`;
+
+const PRD = [
+  '# PRD: Widgets',
+  '',
+  '## Requirements',
+  '',
+  '- REQ-1: Users can order widgets.',
+  '- REQ-2: Payment is taken [NEEDS CLARIFICATION: which payment provider, Stripe or Adyen?]',
+  '- REQ-3: Orders ship [NEEDS CLARIFICATION: to which countries?]',
+  ''
+].join('\n');
+
+let root;
+let binDir;
+let fakeDir;
+let projectDir;
+let doc;
+
+function env(extra = {}) {
+  return {
+    PATH: `${binDir}${path.delimiter}${process.env.PATH}`,
+    HOME: path.join(root, 'home'),
+    XDG_CONFIG_HOME: path.join(root, 'xdg'),
+    OPENRIG_SESSION_NAME: 'build-seat@rig',
+    ENSEMBLE_INTERACTION_DESTINATION: 'owner@external',
+    // A non-interactive run auto-confirms the adapter, as an unattended seat does.
+    CI: 'true',
+    ...extra
+  };
+}
+
+function select(adapter) {
+  fs.mkdirSync(path.join(projectDir, '.ensemble'), { recursive: true });
+  fs.writeFileSync(path.join(projectDir, '.ensemble', 'toolchain.yaml'), adapter ? `interaction: ${adapter}\n` : 'tracker: beads\n');
+}
+
+function calls() {
+  const file = path.join(fakeDir, 'calls.log');
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+}
+const creates = () => calls().filter((c) => c.args[0] === 'queue' && c.args[1] === 'create');
+
+function runCli(extraEnv = {}) {
+  const result = spawnSync(process.execPath, [CLI, 'ask-clarifications', doc, '--project-root', projectDir, '--command', 'create-prd'], {
+    env: env(extraEnv),
+    encoding: 'utf8',
+    timeout: 60000
+  });
+  return { ...result, json: result.stdout ? JSON.parse(result.stdout) : null };
+}
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'interaction-ask-'));
+  binDir = path.join(root, 'bin');
+  fakeDir = path.join(root, 'fake');
+  projectDir = path.join(root, 'project');
+  fs.mkdirSync(binDir, { recursive: true });
+  fs.mkdirSync(fakeDir, { recursive: true });
+  fs.mkdirSync(projectDir, { recursive: true });
+  fs.writeFileSync(path.join(binDir, 'rig'), FAKE_RIG.replace('__FAKE_DIR__', JSON.stringify(fakeDir)), { mode: 0o755 });
+  doc = path.join(projectDir, 'PRD.md');
+  fs.writeFileSync(doc, PRD);
+  select('openrig-queue');
+});
+
+afterEach(() => {
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+posix('halt path with interaction: openrig-queue selected', () => {
+  test('posts one row per marker, signed by OPENRIG_SESSION_NAME, to the operator, and leaves the document alone', () => {
+    const { json, status } = runCli();
+    expect(status).toBe(0);
+    expect(json.status).toBe('posted');
+    expect(json.markers).toBe(2);
+    expect(json.posted).toHaveLength(2);
+
+    const made = creates();
+    expect(made).toHaveLength(2);
+    for (const call of made) {
+      expect(call.session).toBe('build-seat@rig');
+      expect(call.args[call.args.indexOf('--destination') + 1]).toBe('owner@external');
+      expect(call.args[call.args.indexOf('--human-intent') + 1]).toBe('decision');
+    }
+    const rows = JSON.parse(fs.readFileSync(path.join(fakeDir, 'rows.json'), 'utf8'));
+    expect(rows[0].summary).toContain('which payment provider');
+    expect(rows[1].summary).toContain('to which countries');
+    expect(rows[0].tags).toEqual(expect.arrayContaining(['clarification', 'create-prd']));
+    expect(rows[0].body).toContain('Line 6');
+    expect(rows[0].body).toContain('[NEEDS CLARIFICATION: which payment provider, Stripe or Adyen?]');
+
+    // The command never edits or removes a marker, and never waits for an answer.
+    expect(fs.readFileSync(doc, 'utf8')).toBe(PRD);
+  });
+
+  test('puts the body file under ~/.omp, not the system temp directory', () => {
+    runCli();
+    const bodyFlags = creates().map((c) => c.args[c.args.indexOf('--body-file') + 1]);
+    for (const file of bodyFlags) expect(file.startsWith(path.join(root, 'home', '.omp'))).toBe(true);
+  });
+
+  test('a document with no markers posts nothing', () => {
+    fs.writeFileSync(doc, '# PRD\n\nAll resolved.\n');
+    const { json } = runCli();
+    expect(json.status).toBe('no-markers');
+    expect(creates()).toHaveLength(0);
+  });
+
+  test('without OPENRIG_SESSION_NAME nothing is posted (the adapter will not sign as another sender)', () => {
+    const { json, status } = runCli({ OPENRIG_SESSION_NAME: '' });
+    expect(status).toBe(0);
+    expect(json.status).toBe('not-posted');
+    expect(json.error.code).toBe('MISSING_ENV');
+    expect(creates()).toHaveLength(0);
+  });
+
+  test('the destination is the owner unless ENSEMBLE_INTERACTION_DESTINATION says otherwise', () => {
+    runCli({ ENSEMBLE_INTERACTION_DESTINATION: '' });
+    expect(creates()[0].args[creates()[0].args.indexOf('--destination') + 1]).toBe('owner@external');
+  });
+
+  test('the same subcommand is reachable from prd-cli and trd-cli', () => {
+    for (const cli of ['prd-cli.js', 'trd-cli.js']) {
+      fs.rmSync(path.join(fakeDir, 'rows.json'), { force: true });
+      fs.rmSync(path.join(fakeDir, 'calls.log'), { force: true });
+      const result = spawnSync(process.execPath, [path.join(__dirname, '..', 'lib', cli), 'ask-clarifications', doc, '--project-root', projectDir], {
+        env: env({ ENSEMBLE_INTERACTION_DESTINATION: 'lead@rig' }),
+        encoding: 'utf8',
+        timeout: 60000
+      });
+      expect(result.status).toBe(0);
+      expect(JSON.parse(result.stdout).posted).toHaveLength(2);
+      const made = creates();
+      expect(made).toHaveLength(2);
+      expect(made[0].args[made[0].args.indexOf('--destination') + 1]).toBe('lead@rig');
+      expect(made[0].args[made[0].args.indexOf('--tags') + 1]).toContain(cli === 'prd-cli.js' ? 'prd' : 'trd');
+    }
+  });
+});
+
+posix('no transport selected', () => {
+  test('halts on the marker as today: NO_TRANSPORT is handled, nothing is posted, exit 0', () => {
+    select(null);
+    const { json, status, stderr } = runCli();
+    expect(status).toBe(0);
+    expect(json.status).toBe('no-transport');
+    expect(json.markers).toBe(2);
+    expect(creates()).toHaveLength(0);
+    expect(calls()).toHaveLength(0);
+    expect(stderr).toBe('');
+    expect(fs.readFileSync(doc, 'utf8')).toBe(PRD);
+  });
+});
+
+posix('rerun', () => {
+  test('does not post a duplicate for a marker whose row is still open', () => {
+    expect(runCli().json.posted).toHaveLength(2);
+    const second = runCli().json;
+    expect(second.status).toBe('posted');
+    expect(second.posted).toHaveLength(0);
+    expect(second.skipped.map((s) => s.reason)).toEqual(['already-open', 'already-open']);
+    expect(creates()).toHaveLength(2);
+  });
+
+  test('posts only the marker that is new', () => {
+    runCli();
+    fs.writeFileSync(doc, `${PRD}- REQ-4: Returns [NEEDS CLARIFICATION: how many days?]\n`);
+    const third = runCli().json;
+    expect(third.posted).toHaveLength(1);
+    expect(third.skipped).toHaveLength(2);
+    expect(creates()).toHaveLength(3);
+  });
+
+  test('posts again once the earlier row is closed and the marker is still there', () => {
+    runCli();
+    const rowsFile = path.join(fakeDir, 'rows.json');
+    const rows = JSON.parse(fs.readFileSync(rowsFile, 'utf8')).map((r) => ({ ...r, state: 'done' }));
+    fs.writeFileSync(rowsFile, JSON.stringify(rows));
+    expect(runCli().json.posted).toHaveLength(2);
+  });
+
+  test('a marker keeps its id when other text in the document changes', () => {
+    const before = markerId(doc, { question: 'to which countries?', text: 'x' });
+    fs.writeFileSync(doc, `# Retitled\n\n${PRD}`);
+    expect(markerId(doc, { question: 'to which countries?', text: 'y' })).toBe(before);
+  });
+});
+
+describe('interaction-cli', () => {
+  test('an unreadable document is a bad argument, not a crash', async () => {
+    await expect(askClarifications(path.join(os.tmpdir(), 'interaction-ask-missing.md'))).rejects.toMatchObject({ code: 'INVALID_ARG' });
+  });
+
+  test('prints a usage error and exits 1 for an unknown subcommand', () => {
+    const result = spawnSync(process.execPath, [CLI, 'nope'], { encoding: 'utf8' });
+    expect(result.status).toBe(1);
+    expect(JSON.parse(result.stdout).error).toMatch(/Usage/);
+  });
+});

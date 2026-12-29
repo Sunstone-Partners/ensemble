@@ -18,6 +18,7 @@
  *
  * Subcommands:
  *   parse        <trd-path>
+ *   ask-clarifications <doc-path>   (post one needs-you row per open [NEEDS CLARIFICATION] through the `interaction` category; see interaction-cli.js)
  *   scaffold-plan <trd-path>
  *   scaffold-calls <trd-path>
  *   scaffold-dep-args <trd-path> --ids <json | @file>   (id-by-title-prefix map -> tracker.dep-add args)
@@ -1870,6 +1871,9 @@ function main(argv) {
     return 1;
   }
 
+  // `ask-clarifications` posts through the toolchain (async), so it returns a promise of the exit code.
+  if (subcommand === 'ask-clarifications') return require('./interaction-cli').main(['ask-clarifications', ...rest, '--command', 'trd']);
+
   const handler = HANDLERS[subcommand];
   if (!handler) {
     process.stdout.write(
@@ -1941,5 +1945,8 @@ if (require.main === module) {
   // the consumer saw invalid JSON cut at position 65536. Setting `process.exitCode` instead
   // lets the event loop drain stdout and exit naturally with the same code, so piping and
   // redirecting produce byte-identical output.
-  process.exitCode = main(process.argv.slice(2));
+  // `ask-clarifications` is async, so wait for the exit code (a sync result passes straight through).
+  Promise.resolve(main(process.argv.slice(2))).then((code) => {
+    process.exitCode = code;
+  });
 }

@@ -614,6 +614,9 @@
     "handoff-restore.js": [
       "packages/development/lib/handoff-restore.js"
     ],
+    "interaction-cli.js": [
+      "packages/development/lib/interaction-cli.js"
+    ],
     "issue-run-index-cli.js": [
       "packages/development/lib/issue-run-index-cli.js"
     ],

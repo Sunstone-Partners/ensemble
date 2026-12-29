@@ -1,0 +1,245 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * interaction-cli.js -- announce a planning command's unresolved `[NEEDS CLARIFICATION]` markers
+ * through the `interaction` category (OPR.99.0.1 slices 2 and 3).
+ *
+ * A planning command (create-prd, refine-prd, create-trd, refine-trd) finishes with open questions
+ * written into the document as markers. That signal reaches only a person reading the document.
+ * `ask-clarifications <doc>` gives the same markers a second audience: one needs-you row per marker,
+ * posted through the selected `interaction` adapter.
+ *
+ * Subcommands:
+ *   ask-clarifications <doc-path> [--run-id <id>] [--project-root <dir>] [--command <name>]
+ *
+ * What it will not do (the contract in `toolchain/categories/interaction.yaml`):
+ *   - never edit the document or remove, resolve or reword a marker;
+ *   - never wait for an answer;
+ *   - never go around the side-effect gate: it runs `preflight` and `run` from `toolchain-cli`, so a
+ *     missing preflight, an unconfirmed adapter or a missing `OPENRIG_SESSION_NAME` stop the post.
+ *
+ * With no `interaction` adapter selected, or no destination, it posts nothing and says so; the
+ * command's halt on the marker is unchanged. It exits 0 in every case that is not a bad argument,
+ * because a transport that is absent or unreachable must not turn a planning command into a failure.
+ *
+ * Destination: `owner@external` (the owner's decision), or the session id in `ENSEMBLE_INTERACTION_DESTINATION`.
+ *
+ * Contract: prints one JSON object on stdout. Diagnostics go to stderr.
+ */
+
+const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const { findOpenClarifications } = require('./trd-checks');
+const { preflight, run } = require('./toolchain-cli');
+
+const DESTINATION_ENV = 'ENSEMBLE_INTERACTION_DESTINATION';
+// The owner decided (OPR.99.0.1) that an open question goes to the owner. The env var overrides it.
+const DEFAULT_DESTINATION = 'owner@external';
+const OPEN_STATES = 'pending,in-progress,blocked';
+const SUMMARY_LIMIT = 140;
+
+/** A stable id for one marker: the document it is in and the question it asks. */
+function markerId(docPath, clarification) {
+  const basis = `${path.resolve(docPath)}\n${clarification.question || clarification.text}`;
+  return crypto.createHash('sha256').update(basis).digest('hex').slice(0, 12);
+}
+
+function oneLine(text) {
+  return String(text).replace(/\s+/g, ' ').trim();
+}
+
+function summaryFor(docPath, clarification) {
+  const question = oneLine(clarification.question || clarification.text);
+  const head = `Clarification needed in ${path.basename(docPath)}: `;
+  const room = Math.max(20, SUMMARY_LIMIT - head.length);
+  return head + (question.length > room ? `${question.slice(0, room - 1)}…` : question);
+}
+
+function bodyFor(docPath, clarification) {
+  return [
+    `A planning command finished with an open question in ${docPath}.`,
+    '',
+    `Line ${clarification.line}:`,
+    '',
+    `    ${oneLine(clarification.text)}`,
+    '',
+    'The marker is still in the document and stays there. Answering this row does not resolve it:',
+    'resolve it by editing the document (or re-running the refine command with your answer).',
+    ''
+  ].join('\n');
+}
+
+/** Where the body files go: under ~/.omp, never the system temp directory. */
+function bodyDir(env) {
+  const home = (env && env.HOME) || os.homedir();
+  return path.join(home, '.omp', 'ensemble-interaction');
+}
+
+function tagsOf(row) {
+  if (!row) return [];
+  if (Array.isArray(row.tags)) return row.tags.map(String);
+  if (typeof row.tags === 'string') return row.tags.split(',').map((t) => t.trim());
+  return [];
+}
+
+/**
+ * Post one row per unresolved marker in `docPath`, once per marker while its row is open.
+ *
+ * @param {string} docPath
+ * @param {{ctx?:object, runId?:string, command?:string}} [options]
+ * @returns {Promise<{status:string, [key:string]:*}>} `status` is one of: `no-markers`,
+  `no-transport`, `not-posted` (the gate or adapter refused; `error` says why),
+ *   `posted` (at least one row; `posted`, `skipped` and `failed` list the markers).
+ */
+async function askClarifications(docPath, options = {}) {
+  const result = await ask(docPath, options);
+  return { ...result, message: result.message || describe(result) };
+}
+
+/** The one line a command prints for a result. */
+function describe(result) {
+  const count = (list) => (Array.isArray(list) ? list.length : 0);
+  switch (result.status) {
+    case 'posted':
+      return `Posted ${count(result.posted)} open question(s) to the operator's queue` + (count(result.skipped) ? ` (${count(result.skipped)} already open)` : '') + '. The markers stay in the document.';
+    case 'not-posted': {
+      const code = result.error && result.error.code;
+      const hint = code === 'CONFIRMATION_REQUIRED' ? ' Run `toolchain-cli confirm-record interaction.ask` once to allow it.' : '';
+      return `Open questions were not posted (${code || 'error'}).${hint} The markers stand as written.`;
+    }
+    default:
+      return '';
+  }
+}
+
+async function ask(docPath, options = {}) {
+  const ctx = { ...(options.ctx || {}) };
+  ctx.env = ctx.env || process.env;
+  ctx.projectRoot = ctx.projectRoot || process.cwd();
+
+  let markdown;
+  try {
+    markdown = fs.readFileSync(docPath, 'utf8');
+  } catch (error) {
+    const wrapped = new Error(`cannot read ${docPath}: ${error.message}`);
+    wrapped.code = 'INVALID_ARG';
+    throw wrapped;
+  }
+
+  const clarifications = findOpenClarifications(markdown, docPath);
+  if (clarifications.length === 0) return { status: 'no-markers', markers: 0 };
+
+  const destination = String(ctx.env[DESTINATION_ENV] || '').trim() || DEFAULT_DESTINATION;
+
+  const runId = options.runId || `ask-clarifications-${crypto.randomUUID()}`;
+
+  const gate = await preflight(ctx, [], { requires: ['interaction.ask'], runId, nonInteractive: false });
+  if (!gate.ok) {
+    const code = gate.error && gate.error.code;
+    if (code === 'NO_TRANSPORT') {
+      return {
+        status: 'no-transport',
+        markers: clarifications.length,
+        message: 'no interaction adapter is selected; the markers stand as written'
+      };
+    }
+    return { status: 'not-posted', markers: clarifications.length, error: gate.error };
+  }
+
+  // Which markers already have an open row? Asking again would post a duplicate.
+  const listed = await run(ctx, ['interaction.list-open'], { runId, args: { filter: OPEN_STATES } });
+  if (!listed.ok) {
+    return { status: 'not-posted', markers: clarifications.length, error: listed.error };
+  }
+  const openTags = new Set();
+  const rows = listed.data && Array.isArray(listed.data.items) ? listed.data.items : [];
+  for (const row of rows) for (const tag of tagsOf(row)) openTags.add(tag);
+
+  const command = options.command || 'planning';
+  const dir = bodyDir(ctx.env);
+  fs.mkdirSync(dir, { recursive: true });
+
+  const posted = [];
+  const skipped = [];
+  const failed = [];
+  for (const clarification of clarifications) {
+    const id = markerId(docPath, clarification);
+    const markerTag = `marker:${id}`;
+    const entry = { marker: id, line: clarification.line };
+    if (openTags.has(markerTag)) {
+      skipped.push({ ...entry, reason: 'already-open' });
+      continue;
+    }
+    const bodyFile = path.join(dir, `${runId}-${id}.md`);
+    fs.writeFileSync(bodyFile, bodyFor(docPath, clarification));
+    const result = await run(ctx, ['interaction.ask'], {
+      runId,
+      args: {
+        destination,
+        tags: `clarification,${command},${markerTag}`,
+        summary: summaryFor(docPath, clarification),
+        bodyFile
+      }
+    });
+    if (result.ok) {
+      posted.push({ ...entry, id: result.data && result.data.id });
+      openTags.add(markerTag);
+    } else {
+      failed.push({ ...entry, error: result.error });
+      // The gate said no (unconfirmed, missing env); the rest would be refused the same way.
+      break;
+    }
+  }
+
+  if (posted.length === 0 && failed.length > 0) {
+    return { status: 'not-posted', markers: clarifications.length, failed, skipped, error: failed[0].error };
+  }
+  return { status: 'posted', markers: clarifications.length, posted, skipped, failed };
+}
+
+function parseArgs(argv) {
+  const out = { positionals: [], flags: {} };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg.startsWith('--')) {
+      out.flags[arg.slice(2)] = argv[i + 1];
+      i += 1;
+    } else {
+      out.positionals.push(arg);
+    }
+  }
+  return out;
+}
+
+async function main(argv) {
+  const { positionals, flags } = parseArgs(argv);
+  const [subcommand, docPath] = positionals;
+  const fail = (message) => {
+    process.stdout.write(`${JSON.stringify({ error: message })}\n`);
+    return 1;
+  };
+  if (subcommand !== 'ask-clarifications') {
+    return fail('Usage: interaction-cli ask-clarifications <doc-path> [--run-id <id>] [--project-root <dir>] [--command <name>]');
+  }
+  if (!docPath) return fail('ask-clarifications: missing <doc-path>');
+  try {
+    const ctx = flags['project-root'] ? { projectRoot: path.resolve(flags['project-root']) } : {};
+    const result = await askClarifications(docPath, { ctx, runId: flags['run-id'], command: flags.command });
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return 0;
+  } catch (error) {
+    return fail(error.message);
+  }
+}
+
+module.exports = { askClarifications, markerId, main, DESTINATION_ENV, DEFAULT_DESTINATION };
+
+if (require.main === module) {
+  Promise.resolve(main(process.argv.slice(2))).then((code) => {
+    process.exitCode = code;
+  });
+}
