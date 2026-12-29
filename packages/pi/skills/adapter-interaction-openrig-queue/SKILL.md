@@ -42,8 +42,8 @@ This adapter gives the same halt a second audience.
   answered (`rig queue show <qitemId> --full`); reads `humanAnswers`, never
   invents one
 - `interaction.list-open`: every question currently awaiting a decision
-  (`rig queue list --state <filter> --json`, with `filter` set to `pending`), in the
-  order the queue returns them
+  (`rig queue list --state <filter> --all-rigs --limit 1000 --json`, with `filter` set
+  to `pending`), across every rig, in the order the queue returns them
 
 ## What the adapter does
 

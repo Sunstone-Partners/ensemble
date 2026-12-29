@@ -29,6 +29,7 @@
  */
 
 const crypto = require('crypto');
+const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -41,10 +42,36 @@ const DESTINATION_ENV = 'ENSEMBLE_INTERACTION_DESTINATION';
 const DEFAULT_DESTINATION = 'owner@external';
 const OPEN_STATES = 'pending,in-progress,blocked';
 const SUMMARY_LIMIT = 140;
+// How many open rows `interaction.list-open` asks for. It must cover every open row in every rig:
+// the rows this command creates are addressed to `owner@external` (or a session in another rig), and
+// `rig queue list` by default shows only the current rig's active rows, capped at 100. If the answer
+// comes back at the cap it may be cut short, so the command posts nothing rather than guess.
+const LIST_LIMIT = 1000;
 
-/** A stable id for one marker: the document it is in and the question it asks. */
-function markerId(docPath, clarification) {
-  const basis = `${path.resolve(docPath)}\n${clarification.question || clarification.text}`;
+/**
+ * The project root a document belongs to: an explicit `projectRoot`, else the git top level of the
+ * document's own directory, else the working directory. The marker id hashes the path relative to it, so
+ * the same document gets the same id whichever directory the command is run from.
+ */
+function projectRootOf(docPath, explicit) {
+  if (explicit) return path.resolve(explicit);
+  try {
+    const top = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      cwd: path.dirname(path.resolve(docPath)),
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim();
+    if (top) return top;
+  } catch (error) {
+    // not a git checkout: fall through
+  }
+  return process.cwd();
+}
+
+/** A stable id for one marker: the project-relative document path and the question it asks. */
+function markerId(docPath, clarification, projectRoot) {
+  const relative = path.relative(projectRootOf(docPath, projectRoot), path.resolve(docPath)).split(path.sep).join('/');
+  const basis = `${relative}\n${clarification.question || clarification.text}`;
   return crypto.createHash('sha256').update(basis).digest('hex').slice(0, 12);
 }
 
@@ -119,7 +146,7 @@ function describe(result) {
 async function ask(docPath, options = {}) {
   const ctx = { ...(options.ctx || {}) };
   ctx.env = ctx.env || process.env;
-  ctx.projectRoot = ctx.projectRoot || process.cwd();
+  ctx.projectRoot = projectRootOf(docPath, ctx.projectRoot);
 
   let markdown;
   try {
@@ -157,6 +184,14 @@ async function ask(docPath, options = {}) {
   }
   const openTags = new Set();
   const rows = listed.data && Array.isArray(listed.data.items) ? listed.data.items : [];
+  if (rows.length >= LIST_LIMIT) {
+    // Possibly cut short: a duplicate cannot be ruled out, so post nothing.
+    return {
+      status: 'not-posted',
+      markers: clarifications.length,
+      error: { code: 'LIST_TRUNCATED', message: `${rows.length} open rows came back (limit ${LIST_LIMIT}); not posting without knowing which markers are already open` }
+    };
+  }
   for (const row of rows) for (const tag of tagsOf(row)) openTags.add(tag);
 
   const command = options.command || 'planning';
@@ -167,7 +202,7 @@ async function ask(docPath, options = {}) {
   const skipped = [];
   const failed = [];
   for (const clarification of clarifications) {
-    const id = markerId(docPath, clarification);
+    const id = markerId(docPath, clarification, ctx.projectRoot);
     const markerTag = `marker:${id}`;
     const entry = { marker: id, line: clarification.line };
     if (openTags.has(markerTag)) {
@@ -236,7 +271,7 @@ async function main(argv) {
   }
 }
 
-module.exports = { askClarifications, markerId, main, DESTINATION_ENV, DEFAULT_DESTINATION };
+module.exports = { askClarifications, markerId, projectRootOf, main, DESTINATION_ENV, DEFAULT_DESTINATION, LIST_LIMIT };
 
 if (require.main === module) {
   Promise.resolve(main(process.argv.slice(2))).then((code) => {

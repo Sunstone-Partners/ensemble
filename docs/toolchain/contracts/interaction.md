@@ -12,7 +12,7 @@ The `interaction` category defines 3 capabilities: 1 required and 2 optional. An
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `interaction.ask` | required | yes | `destination`, `tags`, `summary`, `bodyFile` | `id`, `delivered`, `destination`, `summary`, `humanIntent` | - | - | Announce a decision the command needs from the operator, and record that it was asked. Must not block for an answer, and must not alter the document under construction. |
 | `interaction.status` | optional | no | `id` | `answered`, `answer`, `state`, `humanIntent`, `humanAnswers` | - | - | Report whether a previously asked question has been answered, without waiting. Used by a resuming command to decide whether to re-ask. |
-| `interaction.list-open` | optional | no | `filter` | `items` | - | - | List questions currently awaiting an operator decision, in the order the queue returns them. `filter` is the queue state(s) to list, comma-separated; pass `pending` for the open ones. Lets a person see every open decision in one place instead of reading each document for markers. |
+| `interaction.list-open` | optional | no | `filter` | `items` | - | - | List questions currently awaiting an operator decision, across every rig (up to 1000 rows), in the order the queue returns them. `filter` is the queue state(s) to list, comma-separated; pass `pending` for the open ones. Lets a person see every open decision in one place instead of reading each document for markers. |
 
 ## Shipped backends and coverage
 
@@ -48,7 +48,7 @@ Report whether a previously asked question has been answered, without waiting. U
 
 ### interaction.list-open
 
-List questions currently awaiting an operator decision, in the order the queue returns them. `filter` is the queue state(s) to list, comma-separated; pass `pending` for the open ones. Lets a person see every open decision in one place instead of reading each document for markers.
+List questions currently awaiting an operator decision, across every rig (up to 1000 rows), in the order the queue returns them. `filter` is the queue state(s) to list, comma-separated; pass `pending` for the open ones. Lets a person see every open decision in one place instead of reading each document for markers.
 
 - Status: optional
 - Side effect: no

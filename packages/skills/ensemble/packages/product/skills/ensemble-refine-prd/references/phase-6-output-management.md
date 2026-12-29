@@ -9,8 +9,8 @@ Save the refined PRD with updated metadata and changelog
 - Update the PRD Health summary: recalculate requirement counts by priority, AC coverage percentage, risk flag count, dependency count
 - Add a changelog entry at the bottom of the PRD: date, version, changes made
 - IF --from-meeting is present in $ARGUMENTS: the changelog entry also notes that this was a meeting-sourced pass and names the meeting if the input included a title/date
-- Save the updated PRD to the same file path (overwrite the original)
-- If a `[NEEDS CLARIFICATION]` marker remains, run `node "$INTERACTION_CLI" ask-clarifications "<PRD path>"` and print its `message` (`$INTERACTION_CLI` is `lib/interaction-cli.js` under `${ENSEMBLE_ROOT}/packages/product` or `packages/development`; skip if absent). It never waits and never edits a marker.
+- Save the updated PRD in place
+- If a `[NEEDS CLARIFICATION]` marker remains, run `node "$INTERACTION_CLI" ask-clarifications "<PRD path>"` and print its `message` (resolve INTERACTION_CLI, RELATIVE_PATH packages/development/lib/interaction-cli.js, via tool-path-resolution; if unresolved, print "Open questions not announced: interaction-cli unavailable"). It never waits and never edits a marker.
 - Print summary: number of changes made, new version, updated readiness score and delta (if applicable)
 - IF --from-meeting is present in $ARGUMENTS: the summary also states the RESOLVABLE_FROM_MEETING count applied and the STILL_OPEN count remaining (nonzero means a live /ensemble:refine-prd pass is still needed)
 

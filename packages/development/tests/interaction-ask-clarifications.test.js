@@ -12,7 +12,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const { askClarifications, markerId } = require('../lib/interaction-cli');
+const { askClarifications, markerId, LIST_LIMIT } = require('../lib/interaction-cli');
 
 const CLI = path.join(__dirname, '..', 'lib', 'interaction-cli.js');
 const posix = process.platform === 'win32' ? describe.skip : describe;
@@ -35,7 +35,12 @@ if (args[0] === 'queue' && args[1] === 'create') {
   console.log(JSON.stringify(row));
   process.exit(0);
 }
-if (args[0] === 'queue' && args[1] === 'list') { console.log(JSON.stringify(rows.filter((r) => r.state === 'pending'))); process.exit(0); }
+if (args[0] === 'queue' && args[1] === 'list') {
+  const padFile = dir + '/pad.json'; // extra open rows, to reach the list cap
+  const pad = fs.existsSync(padFile) ? JSON.parse(fs.readFileSync(padFile, 'utf8')) : [];
+  console.log(JSON.stringify(rows.filter((r) => r.state === 'pending').concat(pad)));
+  process.exit(0);
+}
 console.error('fake rig: unexpected ' + args.join(' '));
 process.exit(2);
 `;
@@ -224,6 +229,43 @@ posix('rerun', () => {
     const before = markerId(doc, { question: 'to which countries?', text: 'x' });
     fs.writeFileSync(doc, `# Retitled\n\n${PRD}`);
     expect(markerId(doc, { question: 'to which countries?', text: 'y' })).toBe(before);
+  });
+});
+
+posix('scope and working directory', () => {
+  const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const askFrom = (cwd, docArg) => {
+    const result = spawnSync(process.execPath, [CLI, 'ask-clarifications', docArg, '--command', 'create-prd'], { cwd, env: env(), encoding: 'utf8', timeout: 60000 });
+    return { ...result, json: result.stdout ? JSON.parse(result.stdout) : null };
+  };
+
+  test('the open-row query covers every rig and a cap well above the default 100', () => {
+    runCli();
+    const list = calls().find((c) => c.args[0] === 'queue' && c.args[1] === 'list');
+    expect(list.args).toEqual(expect.arrayContaining(['--all-rigs', '--limit', String(LIST_LIMIT)]));
+    expect(LIST_LIMIT).toBeGreaterThan(100);
+  });
+
+  test('a list that reaches the cap posts nothing, because a duplicate cannot be ruled out', () => {
+    const pad = Array.from({ length: LIST_LIMIT }, (_, i) => ({ qitemId: `qitem-pad-${i}`, tags: ['other'], state: 'pending' }));
+    fs.writeFileSync(path.join(fakeDir, 'pad.json'), JSON.stringify(pad));
+    const { json } = runCli();
+    expect(json.status).toBe('not-posted');
+    expect(json.error.code).toBe('LIST_TRUNCATED');
+    expect(creates()).toHaveLength(0);
+  });
+
+  test('the same document and question get the same marker id from two working directories, so no duplicate is posted', () => {
+    expect(git(projectDir, 'init', '-q').status).toBe(0);
+    fs.mkdirSync(path.join(projectDir, 'docs'));
+    const nested = path.join(projectDir, 'docs', 'PRD.md');
+    fs.writeFileSync(nested, PRD);
+    const first = askFrom(projectDir, path.join('docs', 'PRD.md'));
+    expect(first.json.posted).toHaveLength(2);
+    const second = askFrom(path.join(projectDir, 'docs'), 'PRD.md');
+    expect(second.json.posted).toHaveLength(0);
+    expect(second.json.skipped).toHaveLength(2);
+    expect(creates()).toHaveLength(2);
   });
 });
 
