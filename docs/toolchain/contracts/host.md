@@ -4,7 +4,7 @@
 
 Contract version: `1.0`
 
-The `host` category defines 9 capabilities: 6 required and 3 optional. An adapter implementing this category must provide every required capability; a command that needs an optional capability the resolved adapter lacks uses the capability's fallback when one is named.
+The `host` category defines 12 capabilities: 6 required and 6 optional. An adapter implementing this category must provide every required capability; a command that needs an optional capability the resolved adapter lacks uses the capability's fallback when one is named.
 
 ## Capabilities
 
@@ -18,6 +18,9 @@ The `host` category defines 9 capabilities: 6 required and 3 optional. An adapte
 | `host.change-request-threads` | optional | no | `id` | `id`, `threads` | - | - | List review comment threads on a change request. Optional, not required: not every shipped host adapter has a PR-comment-thread CLI surface (for example Azure DevOps' `az repos pr` allowlist, TRD-040, has none), and there is no generic cross-tool fallback for review threads, so this carries no `fallback` field. |
 | `host.change-request-reviews` | optional | no | `id` | `id`, `reviewDecision`, `mergeable`, `mergeStateStatus`, `reviews`, `threads` | - | - | Read the review state of a change request: the host's review decision, mergeability, the LATEST decisive review per reviewer with the reviewer's host-reported account type (`authorType`: `Bot` or `User`, never inferred from a name), and the UNRESOLVED review threads (`{path, body}`). Optional, not required: not every host adapter has a review-state CLI surface, and there is no generic cross-tool fallback, so this carries no `fallback` field. A caller that gates on review state (`/ensemble:pr-merge`) MUST fail closed when this resolves `UNAVAILABLE` or returns `ok:false`, never treat it as "no reviews". |
 | `host.change-request-merge` | required | yes | `id`, `method` | `id`, `state` | - | - | Merge a change request once its checks pass. `method` (optional, TRD-2026-8d825f54 PR 9 fix round, item 2) selects the normalized merge strategy (squash\|merge\|rebase). Omitted, it is the repository's `adapters.<id>.mergeMethod` (`.ensemble/toolchain.yaml`), else the adapter's own default: GitHub squashes, Azure DevOps leaves it to the pull request and the repository's policy. Not every adapter supports every method -- an adapter without a given method declared in its own `variants.method` fails the call closed with `NOT_ALLOWED`, never silently falling back to a different strategy or passing the caller's value through unvalidated. When `state` is returned, only `merged` means merged: `closed` is closed without merging, and any other value is not settled yet. An adapter whose tool prints no state returns none: its success says the merge was accepted (a merge queue may still hold it), so a caller confirms with `host.change-request-view`. Adding this as an optional input to an EXISTING capability (not a new capability) needs no contract version bump: `checkCompat`/`checkAdditiveOnly` (`contracts.js`) gate capability-level `required`/removal/addition only, never a capability's own `inputs` list. |
+| `host.change-request-head` | optional | no | `repository`, `id` | `id`, `repository`, `url`, `state`, `baseBranch`, `headSha` | - | - | Read which commit and base branch an open change request has now, for the local CI gate. `repository` is the checkout's `origin` URL; the call fails when the change request belongs to another repository. Returns `repository` as the host names it. Optional, with no fallback: the gate uses the three capabilities marked for it when an adapter declares all of them, and its built-in GitHub calls otherwise. |
+| `host.commit-status-list` | optional | no | `repository`, `commit` | `items` | - | - | List the statuses of a commit, NEWEST FIRST, for the local CI gate: `items` of `{id, context, state, description}`, with `state` one of `success`, `failure`, `error`, `pending` (any other value is passed through and never counts as a success). Optional, with no fallback. |
+| `host.commit-status-create` | optional | yes | `repository`, `commit`, `state`, `context`, `description`, `targetUrl` | `id`, `context`, `state`, `description` | - | - | Post a status on a commit, for the local CI gate, and return it as the host stored it. Optional, with no fallback. |
 | `host.change-request-link-work-item` | optional | yes | `id`, `workItemId` | `id`, `workItemId` | - | - | Link a change request to a tracker work item. Optional: GitHub has no native work-item-linking capability (only Azure DevOps' `az repos pr work-item add` does, TRD-040/TRD-041), and there is no generic cross-tool fallback, so this carries no `fallback` field. |
 
 ## Shipped backends and coverage
@@ -34,6 +37,9 @@ One column per shipped backend. `native` = the backend answers the capability it
 | `host.change-request-threads` | unavailable | native |
 | `host.change-request-reviews` | native | native |
 | `host.change-request-merge` | native | native |
+| `host.change-request-head` | native | unavailable |
+| `host.commit-status-list` | native | unavailable |
+| `host.commit-status-create` | native | unavailable |
 | `host.change-request-link-work-item` | native | unavailable |
 
 ## Details
@@ -116,6 +122,36 @@ Merge a change request once its checks pass. `method` (optional, TRD-2026-8d825f
 - Side effect: yes
 - Inputs: `id`, `method`
 - Outputs: `id`, `state`
+- Fallback: none
+
+### host.change-request-head
+
+Read which commit and base branch an open change request has now, for the local CI gate. `repository` is the checkout's `origin` URL; the call fails when the change request belongs to another repository. Returns `repository` as the host names it. Optional, with no fallback: the gate uses the three capabilities marked for it when an adapter declares all of them, and its built-in GitHub calls otherwise.
+
+- Status: optional
+- Side effect: no
+- Inputs: `repository`, `id`
+- Outputs: `id`, `repository`, `url`, `state`, `baseBranch`, `headSha`
+- Fallback: none
+
+### host.commit-status-list
+
+List the statuses of a commit, NEWEST FIRST, for the local CI gate: `items` of `{id, context, state, description}`, with `state` one of `success`, `failure`, `error`, `pending` (any other value is passed through and never counts as a success). Optional, with no fallback.
+
+- Status: optional
+- Side effect: no
+- Inputs: `repository`, `commit`
+- Outputs: `items`
+- Fallback: none
+
+### host.commit-status-create
+
+Post a status on a commit, for the local CI gate, and return it as the host stored it. Optional, with no fallback.
+
+- Status: optional
+- Side effect: yes
+- Inputs: `repository`, `commit`, `state`, `context`, `description`, `targetUrl`
+- Outputs: `id`, `context`, `state`, `description`
 - Fallback: none
 
 ### host.change-request-link-work-item

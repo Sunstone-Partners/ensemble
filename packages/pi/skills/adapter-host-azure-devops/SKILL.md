@@ -32,6 +32,7 @@ capabilities have been run live -- see `fixtures/README.md` and "Known limits" b
 - `host.change-request-checks`: approximated via a pull request's reviewer vote records (`az repos pr show --id <id> --query "[...reviewers...]"`), NOT true branch-policy evaluations (see "Known limits")
 - `host.change-request-merge`: complete a pull request (`az repos pr update --id <id> --status completed`); `method: squash` adds `--squash true`, `method: merge` adds `--squash false`, `method: rebase` fails closed with `NOT_ALLOWED`, and an omitted `method` uses the configured `mergeMethod`, else leaves the strategy to the pull request and the repository's policy. `state` is `merging` while Azure DevOps is still completing the pull request (see "Known limits")
 - `host.change-request-reviews`: review state, from three `az` reads made by `review-state.js` (see "Known limits")
+- `host.change-request-head`, `host.commit-status-list`, `host.commit-status-create`: for the local CI gate (`commit-status.js`)
 - `host.change-request-link-work-item`: link a pull request to a work item (`az repos pr work-item add --id <id> --work-items <workItemId>`) -- no structured output (see "Known limits")
 
 `host.change-request-threads` is not implemented: no `az repos pr` subcommand in this
@@ -55,7 +56,7 @@ organization=<url> project=<name>`, outside this manifest's concern.
 identical to `adapter-tracker-azure-boards`'s own detect signal (same backing tool family, same
 org/project source).
 
-`binaries: [az, node]`; `node` runs only `review-state.js`. `allowlist: [{bin: az, sub: ["repos pr create", "repos pr show", "repos pr
+`binaries: [az, node]`; `node` runs only this adapter's scripts. `allowlist: [{bin: az, sub: ["repos pr create", "repos pr show", "repos pr
 list", "repos pr update", "repos pr set-vote", "repos pr work-item add", "account show",
 "devops configure", "--version", "extension show"]}]` -- the first eight entries are TRD-040's
 own directed allowlist; `"--version"`/`"extension show"` are two extra entries (beyond
@@ -63,9 +64,7 @@ TRD-040's eight) purely so the `az-installed`/`az-devops-extension-installed` he
 pass `validateAllowlist` (which checks every `health[]` entry's `run`, not only capability
 templates) -- the same convention `adapter-tracker-azure-boards`/`adapter-host-github` both
 use for their own extra health-check-only entries. `"repos pr set-vote"` is declared (per
-TRD-040's own text) but not wired to any capability here: `host.yaml` declares no
-review/vote-shaped capability today, so this entry is reserved for a future one, the same
-"declared but unwired" convention `adapter-host-github` uses for its own unused `"api"` entry.
+TRD-040's own text) but not wired to any capability here: no capability casts a vote.
 
 ## Known limits
 

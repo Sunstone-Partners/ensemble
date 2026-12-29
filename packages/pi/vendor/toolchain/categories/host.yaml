@@ -100,6 +100,38 @@ capabilities:
     required: true
     sideEffect: true
 
+  host.change-request-head:
+    description: >-
+      Read which commit and base branch an open change request has now, for the local CI gate.
+      `repository` is the checkout's `origin` URL; the call fails when the change request belongs
+      to another repository. Returns `repository` as the host names it. Optional, with no fallback:
+      the gate uses the three capabilities marked for it when an adapter declares all of them, and
+      its built-in GitHub calls otherwise.
+    inputs: [repository, id]
+    outputs: [id, repository, url, state, baseBranch, headSha]
+    required: false
+    sideEffect: false
+
+  host.commit-status-list:
+    description: >-
+      List the statuses of a commit, NEWEST FIRST, for the local CI gate: `items` of
+      `{id, context, state, description}`, with `state` one of `success`, `failure`, `error`,
+      `pending` (any other value is passed through and never counts as a success). Optional, with
+      no fallback.
+    inputs: [repository, commit]
+    outputs: [items]
+    required: false
+    sideEffect: false
+
+  host.commit-status-create:
+    description: >-
+      Post a status on a commit, for the local CI gate, and return it as the host stored it.
+      Optional, with no fallback.
+    inputs: [repository, commit, state, context, description, targetUrl]
+    outputs: [id, context, state, description]
+    required: false
+    sideEffect: true
+
   host.change-request-link-work-item:
     description: >-
       Link a change request to a tracker work item. Optional: GitHub has no native

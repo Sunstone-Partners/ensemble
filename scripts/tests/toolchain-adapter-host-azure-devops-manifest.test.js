@@ -51,6 +51,9 @@ const EXPECTED_CAPABILITIES = [
   'host.change-request-checks',
   'host.change-request-merge',
   'host.change-request-reviews',
+  'host.change-request-head',
+  'host.commit-status-list',
+  'host.commit-status-create',
   'host.change-request-link-work-item'
 ];
 
@@ -269,7 +272,7 @@ describe('TRD-040-TEST: Scenario "Allowlist matches the real CLI" -- every allow
     const azAllowlist = manifest.allowlist.find((e) => e.bin === 'az');
 
     for (const [capabilityId, capability] of Object.entries(manifest.capabilities)) {
-      // review-state.js is this adapter's own script; its az calls have their own test file.
+      // these are this adapter's own scripts; their az calls have their own test files.
       if (capability.run[0] === 'node') continue;
       const argvAfterBin = capability.run.slice(1);
       const matchedSub = azAllowlist.sub.find((sub) => {

@@ -31,11 +31,13 @@ allowlist:
       - "devops configure"
       - "--version"
       - "extension show"
-  # This adapter's own review-state.js (`${ADAPTER_DIR}` is the directory this manifest is in). It
-  # starts `az` itself, so the `az` list above does not cover its calls: all of them are reads.
+  # This adapter's own scripts (`${ADAPTER_DIR}` is the directory this manifest is in). They start
+  # `az` themselves, so the `az` list above does not cover their calls. review-state.js only reads;
+  # commit-status.js reads, and `create` posts one commit status.
   - bin: node
     sub:
       - "${ADAPTER_DIR}/review-state.js"
+      - "${ADAPTER_DIR}/commit-status.js"
 
 # Name only (PRD REQ-022/REQ-023), never a literal value. `AZURE_DEVOPS_EXT_PAT` is the one
 # credential the `azure-devops` CLI extension itself documents reading from the environment for
@@ -419,6 +421,37 @@ capabilities:
         mergeStateStatus: "$.mergeStateStatus"
         reviews: "$.reviews"
         threads: "$.threads"
+
+  # What the local CI gate needs (issue #794, part 2). `repository` is the checkout's origin URL:
+  # the script takes the organization, project and repository from it, not from the az defaults.
+  host.change-request-head:
+    run: [node, "${ADAPTER_DIR}/commit-status.js", head, "${repository}", "${id}"]
+    parse:
+      format: json
+      map:
+        id: "$.id"
+        repository: "$.repository"
+        url: "$.url"
+        state: "$.state"
+        baseBranch: "$.baseBranch"
+        headSha: "$.headSha"
+
+  host.commit-status-list:
+    run: [node, "${ADAPTER_DIR}/commit-status.js", list, "${repository}", "${commit}"]
+    parse:
+      format: json
+      map:
+        items: "$.items"
+
+  host.commit-status-create:
+    run: [node, "${ADAPTER_DIR}/commit-status.js", create, "${repository}", "${commit}", "${state}", "${context}", "${description}", "${targetUrl}"]
+    parse:
+      format: json
+      map:
+        id: "$.id"
+        context: "$.context"
+        state: "$.state"
+        description: "$.description"
 
   # az repos pr work-item add --id <id> --work-items <workItemId>: Azure DevOps' own native
   # work-item-linking CLI surface (GitHub has none at all, per `host.yaml`'s own comment on
