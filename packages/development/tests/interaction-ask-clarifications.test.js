@@ -238,3 +238,63 @@ describe('interaction-cli', () => {
     expect(JSON.parse(result.stdout).error).toMatch(/Usage/);
   });
 });
+
+const TRD = [
+  '# TRD: Widgets',
+  '',
+  '## Master Task List',
+  '',
+  '### PR 1: Orders',
+  '',
+  '- [ ] **TRD-001**: Take payment (2h) [NEEDS CLARIFICATION: which payment provider, Stripe or Adyen?]',
+  '- [ ] **TRD-001-TEST**: Test payment (1h)',
+  ''
+].join('\n');
+
+posix('TRD side (create-trd and refine-trd), through trd-cli', () => {
+  const runTrd = (extraEnv = {}) => {
+    const result = spawnSync(process.execPath, [path.join(__dirname, '..', 'lib', 'trd-cli.js'), 'ask-clarifications', doc, '--project-root', projectDir], {
+      env: env(extraEnv),
+      encoding: 'utf8',
+      timeout: 60000
+    });
+    return { ...result, json: JSON.parse(result.stdout) };
+  };
+  beforeEach(() => fs.writeFileSync(doc, TRD));
+
+  test('one row for the TRD marker, signed, tagged trd, marker untouched', () => {
+    const { json, status } = runTrd();
+    expect(status).toBe(0);
+    expect(json.posted).toHaveLength(1);
+    const [call] = creates();
+    expect(call.session).toBe('build-seat@rig');
+    expect(call.args[call.args.indexOf('--tags') + 1]).toContain('trd');
+    expect(fs.readFileSync(doc, 'utf8')).toBe(TRD);
+  });
+
+  test('no transport halts as today: nothing posted, exit 0', () => {
+    select(null);
+    const { json, status } = runTrd();
+    expect(status).toBe(0);
+    expect(json.status).toBe('no-transport');
+    expect(calls()).toHaveLength(0);
+  });
+
+  test('a rerun posts no duplicate', () => {
+    runTrd();
+    const again = runTrd().json;
+    expect(again.posted).toHaveLength(0);
+    expect(again.skipped).toHaveLength(1);
+    expect(creates()).toHaveLength(1);
+  });
+});
+
+describe('the TRD skills run the command from their output phase', () => {
+  const read = (rel) => fs.readFileSync(path.join(__dirname, '..', 'skills', rel), 'utf8');
+  test.each([
+    ['create-trd', 'ensemble-create-trd/references/phase-6-output-management.md'],
+    ['refine-trd', 'ensemble-refine-trd/references/phase-5-output-management.md']
+  ])('%s', (_name, rel) => {
+    expect(read(rel)).toContain('ask-clarifications "<TRD path>"');
+  });
+});

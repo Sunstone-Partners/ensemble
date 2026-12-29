@@ -4,9 +4,10 @@
 
 Write the refined TRD with version history and changelog
 
-- Bump the patch version in frontmatter. Preserve the Document ID and Label unchanged -- never regenerate them on refine (beads and PRD/TRD correlation depend on the stable micro UUID id).
-- Refresh the Acceptance Criteria Traceability matrix from current task annotations, add a changelog entry at the bottom (date, version, changes), and overwrite the same file path.
-- Print summary: changes made, new version, task count delta, hour estimate delta. If the task count changed by more than 20%, include a line recommending /ensemble:configure-team be re-run. This is the only place that recommendation is emitted; expectedOutput declares it, so it has to come from somewhere.
+- Bump the patch version in frontmatter. Preserve the Document ID and Label unchanged -- never regenerate them on refine (correlation uses the stable micro UUID).
+- Refresh the Acceptance Criteria Traceability matrix from current task annotations, add a changelog entry at the bottom (date, version, changes), and overwrite the file.
+- Print: changes, new version, task and hour deltas. If the task count changed by more than 20%, include a line recommending /ensemble:configure-team be re-run. This is the only place that recommendation is emitted.
+- If a `[NEEDS CLARIFICATION]` marker remains, run `node "$INTERACTION_CLI" ask-clarifications "<TRD path>"` (`lib/interaction-cli.js`; skip if absent) and print its `message`.
 
 #### Step 5.2: Implementation Go / No-Go
 
@@ -14,7 +15,7 @@ Close the refinement with an explicit go/no-go decision on implementing the TRD
 
 - This step ALWAYS runs, and it is the last thing this command does. The run does not end on a printed summary.
 - Before asking, confirm the TRD's source PRD is locked: read the PRD at this TRD's `prd_reference` and check its frontmatter `status`. If it is not Locked, say so in the question body -- implementing against an unlocked PRD means the requirements can still move underneath the build.
-- If the source PRD's `version` is higher than the version this TRD was refined against, do NOT offer implementation at all. Report that the PRD moved and that the correct action is /ensemble:create-trd to re-create this TRD from the current PRD. A TRD refined against a PRD that has since changed is a refined copy of the wrong document.
+- If the source PRD's `version` is higher than the version this TRD was refined against, do NOT offer implementation at all. Report that the PRD moved and the correct action is /ensemble:create-trd to re-create this TRD from the current PRD. A TRD refined against a PRD that has since changed is a refined copy of the wrong document.
 - Present the close-out through AskUserQuestion, not prose. Put the design readiness score, its delta, the task count and the hour estimate in the question body, plus any genuine open question the refinement could not settle. A few lines: the person answering has not read the TRD and is not going to.
 - Option 1, and the recommendation: GO. Print the next step as '/ensemble:implement-trd-tasks <trd path>'. Option 2: another refine pass (offer first when the score fell). Option 3: NO-GO, stop here.
 - Do NOT print any implement command before this question is answered, and print it only on the GO branch.
