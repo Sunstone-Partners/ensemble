@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "slice": {
+    "mission": "trd-trd-2026-aaaabbbb-widgets-implement-trd-trd",
+    "name": "05-probe",
+    "id": "OPR.99.0.1.5",
+    "path": "<workspace>/missions/trd-trd-2026-aaaabbbb-widgets-implement-trd-trd/slices/05-probe",
+    "readmePath": "<workspace>/missions/trd-trd-2026-aaaabbbb-widgets-implement-trd-trd/slices/05-probe/SPEC.md",
+    "template": "placeholder"
+  }
+}

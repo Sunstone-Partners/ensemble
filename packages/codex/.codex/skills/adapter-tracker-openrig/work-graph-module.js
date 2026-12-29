@@ -56,7 +56,8 @@ function defaultFetchItems(ctx) {
   const { makeBackend } = require('./openrig-scope.js');
   const env = ctx.env || process.env;
   const missionName = env.ENSEMBLE_OPENRIG_MISSION || '';
-  return async () => makeBackend(env).allItems(missionName);
+  // `scope` names a mission, as it does for work-graph.ready; without it the project's current mission is planned.
+  return async (args) => makeBackend(env).allItems((args && args.scope) || missionName);
 }
 
 async function run(capability, args, ctx = {}) {

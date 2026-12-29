@@ -345,6 +345,9 @@ capabilities:
             id: "$.id"
             title: "$.title"
             status: "$.status"
+            priority:
+              path: "$.priority"
+              optional: true
     timeoutClass: long
 
   work-graph.plan:

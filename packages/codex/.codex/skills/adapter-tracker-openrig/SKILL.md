@@ -39,16 +39,16 @@ work-graph: openrig
 | --- | --- |
 | `tracker.show` / `list` | `rig scope slice ls --state all` + `slice show` |
 | `tracker.create` | `rig scope slice create <mission> <slug>`; mission from `ENSEMBLE_OPENRIG_MISSION` |
-| `tracker.update` | `intent` frontmatter and the `## Intent` section of SPEC.md |
+| `tracker.update` | `title`, `description`, `priority` and `owner` in the slice's `tracker.json`; any other field fails with `INVALID_ARG` |
 | `tracker.close` / `close-with-reason` | `rig scope slice close --in-place --reason delivered` |
 | `tracker.comment` / `comments` | the `## Comments` section of PROGRESS.md (`slice progress --add --section Comments`) |
 | `tracker.dep-add` / `dep-remove` | read-modify-write of `execution.depends_on` via `slice set --execution-depends-on` |
-| `tracker.label` / `label-one` | `labels:` in SPEC.md frontmatter (`rig scope` has no label verb). `tracker.label` takes comma-separated `ids` and `labels` and adds every label to every id (an unknown id changes nothing); `label-one` takes one of each |
-| `tracker.set-status` | `closed` closes in place; `in_progress` is `ensemble_status: in_progress` in SPEC.md frontmatter; `open` clears it |
+| `tracker.label` / `label-one` | `labels` in the slice's `tracker.json` (`rig scope` has no label verb). `tracker.label` takes comma-separated `ids` and `labels` and adds every label to every id (an unknown id changes nothing); `label-one` takes one of each |
+| `tracker.set-status` | `closed` closes in place; `in_progress` is `status: in_progress` in `tracker.json`; `open` clears it |
 | `tracker.sync` | answered natively `{status: synced}` (every write is a file write) |
 | `tracker.stage-export` | answered natively `{text: "", status: unavailable}` |
 | `work-graph.ready` | open slices whose every dependency is closed, in slice order |
-| `work-graph.plan` / `graph-health` | shared `scanWorkGraph` over the slices' edges |
+| `work-graph.plan` / `graph-health` | shared `scanWorkGraph` over the slices' edges; `scope` names the mission, as for `ready` |
 
 ## Environment (names only)
 
@@ -63,9 +63,11 @@ mission `create` writes into and the default scope of list, ready and plan).
 - `tracker.create` needs `ENSEMBLE_OPENRIG_MISSION`; the contract has no mission input. The mission is the TRD: `implement-trd` (slice 4) creates the mission for the TRD and sets this variable, so each TRD task becomes a slice in it.
 - Dependencies are optional. With none recorded, `work-graph.ready` is every open slice in slice order and `work-graph.plan` is that order; recorded `execution.depends_on` edges are honoured, but nothing requires them.
 - `mission graph` is not used: it reads the advisory `depends_on`, not `execution.depends_on`.
-- Labels, the in-progress marker and comments are stored in the slice's own files, so they are
-  visible in git diffs and survive without a daemon.
+- Labels, the in-progress marker, type, priority, owner, a changed title or description and comments are stored in the slice's own files, so they are visible in git diffs and survive without a daemon. The adapter never writes SPEC.md: a plan-approved slice locks it (`approved-spec-by`, `locked-artifacts`). Its own state goes to `tracker.json`, written whole to a temp file and renamed under a `tracker.json.lock` file, so two seats cannot lose each other's update. A label written in SPEC.md frontmatter by `rig` or a person is still shown, merged with those in `tracker.json`.
 - `rig scope slice ls` omits closed slices by default; the adapter always passes `--state all`.
 - Dependencies are within one mission. `rig scope` documents `execution.depends_on` as sibling slice dot-IDs, and `work-graph.ready` and `plan` read one mission at a time, so a dependency on a slice in another mission would never be satisfied (the dependent is never ready). `tracker.dep-add` therefore refuses a cross-mission edge with `INVALID_ARG`; an edge written by hand is reported by `plan` as dangling and keeps its slice out of `ready`.
 - An unreadable `slice.yaml` (any error but "not found") is not treated as "no dependencies": the item carries an `unreadable` message, `work-graph.ready` leaves it out, and the verbs that read or write its dependency edges (`show`, `dep-add`, `dep-remove`) fail with `UNREADABLE`. `work-graph.plan` also leaves it out, so a slice that depends on it is reported as dangling. A slice with no `slice.yaml` at all has no edges.
-- A description is stored in the `## Intent` section of SPEC.md. A line of it that would end the section on read (a `##` heading line or a line of only `---`) is written with a leading backslash, which Markdown renders as the literal text, and read back without it, so a description round-trips exactly.
+- A description set at `create` or `update` is stored in `tracker.json` and read back exactly (JSON, no escaping). A slice made by `rig scope` shows the `## Intent` section of its SPEC.md when `tracker.json` has none.
+- `work-graph.plan` returns `items` in dependency order plus `orderingSource`, `dependencyAware` and `findings`. The beads adapter returns bv's first track (`plan.tracks[0].items`) and omits those three fields, so callers read `data.items` only. `work-graph.ready` returns every ready slice, where beads returns the first track.
+- Absent optional capabilities: `tracker.create-detailed`, `update-detailed` and `find-by-key`. Callers that gate on them (findings-as-beads, external-key dedupe) are off with this adapter, and no error says so.
+- `readItem` runs `rig scope slice show` once per slice, so listing a mission with N slices is N+1 calls. Fine for a TRD's few dozen tasks.
