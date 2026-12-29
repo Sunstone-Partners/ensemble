@@ -36,6 +36,7 @@ const path = require('path');
 
 const { findOpenClarifications } = require('./trd-checks');
 const { preflight, run } = require('./toolchain-cli');
+const { isValidRunId, invalidRunIdMessage } = require('./toolchain/run-id');
 
 const DESTINATION_ENV = 'ENSEMBLE_INTERACTION_DESTINATION';
 // The owner decided (OPR.99.0.1) that an open question goes to the owner. The env var overrides it.
@@ -168,6 +169,11 @@ async function ask(docPath, options = {}) {
   const destination = String(ctx.env[DESTINATION_ENV] || '').trim() || DEFAULT_DESTINATION;
 
   const runId = options.runId || `ask-clarifications-${crypto.randomUUID()}`;
+  // The run id becomes part of a file name below, so it is checked here, before anything runs or is
+  // written, and not left to `preflight` happening to reject it first.
+  if (!isValidRunId(runId)) {
+    return { status: 'not-posted', markers: clarifications.length, error: { code: 'INVALID_RUN_ID', message: invalidRunIdMessage(runId) } };
+  }
 
   const gate = await preflight(ctx, [], { requires: ['interaction.ask'], runId, nonInteractive: false });
   if (!gate.ok) {
@@ -216,6 +222,7 @@ async function ask(docPath, options = {}) {
       skipped.push({ ...entry, reason: 'already-open' });
       continue;
     }
+    // `runId` was validated above (`isValidRunId`: no separators, no dots), so this stays inside `dir`.
     const bodyFile = path.join(dir, `${runId}-${id}.md`);
     fs.writeFileSync(bodyFile, bodyFor(docPath, clarification));
     const result = await run(ctx, ['interaction.ask'], {
