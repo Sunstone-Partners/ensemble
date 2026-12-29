@@ -41,6 +41,7 @@
     "adapter-test-runner-default": "skills/adapter-test-runner-default/SKILL.md",
     "adapter-tracker-beads": "skills/adapter-tracker-beads/SKILL.md",
     "adapter-tracker-kata": "skills/adapter-tracker-kata/SKILL.md",
+    "adapter-tracker-openrig": "skills/adapter-tracker-openrig/SKILL.md",
     "completion-verification": "skills/completion-verification/SKILL.md",
     "docs-config-discovery": "skills/docs-config-discovery/SKILL.md",
     "ensemble-analyze-complexity": "skills/ensemble-analyze-complexity/SKILL.md",
@@ -1287,6 +1288,10 @@
       "optional": []
     },
     "adapter-tracker-kata": {
+      "required": [],
+      "optional": []
+    },
+    "adapter-tracker-openrig": {
       "required": [],
       "optional": []
     },

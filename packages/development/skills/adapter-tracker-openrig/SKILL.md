@@ -1,0 +1,68 @@
+---
+name: adapter-tracker-openrig
+description: "OpenRig tracker and work-graph adapter: missions are TRDs, slices are tasks, backed by `rig scope`. Explicitly selected only, never auto-detected; loaded by the toolchain resolver, not invoked by name."
+---
+
+# OpenRig Tracker Adapter
+
+Adapter (`adapter: openrig`) for the toolchain `tracker` and `work-graph` categories, backed by
+`rig scope` (OpenRig missions and slices). It lets a project run planning and implementation with
+no `.beads/` directory and no `br` or `bv` on PATH. It is a skill directory, not a command: the
+resolver loads `adapter.yaml` and runs capabilities through `lib/toolchain/runner.js`.
+
+Selection is explicit only: `toolchain.default.yaml` keeps `tracker: beads` and `detect: []` is
+empty. A project selects it with:
+
+```yaml
+# .ensemble/toolchain.yaml
+tracker: openrig
+work-graph: openrig
+```
+
+## Model
+
+| Ensemble | OpenRig |
+| --- | --- |
+| TRD | a mission |
+| task | a slice (id = the slice dot-ID, e.g. `OPR.99.0.1.3`; unchanged when the slice closes) |
+| dependency | `execution.depends_on` in the slice's `slice.yaml` |
+| closed | `rig scope slice close --in-place` (status `done`; never moved to `closed/`) |
+
+`tracker.*` capabilities must be argv, so they run `node ${ADAPTER_DIR}/openrig-scope.js <verb>`
+(same pattern as `adapter-docs-site-folder`), which calls `rig scope ... --json`.
+`work-graph.plan` and `work-graph.graph-health` run in-process in `work-graph-module.js`;
+`work-graph.ready` is `openrig-scope.js ready`.
+
+## Vocabulary
+
+| Capability | Backing |
+| --- | --- |
+| `tracker.show` / `list` | `rig scope slice ls --state all` + `slice show` |
+| `tracker.create` | `rig scope slice create <mission> <slug>`; mission from `ENSEMBLE_OPENRIG_MISSION` |
+| `tracker.update` | `intent` frontmatter and the `## Intent` section of SPEC.md |
+| `tracker.close` / `close-with-reason` | `rig scope slice close --in-place --reason delivered` |
+| `tracker.comment` / `comments` | the `## Comments` section of PROGRESS.md (`slice progress --add --section Comments`) |
+| `tracker.dep-add` / `dep-remove` | read-modify-write of `execution.depends_on` via `slice set --execution-depends-on` |
+| `tracker.label` / `label-one` | `labels:` in SPEC.md frontmatter (`rig scope` has no label verb) |
+| `tracker.set-status` | `closed` closes in place; `in_progress` is `ensemble_status: in_progress` in SPEC.md frontmatter; `open` clears it |
+| `tracker.sync` | answered natively `{status: synced}` (every write is a file write) |
+| `tracker.stage-export` | answered natively `{text: "", status: unavailable}` |
+| `work-graph.ready` | open slices whose every dependency is closed, in slice order |
+| `work-graph.plan` / `graph-health` | shared `scanWorkGraph` over the slices' edges |
+
+## Environment (names only)
+
+`ENSEMBLE_OPENRIG_BIN` (the rig binary, default `rig`), `ENSEMBLE_OPENRIG_WORKSPACE` (passed as
+`rig scope --workspace`), `OPENRIG_WORK_ROOT` (read by rig), `ENSEMBLE_OPENRIG_MISSION` (the
+mission `create` writes into and the default scope of list, ready and plan).
+
+## Known limits
+
+- A closed task cannot be reopened: `rig scope` has no reopen verb, so `set-status open` on a
+  closed item is `INVALID_ARG`.
+- `tracker.create` needs `ENSEMBLE_OPENRIG_MISSION`; the contract has no mission input. The mission is the TRD: `implement-trd` (slice 4) creates the mission for the TRD and sets this variable, so each TRD task becomes a slice in it.
+- Dependencies are optional. With none recorded, `work-graph.ready` is every open slice in slice order and `work-graph.plan` is that order; recorded `execution.depends_on` edges are honoured, but nothing requires them.
+- `mission graph` is not used: it reads the advisory `depends_on`, not `execution.depends_on`.
+- Labels, the in-progress marker and comments are stored in the slice's own files, so they are
+  visible in git diffs and survive without a daemon.
+- `rig scope slice ls` omits closed slices by default; the adapter always passes `--state all`.

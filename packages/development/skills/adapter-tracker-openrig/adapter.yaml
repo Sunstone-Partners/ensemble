@@ -1,0 +1,351 @@
+adapter: openrig
+version: "1.0.0"
+
+# OPR.99.0.1 slice 1: the `tracker` and `work-graph` categories over OpenRig missions and slices.
+# A mission is a TRD, a slice is a task (id = the slice dot-ID), `slice.yaml`
+# `execution.depends_on` holds the dependency edges. Every tracker.* capability runs
+# `openrig-scope.js` (argv runner; tracker.* cannot be in-process), which calls `rig scope`; the
+# work-graph plan and health run in-process in `work-graph-module.js`. Explicitly selected only:
+# `toolchain.default.yaml` keeps `tracker: beads` and `detect: []` is empty, as for kata.
+# Prose rationale and the capability table live in SKILL.md.
+
+categories:
+  - tracker
+  - work-graph
+
+contract:
+  tracker: "1.1"
+  work-graph: "2.0"
+
+binaries:
+  - node
+
+allowlist:
+  - bin: node
+    sub:
+      - "${ADAPTER_DIR}/openrig-scope.js"
+      - "--version"
+
+env:
+  - ENSEMBLE_OPENRIG_BIN
+  - ENSEMBLE_OPENRIG_WORKSPACE
+  - ENSEMBLE_OPENRIG_MISSION
+  - OPENRIG_WORK_ROOT
+  - OPENRIG_HOME
+
+health:
+  - id: node-installed
+    run: ["node", "--version"]
+    timeoutMs: 5000
+  - id: openrig-scope
+    run: ["node", "${ADAPTER_DIR}/openrig-scope.js", "health"]
+    timeoutMs: 30000
+
+detect: []
+
+timeouts:
+  short: 60000
+  long: 120000
+
+capabilities:
+  tracker.show:
+    run:
+      - node
+      - "${ADAPTER_DIR}/openrig-scope.js"
+      - show
+      - "--id"
+      - "${id}"
+    parse:
+      format: json
+      root: "$"
+      map:
+        id: "$.id"
+        title: "$.title"
+        description:
+          path: "$.description"
+          optional: true
+        type:
+          path: "$.type"
+          default: "task"
+        status: "$.status"
+        labels:
+          path: "$.labels"
+          default: []
+      statusMap:
+        open: open
+        in_progress: in_progress
+        closed: closed
+    timeoutClass: short
+
+  tracker.list:
+    run:
+      - node
+      - "${ADAPTER_DIR}/openrig-scope.js"
+      - list
+      - "--filter"
+      - "${filter}"
+    variants:
+      filter:
+        "*": ["node", "${ADAPTER_DIR}/openrig-scope.js", "list", "--filter", "${filter}"]
+    parse:
+      format: json
+      root: "$"
+      map: {}
+      arrayMap:
+        items:
+          source: "$.items"
+          item:
+            id: "$.id"
+            title: "$.title"
+            status: "$.status"
+            labels:
+              path: "$.labels"
+              default: []
+    timeoutClass: long
+
+  tracker.create:
+    run:
+      - node
+      - "${ADAPTER_DIR}/openrig-scope.js"
+      - create
+      - "--title"
+      - "${title}"
+      - "--description"
+      - "${description}"
+    parse:
+      format: json
+      root: "$"
+      map:
+        id: "$.id"
+    timeoutClass: short
+
+  tracker.update:
+    run:
+      - node
+      - "${ADAPTER_DIR}/openrig-scope.js"
+      - update
+      - "--id"
+      - "${id}"
+      - "--fields"
+      - "${fields}"
+    parse:
+      format: json
+      root: "$"
+      map:
+        id: "$.id"
+    timeoutClass: short
+
+  tracker.close:
+    run:
+      - node
+      - "${ADAPTER_DIR}/openrig-scope.js"
+      - close
+      - "--id"
+      - "${id}"
+    parse:
+      format: json
+      root: "$"
+      map:
+        id: "$.id"
+        status: "$.status"
+    timeoutClass: short
+
+  tracker.close-with-reason:
+    run:
+      - node
+      - "${ADAPTER_DIR}/openrig-scope.js"
+      - close
+      - "--id"
+      - "${id}"
+      - "--reason"
+      - "${reason}"
+      - "--commit"
+      - "${commit}"
+    parse:
+      format: json
+      root: "$"
+      map:
+        id: "$.id"
+        status: "$.status"
+    timeoutClass: short
+
+  tracker.comment:
+    run:
+      - node
+      - "${ADAPTER_DIR}/openrig-scope.js"
+      - comment
+      - "--id"
+      - "${id}"
+      - "--text"
+      - "${text}"
+    parse:
+      format: json
+      root: "$"
+      map:
+        id: "$.id"
+    timeoutClass: short
+
+  tracker.comments:
+    run:
+      - node
+      - "${ADAPTER_DIR}/openrig-scope.js"
+      - comments
+      - "--id"
+      - "${id}"
+    parse:
+      format: json
+      root: "$"
+      map:
+        comments:
+          path: "$.comments"
+          default: []
+        comments_truncated:
+          path: "$.comments_truncated"
+          optional: true
+    timeoutClass: short
+
+  tracker.dep-add:
+    run:
+      - node
+      - "${ADAPTER_DIR}/openrig-scope.js"
+      - dep-add
+      - "--id"
+      - "${id}"
+      - "--depends-on"
+      - "${dependsOnId}"
+    parse:
+      format: json
+      root: "$"
+      map:
+        id: "$.id"
+    timeoutClass: short
+
+  tracker.dep-remove:
+    run:
+      - node
+      - "${ADAPTER_DIR}/openrig-scope.js"
+      - dep-remove
+      - "--id"
+      - "${id}"
+      - "--depends-on"
+      - "${dependsOnId}"
+    parse:
+      format: json
+      root: "$"
+      map:
+        id: "$.id"
+    timeoutClass: short
+
+  tracker.label:
+    run:
+      - node
+      - "${ADAPTER_DIR}/openrig-scope.js"
+      - label-one
+      - "--id"
+      - "${ids}"
+      - "--label"
+      - "${labels}"
+    parse:
+      format: json
+      root: "$"
+      map:
+        id: "$.id"
+        label: "$.label"
+    timeoutClass: short
+
+  tracker.label-one:
+    run:
+      - node
+      - "${ADAPTER_DIR}/openrig-scope.js"
+      - label-one
+      - "--id"
+      - "${id}"
+      - "--label"
+      - "${label}"
+    parse:
+      format: json
+      root: "$"
+      map:
+        id: "$.id"
+        labels:
+          path: "$.labels"
+          default: []
+    timeoutClass: short
+
+  tracker.set-status:
+    run:
+      - node
+      - "${ADAPTER_DIR}/openrig-scope.js"
+      - set-status
+      - "--id"
+      - "${id}"
+      - "--status"
+      - "${status}"
+    parse:
+      format: json
+      root: "$"
+      map:
+        id: "$.id"
+        status: "$.status"
+    variants:
+      status:
+        open: ["node", "${ADAPTER_DIR}/openrig-scope.js", "set-status", "--id", "${id}", "--status", "open"]
+        in_progress: ["node", "${ADAPTER_DIR}/openrig-scope.js", "set-status", "--id", "${id}", "--status", "in_progress"]
+        closed: ["node", "${ADAPTER_DIR}/openrig-scope.js", "set-status", "--id", "${id}", "--status", "closed"]
+    timeoutClass: short
+
+  tracker.sync:
+    run:
+      - node
+      - "${ADAPTER_DIR}/openrig-scope.js"
+      - sync
+    parse:
+      format: json
+      root: "$"
+      map:
+        status: "$.status"
+    timeoutClass: short
+
+  tracker.stage-export:
+    run:
+      - node
+      - "${ADAPTER_DIR}/openrig-scope.js"
+      - stage-export
+    parse:
+      format: json
+      root: "$"
+      map:
+        text: "$.text"
+        status: "$.status"
+    timeoutClass: short
+
+  work-graph.ready:
+    run:
+      - node
+      - "${ADAPTER_DIR}/openrig-scope.js"
+      - ready
+    variants:
+      scope:
+        "*": ["node", "${ADAPTER_DIR}/openrig-scope.js", "ready", "--scope", "${scope}"]
+    parse:
+      format: json
+      root: "$"
+      map: {}
+      arrayMap:
+        items:
+          source: "$.items"
+          item:
+            id: "$.id"
+            title: "$.title"
+            status: "$.status"
+    timeoutClass: long
+
+  work-graph.plan:
+    module: work-graph-module.js
+    export: run
+    timeoutClass: long
+
+  work-graph.graph-health:
+    module: work-graph-module.js
+    export: run
+    timeoutClass: long

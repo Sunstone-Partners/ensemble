@@ -1,0 +1,411 @@
+#!/usr/bin/env node
+'use strict';
+
+/**
+ * OpenRig tracker backend (OPR.99.0.1 slice 1): the `tracker` and `work-graph` capabilities over
+ * `rig scope`. A mission is a TRD, a slice is a task, and a slice's `slice.yaml`
+ * `execution.depends_on` holds the dependency edges. Task id = the slice dot-ID (`OPR.99.0.1.3`),
+ * which does not change when a slice is closed in place.
+ *
+ * Run by `adapter.yaml` as `node ${ADAPTER_DIR}/openrig-scope.js <verb> [--flag value ...]`: every
+ * verb prints one JSON document on stdout and exits 0, or prints the reason on stderr and exits 1.
+ * `work-graph-module.js` requires this file for the in-process plan/graph-health capabilities.
+ *
+ * Where `rig scope` has no verb, this file edits the slice's own files:
+ *   - comments   -> `## Comments` section of PROGRESS.md (via `rig scope slice progress --add`)
+ *   - labels     -> `labels:` in SPEC.md frontmatter
+ *   - in_progress -> `ensemble_status: in_progress` in SPEC.md frontmatter
+ *   - title / description -> `intent:` frontmatter and the `## Intent` section of SPEC.md
+ *
+ * Environment (names only): ENSEMBLE_OPENRIG_BIN (the rig binary, default `rig`),
+ * ENSEMBLE_OPENRIG_WORKSPACE (passed as `rig scope --workspace`), OPENRIG_WORK_ROOT (read by rig
+ * itself), ENSEMBLE_OPENRIG_MISSION (the mission `create` writes into and the default listing scope).
+ */
+
+const fs = require('fs');
+const path = require('path');
+const { execFileSync } = require('child_process');
+
+class ScopeError extends Error {
+  constructor(message, code) {
+    super(message);
+    this.name = 'ScopeError';
+    this.code = code || 'SCOPE_FAILED';
+  }
+}
+
+/** Build a `rig scope ... --json` caller. `exec` is injectable so tests need no rig binary. */
+function makeRig(env = process.env, exec = execFileSync) {
+  const bin = env.ENSEMBLE_OPENRIG_BIN || 'rig';
+  return function rig(args) {
+    const argv = ['scope'];
+    if (env.ENSEMBLE_OPENRIG_WORKSPACE) argv.push('--workspace', env.ENSEMBLE_OPENRIG_WORKSPACE);
+    argv.push(...args, '--json');
+    let out;
+    try {
+      out = exec(bin, argv, { encoding: 'utf8', env, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (err) {
+      const stdout = err && err.stdout ? String(err.stdout) : '';
+      let detail;
+      try {
+        const parsed = JSON.parse(stdout);
+        detail = parsed && parsed.error ? [parsed.error.fact, parsed.error.consequence].filter(Boolean).join(' ') : '';
+      } catch {
+        detail = stdout.trim();
+      }
+      const stderr = err && err.stderr ? String(err.stderr).trim() : '';
+      throw new ScopeError(`rig ${argv.slice(0, 3).join(' ')} failed: ${detail || stderr || err.message}`);
+    }
+    let doc;
+    try {
+      doc = JSON.parse(out);
+    } catch (e) {
+      throw new ScopeError(`rig scope output is not JSON: ${e.message}`, 'BAD_OUTPUT');
+    }
+    if (doc && doc.ok === false) {
+      const e = doc.error || {};
+      throw new ScopeError([e.fact, e.consequence].filter(Boolean).join(' ') || 'rig scope refused');
+    }
+    return doc;
+  };
+}
+
+// ---- pure helpers -----------------------------------------------------------------------------
+
+function slugify(title) {
+  const slug = String(title || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+    .replace(/-+$/g, '');
+  return slug || 'task';
+}
+
+/** `execution.depends_on` from slice.yaml text: inline `[a, "b"]` or a block list under the key. */
+function parseDependsOn(yamlText) {
+  const lines = String(yamlText || '').split(/\r?\n/);
+  let inExecution = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^execution:\s*$/.test(line)) {
+      inExecution = true;
+      continue;
+    }
+    if (inExecution && /^\S/.test(line) && !/^\s*#/.test(line)) inExecution = false;
+    if (!inExecution) continue;
+    const inline = line.match(/^\s+depends_on:\s*\[(.*)\]\s*(?:#.*)?$/);
+    if (inline) {
+      return inline[1]
+        .split(',')
+        .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+        .filter(Boolean);
+    }
+    if (/^\s+depends_on:\s*$/.test(line)) {
+      const ids = [];
+      for (let j = i + 1; j < lines.length; j++) {
+        const item = lines[j].match(/^\s+-\s*["']?([^"'\s#]+)["']?\s*(?:#.*)?$/);
+        if (!item) break;
+        ids.push(item[1]);
+      }
+      return ids;
+    }
+  }
+  return [];
+}
+
+/** The text of one `## Heading` section, without the heading. */
+function section(markdown, heading) {
+  const lines = String(markdown || '').split(/\r?\n/);
+  const start = lines.findIndex((l) => l.trim() === `## ${heading}`);
+  if (start === -1) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^## /.test(lines[i]) || /^---\s*$/.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(start + 1, end).join('\n').trim();
+}
+
+/** Comment rows of a PROGRESS.md `## Comments` section: `- [ ] text` / `- [x] text` / `- text`. */
+function parseComments(progressMarkdown) {
+  const body = section(progressMarkdown, 'Comments');
+  if (!body) return [];
+  return body
+    .split(/\r?\n/)
+    .map((l) => l.match(/^\s*-\s+(?:\[[ xX]\]\s+)?(.*\S)\s*$/))
+    .filter(Boolean)
+    .map((m) => ({ text: m[1] }));
+}
+
+/** Normalized lifecycle status of a slice's frontmatter. */
+function statusOf(frontmatter) {
+  if (frontmatter.status === 'done') return 'closed';
+  if (frontmatter.ensemble_status === 'in_progress') return 'in_progress';
+  return 'open';
+}
+
+function toItem(slice, dependsOn, markdown) {
+  const fm = slice.frontmatter || {};
+  const item = {
+    id: slice.id,
+    title: String(fm.intent || slice.name || slice.id),
+    type: 'task',
+    status: statusOf(fm),
+    labels: Array.isArray(fm.labels) ? fm.labels.map(String) : [],
+    dependencies: dependsOn.map((id) => ({ id, type: 'blocks' })),
+  };
+  const description = section(markdown, 'Intent');
+  if (description) item.description = description;
+  return item;
+}
+
+/** Replace or insert `key: value` inside the leading `---` frontmatter block. */
+function setFrontmatterLine(text, key, rendered) {
+  const lines = String(text).split('\n');
+  if (lines[0] !== '---') throw new ScopeError('SPEC.md has no frontmatter block', 'BAD_SPEC');
+  const close = lines.indexOf('---', 1);
+  if (close === -1) throw new ScopeError('SPEC.md frontmatter is not closed', 'BAD_SPEC');
+  const keyRe = new RegExp(`^${key}:`);
+  const at = lines.slice(1, close).findIndex((l) => keyRe.test(l));
+  if (rendered === null) {
+    if (at !== -1) lines.splice(at + 1, 1);
+  } else if (at !== -1) {
+    lines[at + 1] = `${key}: ${rendered}`;
+  } else {
+    lines.splice(close, 0, `${key}: ${rendered}`);
+  }
+  return lines.join('\n');
+}
+
+/** Replace the body of `## Intent`, keeping the heading and everything after it. */
+function setIntentSection(text, description) {
+  const lines = String(text).split('\n');
+  const start = lines.findIndex((l) => l.trim() === '## Intent');
+  if (start === -1) return text;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^## /.test(lines[i]) || /^---\s*$/.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  return [...lines.slice(0, start + 1), '', String(description).trim(), '', ...lines.slice(end)].join('\n');
+}
+
+// ---- the backend ------------------------------------------------------------------------------
+
+function makeBackend(env = process.env, exec = execFileSync) {
+  const rig = makeRig(env, exec);
+  const mission = () => env.ENSEMBLE_OPENRIG_MISSION || '';
+
+  function findSlice(id) {
+    if (!id) throw new ScopeError('an id is required', 'INVALID_ARG');
+    const doc = rig(['slice', 'ls', '--state', 'all']);
+    const hit = (doc.slices || []).find((s) => s.id === id);
+    if (!hit) throw new ScopeError(`no slice with id '${id}'`, 'NOT_FOUND');
+    return hit;
+  }
+
+  function readItem(entry) {
+    const doc = rig(['slice', 'show', entry.path]);
+    const slice = doc.slice;
+    let yamlText;
+    try {
+      yamlText = fs.readFileSync(path.join(entry.path, 'slice.yaml'), 'utf8');
+    } catch {
+      yamlText = '';
+    }
+    return { item: toItem(slice, parseDependsOn(yamlText), slice.readme), slice };
+  }
+
+  const show = (id) => readItem(findSlice(id)).item;
+
+  function allItems(missionName) {
+    const doc = rig(['slice', 'ls', '--state', 'all', ...(missionName ? ['--mission', missionName] : [])]);
+    return (doc.slices || []).map((s) => readItem(s).item);
+  }
+
+  function list(filter, missionName) {
+    const wanted = !filter || filter === 'open' ? ['open', 'in_progress'] : filter === 'all' ? null : [filter];
+    let items = allItems(missionName || mission());
+    if (wanted && !String(filter || '').startsWith('label:')) items = items.filter((i) => wanted.includes(i.status));
+    if (String(filter || '').startsWith('label:')) {
+      const label = filter.slice(6);
+      items = items.filter((i) => i.labels.includes(label));
+    }
+    return { items };
+  }
+
+  function create(title, description) {
+    const m = mission();
+    if (!m) throw new ScopeError('ENSEMBLE_OPENRIG_MISSION must name the mission a new task is created in', 'INVALID_ARG');
+    if (!title) throw new ScopeError('a title is required', 'INVALID_ARG');
+    const doc = rig(['slice', 'create', m, slugify(title), '--title', title, '--intent', title]);
+    const entry = { path: doc.slice.path, id: doc.slice.id };
+    if (description) writeSpec(entry, (t) => setIntentSection(t, description));
+    return { id: doc.slice.id };
+  }
+
+  function writeSpec(entry, edit) {
+    const file = path.join(entry.path, 'SPEC.md');
+    fs.writeFileSync(file, edit(fs.readFileSync(file, 'utf8')));
+  }
+
+  function update(id, fields) {
+    const entry = findSlice(id);
+    let patch = { description: fields };
+    try {
+      const parsed = JSON.parse(fields);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) patch = parsed;
+    } catch {
+      // plain text: the new description
+    }
+    writeSpec(entry, (t) => {
+      let out = t;
+      if (patch.title) out = setFrontmatterLine(out, 'intent', JSON.stringify(String(patch.title)));
+      if (patch.description) out = setIntentSection(out, patch.description);
+      return out;
+    });
+    return { id };
+  }
+
+  function close(id, reason, commit) {
+    const entry = findSlice(id);
+    const note = [reason, commit ? `(commit ${commit})` : ''].filter(Boolean).join(' ');
+    rig(['slice', 'close', entry.path, '--in-place', '--reason', 'delivered', ...(note ? ['--note', note] : [])]);
+    return { id, status: 'closed' };
+  }
+
+  function comment(id, text) {
+    if (!text) throw new ScopeError('comment text is required', 'INVALID_ARG');
+    rig(['slice', 'progress', findSlice(id).path, '--add', text, '--section', 'Comments']);
+    return { id };
+  }
+
+  function comments(id) {
+    const entry = findSlice(id);
+    let text;
+    try {
+      text = fs.readFileSync(path.join(entry.path, 'PROGRESS.md'), 'utf8');
+    } catch {
+      text = '';
+    }
+    return { comments: parseComments(text), comments_truncated: false };
+  }
+
+  function setDeps(entry, ids) {
+    if (ids.length === 0) rig(['slice', 'set', entry.path, '--clear-execution-depends-on']);
+    else rig(['slice', 'set', entry.path, '--execution-depends-on', ...ids]);
+  }
+
+  function depAdd(id, dependsOnId) {
+    const entry = findSlice(id);
+    findSlice(dependsOnId);
+    const deps = readItem(entry).item.dependencies.map((d) => d.id);
+    if (!deps.includes(dependsOnId)) setDeps(entry, [...deps, dependsOnId]);
+    return { id };
+  }
+
+  function depRemove(id, dependsOnId) {
+    const entry = findSlice(id);
+    const deps = readItem(entry).item.dependencies.map((d) => d.id);
+    if (deps.includes(dependsOnId)) setDeps(entry, deps.filter((d) => d !== dependsOnId));
+    return { id };
+  }
+
+  function labelOne(id, label) {
+    if (!label) throw new ScopeError('a label is required', 'INVALID_ARG');
+    const entry = findSlice(id);
+    const current = readItem(entry).item.labels;
+    const next = current.includes(label) ? current : [...current, label];
+    writeSpec(entry, (t) => setFrontmatterLine(t, 'labels', JSON.stringify(next)));
+    return { id, label, labels: next };
+  }
+
+  function setStatus(id, status) {
+    const entry = findSlice(id);
+    if (status === 'closed') return { ...close(id), owner: undefined };
+    const current = statusOf(readItem(entry).slice.frontmatter || {});
+    if (current === 'closed') {
+      throw new ScopeError(`'${id}' is closed and rig scope has no reopen verb`, 'INVALID_ARG');
+    }
+    if (status !== 'open' && status !== 'in_progress') throw new ScopeError(`unknown status '${status}'`, 'INVALID_ARG');
+    writeSpec(entry, (t) => setFrontmatterLine(t, 'ensemble_status', status === 'in_progress' ? 'in_progress' : null));
+    return { id, status };
+  }
+
+  /** Open items whose every dependency is closed, in slice order. */
+  function ready(missionName) {
+    const items = allItems(missionName || mission());
+    const byId = new Map(items.map((i) => [i.id, i]));
+    const open = items.filter((i) => i.status !== 'closed');
+    return {
+      items: open.filter((i) => i.dependencies.every((d) => byId.has(d.id) && byId.get(d.id).status === 'closed')),
+    };
+  }
+
+  return { show, list, create, update, close, comment, comments, depAdd, depRemove, labelOne, setStatus, ready, allItems, rig };
+}
+
+// ---- CLI --------------------------------------------------------------------------------------
+
+function flagsOf(argv) {
+  const out = {};
+  for (let i = 0; i < argv.length; i++) {
+    if (!argv[i].startsWith('--')) continue;
+    out[argv[i].slice(2)] = argv[i + 1];
+    i++;
+  }
+  return out;
+}
+
+function main(argv, env = process.env, exec = execFileSync) {
+  const [verb, ...rest] = argv;
+  const f = flagsOf(rest);
+  const b = makeBackend(env, exec);
+  switch (verb) {
+    case 'show': return b.show(f.id);
+    case 'list': return b.list(f.filter);
+    case 'create': return b.create(f.title, f.description);
+    case 'update': return b.update(f.id, f.fields);
+    case 'close': return b.close(f.id, f.reason, f.commit);
+    case 'comment': return b.comment(f.id, f.text);
+    case 'comments': return b.comments(f.id);
+    case 'dep-add': return b.depAdd(f.id, f['depends-on']);
+    case 'dep-remove': return b.depRemove(f.id, f['depends-on']);
+    case 'label-one': return b.labelOne(f.id, f.label);
+    case 'set-status': return b.setStatus(f.id, f.status);
+    case 'ready': return b.ready(f.scope);
+    case 'sync': return { status: 'synced' };
+    case 'stage-export': return { text: '', status: 'unavailable' };
+    case 'health': b.rig(['mission', 'ls']); return { status: 'ok' };
+    default: throw new ScopeError(`unknown verb '${verb}'`, 'INVALID_ARG');
+  }
+}
+
+if (require.main === module) {
+  try {
+    process.stdout.write(`${JSON.stringify(main(process.argv.slice(2)))}\n`);
+  } catch (err) {
+    process.stderr.write(`${err && err.message ? err.message : err}\n`);
+    process.exit(1);
+  }
+}
+
+module.exports = {
+  ScopeError,
+  makeRig,
+  makeBackend,
+  main,
+  slugify,
+  parseDependsOn,
+  parseComments,
+  section,
+  statusOf,
+  toItem,
+  setFrontmatterLine,
+  setIntentSection,
+};
