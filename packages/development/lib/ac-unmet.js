@@ -16,7 +16,7 @@ const fs = require('fs');
 const path = require('path');
 const { extractPrdContext, extractReqPriorities } = require('./prd-parser');
 
-const EVIDENCE_RE = /^([^\s:]+):([1-9]\d*)(?:-([1-9]\d*))?$/;
+const EVIDENCE_RE = /^([^:]+?):([1-9]\d*)(?:-([1-9]\d*))?$/;
 
 /**
  * @param {object} o
@@ -56,7 +56,11 @@ function evidenceOk(evidence, root) {
   if (m[3] && Number(m[3]) < Number(m[2])) return false;
   if (root == null) return true;
   try {
-    const lines = fs.readFileSync(path.join(root, m[1]), 'utf8').split('\n').length;
+    const real = fs.realpathSync(path.join(root, m[1]));
+    const base = fs.realpathSync(root);
+    if (real !== base && !real.startsWith(base + path.sep)) return false;
+    const parts = fs.readFileSync(real, 'utf8').split('\n');
+    const lines = parts[parts.length - 1] === '' ? parts.length - 1 : parts.length;
     return Number(m[3] || m[2]) <= lines;
   } catch (_e) {
     return false;

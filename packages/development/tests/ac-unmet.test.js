@@ -71,6 +71,23 @@ describe('validateFindings', () => {
     expect(rejected).toHaveLength(1);
   });
 
+  it('accepts a path with a space, counts a trailing newline as no extra line, and refuses a symlink that leaves the root', () => {
+    const tmp = fs.mkdtempSync(path.join(os.homedir(), '.omp', 'ac-unmet-'));
+    try {
+      fs.mkdirSync(path.join(tmp, 'src'));
+      fs.writeFileSync(path.join(tmp, 'src', 'my file.js'), 'a\nb\n');
+      fs.writeFileSync(path.join(path.dirname(tmp), `${path.basename(tmp)}-outside.js`), 'x\n');
+      fs.symlinkSync(path.join(path.dirname(tmp), `${path.basename(tmp)}-outside.js`), path.join(tmp, 'src', 'link.js'));
+      const run = (ev) => validateFindings(plan, [f('AC-001-2', ev)], { root: tmp }).gaps.length;
+      expect(run('src/my file.js:2')).toBe(1);
+      expect(run('src/my file.js:3')).toBe(0);
+      expect(run('src/link.js:1')).toBe(0);
+    } finally {
+      fs.rmSync(path.join(path.dirname(tmp), `${path.basename(tmp)}-outside.js`), { force: true });
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it('without a root only the evidence shape is checked, and a duplicate is dropped', () => {
     const { gaps, rejected } = validateFindings(plan, [f('AC-001-2', 'src/report.js:600'), f('AC-001-2', 'src/report.js:7')]);
     expect(gaps).toHaveLength(1);

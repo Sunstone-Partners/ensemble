@@ -28,7 +28,7 @@ Completion logic that trusts self-reported state (bead status, checkbox ticks, `
 | `TRACKING_MODE`   | string | `'beads'` or `'checkbox'` |
 | `ROOT_EPIC_ID`    | string | **Required when `TRACKING_MODE == 'beads'`.** The TRD's root epic bead id |
 | `TRD_TO_BEAD_MAP` | object | **Required when `TRACKING_MODE == 'beads'`.** Map of `taskId -> beadId` built during Scaffold |
-| `SKIP_AC_CHECK`   | boolean | Optional, default `false` (the caller maps its `--skip-ac-check`). Skips Step 3b; the report is unchanged |
+| `SKIP_AC_CHECK`   | boolean | Optional, default `false` (`--skip-ac-check`). Skips Step 3b; report unchanged |
 
 ---
 
@@ -158,9 +158,9 @@ Skipped if `trd.prdReference` is empty/null (no PRD to cross-check).
 ### Step 3b — AC-UNMET Check (report only)
 
 Skipped with no report change when `SKIP_AC_CHECK` is true, Step 1 forced a `PARSE-FAILURE`, the PRD did not
-resolve, or no Must REQ has ACs. Read-only: edits no TRD, bead or source and appends no tasks. (Step 3 cannot see an unimplemented AC.)
+resolve, or no Must REQ has ACs. Read-only: edits no TRD or source, appends no tasks.
 
-1. Plan (Must REQs only), with `$AC_UNMET_CLI` = `ac-unmet.js` beside `$TRD_CLI`; when `SKIP_AC_CHECK` is true, do not run this step:
+1. Plan (Must REQs only), with `$AC_UNMET_CLI` = `ac-unmet.js` beside `$TRD_CLI`:
 
    ```bash
    node "$AC_UNMET_CLI" plan "<resolved PRD path>" "<TRD_FILE_PATH>"
@@ -176,7 +176,8 @@ resolve, or no Must REQ has ACs. Read-only: edits no TRD, bead or source and app
        GAP: class=AC-UNMET, req=<REQ-NNN>, ac=<AC-NNN-N>, evidence=<file:line>, reason=<one line>
    ```
 
-   Each gap counts, so the verdict is `INCOMPLETE`. Clear a false positive with the Step 6 override.
+   Each gap counts, so the verdict is `INCOMPLETE`.
+   A Must REQ with no `files` is skipped. A non-zero exit from `$AC_UNMET_CLI` or an unusable subagent result is never "no findings": record `GAP: class=PARSE-FAILURE, reason="AC-UNMET check failed: <message>"`.
 
 ---
 
@@ -272,7 +273,7 @@ or, when gaps exist:
 **VERDICT: INCOMPLETE (<N> gaps found)**
 ```
 
-With Step 3b gaps, `node "$AC_UNMET_CLI" apply <gapSummary.txt> <count> <gaps.json>` prints the new `{gapSummary, gapCount}`; with none, or skipped, change nothing.
+Before writing the report, with Step 3b gaps, `node "$AC_UNMET_CLI" apply <gapSummary.txt> <count> <gaps.json>` prints the new `{gapSummary, gapCount}`; with none, or skipped, change nothing.
 
 The verdict line is always the final line of the report, printed verbatim by the calling command.
 
@@ -284,7 +285,7 @@ Runs only when the verdict is COMPLETE; INCOMPLETE writes no lifecycle report (o
 `node "$LIFECYCLE_CLI" generate --trd '<TRD_FILE_PATH>'` (path as supplied, single-quoted; if it holds `'` or anything but letters, digits, `. _ - / ~ @ + = ,`, report failure). `generate` reads the PRD from the TRD; never pass `--prd` or put TRD or PRD text on a command line.
 `ok:true`: set `lifecycleReportPath` to `reportPath`. `ok:false`, or no resolvable PRD or CLI: print
 `LIFECYCLE REPORT FAILED: <message>`; the verdict is unchanged, the output never claims the report exists; and `lifecycleReportPath` is omitted.
-`ensemble implement close` also generates it; this step is an earlier trigger.
+`ensemble implement close` generates the report for a closed TRD; this step is an earlier, optional trigger.
 
 ---
 
