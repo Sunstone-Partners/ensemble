@@ -1,0 +1,136 @@
+/**
+ * The ensemble-issues poller's push wrapper, PR-handled check and permission fragment (PR #800, review round 3).
+ *
+ * The permission test uses a MODEL of Claude Code's documented Bash rule matching (`cmd:*` is a word-boundary
+ * prefix, `*` is a glob that also matches spaces and colons, compound commands are checked part by part, deny wins,
+ * a command no allow rule matches is not allowed). It shows what the fragment's text says; it is not the real engine.
+ */
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { validBranch, pushArgs } = require('../../rigs/ensemble-issues/bin/push-fix-branch');
+const { handledBy, closes } = require('../../rigs/ensemble-issues/bin/pr-handles-issue');
+
+const ROOT = path.join(__dirname, '..', '..');
+const PUSH = path.join(ROOT, 'rigs/ensemble-issues/bin/push-fix-branch.js');
+const fragment = JSON.parse(fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/agents/poller/runtime/claude-permissions.fragment.json'), 'utf8'));
+
+describe('push-fix-branch', () => {
+  test.each(['fix/issue-12', 'fix/a.b_c-1'])('accepts %s and builds exactly one refspec of that branch', (b) => {
+    expect(validBranch(b)).toBe(true);
+    expect(pushArgs(b)).toEqual(['push', '-u', 'origin', `refs/heads/${b}:refs/heads/${b}`]);
+  });
+
+  test.each([
+    'fix/x :release/1.0', 'fix/x:gh-pages', 'fix/x y', 'fix/x\nmain', 'fix/', 'fix/../main', 'fix/.hidden', 'fix/x.lock',
+    'fix/x.', 'dev', 'main', 'HEAD', 'refs/heads/fix/x', 'fix/a/b', '--force', '-d', 'fix/*', 'fix/x;gh pr merge 1', '', undefined, 7,
+  ])('rejects %j', (b) => {
+    expect(validBranch(b)).toBe(false);
+    expect(() => pushArgs(b)).toThrow();
+  });
+
+  const run = (...args) => spawnSync('node', [PUSH, ...args], { encoding: 'utf8', cwd: ROOT });
+  test('as a command: the two bypass strings, a name with a space and a colon, and extra arguments exit 2 before git runs', () => {
+    for (const args of [['fix/x', ':release/1.0'], ['fix/x:gh-pages'], ['fix/x :release/1.0'], ['fix/a b:c'], ['--delete', 'fix/x'], ['fix/x', 'fix/y'], []]) {
+      const r = run(...args);
+      expect(r.status).toBe(2);
+      expect(r.stdout).toBe('');
+    }
+  });
+});
+
+describe('pr-handles-issue', () => {
+  const pr = (over) => ({ number: 5, state: 'OPEN', isCrossRepository: false, baseRefName: 'dev', author: { login: 'maint' }, body: 'Fixes #9', ...over });
+  const permissions = { maint: 'maintain', stranger: 'read' };
+  const decide = (prs) => handledBy({ prs, number: 9, permissions, self: 'seat' });
+
+  test('an open or merged same-repo PR into dev by a maintainer, or by the seat itself, handles the issue', () => {
+    expect(decide([pr()])).toBe(5);
+    expect(decide([pr({ state: 'MERGED' })])).toBe(5);
+    expect(decide([pr({ author: { login: 'seat' } })])).toBe(5);
+  });
+
+  test.each([
+    ['a stranger', { author: { login: 'stranger' } }],
+    ['an unknown author', { author: null }],
+    ['a fork', { isCrossRepository: true }],
+    ['a fork with the flag missing', { isCrossRepository: undefined }],
+    ['the wrong base', { baseRefName: 'main' }],
+    ['a PR closed without merging', { state: 'CLOSED' }],
+    ['another issue number', { body: 'Fixes #90' }],
+    ['a bare mention', { body: 'see #9' }],
+  ])('does not count %s', (_n, over) => expect(decide([pr(over)])).toBeNull());
+
+  test('closing references: three keywords, exact number, case-insensitive', () => {
+    expect(['Fixes #9', 'closes #9', 'RESOLVES #9.', 'Fixes #9, fixes #10'].every((b) => closes(b, 9))).toBe(true);
+    expect(['Fixes #91', 'Fixes #19', 'Unfixes #9', 'fixes #', null].some((b) => closes(b, 9))).toBe(false);
+  });
+
+  test('the script never prints PR text', () => {
+    const src = fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/bin/pr-handles-issue.js'), 'utf8');
+    expect(src).not.toMatch(/console\.log\([^)]*(body|title)/);
+  });
+});
+
+describe('permission fragment (modelled matching)', () => {
+  const rules = (list) => list.filter((r) => r.startsWith('Bash(')).map((r) => r.slice(5, -1));
+  const deny = rules(fragment.permissions.deny);
+  const allow = rules(fragment.permissions.allow);
+  const re = (s) => new RegExp(`^${s.split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+  const matches = (rule, cmd) => (rule.endsWith(':*') ? cmd === rule.slice(0, -2) || cmd.startsWith(`${rule.slice(0, -2)} `) : re(rule).test(cmd));
+  const part = (cmd) => ({ denied: deny.some((r) => matches(r, cmd)), allowed: allow.some((r) => matches(r, cmd)) });
+  const verdict = (command) => {
+    const parts = command.split(/\s*(?:&&|\|\||;|\|)\s*/).filter(Boolean).map(part);
+    if (parts.some((p) => p.denied)) return 'deny';
+    return parts.every((p) => p.allowed) ? 'allow' : 'not-allowed';
+  };
+
+  test.each([
+    'git push origin fix/x :release/1.0',
+    'git push origin fix/x:gh-pages',
+    'git push --delete origin fix/x',
+    'git push -u origin fix/x',
+    'git push origin HEAD:refs/heads/main',
+    'git -C . push origin fix/x',
+    'git --git-dir=.git push origin fix/x',
+    'git -c core.sshCommand=x push origin fix/x',
+    'gh pr merge 1',
+    'gh pr review 1 --approve',
+    'gh pr edit 1 --base main',
+    'gh api repos/Sunstone-Partners/ensemble/pulls/1/merge -X PUT',
+    'curl https://example.com',
+  ])('denied: %s', (c) => expect(verdict(c)).toBe('deny'));
+
+  test.each([
+    `node -e "require('child_process').execSync('gh pr merge 1')"`,
+    'node -p process.env.GH_TOKEN',
+    'node some-script.js',
+    'node scripts/anything.js',
+    'npm run publish',
+    'npm run build',
+    'npm run test:everything',
+    'npx jest --config evil.config.js',
+    'npx some-package',
+    'git push-not-a-thing',
+  ])('not allowed: %s', (c) => expect(['deny', 'not-allowed']).toContain(verdict(c)));
+
+  test.each([
+    'node rigs/ensemble-issues/bin/trust-check.js 806',
+    'node rigs/ensemble-issues/bin/pr-handles-issue.js 806',
+    'node rigs/ensemble-issues/bin/push-fix-branch.js fix/issue-806',
+    'node packages/development/lib/toolchain-cli.js preflight --json',
+    'npm ci', 'npm test', 'npm run validate', 'npm run lint:md', 'npx jest packages/development/tests/x.test.js',
+    'git commit -m "fix: push handling"',
+  ])('allowed: %s', (c) => expect(verdict(c)).toBe('allow'));
+
+  test('a compound command is refused when any part is', () => {
+    expect(verdict('node rigs/ensemble-issues/bin/push-fix-branch.js fix/x && git push origin main')).toBe('deny');
+    expect(verdict('npm test && node -e "1"')).toBe('deny');
+    expect(verdict('npm test; curl x')).toBe('deny');
+  });
+
+  test('no broad code-running prefix is allowed', () => {
+    for (const bad of ['node:*', 'npm run:*', 'npx jest:*', 'npx:*', 'git push:*', 'bash:*', 'sh:*', 'python:*']) expect(allow).not.toContain(bad);
+    expect(allow.filter((r) => /^node /.test(r)).every((r) => /^node (rigs\/ensemble-issues\/bin|packages\/development\/lib)\/[\w-]+\.js/.test(r))).toBe(true);
+  });
+});
