@@ -1,0 +1,149 @@
+'use strict';
+
+/**
+ * br-d5hk4: deterministic plumbing of completion-verification's AC-UNMET step. The judgment itself (an LLM reading code
+ * against an AC) is not tested here; these tests cover the plan, the evidence requirement, the report/verdict plumbing and
+ * the skip flag, using a REQ with 3 ACs where the code implements only AC-1 and a fixture where all are implemented.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const { parseTRD } = require('../lib/trd-parser');
+const os = require('os');
+const { spawnSync } = require('child_process');
+const { planAcCheck, validateFindings, renderSection, applyToGapSummary } = require('../lib/ac-unmet');
+const CLI = path.join(__dirname, '..', 'lib', 'ac-unmet.js');
+
+const FX = path.join(__dirname, 'fixtures', 'ac-unmet');
+const prdMarkdown = fs.readFileSync(path.join(FX, 'prd.md'), 'utf8');
+const trd = parseTRD(fs.readFileSync(path.join(FX, 'trd.md'), 'utf8'));
+const SKILL = fs.readFileSync(path.join(__dirname, '..', 'skills', 'completion-verification', 'SKILL.md'), 'utf8');
+
+const BASE_SUMMARY = '### REQ-UNSATISFIED (1)\n- REQ-009 (Must): no closed satisfying task\n\n### TEST-SUITE-FAILURE (1)\n- suite x\n';
+const f = (ac, evidence, reason = 'not implemented') => ({ req: 'REQ-001', ac, evidence, reason });
+
+describe('planAcCheck', () => {
+  const plan = planAcCheck({ prdMarkdown, trd });
+  it('covers only the Must REQ, with its 3 ACs and the implementing files the TRD tasks name', () => {
+    expect(plan.skipped).toBe(false);
+    expect(plan.reqs.map((r) => r.req)).toEqual(['REQ-001']);
+    expect(plan.reqs[0].acs.map((a) => a.id)).toEqual(['AC-001-1', 'AC-001-2', 'AC-001-3']);
+    expect(plan.reqs[0].files).toEqual(['src/report.js']);
+  });
+  it('the skip flag yields an empty plan', () => {
+    expect(planAcCheck({ prdMarkdown, trd, skip: true })).toEqual({ skipped: true, reqs: [] });
+  });
+});
+
+describe('validateFindings', () => {
+  const plan = planAcCheck({ prdMarkdown, trd });
+  const root = path.join(FX, 'partial');
+
+  it('partial fixture: AC-2 and AC-3 are reported, each with file and line, giving a gap per unmet AC', () => {
+    const { gaps, rejected } = validateFindings(plan, [f('AC-001-2', 'src/report.js:6'), f('AC-001-3', 'src/report.js:5-7')], { root });
+    expect(rejected).toEqual([]);
+    expect(gaps.map((g) => g.ac)).toEqual(['AC-001-2', 'AC-001-3']);
+    for (const g of gaps) expect(g.evidence).toMatch(/^[^\s:]+:\d+(-\d+)?$/);
+  });
+
+  it('full fixture: no findings, no gaps, no section', () => {
+    const { gaps } = validateFindings(plan, [], { root: path.join(FX, 'full') });
+    expect(gaps).toEqual([]);
+    expect(renderSection(gaps)).toBe('');
+  });
+
+  it.each([
+    ['missing evidence', f('AC-001-2', '')],
+    ['file without a line', f('AC-001-2', 'src/report.js')],
+    ['a prose location', f('AC-001-2', 'somewhere in report.js')],
+    ['line zero', f('AC-001-2', 'src/report.js:0')],
+    ['reversed range', f('AC-001-2', 'src/report.js:9-3')],
+    ['absolute path', f('AC-001-2', '/etc/passwd:1')],
+    ['path traversal', f('AC-001-2', '../x.js:1')],
+    ['line past the end of the file', f('AC-001-2', 'src/report.js:999')],
+    ['a file that does not exist', f('AC-001-2', 'src/nope.js:1')],
+    ['no reason', f('AC-001-2', 'src/report.js:6', '  ')],
+    ['an AC of a Should REQ', { req: 'REQ-002', ac: 'AC-002-1', evidence: 'src/colour.js:1', reason: 'x' }],
+    ['an invented AC', f('AC-001-9', 'src/report.js:6')],
+  ])('rejects %s and emits no gap', (_n, finding) => {
+    const { gaps, rejected } = validateFindings(plan, [finding], { root });
+    expect(gaps).toEqual([]);
+    expect(rejected).toHaveLength(1);
+  });
+
+  it('without a root only the evidence shape is checked, and a duplicate is dropped', () => {
+    const { gaps, rejected } = validateFindings(plan, [f('AC-001-2', 'src/report.js:600'), f('AC-001-2', 'src/report.js:7')]);
+    expect(gaps).toHaveLength(1);
+    expect(rejected[0].why).toBe('duplicate');
+  });
+
+  it('under the skip flag every finding is ignored', () => {
+    const skipped = planAcCheck({ prdMarkdown, trd, skip: true });
+    expect(validateFindings(skipped, [f('AC-001-2', 'src/report.js:6')])).toEqual({ gaps: [], rejected: [] });
+  });
+});
+
+describe('report and verdict plumbing', () => {
+  const plan = planAcCheck({ prdMarkdown, trd });
+  const { gaps } = validateFindings(plan, [f('AC-001-2', 'src/report.js:6', 'old reports are never removed'), f('AC-001-3', 'src/report.js:5', 'write errors are uncaught')]);
+
+  it('renders an AC-UNMET section that cites the file and line for each gap', () => {
+    expect(renderSection(gaps)).toBe(
+      '### AC-UNMET (2)\n- REQ-001 AC-001-2: old reports are never removed (src/report.js:6)\n- REQ-001 AC-001-3: write errors are uncaught (src/report.js:5)\n',
+    );
+  });
+
+  it('adds the gaps to the count and places the section before TEST-SUITE-FAILURE', () => {
+    const out = applyToGapSummary(BASE_SUMMARY, 2, gaps);
+    expect(out.gapCount).toBe(4);
+    expect(out.gapSummary.indexOf('### AC-UNMET (2)')).toBeGreaterThan(out.gapSummary.indexOf('### REQ-UNSATISFIED'));
+    expect(out.gapSummary.indexOf('### AC-UNMET (2)')).toBeLessThan(out.gapSummary.indexOf('### TEST-SUITE-FAILURE'));
+  });
+
+  it('a gap-free or skipped run returns the report inputs byte for byte', () => {
+    expect(applyToGapSummary(BASE_SUMMARY, 2, [])).toEqual({ gapSummary: BASE_SUMMARY, gapCount: 2 });
+    const skipped = validateFindings(planAcCheck({ prdMarkdown, trd, skip: true }), [f('AC-001-2', 'src/report.js:6')]);
+    const out = applyToGapSummary(BASE_SUMMARY, 2, skipped.gaps);
+    expect(out.gapSummary).toBe(BASE_SUMMARY);
+    expect(out.gapCount).toBe(2);
+  });
+
+  it('a clean run with zero other gaps stays COMPLETE-eligible (count 0 stays 0)', () => {
+    expect(applyToGapSummary('', 0, [])).toEqual({ gapSummary: '', gapCount: 0 });
+    expect(applyToGapSummary('', 0, gaps).gapCount).toBe(2);
+  });
+});
+
+describe('CLI the skill calls', () => {
+  const cli = (...args) => spawnSync('node', [CLI, ...args], { encoding: 'utf8' });
+  it('plan prints the plan, and --skip prints an empty skipped plan', () => {
+    const p = JSON.parse(cli('plan', path.join(FX, 'prd.md'), path.join(FX, 'trd.md')).stdout);
+    expect(p.reqs.map((r) => r.req)).toEqual(['REQ-001']);
+    expect(JSON.parse(cli('plan', path.join(FX, 'prd.md'), path.join(FX, 'trd.md'), '--skip').stdout)).toEqual({ skipped: true, reqs: [] });
+  });
+  it('validate keeps the cited gap and drops the one without file:line', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-unmet-'));
+    const plan = path.join(dir, 'plan.json');
+    const findings = path.join(dir, 'findings.json');
+    fs.writeFileSync(plan, cli('plan', path.join(FX, 'prd.md'), path.join(FX, 'trd.md')).stdout);
+    fs.writeFileSync(findings, JSON.stringify([f('AC-001-2', 'src/report.js:6'), f('AC-001-3', 'src/report.js')]));
+    const out = JSON.parse(cli('validate', plan, findings, path.join(FX, 'partial')).stdout);
+    expect(out.gaps.map((g) => g.ac)).toEqual(['AC-001-2']);
+    expect(out.rejected).toHaveLength(1);
+  });
+  it('exits non-zero on bad usage', () => {
+    expect(cli('bogus').status).toBe(1);
+  });
+});
+
+describe('SKILL.md wiring', () => {
+  it('documents Step 3b, the AC-UNMET gap class, the skip input and the report-only rule', () => {
+    expect(SKILL).toMatch(/### Step 3b/);
+    expect(SKILL).toMatch(/GAP: class=AC-UNMET/);
+    expect(SKILL).toMatch(/SKIP_AC_CHECK/);
+    expect(SKILL).toMatch(/--skip-ac-check/);
+    expect(SKILL).toMatch(/### AC-UNMET \(<count>\)/);
+    expect(SKILL).toMatch(/ac-unmet\.js/);
+    expect(SKILL).toMatch(/read-only/i);
+  });
+});
