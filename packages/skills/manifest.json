@@ -755,7 +755,7 @@
     "ensemble/packages/product/commands/reqnroll-tdd.yaml": "00e354a9e8e8d5edcb69dbe5dacf4aa292f57f8bf8378c5ab075c80979518f21",
     "ensemble/packages/product/commands/reqnroll.yaml": "0e3e99304e6d9082c56f9376995eae849612554fb8cfae8089698d6d7560a9e4",
     "ensemble/packages/product/agents/product-management-orchestrator.yaml": "8e3c405266b6ffc4d13faaaa723a7c62cce0677507d69313475e363148b10102",
-    "ensemble/packages/product/package.json": "1436f4e3528c7ed2bedd1ca70323972cb5971b01d3e559c54f672b9ecaaf8628",
+    "ensemble/packages/product/package.json": "fc916d9034e5b5c43b701968dfe9a3213849a07c7e1c7242094cc5747b21ef99",
     "ensemble/roles/product-management-orchestrator.md": "136cb53c6d29d501e4eff64a61e65a7b98d3140c76784807582877aa23921205",
     "ensemble/packages/pytest/lib/generate-test.py": "bdcf273e1f5450ae2fbf83775cbba8352699810fdd9264d52c40902475d09e24",
     "ensemble/packages/pytest/lib/index.js": "91be58cc4253081ff1ed3e7e9e75b59e95cb929166c33790b76d9f7fb90e174c",

@@ -52,6 +52,12 @@ describe('interaction-cli.js is reachable from the planning skills', () => {
     expect(fs.readFileSync(path.join(REPO, 'packages/pi/vendor/lib/interaction-cli.js'), 'utf8')).toBe(fs.readFileSync(path.join(REPO, RELATIVE_PATH), 'utf8'));
   });
 
+  test('ensemble-product declares the development plugin as an optional peer, since the CLI and the interaction adapters live there', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'packages/product/package.json'), 'utf8'));
+    expect(pkg.peerDependencies['@sunstone-partners/ensemble-development']).toBeDefined();
+    expect(pkg.peerDependenciesMeta['@sunstone-partners/ensemble-development']).toEqual({ optional: true });
+  });
+
   test('ensemble-product ships no copy, which is why the skills must say so when it is missing', () => {
     expect(fs.existsSync(path.join(REPO, 'packages/product/lib/interaction-cli.js'))).toBe(false);
   });
