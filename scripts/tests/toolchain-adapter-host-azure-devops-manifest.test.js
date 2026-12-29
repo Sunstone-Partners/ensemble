@@ -50,6 +50,7 @@ const EXPECTED_CAPABILITIES = [
   'host.change-request-list',
   'host.change-request-checks',
   'host.change-request-merge',
+  'host.change-request-reviews',
   'host.change-request-link-work-item'
 ];
 
@@ -216,6 +217,7 @@ describe('TRD-040-TEST: Scenario "Merge denied without update subcommand" -- hos
     // before any process is spawned.
     const emptyBinDir = mkTempDir('adapter-host-azure-devops-empty-bin-');
     const result = await runCapability(manifest, 'host.change-request-merge', { id: '42' }, {
+      adapterDir: ADAPTER_DIR,
       parentEnv: { ...process.env, PATH: emptyBinDir },
       timeoutMs: 5000
     });
@@ -267,6 +269,8 @@ describe('TRD-040-TEST: Scenario "Allowlist matches the real CLI" -- every allow
     const azAllowlist = manifest.allowlist.find((e) => e.bin === 'az');
 
     for (const [capabilityId, capability] of Object.entries(manifest.capabilities)) {
+      // review-state.js is this adapter's own script; its az calls have their own test file.
+      if (capability.run[0] === 'node') continue;
       const argvAfterBin = capability.run.slice(1);
       const matchedSub = azAllowlist.sub.find((sub) => {
         const words = sub.split(' ');

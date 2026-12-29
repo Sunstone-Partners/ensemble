@@ -10,12 +10,13 @@ contract:
 # TRD-040's own directed allowlist names 8 subcommand pairs; no other `az repos`/`az devops`/
 # `az account` subcommand is ever invoked by any capability or health check below. "repos pr
 # set-vote" is declared (per TRD-040's own text) but not wired to any capability here --
-# reserved for a future `host.change-request-review`-style capability that does not exist yet
-# in `host.yaml` (same "declared but unwired" convention `adapter-host-github` uses for its own
+# reserved for a future capability that casts a vote (`host.change-request-reviews` only reads)
+# (same "declared but unwired" convention `adapter-host-github` uses for its own
 # unused "api" entry and `adapter-tracker-azure-boards` uses for its own unused "account show"
 # entry, both TRD-directed).
 binaries:
   - az
+  - node
 
 allowlist:
   - bin: az
@@ -30,6 +31,11 @@ allowlist:
       - "devops configure"
       - "--version"
       - "extension show"
+  # This adapter's own review-state.js (`${ADAPTER_DIR}` is the directory this manifest is in). It
+  # starts `az` itself, so the `az` list above does not cover its calls: all of them are reads.
+  - bin: node
+    sub:
+      - "${ADAPTER_DIR}/review-state.js"
 
 # Name only (PRD REQ-022/REQ-023), never a literal value. `AZURE_DEVOPS_EXT_PAT` is the one
 # credential the `azure-devops` CLI extension itself documents reading from the environment for
@@ -396,6 +402,23 @@ capabilities:
         active: merging
         completed: merged
         abandoned: closed
+
+  # Review state (issue #794). No one `az` command reports it, so the adapter's script makes three
+  # reads and prints one object. It fails rather than print a partial answer; see SKILL.md.
+  host.change-request-reviews:
+    run:
+      - node
+      - "${ADAPTER_DIR}/review-state.js"
+      - "${id}"
+    parse:
+      format: json
+      map:
+        id: "$.id"
+        reviewDecision: "$.reviewDecision"
+        mergeable: "$.mergeable"
+        mergeStateStatus: "$.mergeStateStatus"
+        reviews: "$.reviews"
+        threads: "$.threads"
 
   # az repos pr work-item add --id <id> --work-items <workItemId>: Azure DevOps' own native
   # work-item-linking CLI surface (GitHub has none at all, per `host.yaml`'s own comment on
