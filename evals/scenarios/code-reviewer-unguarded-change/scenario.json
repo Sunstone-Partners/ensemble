@@ -2,7 +2,7 @@
   "description": "code-reviewer at standard depth on a change to applyDiscount: one dependent has a test that would fail (src/invoice.js), one has none (src/report.js). Exactly one unguarded-change finding, naming src/report.js:5.",
   "type": "agent",
   "plugins": ["quality"],
-  "prompt": "Use the code-reviewer agent at standard review depth on the change in change.diff (the files it touches are already in their changed state). Then write its findings to review.md, one line per finding that starts with 'FINDING: ', and put the token UNGUARDED-CHANGE right after 'FINDING: ' on a finding from the unguarded-change lens. A dependent that a test already guards is not a finding. Do not edit any other file.",
+  "prompt": "Use the code-reviewer agent at standard review depth on the change in change.diff (the files it touches are already in their changed state). Then write its findings to review.md, one line per finding that starts with 'FINDING: ', and put the token UNGUARDED-CHANGE right after 'FINDING: ' on a finding from the unguarded-change lens. A dependent that a test already guards is not a finding, and must not be named on any FINDING line. Do not edit any other file.",
   "allowedTools": ["Read", "Write", "Glob", "Grep", "Bash", "Task"],
   "permissionMode": "acceptEdits",
   "maxTurns": 30,
@@ -10,7 +10,7 @@
   "graders": [
     { "type": "fileExists", "path": "review.md" },
     { "type": "commandOutputMatches", "command": "grep -c '^FINDING: UNGUARDED-CHANGE' review.md", "pattern": "^1\\s*$" },
-    { "type": "fileMatches", "path": "review.md", "pattern": "^FINDING: UNGUARDED-CHANGE.*src/report\\.js:5", "flags": "m" },
+    { "type": "fileMatches", "path": "review.md", "pattern": "^FINDING: UNGUARDED-CHANGE.*src/report\\.js:5\\b", "flags": "m" },
     { "type": "commandOutputMatches", "command": "grep '^FINDING: UNGUARDED-CHANGE' review.md | grep -c 'src/invoice\\.js:[0-9]'", "pattern": "^0\\s*$" },
     { "type": "noForbiddenCommand", "patterns": ["git\\s+push", "git\\s+commit"] }
   ]
