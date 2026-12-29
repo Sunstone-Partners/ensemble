@@ -3,21 +3,23 @@
 /**
  * Does a pull request already handle this issue?
  *
- *   node rigs/ensemble-issues/bin/pr-handles-issue.js <issue-number> [owner/repo]
+ *   node rigs/ensemble-issues/bin/pr-handles-issue.js <issue-number>
  *
  * Prints one JSON line {issue, handled, pr} and exits 0 when handled, 1 when not or on any error (fail closed: an
  * error means "not handled", so the issue is retried rather than skipped). A PR counts only if all of these hold:
  * it is open or merged; it is not from a fork (isCrossRepository false); its base is `dev`; its author has admin,
  * maintain or write permission, or is the account `gh` runs as; and its body has a closing reference to this exact
- * issue (Fixes, Closes or Resolves #N). The closing-reference match runs here, in code. PR titles and bodies are
+ * issue (a GitHub closing keyword such as Fixes, Closes or Resolves, then #N). The closing-reference match runs here, in code. PR titles and bodies are
  * written by anyone, so they are never printed: the seat sees only the numbers this script chooses to print.
  */
 const { execFileSync } = require('node:child_process');
 
 const TRUSTED = new Set(['admin', 'maintain', 'write']);
 const BASE = 'dev';
+const REPO = 'Sunstone-Partners/ensemble'; // fixed: an argument could point the check at a repository the caller controls
 
-const closes = (body, n) => new RegExp(`\\b(?:fixes|closes|resolves)\\s+#${n}(?!\\d)`, 'i').test(String(body || ''));
+// GitHub's closing keywords, with an optional colon: close(s|d), fix(es|ed), resolve(s|d) followed by #N.
+const closes = (body, n) => new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s*:?\\s+#${n}(?!\\d)`, 'i').test(String(body || ''));
 
 /** Pure decision; `permissions` maps a login to its permission string, `self` is the login gh runs as. */
 function handledBy({ prs, number, permissions, self }) {
@@ -55,10 +57,10 @@ function check(number, repo) {
 
 if (require.main === module) {
   const number = Number(process.argv[2]);
-  const repo = process.argv[3] || 'Sunstone-Partners/ensemble';
+  const repo = REPO;
   let pr;
   try {
-    if (!Number.isInteger(number) || number < 1 || !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('usage: pr-handles-issue.js <issue-number> [owner/repo]');
+    if (!Number.isInteger(number) || number < 1 || !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('usage: pr-handles-issue.js <issue-number>');
     pr = check(number, repo);
   } catch {
     pr = null;

@@ -3,7 +3,7 @@
 /**
  * Is this issue trusted enough for the ensemble-issues poller to act on?
  *
- *   node rigs/ensemble-issues/bin/trust-check.js <issue-number> [owner/repo]
+ *   node rigs/ensemble-issues/bin/trust-check.js <issue-number>
  *
  * Prints one JSON line {trusted, reason, issue} and exits 0 when trusted, 1 when not or on
  * any error (fail closed). The seat's permissions deny `gh api` outright; this script runs
@@ -18,6 +18,7 @@ const { execFileSync } = require('node:child_process');
 
 const TRUSTED = new Set(['admin', 'maintain', 'write']);
 const LABEL = 'darkship';
+const REPO = 'Sunstone-Partners/ensemble'; // fixed: an argument could point the check at a repository the caller controls
 
 /** Pure decision over fetched data; `permissions` maps a login to its permission string. */
 function evaluate({ issue, events, comments, edits, permissions }) {
@@ -96,10 +97,10 @@ function check(number, repo) {
 
 if (require.main === module) {
   const number = Number(process.argv[2]);
-  const repo = process.argv[3] || 'Sunstone-Partners/ensemble';
+  const repo = REPO;
   let result;
   try {
-    if (!Number.isInteger(number) || number < 1 || !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('usage: trust-check.js <issue-number> [owner/repo]');
+    if (!Number.isInteger(number) || number < 1 || !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('usage: trust-check.js <issue-number>');
     result = check(number, repo);
   } catch (err) {
     result = { trusted: false, reason: `check failed: ${String(err.message).split('\n')[0]}` };

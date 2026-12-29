@@ -63,12 +63,23 @@ describe('pr-handles-issue', () => {
 
   test('closing references: three keywords, exact number, case-insensitive', () => {
     expect(['Fixes #9', 'closes #9', 'RESOLVES #9.', 'Fixes #9, fixes #10'].every((b) => closes(b, 9))).toBe(true);
+    expect(['Fixed #9', 'close #9', 'Resolved: #9', 'fix #9'].every((b) => closes(b, 9))).toBe(true);
     expect(['Fixes #91', 'Fixes #19', 'Unfixes #9', 'fixes #', null].some((b) => closes(b, 9))).toBe(false);
   });
 
   test('the script never prints PR text', () => {
     const src = fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/bin/pr-handles-issue.js'), 'utf8');
     expect(src).not.toMatch(/console\.log\([^)]*(body|title)/);
+  });
+});
+
+describe('the check scripts ignore a repository argument', () => {
+  test('trust-check and pr-handles-issue name the repository in code, not in argv', () => {
+    for (const f of ['trust-check', 'pr-handles-issue']) {
+      const src = fs.readFileSync(path.join(ROOT, `rigs/ensemble-issues/bin/${f}.js`), 'utf8');
+      expect(src).toMatch(/const REPO = 'Sunstone-Partners\/ensemble'/);
+      expect(src).not.toMatch(/process\.argv\[3\]/);
+    }
   });
 });
 
@@ -99,6 +110,14 @@ describe('permission fragment (modelled matching)', () => {
     'gh pr edit 1 --base main',
     'gh api repos/Sunstone-Partners/ensemble/pulls/1/merge -X PUT',
     'curl https://example.com',
+    "git fetch --upload-pack='touch x' .",
+    'git show HEAD:a --output=.git/hooks/pre-commit',
+    'git log --output=x',
+    'npx jest packages/x --config /any/file.js',
+    'npx jest packages/x --setupFiles ./a.js',
+    'npx jest packages/../../x',
+    'node packages/development/lib/toolchain-cli.js run workflow.push --arg branch=main',
+    "sh -c 'git push origin main'", 'bash -c "x"', 'env node -e 1', 'xargs git push', 'command git push',
   ])('denied: %s', (c) => expect(verdict(c)).toBe('deny'));
 
   test.each([
@@ -112,6 +131,9 @@ describe('permission fragment (modelled matching)', () => {
     'npx jest --config evil.config.js',
     'npx some-package',
     'git push-not-a-thing',
+    'npm ci',
+    'jq -n env',
+    'git remote set-head origin main',
   ])('not allowed: %s', (c) => expect(['deny', 'not-allowed']).toContain(verdict(c)));
 
   test.each([
@@ -119,7 +141,7 @@ describe('permission fragment (modelled matching)', () => {
     'node rigs/ensemble-issues/bin/pr-handles-issue.js 806',
     'node rigs/ensemble-issues/bin/push-fix-branch.js fix/issue-806',
     'node packages/development/lib/toolchain-cli.js preflight --json',
-    'npm ci', 'npm test', 'npm run validate', 'npm run lint:md', 'npx jest packages/development/tests/x.test.js',
+    'npm ci --ignore-scripts', 'git remote set-head origin dev', 'npm test', 'npm run validate', 'npm run lint:md', 'npx jest packages/development/tests/x.test.js',
     'git commit -m "fix: push handling"',
   ])('allowed: %s', (c) => expect(verdict(c)).toBe('allow'));
 
