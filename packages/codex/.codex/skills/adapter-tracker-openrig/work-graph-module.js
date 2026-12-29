@@ -40,11 +40,15 @@ function requireToolchainLib(name) {
 
 const HANDLED = new Set(['work-graph.plan', 'work-graph.graph-health']);
 
-/** A closed dependency is satisfied: drop it so it is neither an edge nor a dangling finding. */
+/**
+ * A closed dependency is satisfied: drop it so it is neither an edge nor a dangling finding. An unreadable item (its
+ * dependency edges are unknown) is left out of the plan, so a slice that depends on it shows as dangling instead of
+ * the unreadable one being scheduled as if it had no dependencies.
+ */
 function openItemsOnly(items) {
   const closed = new Set(items.filter((i) => i.status === 'closed').map((i) => i.id));
   return items
-    .filter((i) => i.status !== 'closed')
+    .filter((i) => i.status !== 'closed' && !i.unreadable)
     .map((i) => ({ ...i, dependencies: (i.dependencies || []).filter((d) => !closed.has(d.id)) }));
 }
 

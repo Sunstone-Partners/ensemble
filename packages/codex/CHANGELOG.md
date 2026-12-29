@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.0.40
+
+- Regenerated output for the `adapter-tracker-openrig` skill, new in development 7.12.8, and its review fixes: all closed statuses, a lossless description round trip, multi-id and multi-label `tracker.label`, and fail-closed dependency reads.
+
 ## 6.0.39
 
 - Regenerated output for the interaction category review fixes (development 7.12.7).

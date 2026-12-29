@@ -240,7 +240,7 @@ capabilities:
     run:
       - node
       - "${ADAPTER_DIR}/openrig-scope.js"
-      - label-one
+      - label
       - "--id"
       - "${ids}"
       - "--label"

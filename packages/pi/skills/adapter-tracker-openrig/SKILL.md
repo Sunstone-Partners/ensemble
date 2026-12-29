@@ -30,7 +30,7 @@ work-graph: openrig
 | TRD | a mission |
 | task | a slice (id = the slice dot-ID, e.g. `OPR.99.0.1.3`; unchanged when the slice closes) |
 | dependency | `execution.depends_on` in the slice's `slice.yaml` |
-| closed | `rig scope slice close --in-place` (status `done`; never moved to `closed/`) |
+| closed | written as `rig scope slice close --in-place` (status `done`; never moved to `closed/`). Read as closed: status `done`, `shipped`, `promoted`, `closed` or any `closed-*` (`closed-wontfix`, `closed-deferred`, `closed-superseded`, `closed-stale`), a `stage` of `retired` or `superseded`, or a slice under `<mission>/closed/` |
 
 `tracker.*` capabilities must be argv, so they run `node ${ADAPTER_DIR}/openrig-scope.js <verb>`
 (same pattern as `adapter-docs-site-folder`), which calls `rig scope ... --json`.
@@ -47,7 +47,7 @@ work-graph: openrig
 | `tracker.close` / `close-with-reason` | `rig scope slice close --in-place --reason delivered` |
 | `tracker.comment` / `comments` | the `## Comments` section of PROGRESS.md (`slice progress --add --section Comments`) |
 | `tracker.dep-add` / `dep-remove` | read-modify-write of `execution.depends_on` via `slice set --execution-depends-on` |
-| `tracker.label` / `label-one` | `labels:` in SPEC.md frontmatter (`rig scope` has no label verb) |
+| `tracker.label` / `label-one` | `labels:` in SPEC.md frontmatter (`rig scope` has no label verb). `tracker.label` takes comma-separated `ids` and `labels` and adds every label to every id (an unknown id changes nothing); `label-one` takes one of each |
 | `tracker.set-status` | `closed` closes in place; `in_progress` is `ensemble_status: in_progress` in SPEC.md frontmatter; `open` clears it |
 | `tracker.sync` | answered natively `{status: synced}` (every write is a file write) |
 | `tracker.stage-export` | answered natively `{text: "", status: unavailable}` |
@@ -70,3 +70,6 @@ mission `create` writes into and the default scope of list, ready and plan).
 - Labels, the in-progress marker and comments are stored in the slice's own files, so they are
   visible in git diffs and survive without a daemon.
 - `rig scope slice ls` omits closed slices by default; the adapter always passes `--state all`.
+- Dependencies are within one mission. `rig scope` documents `execution.depends_on` as sibling slice dot-IDs, and `work-graph.ready` and `plan` read one mission at a time, so a dependency on a slice in another mission would never be satisfied (the dependent is never ready). `tracker.dep-add` therefore refuses a cross-mission edge with `INVALID_ARG`; an edge written by hand is reported by `plan` as dangling and keeps its slice out of `ready`.
+- An unreadable `slice.yaml` (any error but "not found") is not treated as "no dependencies": the item carries an `unreadable` message, `work-graph.ready` leaves it out, and the verbs that read or write its dependency edges (`show`, `dep-add`, `dep-remove`) fail with `UNREADABLE`. `work-graph.plan` also leaves it out, so a slice that depends on it is reported as dangling. A slice with no `slice.yaml` at all has no edges.
+- A description is stored in the `## Intent` section of SPEC.md. A line of it that would end the section on read (a `##` heading line or a line of only `---`) is written with a leading backslash, which Markdown renders as the literal text, and read back without it, so a description round-trips exactly.

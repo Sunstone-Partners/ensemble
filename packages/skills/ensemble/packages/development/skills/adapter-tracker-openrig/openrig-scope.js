@@ -129,6 +129,20 @@ function section(markdown, heading) {
   return lines.slice(start + 1, end).join('\n').trim();
 }
 
+/**
+ * `section()` ends a section at the first `## ` line or `---` line, so a description holding one would be cut short
+ * on read. On write such a line gets a leading backslash (`\## Notes`, `\---`), which Markdown renders as the
+ * literal text; on read one backslash is removed again. A line that already starts with backslashes before one of
+ * those shapes gets one more, so the two directions are exact inverses.
+ */
+const BODY_SPECIAL = /^(\\*)(## |---\s*$)/;
+function escapeBody(text) {
+  return String(text).split('\n').map((l) => (BODY_SPECIAL.test(l) ? `\\${l}` : l)).join('\n');
+}
+function unescapeBody(text) {
+  return String(text).split('\n').map((l) => (/^\\+(## |---\s*$)/.test(l) ? l.slice(1) : l)).join('\n');
+}
+
 /** Comment rows of a PROGRESS.md `## Comments` section: `- [ ] text` / `- [x] text` / `- text`. */
 function parseComments(progressMarkdown) {
   const body = section(progressMarkdown, 'Comments');
@@ -140,9 +154,22 @@ function parseComments(progressMarkdown) {
     .map((m) => ({ text: m[1] }));
 }
 
-/** Normalized lifecycle status of a slice's frontmatter. */
-function statusOf(frontmatter) {
-  if (frontmatter.status === 'done') return 'closed';
+/**
+ * Frontmatter `status:` words rig scope reads as finished (sdlc-conventions.md, "status:" table: the `done` and
+ * `closed` buckets), matched ignoring case: `done`, `shipped`, `promoted`, `closed`, and the `closed-<reason>` words
+ * `rig scope slice close` writes (`closed-wontfix`, `closed-deferred`, `closed-superseded`, `closed-stale`). Any
+ * `closed-*` word counts, so a reason rig adds later is not read as open. A slice whose `stage:` is one of the exits
+ * `retired` or `superseded`, or that sits under `<mission>/closed/`, is closed too (`rig scope slice ls --state closed`).
+ */
+const CLOSED_STATUS = new Set(['done', 'shipped', 'promoted', 'closed']);
+const CLOSED_STAGES = new Set(['retired', 'superseded']);
+
+/** Normalized lifecycle status of a slice's frontmatter; `slicePath` is the slice directory when known. */
+function statusOf(frontmatter, slicePath) {
+  const status = String(frontmatter.status || '').toLowerCase();
+  const stage = String(frontmatter.stage || '').toLowerCase();
+  const inClosedDir = typeof slicePath === 'string' && slicePath.split(path.sep).concat(slicePath.split('/')).includes('closed');
+  if (CLOSED_STATUS.has(status) || status.startsWith('closed-') || CLOSED_STAGES.has(stage) || inClosedDir) return 'closed';
   if (frontmatter.ensemble_status === 'in_progress') return 'in_progress';
   return 'open';
 }
@@ -153,12 +180,12 @@ function toItem(slice, dependsOn, markdown) {
     id: slice.id,
     title: String(fm.intent || slice.name || slice.id),
     type: 'task',
-    status: statusOf(fm),
+    status: statusOf(fm, slice.path),
     labels: Array.isArray(fm.labels) ? fm.labels.map(String) : [],
     dependencies: dependsOn.map((id) => ({ id, type: 'blocks' })),
   };
   const description = section(markdown, 'Intent');
-  if (description) item.description = description;
+  if (description) item.description = unescapeBody(description);
   return item;
 }
 
@@ -192,7 +219,7 @@ function setIntentSection(text, description) {
       break;
     }
   }
-  return [...lines.slice(0, start + 1), '', String(description).trim(), '', ...lines.slice(end)].join('\n');
+  return [...lines.slice(0, start + 1), '', escapeBody(String(description).trim()), '', ...lines.slice(end)].join('\n');
 }
 
 // ---- the backend ------------------------------------------------------------------------------
@@ -209,19 +236,28 @@ function makeBackend(env = process.env, exec = execFileSync) {
     return hit;
   }
 
-  function readItem(entry) {
+  /**
+   * A slice with no slice.yaml has no dependency edges. Any other read error means the edges are unknown, so the item
+   * is marked `unreadable` and kept out of `ready()`; `strict` (every verb that writes or reports edges) throws
+   * instead, so an unreadable file is never overwritten with a list rebuilt from nothing.
+   */
+  function readItem(entry, { strict = false } = {}) {
     const doc = rig(['slice', 'show', entry.path]);
     const slice = doc.slice;
-    let yamlText;
+    let yamlText = '';
+    let unreadable = null;
     try {
       yamlText = fs.readFileSync(path.join(entry.path, 'slice.yaml'), 'utf8');
-    } catch {
-      yamlText = '';
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') unreadable = `cannot read slice.yaml of '${entry.id}': ${(err && err.message) || err}`;
     }
-    return { item: toItem(slice, parseDependsOn(yamlText), slice.readme), slice };
+    if (unreadable && strict) throw new ScopeError(unreadable, 'UNREADABLE');
+    const item = toItem(slice, parseDependsOn(yamlText), slice.readme);
+    if (unreadable) item.unreadable = unreadable;
+    return { item, slice };
   }
 
-  const show = (id) => readItem(findSlice(id)).item;
+  const show = (id) => readItem(findSlice(id), { strict: true }).item;
 
   function allItems(missionName) {
     const doc = rig(['slice', 'ls', '--state', 'all', ...(missionName ? ['--mission', missionName] : [])]);
@@ -303,15 +339,21 @@ function makeBackend(env = process.env, exec = execFileSync) {
 
   function depAdd(id, dependsOnId) {
     const entry = findSlice(id);
-    findSlice(dependsOnId);
-    const deps = readItem(entry).item.dependencies.map((d) => d.id);
+    const target = findSlice(dependsOnId);
+    if (entry.mission !== target.mission) {
+      throw new ScopeError(
+        `'${id}' (mission ${entry.mission}) cannot depend on '${dependsOnId}' (mission ${target.mission}): rig scope execution dependencies are sibling slices in one mission, and ready() reads one mission at a time`,
+        'INVALID_ARG',
+      );
+    }
+    const deps = readItem(entry, { strict: true }).item.dependencies.map((d) => d.id);
     if (!deps.includes(dependsOnId)) setDeps(entry, [...deps, dependsOnId]);
     return { id };
   }
 
   function depRemove(id, dependsOnId) {
     const entry = findSlice(id);
-    const deps = readItem(entry).item.dependencies.map((d) => d.id);
+    const deps = readItem(entry, { strict: true }).item.dependencies.map((d) => d.id);
     if (deps.includes(dependsOnId)) setDeps(entry, deps.filter((d) => d !== dependsOnId));
     return { id };
   }
@@ -325,10 +367,28 @@ function makeBackend(env = process.env, exec = execFileSync) {
     return { id, label, labels: next };
   }
 
+  /**
+   * `tracker.label`: every label on every id, both comma-separated lists (`labelFinding` joins with a comma).
+   * All ids are resolved before any file is written, so an unknown id changes nothing.
+   */
+  function labelMany(ids, labels) {
+    const idList = String(ids || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const labelList = String(labels || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (idList.length === 0) throw new ScopeError('an id is required', 'INVALID_ARG');
+    if (labelList.length === 0) throw new ScopeError('a label is required', 'INVALID_ARG');
+    const entries = idList.map(findSlice);
+    for (const entry of entries) {
+      const current = readItem(entry).item.labels;
+      const next = [...current, ...labelList.filter((l) => !current.includes(l))];
+      if (next.length !== current.length) writeSpec(entry, (t) => setFrontmatterLine(t, 'labels', JSON.stringify(next)));
+    }
+    return { id: idList[0], label: labelList[0], ids: idList, labels: labelList };
+  }
+
   function setStatus(id, status) {
     const entry = findSlice(id);
     if (status === 'closed') return { ...close(id), owner: undefined };
-    const current = statusOf(readItem(entry).slice.frontmatter || {});
+    const current = readItem(entry).item.status;
     if (current === 'closed') {
       throw new ScopeError(`'${id}' is closed and rig scope has no reopen verb`, 'INVALID_ARG');
     }
@@ -341,13 +401,13 @@ function makeBackend(env = process.env, exec = execFileSync) {
   function ready(missionName) {
     const items = allItems(missionName || mission());
     const byId = new Map(items.map((i) => [i.id, i]));
-    const open = items.filter((i) => i.status !== 'closed');
+    const open = items.filter((i) => i.status !== 'closed' && !i.unreadable);
     return {
       items: open.filter((i) => i.dependencies.every((d) => byId.has(d.id) && byId.get(d.id).status === 'closed')),
     };
   }
 
-  return { show, list, create, update, close, comment, comments, depAdd, depRemove, labelOne, setStatus, ready, allItems, rig };
+  return { show, list, create, update, close, comment, comments, depAdd, depRemove, labelOne, labelMany, setStatus, ready, allItems, rig };
 }
 
 // ---- CLI --------------------------------------------------------------------------------------
@@ -376,6 +436,7 @@ function main(argv, env = process.env, exec = execFileSync) {
     case 'comments': return b.comments(f.id);
     case 'dep-add': return b.depAdd(f.id, f['depends-on']);
     case 'dep-remove': return b.depRemove(f.id, f['depends-on']);
+    case 'label': return b.labelMany(f.id, f.label);
     case 'label-one': return b.labelOne(f.id, f.label);
     case 'set-status': return b.setStatus(f.id, f.status);
     case 'ready': return b.ready(f.scope);
@@ -408,4 +469,6 @@ module.exports = {
   toItem,
   setFrontmatterLine,
   setIntentSection,
+  escapeBody,
+  unescapeBody,
 };

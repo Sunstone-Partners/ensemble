@@ -113,26 +113,47 @@ function fakeRig(root) {
       return ok({});
     }
     if (verb === 'set') {
+      // Like rig: `--execution-depends-on` replaces the list and needs at least one id; only
+      // `--clear-execution-depends-on` empties it; with neither flag the file is left alone.
       const p = path.join(args[2], 'slice.yaml');
       const base = 'schema: openrig.slice/v0alpha1\nkind: slice\nexecution:\n';
       const at = args.indexOf('--execution-depends-on');
+      const clear = args.includes('--clear-execution-depends-on');
       const ids = at === -1 ? [] : args.slice(at + 1).filter((a) => !a.startsWith('--'));
-      fs.writeFileSync(p, `${base}  depends_on: [${ids.map((i) => `"${i}"`).join(', ')}]\n`);
+      if (at !== -1 && ids.length === 0) throw new Error('fake rig: --execution-depends-on needs at least one dot-ID');
+      if (at !== -1 && clear) throw new Error('fake rig: --execution-depends-on and --clear-execution-depends-on conflict');
+      if (at !== -1) fs.writeFileSync(p, `${base}  depends_on: [${ids.map((i) => `"${i}"`).join(', ')}]\n`);
+      else if (clear) fs.writeFileSync(p, `${base}  depends_on: []\n`);
       return ok({});
     }
     if (verb === 'close') {
       const p = path.join(args[2], 'SPEC.md');
-      fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace('status: placeholder', 'status: done'));
+      const reason = opt('--reason');
+      const word = reason === 'delivered' ? 'done' : `closed-${reason}`;
+      fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace('status: placeholder', `status: ${word}`));
       return ok({ closed: {} });
     }
     throw new Error(`fake rig: ${args.join(' ')}`);
   };
 }
 
-function backend(env = {}) {
+function backend(env = {}, wrap = (e) => e) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-adapter-'));
-  const exec = fakeRig(root);
+  const exec = wrap(fakeRig(root));
   return SCOPE.makeBackend({ ENSEMBLE_OPENRIG_BIN: 'rig', ENSEMBLE_OPENRIG_MISSION: 'trd-a', ...env }, exec);
+}
+
+/** Where a slice lives, read through the backend's own `rig`. */
+function slicePath(b, id) {
+  return b.rig(['slice', 'ls', '--state', 'all']).slices.find((s) => s.id === id).path;
+}
+
+/** Rewrite one frontmatter line of a slice's SPEC.md, the way `rig scope` would have written it. */
+function setSpecLine(b, id, key, value) {
+  const file = path.join(slicePath(b, id), 'SPEC.md');
+  const text = fs.readFileSync(file, 'utf8');
+  const re = new RegExp(`^${key}:.*$`, 'm');
+  fs.writeFileSync(file, re.test(text) ? text.replace(re, `${key}: ${value}`) : text.replace('\n---\n', `\n${key}: ${value}\n---\n`));
 }
 
 describe('openrig backend: tracker capabilities', () => {
@@ -188,6 +209,203 @@ describe('openrig backend: tracker capabilities', () => {
     expect(SCOPE.main(['sync'], { ENSEMBLE_OPENRIG_BIN: 'rig' }, exec)).toEqual({ status: 'synced' });
     expect(SCOPE.main(['stage-export'], {}, exec)).toEqual({ text: '', status: 'unavailable' });
     expect(() => SCOPE.main(['nope'], {}, exec)).toThrow(/unknown verb/);
+  });
+});
+
+// ---- review round 1 of PR #808 (issue #811) ----------------------------------------------------
+
+describe('openrig backend: closed statuses (every word rig scope reads as finished)', () => {
+  test.each([
+    ['status', 'done'], ['status', 'shipped'], ['status', 'promoted'], ['status', 'closed'], ['status', 'Closed'],
+    ['status', 'closed-wontfix'], ['status', 'closed-deferred'], ['status', 'closed-superseded'], ['status', 'closed-stale'],
+    ['status', 'closed-somereasonaddedlater'], ['stage', 'retired'], ['stage', 'superseded'],
+  ])('a slice with %s: %s is closed, leaves the open list and unblocks its dependants', (key, word) => {
+    const b = backend();
+    const a = b.create('A').id;
+    const d = b.create('D').id;
+    b.depAdd(d, a);
+    expect(b.ready().items.map((i) => i.id)).toEqual([a]);
+    setSpecLine(b, a, key, word);
+    expect(b.show(a).status).toBe('closed');
+    expect(b.list('open').items.map((i) => i.id)).toEqual([d]);
+    expect(b.ready().items.map((i) => i.id)).toEqual([d]);
+  });
+
+  test.each(['placeholder', 'draft', 'active', 'in-flight', 'blocked', 'complete', 'wontfix'])('status %s stays open', (word) => {
+    const b = backend();
+    const a = b.create('A').id;
+    setSpecLine(b, a, 'status', word);
+    expect(b.show(a).status).toBe('open');
+  });
+
+  test('a slice that sits under <mission>/closed/ is closed whatever its words say', () => {
+    expect(SCOPE.statusOf({ status: 'placeholder' }, path.join('/ws', 'missions', 'm', 'closed', '05-x'))).toBe('closed');
+    expect(SCOPE.statusOf({ status: 'placeholder' }, '/ws/missions/m/slices/05-x')).toBe('open');
+    expect(SCOPE.statusOf({ status: 'placeholder', ensemble_status: 'in_progress' }, '/ws/missions/m/slices/05-x')).toBe('in_progress');
+  });
+
+  test('closing through rig with a non-delivered reason is read back as closed', () => {
+    const b = backend();
+    const a = b.create('A').id;
+    b.rig(['slice', 'close', slicePath(b, a), '--in-place', '--reason', 'superseded']);
+    expect(b.show(a).status).toBe('closed');
+    expect(b.list('open').items).toEqual([]);
+  });
+});
+
+describe('openrig backend: a description round-trips through the Intent section', () => {
+  const tricky = 'Step one\n\n## Notes\n\nmore\n---\ntail';
+
+  test('the reviewer\'s exact string reads back unchanged after create and after update', () => {
+    const b = backend();
+    const id = b.create('Tricky', tricky).id;
+    expect(b.show(id).description).toBe(tricky);
+    b.update(id, JSON.stringify({ description: tricky }));
+    expect(b.show(id).description).toBe(tricky);
+    b.update(id, tricky);
+    expect(b.show(id).description).toBe(tricky);
+  });
+
+  test('lines that already start with a backslash before a heading or rule survive too', () => {
+    const b = backend();
+    const text = 'a\n\\## literal\n\\\\---\n## real heading\n---  \nplain \\ backslash';
+    const id = b.create('Backslashes', text).id;
+    expect(b.show(id).description).toBe(text);
+  });
+
+  test('the text after the Intent section is untouched and escaping is exactly reversible', () => {
+    const b = backend();
+    const id = b.create('Keeps the rest', tricky).id;
+    expect(fs.readFileSync(path.join(slicePath(b, id), 'SPEC.md'), 'utf8')).toMatch(/## Status\n\n- TODO/);
+    for (const t of ['x', '## h', '---', '\\## h', '\\\\---', 'a\n## b\n---\nc']) expect(SCOPE.unescapeBody(SCOPE.escapeBody(t))).toBe(t);
+  });
+});
+
+describe('openrig backend: tracker.label with several ids and labels', () => {
+  test('the manifest maps tracker.label onto the multi-id verb, not label-one', () => {
+    expect(manifest.capabilities['tracker.label'].run).toContain('label');
+    expect(manifest.capabilities['tracker.label'].run).not.toContain('label-one');
+    expect(manifest.capabilities['tracker.label-one'].run).toContain('label-one');
+  });
+
+  test('main label adds every label to every id once; labelFinding passes labels joined by a comma', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-adapter-'));
+    const exec = fakeRig(root);
+    const env = { ENSEMBLE_OPENRIG_BIN: 'rig', ENSEMBLE_OPENRIG_MISSION: 'trd-a' };
+    const b = SCOPE.makeBackend(env, exec);
+    const one = b.create('One').id;
+    const two = b.create('Two').id;
+    b.labelOne(one, 'keep');
+    const r = SCOPE.main(['label', '--id', `${one},${two}`, '--label', 'a,b'], env, exec);
+    expect(r).toMatchObject({ ids: [one, two], labels: ['a', 'b'] });
+    expect(b.show(one).labels).toEqual(['keep', 'a', 'b']);
+    expect(b.show(two).labels).toEqual(['a', 'b']);
+    SCOPE.main(['label', '--id', one, '--label', 'a,c'], env, exec);
+    expect(b.show(one).labels).toEqual(['keep', 'a', 'b', 'c']);
+    expect(b.show(two).labels).not.toContain('a,b');
+  });
+
+  test('an unknown id in the list changes nothing, and empty ids or labels are refused', () => {
+    const b = backend();
+    const one = b.create('One').id;
+    expect(() => b.labelMany(`${one},OPR.99.0.1.404`, 'x')).toThrow(/no slice with id/);
+    expect(b.show(one).labels).toEqual([]);
+    expect(() => b.labelMany('', 'x')).toThrow(/id is required/);
+    expect(() => b.labelMany(one, ' , ')).toThrow(/label is required/);
+  });
+});
+
+describe('openrig backend: an unreadable slice.yaml fails closed', () => {
+  /** slice.yaml becomes a directory, so reading it fails with EISDIR (a real read error, not "not found"). */
+  function breakYaml(b, id) {
+    const file = path.join(slicePath(b, id), 'slice.yaml');
+    fs.rmSync(file);
+    fs.mkdirSync(file);
+  }
+
+  test('ready() leaves it out, list() marks it, and the dependency verbs refuse it', () => {
+    const b = backend();
+    const a = b.create('A').id;
+    const x = b.create('X').id;
+    b.depAdd(x, a);
+    breakYaml(b, x);
+    expect(b.ready().items.map((i) => i.id)).toEqual([a]);
+    b.close(a);
+    expect(b.ready().items.map((i) => i.id)).toEqual([]); // X would have been ready if its edges were forgotten
+    expect(b.list('all').items.find((i) => i.id === x).unreadable).toMatch(/cannot read slice\.yaml/);
+    expect(() => b.show(x)).toThrow(/cannot read slice\.yaml/);
+    expect(() => b.depAdd(x, a)).toThrow(/cannot read slice\.yaml/);
+    expect(() => b.depRemove(x, a)).toThrow(/cannot read slice\.yaml/);
+  });
+
+  test('the plan leaves it out so a dependant is dangling, not scheduled', async () => {
+    const b = backend();
+    const a = b.create('A').id;
+    const x = b.create('X').id;
+    breakYaml(b, x);
+    const plan = await GRAPH.run('work-graph.plan', {}, { manifest, fetchItems: async () => b.allItems('trd-a') });
+    expect(plan.data.items.map((i) => i.id)).toEqual([a]);
+  });
+
+  test('a slice with no slice.yaml at all has no edges and is ready', () => {
+    const b = backend();
+    const a = b.create('A').id;
+    fs.rmSync(path.join(slicePath(b, a), 'slice.yaml'));
+    expect(b.show(a).dependencies).toEqual([]);
+    expect(b.ready().items.map((i) => i.id)).toEqual([a]);
+  });
+});
+
+describe('openrig backend: dependencies stay inside one mission', () => {
+  test('dep-add across missions is refused with the reason, and nothing is written', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-adapter-'));
+    const exec = fakeRig(root);
+    const inMission = (m) => SCOPE.makeBackend({ ENSEMBLE_OPENRIG_BIN: 'rig', ENSEMBLE_OPENRIG_MISSION: m }, exec);
+    const a = inMission('trd-a').create('A').id;
+    const x = inMission('trd-b').create('X').id;
+    expect(() => inMission('trd-a').depAdd(x, a)).toThrow(/cannot depend on .*mission trd-a.*one mission at a time/);
+    expect(inMission('trd-b').show(x).dependencies).toEqual([]);
+    const sibling = inMission('trd-b').create('Y').id;
+    inMission('trd-b').depAdd(sibling, x);
+    expect(inMission('trd-b').show(sibling).dependencies).toEqual([{ id: x, type: 'blocks' }]);
+  });
+
+  test('a hand-written cross-mission edge keeps its slice out of ready()', () => {
+    const b = backend();
+    const x = b.create('X').id;
+    fs.writeFileSync(path.join(slicePath(b, x), 'slice.yaml'), 'execution:\n  depends_on: ["OTHER.1.2.3"]\n');
+    expect(b.ready().items).toEqual([]);
+  });
+});
+
+describe('openrig backend: clearing dependencies', () => {
+  test('removing the last dependency sends --clear-execution-depends-on, never an empty --execution-depends-on', () => {
+    const calls = [];
+    const b = backend({}, (exec) => (bin, argv) => {
+      calls.push(argv.slice(1).filter((a) => a !== '--json'));
+      return exec(bin, argv);
+    });
+    const a = b.create('A').id;
+    const x = b.create('X').id;
+    b.depAdd(x, a);
+    expect(b.ready().items.map((i) => i.id)).toEqual([a]);
+    calls.length = 0;
+    b.depRemove(x, a);
+    const sets = calls.filter((c) => c[1] === 'set');
+    expect(sets).toHaveLength(1);
+    expect(sets[0]).toContain('--clear-execution-depends-on');
+    expect(sets[0]).not.toContain('--execution-depends-on');
+    expect(b.show(x).dependencies).toEqual([]);
+    expect(b.ready().items.map((i) => i.id)).toEqual([a, x]);
+  });
+
+  test('removing one of two dependencies keeps the other', () => {
+    const b = backend();
+    const [a, c, x] = ['A', 'C', 'X'].map((t) => b.create(t).id);
+    b.depAdd(x, a);
+    b.depAdd(x, c);
+    b.depRemove(x, a);
+    expect(b.show(x).dependencies).toEqual([{ id: c, type: 'blocks' }]);
   });
 });
 
@@ -358,6 +576,9 @@ describeReal('openrig adapter through the runner, real rig, no beads', () => {
     expect((await call('tracker.comment', { id: idA, text: 'hello' })).ok).toBe(true);
     expect((await call('tracker.comments', { id: idA })).data.comments).toEqual([{ text: 'hello' }]);
     expect((await call('tracker.label-one', { id: idA, label: 'p1' })).data.labels).toEqual(['p1']);
+    expect((await call('tracker.label', { ids: `${idA},${idB}`, labels: 'area:core,p2' })).ok).toBe(true);
+    expect((await call('tracker.show', { id: idB })).data.labels).toEqual(['area:core', 'p2']);
+    expect((await call('tracker.show', { id: idA })).data.labels).toEqual(['p1', 'area:core', 'p2']);
     expect((await call('tracker.dep-add', { id: idB, dependsOnId: idA })).ok).toBe(true);
     expect((await call('tracker.show', { id: idB })).data).toMatchObject({ id: idB, title: 'Second', status: 'open' });
 
