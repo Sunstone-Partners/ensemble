@@ -84,7 +84,7 @@ describe('definition', () => {
 });
 
 describe('both arms through run.js, --repeats 3 (acceptance 1)', () => {
-  test('records per-arm pass counts, cost and a numeric uplift in the results log', () => {
+  test('plumbing (scripted stub, not evidence about the framework): records per-arm pass counts, cost and a numeric uplift in the results log', () => {
     const r = runEval();
     expect(r.status).toBe(0);
     const e = r.doc.results.find((x) => x.id === ID);
