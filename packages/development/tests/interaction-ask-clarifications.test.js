@@ -12,7 +12,8 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const { askClarifications, markerId } = require('../lib/interaction-cli');
+const { askClarifications, markerId, LIST_LIMIT } = require('../lib/interaction-cli');
+const { findOpenClarifications } = require('../lib/trd-checks');
 
 const CLI = path.join(__dirname, '..', 'lib', 'interaction-cli.js');
 const posix = process.platform === 'win32' ? describe.skip : describe;
@@ -35,7 +36,17 @@ if (args[0] === 'queue' && args[1] === 'create') {
   console.log(JSON.stringify(row));
   process.exit(0);
 }
-if (args[0] === 'queue' && args[1] === 'list') { console.log(JSON.stringify(rows.filter((r) => r.state === 'pending'))); process.exit(0); }
+if (args[0] === 'queue' && args[1] === 'list') {
+  // Behaves like the real command: --state picks states (default: active ones only), a row in another
+  // rig is listed only with --all-rigs, and --limit caps the answer (default 100).
+  const padFile = dir + '/pad.json'; // extra open rows, to reach the list cap
+  const pad = fs.existsSync(padFile) ? JSON.parse(fs.readFileSync(padFile, 'utf8')) : [];
+  const states = String(flag('--state') || 'pending,in-progress,blocked').split(',');
+  const limit = Number(flag('--limit') || 100);
+  const visible = rows.concat(pad).filter((r) => states.includes(r.state) && (!r.rig || args.includes('--all-rigs')));
+  console.log(JSON.stringify(visible.slice(0, limit)));
+  process.exit(0);
+}
 console.error('fake rig: unexpected ' + args.join(' '));
 process.exit(2);
 `;
@@ -224,6 +235,123 @@ posix('rerun', () => {
     const before = markerId(doc, { question: 'to which countries?', text: 'x' });
     fs.writeFileSync(doc, `# Retitled\n\n${PRD}`);
     expect(markerId(doc, { question: 'to which countries?', text: 'y' })).toBe(before);
+  });
+});
+
+posix('which rows count as open', () => {
+  const seedRow = (clarification, extra) => {
+    const rowsFile = path.join(fakeDir, 'rows.json');
+    const rows = fs.existsSync(rowsFile) ? JSON.parse(fs.readFileSync(rowsFile, 'utf8')) : [];
+    rows.push({ qitemId: `qitem-seed-${rows.length}`, tags: ['clarification', `marker:${markerId(doc, clarification, projectDir)}`], state: 'pending', ...extra });
+    fs.writeFileSync(rowsFile, JSON.stringify(rows));
+  };
+  const markers = () => findOpenClarifications(PRD, doc);
+
+  test('asks for pending, in-progress and blocked rows', () => {
+    runCli();
+    const list = calls().find((c) => c.args[0] === 'queue' && c.args[1] === 'list');
+    expect(list.args[list.args.indexOf('--state') + 1]).toBe('pending,in-progress,blocked');
+  });
+
+  test('an in-progress row and a blocked row each stop a duplicate; a done row does not', () => {
+    const [first, second] = markers();
+    seedRow(first, { state: 'in-progress' });
+    seedRow(second, { state: 'blocked' });
+    const result = runCli().json;
+    expect(result.posted).toHaveLength(0);
+    expect(result.skipped).toHaveLength(2);
+
+    fs.rmSync(path.join(fakeDir, 'rows.json'));
+    seedRow(first, { state: 'done' });
+    expect(runCli().json.posted).toHaveLength(2);
+  });
+
+  test('a --command value with a comma or space is refused, so it cannot add queue tags', () => {
+    for (const bad of ['create-prd,extra', 'create prd']) {
+      const result = spawnSync(process.execPath, [CLI, 'ask-clarifications', doc, '--project-root', projectDir, '--command', bad], { env: env(), encoding: 'utf8', timeout: 60000 });
+      expect(result.status).not.toBe(0);
+      expect(creates()).toHaveLength(0);
+    }
+  });
+
+  test('an open row in another rig (visible only with --all-rigs) stops a duplicate', () => {
+    const [first] = markers();
+    seedRow(first, { rig: 'other-rig' });
+    const result = runCli().json;
+    expect(result.skipped.map((x) => x.reason)).toEqual(['already-open']);
+    expect(result.posted).toHaveLength(1);
+  });
+});
+
+posix('scope and working directory', () => {
+  const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const askFrom = (cwd, docArg) => {
+    const result = spawnSync(process.execPath, [CLI, 'ask-clarifications', docArg, '--command', 'create-prd'], { cwd, env: env(), encoding: 'utf8', timeout: 60000 });
+    return { ...result, json: result.stdout ? JSON.parse(result.stdout) : null };
+  };
+
+  test('the open-row query covers every rig and a cap well above the default 100', () => {
+    runCli();
+    const list = calls().find((c) => c.args[0] === 'queue' && c.args[1] === 'list');
+    expect(list.args).toEqual(expect.arrayContaining(['--all-rigs', '--limit', String(LIST_LIMIT)]));
+    expect(LIST_LIMIT).toBeGreaterThan(100);
+  });
+
+  test('a list that reaches the cap posts nothing, because a duplicate cannot be ruled out', () => {
+    const pad = Array.from({ length: LIST_LIMIT }, (_, i) => ({ qitemId: `qitem-pad-${i}`, tags: ['other'], state: 'pending' }));
+    fs.writeFileSync(path.join(fakeDir, 'pad.json'), JSON.stringify(pad));
+    const { json } = runCli();
+    expect(json.status).toBe('not-posted');
+    expect(json.error.code).toBe('LIST_TRUNCATED');
+    expect(creates()).toHaveLength(0);
+  });
+
+  test('the same document and question get the same marker id from two working directories, so no duplicate is posted', () => {
+    expect(git(projectDir, 'init', '-q').status).toBe(0);
+    fs.mkdirSync(path.join(projectDir, 'docs'));
+    const nested = path.join(projectDir, 'docs', 'PRD.md');
+    fs.writeFileSync(nested, PRD);
+    const first = askFrom(projectDir, path.join('docs', 'PRD.md'));
+    expect(first.json.posted).toHaveLength(2);
+    const second = askFrom(path.join(projectDir, 'docs'), 'PRD.md');
+    expect(second.json.posted).toHaveLength(0);
+    expect(second.json.skipped).toHaveLength(2);
+    expect(creates()).toHaveLength(2);
+  });
+});
+
+posix('outside a git checkout', () => {
+  test('the same document gets the same marker id from two working directories, so no duplicate is posted', () => {
+    // projectDir is under the system temp directory, not a git worktree.
+    fs.mkdirSync(path.join(projectDir, 'docs'));
+    fs.copyFileSync(doc, path.join(projectDir, 'docs', 'PRD.md'));
+    // Each working directory carries the toolchain selection, so neither run is "no transport".
+    select('openrig-queue');
+    fs.cpSync(path.join(projectDir, '.ensemble'), path.join(projectDir, 'docs', '.ensemble'), { recursive: true });
+    const askFrom = (cwd, docArg) => {
+      const result = spawnSync(process.execPath, [CLI, 'ask-clarifications', docArg, '--command', 'create-prd'], { cwd, env: env(), encoding: 'utf8', timeout: 60000 });
+      return JSON.parse(result.stdout);
+    };
+    const first = askFrom(projectDir, path.join('docs', 'PRD.md'));
+    expect(first.status).toBe('posted');
+    expect(first.posted).toHaveLength(2);
+    const second = askFrom(path.join(projectDir, 'docs'), 'PRD.md');
+    expect(second.status).toBe('posted');
+    expect(second.posted).toHaveLength(0);
+    expect(second.skipped).toHaveLength(2);
+    expect(creates()).toHaveLength(2);
+  });
+
+  test('markerId does not read the working directory when there is no project root', () => {
+    const clarification = { question: 'to which countries?', text: 'x' };
+    const here = markerId(doc, clarification);
+    const previous = process.cwd();
+    process.chdir(os.tmpdir());
+    try {
+      expect(markerId(doc, clarification)).toBe(here);
+    } finally {
+      process.chdir(previous);
+    }
   });
 });
 

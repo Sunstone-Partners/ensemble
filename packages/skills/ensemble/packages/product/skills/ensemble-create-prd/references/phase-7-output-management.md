@@ -18,11 +18,11 @@
 
 - Create docs/PRD/ if missing, only after the Constitution Gate Contract passes
 - Save the PRD to docs/PRD/PRD-YYYY-<micro_uuid>-<slug>.md only after `Constitution compliance: passed` is recorded
-- Print: file path, requirement count, readiness score, and suggested next step (e.g., '/ensemble:refine-prd docs/PRD/PRD-YYYY-<micro_uuid>-<slug>.md') only after constitution compliance passes
+- Print: file path, requirement count, readiness score, and suggested next step ('/ensemble:refine-prd docs/PRD/PRD-YYYY-<micro_uuid>-<slug>.md') only after constitution compliance passes
 - IF --from-meeting flag is set: also print the [NEEDS CLARIFICATION] marker count, and name /ensemble:refine-prd on this file, not /ensemble:create-trd directly, given the marker count, as the next step -- still only after constitution compliance passes
 - The next step is ALWAYS refine-prd, never create-trd: a new PRD is unreviewed, and refine-prd answers its open questions and locks it. Do not print or offer /ensemble:create-trd here.
 
 **3. Announce Open Questions**
    If a `[NEEDS CLARIFICATION]` marker remains, run `node "$INTERACTION_CLI" ask-clarifications "<PRD path>"` and print its `message`
 
-- `$INTERACTION_CLI` is `lib/interaction-cli.js` under `${ENSEMBLE_ROOT}/packages/product` or `packages/development` (skip if absent). It never waits and never edits a marker.
+- Resolve INTERACTION_CLI (RELATIVE_PATH packages/development/lib/interaction-cli.js) via tool-path-resolution; if unresolved, print "Open questions not announced: interaction-cli unavailable". It never waits or edits a marker.
