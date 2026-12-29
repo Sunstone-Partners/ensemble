@@ -8,7 +8,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const { runGate, cloneAtSha, defaultDeps } = require('../lib/local-ci-runner');
-const { gitBash, stepVariables, nodeOnly, descendants, kill, parseScan } = require('../lib/local-ci-windows');
+const { gitBash, stepVariables, nodeOnly, refuseGh, descendants, kill, parseScan, markedProcesses } = require('../lib/local-ci-windows');
 
 const made = [];
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'lcw-')); made.push(d); return d; };
@@ -77,6 +77,23 @@ test('the steps get a directory with node.exe and not the placeholder beside it'
   expect(nodeOnly(other, tmp())).toBe(other);
 });
 
+test('without Git Bash the run stops before any step, and says why', () => {
+  const { dir, sha } = repo({ 'w.yml': 'jobs: {}\n' });
+  const run = jest.fn();
+  const gitBashMissing = () => { throw new Error('Git Bash was not found beside git; install Git for Windows'); };
+  const result = runGate({ repoRoot: dir, headSha: sha, approvalSet: { workflows: [{ file: 'w.yml', jobs: [{ id: 'ci' }] }], steps: [{ name: 'a', cmd: 'true' }] } }, { run, gitBash: gitBashMissing });
+  expect(result.ok).toBe(false);
+  expect(result.failures).toEqual([expect.objectContaining({ kind: 'prerequisite', message: expect.stringContaining('Git Bash was not found') })]);
+  expect(run).not.toHaveBeenCalled();
+});
+
+test('a gh.exe that only fails is put beside the gh script', () => {
+  const [usrBin, shadow] = [tmp(), tmp()];
+  fs.writeFileSync(path.join(usrBin, 'false.exe'), 'fails');
+  refuseGh(shadow, { dirs: ['unused', usrBin] });
+  expect(fs.readFileSync(path.join(shadow, 'gh.exe'), 'utf8')).toBe('fails');
+});
+
 describe('what a step left running', () => {
   const p = (pid, ppid, created) => ({ pid, ppid, created: BigInt(created) });
 
@@ -94,6 +111,14 @@ describe('what a step left running', () => {
   test('is found by its environment, which cannot name another process', () => {
     const text = '\0n0nce 20\0A=1\0RUN=x\0\0n0nce 30\0other 99\0B=2\0';
     expect(parseScan(text, 'n0nce')).toEqual([{ pid: 20, tokens: ['A=1', 'RUN=x'] }, { pid: 30, tokens: ['other 99', 'B=2'] }]);
+  });
+
+  test('is every marked process and what those started, and nothing else', () => {
+    const runScan = (nonce) => `\0${nonce} 20\0RUN=x\0\0${nonce} 40\0A=1\0`;
+    const list = () => [p(20, 1, 5), p(30, 20, 6), p(31, 30, 7), p(40, 1, 5), p(41, 40, 6)];
+    expect(markedProcesses('RUN', { runScan, list })).toEqual([20, 30, 31].map((pid) => ({ pid, tokens: ['RUN=x'] })));
+    // With nothing marked, Windows is not asked for its processes.
+    expect(markedProcesses('OTHER', { runScan, list: () => { throw new Error('asked'); } })).toEqual([]);
   });
 
   test('is killed one by one; signal 0 only asks; nothing left is ESRCH; this process is never touched', () => {
@@ -126,6 +151,16 @@ describe('what a step left running', () => {
     const result = gate([{ name: 'git', cmd: 'git log --oneline | grep -q x' }], { 'check.js': check });
     expect(result.failures).toEqual([]);
     expect(result.ok).toBe(true);
+  }, 60000);
+
+  test('gh refuses however a step starts it', () => {
+    // Looked up before it is run: a `gh` that PowerShell takes for a document opens a window.
+    const check = `const { spawnSync } = require('child_process');
+      const found = String(spawnSync('powershell.exe', ['-NoProfile', '-Command', '(Get-Command gh).Source']).stdout).trim();
+      if (!/shadow-bin.gh\\.exe$/i.test(found)) { console.log('PowerShell would run', found); process.exit(1); }
+      const runs = [spawnSync('gh', ['auth', 'token']), spawnSync('gh auth token', { shell: true }), spawnSync('powershell.exe', ['-NoProfile', '-Command', 'gh auth token; exit $LASTEXITCODE']), spawnSync('bash', ['-c', 'gh auth token'])];
+      for (const r of runs) if (r.error || r.status === 0 || String(r.stdout) !== '') { console.log(r.error, r.status, String(r.stdout)); process.exit(1); }`;
+    expect(gate([], { 'check.js': check }).failures).toEqual([]);
   }, 60000);
 
   test('still refuses a run whose step changed a tracked file', () => {

@@ -29,7 +29,8 @@ function gitBash({ run = spawnSync, exists = fs.existsSync } = {}) {
 /**
  * The variables Windows programs use where others use HOME and TMPDIR, pointed at the scratch home. They must be SET: Node adds
  * USERPROFILE, HOMEDRIVE, HOMEPATH and TEMP back with the maintainer's values when a child's environment lacks them.
- * `NUL`, not os.devNull: git cannot open `\\.\nul`.
+ * `NUL`, not os.devNull: git cannot open `\\.\nul`. Without PATHEXT, PowerShell takes the `gh` script for a document, and Windows
+ * asks the maintainer which app should open it.
  */
 function stepVariables({ home, tmpDir }) {
   const appData = path.win32.join(home, 'AppData');
@@ -44,6 +45,7 @@ function stepVariables({ home, tmpDir }) {
     TMP: tmpDir,
     GIT_CONFIG_GLOBAL: 'NUL',
     GIT_CONFIG_SYSTEM: 'NUL',
+    PATHEXT: '.COM;.EXE;.BAT;.CMD',
   };
 }
 
@@ -63,6 +65,14 @@ function nodeOnly(binDir, home) {
     fs.copyFileSync(from, to); // another drive
   }
   return dir;
+}
+
+/**
+ * Make `gh` refuse for Windows programs too. Only Git Bash runs the `gh` script in `shadowDir`; everything else looks for gh.exe and
+ * would find the maintainer's. Git's false.exe does nothing but fail. Git Bash still prefers the script, which says why.
+ */
+function refuseGh(shadowDir, { dirs }) {
+  fs.copyFileSync(path.join(dirs[1], 'false.exe'), path.join(shadowDir, 'gh.exe'));
 }
 
 /** Every process as {pid, ppid, created}, `created` in .NET ticks (a BigInt). Throws when Windows cannot list them. */
@@ -126,20 +136,25 @@ function parseScan(text, nonce) {
 /** Git Bash's own /proc has the environment and the Windows pid of each process started from a Git Bash. */
 const SCAN = 'for d in /proc/[0-9]*; do read -r w < "$d/winpid" && printf "\\0%s %s\\0" "$1" "$w" && cat "$d/environ"; done 2>/dev/null; exit 0';
 
+/** What SCAN prints for `nonce`. Throws when Git Bash cannot run it. */
+function scan(nonce) {
+  const { bash, dirs } = gitBash();
+  const r = spawnSync(bash, ['--noprofile', '--norc', '-c', SCAN, 'scan', nonce], { env: { PATH: dirs.join(path.delimiter) }, encoding: 'latin1', maxBuffer: 64 * 1024 * 1024, timeout: 30 * 1000, windowsHide: true });
+  if (r.error || r.status !== 0) throw new Error('cannot list the Git Bash processes');
+  return r.stdout;
+}
+
 /**
  * The processes whose environment has the variable `name`, as [{pid, tokens}], with the processes those started (which Git Bash
  * does not list when a Windows program started them). The nonce keeps an environment entry from passing as another process.
  */
-function markedProcesses(name, { list = listProcesses } = {}) {
-  const { bash, dirs } = gitBash();
+function markedProcesses(name, { list = listProcesses, runScan = scan } = {}) {
   const nonce = crypto.randomBytes(16).toString('hex');
-  const r = spawnSync(bash, ['--noprofile', '--norc', '-c', SCAN, 'scan', nonce], { env: { PATH: dirs.join(path.delimiter) }, encoding: 'latin1', maxBuffer: 64 * 1024 * 1024, timeout: 30 * 1000, windowsHide: true });
-  if (r.error || r.status !== 0) throw new Error('cannot list the Git Bash processes');
-  const marked = parseScan(r.stdout, nonce).filter((p) => p.tokens.some((t) => t.startsWith(`${name}=`)));
+  const marked = parseScan(runScan(nonce), nonce).filter((p) => p.tokens.some((t) => t.startsWith(`${name}=`)));
   if (marked.length === 0) return [];
   const all = list();
   const children = marked.flatMap(({ pid, tokens }) => addChildren(all.filter((p) => p.pid === pid), all).slice(1).map((p) => ({ pid: p.pid, tokens })));
   return [...marked, ...children];
 }
 
-module.exports = { markedProcesses, parseScan, gitBash, stepVariables, nodeOnly, descendants, kill };
+module.exports = { markedProcesses, parseScan, gitBash, stepVariables, nodeOnly, refuseGh, descendants, kill };

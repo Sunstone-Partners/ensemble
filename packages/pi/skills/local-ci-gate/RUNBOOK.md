@@ -280,7 +280,8 @@ refused only when the wait runs out).
 ### Known gaps
 
 - On Windows the steps run in Git Bash, which must be installed with git. A process a step left running is found through its
-  parent or the run's marker, so one that scrubs its environment after its parent exited is missed. The package manager itself runs on the installed
+  parent or the run's marker, so one that scrubs its environment after its parent exited is missed.
+  If Windows cannot list its processes, none is found and the run does not say so. The package manager itself runs on the installed
   Node; the scripts it starts run on the required version.
 - A dead holder whose pid was reused by an unrelated live process stays "held" until the wait runs out.
 - A gate killed with SIGKILL leaves the CI step it was running alive: the runner starts every step in its own process

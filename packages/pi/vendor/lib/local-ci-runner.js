@@ -84,6 +84,8 @@ function defaultDeps() {
       }
       return { status: r.error ? 127 : r.status, stdout: r.stdout || '', stderr: r.stderr || (r.error ? String(r.error.message) : ''), timedOut, pid: r.pid };
     },
+    /** Windows only: the Git Bash the steps run in, as {bash, dirs}; throws when there is none. */
+    gitBash: IS_WINDOWS ? windows.gitBash : undefined,
     resolveNodeBinDir(major) {
       if (!Number.isInteger(major)) throw new Error(`${JSON.stringify(major)} is not a Node major version`);
       const args = ['--yes', '-p', `node@${major}`, 'node', '-p', 'process.execPath'];
@@ -781,7 +783,7 @@ function inheritedSecretValues(env) {
   return out;
 }
 
-function buildStepEnv({ env, secrets, binDir, scratch, marker }) {
+function buildStepEnv({ env, secrets, binDir, scratch, marker, gitBash }) {
   const stepEnv = {};
   for (const name of ENV_ALLOWLIST) if (typeof env[name] === 'string') stepEnv[name] = env[name];
   const realCache = typeof env.npm_config_cache === 'string' && env.npm_config_cache
@@ -816,7 +818,7 @@ function buildStepEnv({ env, secrets, binDir, scratch, marker }) {
     Object.assign(stepEnv, own);
     dirs[0] = windows.nodeOnly(binDir, scratch.home);
     // Git Bash's tools go ahead of the Windows ones of the same name (find, sort, timeout).
-    dirs.push(...windows.gitBash().dirs);
+    dirs.push(...gitBash.dirs);
   }
   stepEnv.PATH = [...dirs, env.PATH || env.Path || ''].join(path.delimiter);
   return stepEnv;
@@ -1075,6 +1077,16 @@ function runGate(options, injected) {
     return finish();
   }
 
+  // Prerequisite on Windows: the shell the steps run in.
+  let gitBash;
+  try {
+    if (deps.gitBash) gitBash = deps.gitBash();
+  } catch (err) {
+    result.error = `prerequisite missing: ${err.message}`;
+    fail('prerequisite', 'bash', undefined, result.error);
+    return finish();
+  }
+
   // Secrets never come from a tracked file.
   let secrets;
   try {
@@ -1186,6 +1198,7 @@ function runGate(options, injected) {
 
       // The steps' scratch HOME, gh and XDG directories and the refusing `gh`; a failure here is a runner-error (catch below).
       const scratch = prepareScratch(scratchHome);
+      if (IS_WINDOWS) windows.refuseGh(scratch.shadowDir, gitBash);
 
       for (const major of versions) {
         const node = { node: major, ok: false, steps: [] };
@@ -1198,7 +1211,7 @@ function runGate(options, injected) {
           fail('node-version', null, major, `required Node ${major} cannot be provided: ${err.message}`);
           continue;
         }
-        const stepEnv = buildStepEnv({ env, secrets, binDir, scratch, marker });
+        const stepEnv = buildStepEnv({ env, secrets, binDir, scratch, marker, gitBash });
 
         const ver = runCmd('node --version', { cwd: dir, env: stepEnv });
         const reported = ver.status === 0 ? /^v(\d+)\./.exec(ver.stdout.trim()) : null;
