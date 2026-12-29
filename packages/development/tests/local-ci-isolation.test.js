@@ -329,8 +329,9 @@ describe('c. the step environment', () => {
 
   it('git global and system configuration are empty, nothing prompts, and the other switches are set', () => {
     const { seen } = observed();
-    expect(seen.env.GIT_CONFIG_GLOBAL).toBe(os.devNull);
-    expect(seen.env.GIT_CONFIG_SYSTEM).toBe(os.devNull);
+    const empty = process.platform === 'win32' ? 'NUL' : os.devNull; // git cannot open Windows' os.devNull
+    expect(seen.env.GIT_CONFIG_GLOBAL).toBe(empty);
+    expect(seen.env.GIT_CONFIG_SYSTEM).toBe(empty);
     expect(seen.env.GIT_CONFIG_NOSYSTEM).toBe('1');
     expect(seen.env.GIT_TERMINAL_PROMPT).toBe('0');
     expect(seen.env.GH_PROMPT_DISABLED).toBe('1');

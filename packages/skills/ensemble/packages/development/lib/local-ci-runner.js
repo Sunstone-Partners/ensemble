@@ -33,6 +33,9 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const yaml = require('js-yaml');
+const windows = require('./local-ci-windows');
+
+const IS_WINDOWS = process.platform === 'win32';
 
 const RUNS_DIR = path.join('.ensemble', 'local-ci-runs');
 const DEFAULT_STEP_TIMEOUT_MS = 10 * 60 * 1000;
@@ -53,6 +56,7 @@ function normalizeCmd(cmd) {
 }
 
 function defaultDeps() {
+  const kill = IS_WINDOWS ? windows.kill : (pid, signal) => process.kill(pid, signal);
   return {
     git(args, { cwd, input } = {}) {
       const r = spawnSync('git', args, { cwd, input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -65,17 +69,28 @@ function defaultDeps() {
       // A hung step must fail, not block the gate forever: `timeout` SIGKILLs bash, and `detached` makes bash a process-group
       // leader so the whole group (its children) is SIGKILLed too. A descendant that calls setsid() escapes the group; runGate
       // therefore also sweeps, when the run ends, the processes that carry the run's marker (reapLeftovers). `pid` is the group's.
-      const r = spawnSync('bash', ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', cmd], {
-        cwd, env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: timeoutMs, killSignal: 'SIGKILL', detached: true,
+      let bash = 'bash';
+      try {
+        if (IS_WINDOWS) bash = windows.gitBash().bash;
+      } catch (err) {
+        return { status: 127, stdout: '', stderr: err.message, timedOut: false };
+      }
+      const r = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', cmd], {
+        cwd, env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: timeoutMs, killSignal: 'SIGKILL', detached: true, windowsHide: true,
       });
       const timedOut = !!(r.error && r.error.code === 'ETIMEDOUT');
       if (timedOut && r.pid) {
-        try { process.kill(-r.pid, 'SIGKILL'); } catch { /* group already gone */ }
+        try { kill(-r.pid, 'SIGKILL'); } catch { /* group already gone */ }
       }
       return { status: r.error ? 127 : r.status, stdout: r.stdout || '', stderr: r.stderr || (r.error ? String(r.error.message) : ''), timedOut, pid: r.pid };
     },
     resolveNodeBinDir(major) {
-      const r = spawnSync('npx', ['--yes', '-p', `node@${major}`, 'node', '-p', 'process.execPath'], { encoding: 'utf8' });
+      if (!Number.isInteger(major)) throw new Error(`${JSON.stringify(major)} is not a Node major version`);
+      const args = ['--yes', '-p', `node@${major}`, 'node', '-p', 'process.execPath'];
+      // On Windows npx is npx.cmd, which only starts through a shell. Nothing here needs quoting.
+      const r = IS_WINDOWS
+        ? spawnSync(['npx', ...args].join(' '), { encoding: 'utf8', shell: true, windowsHide: true })
+        : spawnSync('npx', args, { encoding: 'utf8' });
       if (r.error || r.status !== 0) {
         throw new Error(`could not obtain Node ${major} via npx: ${(r.stderr || (r.error && r.error.message) || '').trim()}`);
       }
@@ -83,12 +98,10 @@ function defaultDeps() {
     },
     /** The environment of the current user's processes as [{pid, tokens}], or null where this platform cannot list them. */
     listProcesses() {
-      return listProcessEnvironments();
+      return IS_WINDOWS ? windows.markedProcesses(RUN_MARKER_VAR) : listProcessEnvironments();
     },
     /** Signal a process (pid > 0) or a process group (pid < 0); throws as process.kill does. */
-    kill(pid, signal) {
-      process.kill(pid, signal);
-    },
+    kill,
   };
 }
 
@@ -258,7 +271,8 @@ function cloneAtSha({ repoRoot, sha, remote = 'origin', deps }) {
   }
   fs.mkdirSync(root, { recursive: true });
   const discard = () => fs.rmSync(dir, { recursive: true, force: true });
-  const c = deps.git(['clone', '--quiet', '--no-checkout', '--local', '--no-hardlinks', repoRoot, dir], {});
+  // The committed bytes, whatever the maintainer's git does with line endings: trackedIntegrity compares them.
+  const c = deps.git(['clone', '-c', 'core.autocrlf=false', '--quiet', '--no-checkout', '--local', '--no-hardlinks', repoRoot, dir], {});
   if (c.status !== 0) {
     discard();
     return unfetchable(`git clone failed: ${c.stderr.trim()}`);
@@ -772,7 +786,8 @@ function buildStepEnv({ env, secrets, binDir, scratch, marker }) {
   for (const name of ENV_ALLOWLIST) if (typeof env[name] === 'string') stepEnv[name] = env[name];
   const realCache = typeof env.npm_config_cache === 'string' && env.npm_config_cache
     ? env.npm_config_cache
-    : typeof env.HOME === 'string' && env.HOME ? path.join(env.HOME, '.npm') : null;
+    : IS_WINDOWS && env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'npm-cache')
+      : typeof env.HOME === 'string' && env.HOME ? path.join(env.HOME, '.npm') : null;
   if (realCache) stepEnv.npm_config_cache = realCache;
   // The configured secrets are the maintainer's explicit choice. They come BEFORE what follows, so a secret can never
   // undo the scratch HOME, the empty git configuration or the marker.
@@ -794,7 +809,16 @@ function buildStepEnv({ env, secrets, binDir, scratch, marker }) {
   stepEnv.CI = 'true';
   // binDir (the pinned Node) first, then the dir whose only content is the refusing `gh`, then the maintainer's PATH
   // UNCHANGED: the steps need the maintainer's toolchain, and dropping entries would add no security (an absolute path still works).
-  stepEnv.PATH = `${binDir}${path.delimiter}${scratch.shadowDir}${path.delimiter}${env.PATH || ''}`;
+  const dirs = [binDir, scratch.shadowDir];
+  if (IS_WINDOWS) {
+    const own = windows.stepVariables(scratch);
+    for (const dir of [own.APPDATA, own.LOCALAPPDATA]) fs.mkdirSync(dir, { recursive: true });
+    Object.assign(stepEnv, own);
+    dirs[0] = windows.nodeOnly(binDir, scratch.home);
+    // Git Bash's tools go ahead of the Windows ones of the same name (find, sort, timeout).
+    dirs.push(...windows.gitBash().dirs);
+  }
+  stepEnv.PATH = [...dirs, env.PATH || env.Path || ''].join(path.delimiter);
   return stepEnv;
 }
 
