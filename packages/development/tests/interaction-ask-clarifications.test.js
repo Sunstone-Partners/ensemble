@@ -355,6 +355,31 @@ posix('outside a git checkout', () => {
   });
 });
 
+posix('--run-id', () => {
+  test.each(['../../x', 'a/b', 'x.y', '-lead', 'a b'])('%s is refused before anything runs or is written', (bad) => {
+    const result = spawnSync(process.execPath, [CLI, 'ask-clarifications', doc, '--project-root', projectDir, '--run-id', bad], { env: env(), encoding: 'utf8', timeout: 60000 });
+    const json = JSON.parse(result.stdout);
+    expect(result.status).toBe(0);
+    expect(json.status).toBe('not-posted');
+    expect(json.error.code).toBe('INVALID_RUN_ID');
+    expect(calls()).toHaveLength(0);
+    expect(fs.existsSync(path.join(root, 'home', '.omp'))).toBe(false);
+  });
+
+  test('a valid run id names the body file inside the body directory', () => {
+    const { json } = (() => {
+      const result = spawnSync(process.execPath, [CLI, 'ask-clarifications', doc, '--project-root', projectDir, '--run-id', 'run-1_a'], { env: env(), encoding: 'utf8', timeout: 60000 });
+      return { json: JSON.parse(result.stdout) };
+    })();
+    expect(json.posted).toHaveLength(2);
+    for (const call of creates()) {
+      const file = call.args[call.args.indexOf('--body-file') + 1];
+      expect(path.dirname(file)).toBe(path.join(root, 'home', '.omp', 'ensemble-interaction'));
+      expect(path.basename(file).startsWith('run-1_a-')).toBe(true);
+    }
+  });
+});
+
 describe('interaction-cli', () => {
   test('an unreadable document is a bad argument, not a crash', async () => {
     await expect(askClarifications(path.join(os.tmpdir(), 'interaction-ask-missing.md'))).rejects.toMatchObject({ code: 'INVALID_ARG' });
