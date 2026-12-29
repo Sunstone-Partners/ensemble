@@ -52,6 +52,7 @@ afterAll(() => {
 });
 
 const { q, SHA40: SHA, CONTEXT } = ISO;
+const EMPTY_GIT_CONFIG = process.platform === 'win32' ? 'NUL' : os.devNull; // git cannot open Windows' os.devNull
 const HAVE_PERL = spawnSync('perl', ['-MPOSIX', '-e', '1']).status === 0;
 const kinds = (r) => r.failures.map((f) => f.kind);
 
@@ -329,9 +330,8 @@ describe('c. the step environment', () => {
 
   it('git global and system configuration are empty, nothing prompts, and the other switches are set', () => {
     const { seen } = observed();
-    const empty = process.platform === 'win32' ? 'NUL' : os.devNull; // git cannot open Windows' os.devNull
-    expect(seen.env.GIT_CONFIG_GLOBAL).toBe(empty);
-    expect(seen.env.GIT_CONFIG_SYSTEM).toBe(empty);
+    expect(seen.env.GIT_CONFIG_GLOBAL).toBe(EMPTY_GIT_CONFIG);
+    expect(seen.env.GIT_CONFIG_SYSTEM).toBe(EMPTY_GIT_CONFIG);
     expect(seen.env.GIT_CONFIG_NOSYSTEM).toBe('1');
     expect(seen.env.GIT_TERMINAL_PROMPT).toBe('0');
     expect(seen.env.GH_PROMPT_DISABLED).toBe('1');
@@ -379,7 +379,7 @@ describe('c. the step environment', () => {
     expect(seen.env.HOME).not.toBe(S.w.env.HOME);
     expect(path.basename(seen.env.HOME)).toMatch(new RegExp('^' + SCRATCH_HOME_PREFIX));
     expect(seen.env.GH_CONFIG_DIR).toBe(path.join(seen.env.HOME, '.config', 'gh'));
-    expect(seen.env.GIT_CONFIG_GLOBAL).toBe(os.devNull);
+    expect(seen.env.GIT_CONFIG_GLOBAL).toBe(EMPTY_GIT_CONFIG);
     expect(seen.env[RUN_MARKER_VAR]).toMatch(/^[0-9a-f]{32}$/);
     expect(seen.env.CI).toBe('true');
   });
