@@ -71,6 +71,12 @@ capabilities:
         labels:
           path: "$.labels"
           default: []
+        priority:
+          path: "$.priority"
+          optional: true
+        owner:
+          path: "$.owner"
+          optional: true
       statusMap:
         open: open
         in_progress: in_progress
@@ -112,6 +118,8 @@ capabilities:
       - "${title}"
       - "--description"
       - "${description}"
+      - "--type"
+      - "${type}"
     parse:
       format: json
       root: "$"
@@ -251,6 +259,8 @@ capabilities:
       map:
         id: "$.id"
         label: "$.label"
+        ids: "$.ids"
+        labels: "$.labels"
     timeoutClass: short
 
   tracker.label-one:

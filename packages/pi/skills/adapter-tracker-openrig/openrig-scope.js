@@ -168,7 +168,8 @@ const CLOSED_STAGES = new Set(['retired', 'superseded']);
 function statusOf(frontmatter, slicePath) {
   const status = String(frontmatter.status || '').toLowerCase();
   const stage = String(frontmatter.stage || '').toLowerCase();
-  const inClosedDir = typeof slicePath === 'string' && slicePath.split(path.sep).concat(slicePath.split('/')).includes('closed');
+  // `rig scope` files a closed slice directly under a `closed/` folder; only that parent counts, never an ancestor.
+  const inClosedDir = typeof slicePath === 'string' && path.basename(path.dirname(slicePath)) === 'closed';
   if (CLOSED_STATUS.has(status) || status.startsWith('closed-') || CLOSED_STAGES.has(stage) || inClosedDir) return 'closed';
   if (frontmatter.ensemble_status === 'in_progress') return 'in_progress';
   return 'open';
@@ -179,7 +180,9 @@ function toItem(slice, dependsOn, markdown) {
   const item = {
     id: slice.id,
     title: String(fm.intent || slice.name || slice.id),
-    type: 'task',
+    type: typeof fm.ensemble_type === 'string' && fm.ensemble_type ? fm.ensemble_type : 'task',
+    priority: fm.priority === undefined ? null : fm.priority,
+    owner: fm.owner === undefined ? null : fm.owner,
     status: statusOf(fm, slice.path),
     labels: Array.isArray(fm.labels) ? fm.labels.map(String) : [],
     dependencies: dependsOn.map((id) => ({ id, type: 'blocks' })),
@@ -191,27 +194,34 @@ function toItem(slice, dependsOn, markdown) {
 
 /** Replace or insert `key: value` inside the leading `---` frontmatter block. */
 function setFrontmatterLine(text, key, rendered) {
-  const lines = String(text).split('\n');
+  const crlf = /\r\n/.test(String(text));
+  const lines = String(text).split(/\r?\n/);
   if (lines[0] !== '---') throw new ScopeError('SPEC.md has no frontmatter block', 'BAD_SPEC');
   const close = lines.indexOf('---', 1);
   if (close === -1) throw new ScopeError('SPEC.md frontmatter is not closed', 'BAD_SPEC');
   const keyRe = new RegExp(`^${key}:`);
-  const at = lines.slice(1, close).findIndex((l) => keyRe.test(l));
+  const at = lines.slice(1, close).findIndex((l) => keyRe.test(l)) + 1;
+  // A key written as a block list (`labels:` then `  - a` lines) owns those lines too.
+  let span = 1;
+  if (at > 0) while (at + span < close && /^\s+-\s|^\s+-$/.test(lines[at + span])) span += 1;
   if (rendered === null) {
-    if (at !== -1) lines.splice(at + 1, 1);
-  } else if (at !== -1) {
-    lines[at + 1] = `${key}: ${rendered}`;
+    if (at > 0) lines.splice(at, span);
+  } else if (at > 0) {
+    lines.splice(at, span, `${key}: ${rendered}`);
   } else {
     lines.splice(close, 0, `${key}: ${rendered}`);
   }
-  return lines.join('\n');
+  return lines.join(crlf ? '\r\n' : '\n');
 }
 
 /** Replace the body of `## Intent`, keeping the heading and everything after it. */
 function setIntentSection(text, description) {
   const lines = String(text).split('\n');
   const start = lines.findIndex((l) => l.trim() === '## Intent');
-  if (start === -1) return text;
+  if (start === -1) {
+    // No Intent heading: add one rather than drop the description silently.
+    return `${String(text).replace(/\s*$/, '')}\n\n## Intent\n\n${escapeBody(String(description).trim())}\n`;
+  }
   let end = lines.length;
   for (let i = start + 1; i < lines.length; i++) {
     if (/^## /.test(lines[i]) || /^---\s*$/.test(lines[i])) {
@@ -275,13 +285,15 @@ function makeBackend(env = process.env, exec = execFileSync) {
     return { items };
   }
 
-  function create(title, description) {
+  function create(title, description, type) {
     const m = mission();
     if (!m) throw new ScopeError('ENSEMBLE_OPENRIG_MISSION must name the mission a new task is created in', 'INVALID_ARG');
     if (!title) throw new ScopeError('a title is required', 'INVALID_ARG');
     const doc = rig(['slice', 'create', m, slugify(title), '--title', title, '--intent', title]);
     const entry = { path: doc.slice.path, id: doc.slice.id };
     if (description) writeSpec(entry, (t) => setIntentSection(t, description));
+    // `rig scope` has no type; keep the requested one (bug, feature, ...) in the slice so show reports it back.
+    if (type && type !== 'task') writeSpec(entry, (t) => setFrontmatterLine(t, 'ensemble_type', JSON.stringify(String(type))));
     return { id: doc.slice.id };
   }
 
@@ -338,6 +350,7 @@ function makeBackend(env = process.env, exec = execFileSync) {
   }
 
   function depAdd(id, dependsOnId) {
+    if (id === dependsOnId) throw new ScopeError(`'${id}' cannot depend on itself`, 'INVALID_ARG');
     const entry = findSlice(id);
     const target = findSlice(dependsOnId);
     if (entry.mission !== target.mission) {
@@ -429,7 +442,7 @@ function main(argv, env = process.env, exec = execFileSync) {
   switch (verb) {
     case 'show': return b.show(f.id);
     case 'list': return b.list(f.filter);
-    case 'create': return b.create(f.title, f.description);
+    case 'create': return b.create(f.title, f.description, f.type);
     case 'update': return b.update(f.id, f.fields);
     case 'close': return b.close(f.id, f.reason, f.commit);
     case 'comment': return b.comment(f.id, f.text);

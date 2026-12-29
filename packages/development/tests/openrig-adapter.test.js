@@ -183,6 +183,14 @@ describe('openrig backend: tracker capabilities', () => {
     expect(() => b.setStatus(id, 'open')).toThrow(/no reopen verb/);
   });
 
+  test('review round: create keeps the requested type, show reports priority and owner, a self dependency is refused', () => {
+    const b = backend();
+    const { id } = b.create('A bug', 'broken', 'bug');
+    expect(b.show(id)).toMatchObject({ type: 'bug', priority: null, owner: null });
+    expect(b.create('Plain', 'x').id && b.show(b.create('Another', 'y', 'task').id).type).toBe('task');
+    expect(() => b.depAdd(id, id)).toThrow(/cannot depend on itself/);
+  });
+
   test('create needs a mission and a title', () => {
     expect(() => backend({ ENSEMBLE_OPENRIG_MISSION: '' }).create('x')).toThrow(/ENSEMBLE_OPENRIG_MISSION/);
     expect(() => backend().create('')).toThrow(/title/);
@@ -515,6 +523,24 @@ describe('openrig backend: work-graph', () => {
 });
 
 describe('openrig helpers', () => {
+  test('review round: a closed ancestor folder is not a closed slice; only the parent folder counts', () => {
+    expect(SCOPE.statusOf({ status: 'shaped' }, '/home/u/closed/work/missions/m/slices/01-x')).toBe('open');
+    expect(SCOPE.statusOf({ status: 'shaped' }, '/w/missions/m/closed/01-x')).toBe('closed');
+  });
+
+  test('review round: a description is added with a new heading when SPEC.md has no Intent section', () => {
+    const out = SCOPE.setIntentSection('---\nid: 1\n---\n\n# S\n', 'Do the thing.');
+    expect(out).toContain('## Intent\n\nDo the thing.');
+    expect(SCOPE.toItem({ id: 'A.1', frontmatter: {}, name: 'n' }, [], out).description).toBe('Do the thing.');
+  });
+
+  test('review round: setFrontmatterLine replaces a block list whole and keeps CRLF', () => {
+    const t = '---\nid: 1\nlabels:\n  - a\n  - b\nowner: x\n---\nbody';
+    expect(SCOPE.setFrontmatterLine(t, 'labels', '["c"]')).toBe('---\nid: 1\nlabels: ["c"]\nowner: x\n---\nbody');
+    expect(SCOPE.setFrontmatterLine(t, 'labels', null)).toBe('---\nid: 1\nowner: x\n---\nbody');
+    expect(SCOPE.setFrontmatterLine(t.replace(/\n/g, '\r\n'), 'labels', '["c"]')).toBe('---\r\nid: 1\r\nlabels: ["c"]\r\nowner: x\r\n---\r\nbody');
+  });
+
   test('slugify, parseDependsOn, section and parseComments', () => {
     expect(SCOPE.slugify('Build the Widget, now!')).toBe('build-the-widget-now');
     expect(SCOPE.slugify('!!!')).toBe('task');
