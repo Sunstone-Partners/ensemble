@@ -90,6 +90,21 @@ accidents and unverified agent merges. It does not stop deliberate forgery by
 someone with write access. A repository that needs forge-resistance would need
 a pinned GitHub App, which is separate future work and is not part of this gate.
 
+## Hosts other than GitHub
+
+When the checkout's `origin` matches an installed host adapter that declares `host.change-request-head`,
+`host.commit-status-list` and `host.commit-status-create`, the CLI uses it instead of its GitHub calls. Today that is Azure DevOps.
+Neither the payload nor `.ensemble/toolchain.yaml` can choose the host, and no adapter is loaded from the repository.
+
+- The status goes on the head commit, with the maintainer's own login on that host. That login needs permission to post statuses.
+- `repo` is `project/repository`. A different one is refused, and the message gives the right one.
+- `merge` may omit `statuses`; the CLI then reads them from the host.
+- `hosted_reuse` does not apply: hosted results are only read from GitHub Actions, so the gate always runs locally.
+- `workflows` is still required. `file` can be any YAML file in the repository with `jobs.<id>.steps[].run`, so a
+  repository without GitHub workflows can commit a small one, for example `.ensemble/ci-jobs.yml`. The gate compares it
+  with `steps`; it does not read `azure-pipelines.yml`.
+- `sweep` still asks GitHub, so it records nothing there. It never blocks a merge.
+
 ## Hosted reuse (skip a local run that hosted CI already did)
 
 When hosted CI has already passed on the PR's exact head, `gate` and `merge` can accept those results instead of repeating the work in a clean clone. The CLI reads them from GitHub itself (the Actions runs and jobs for that head SHA); the skill and the payload never supply them. Design and trust limits: TRD-015 in `docs/TRD/TRD-2026-4dec59b8-local-ci-pr-approval.md`.

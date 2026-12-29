@@ -11,8 +11,8 @@ description: >-
 # Local CI Gate
 
 Order the steps of the local CI gate for one PR head and report the outcome.
-This skill only sequences, calls `local-ci-cli.js` and reports: the runner owns
-the clean clone and the CI run, and the CLI computes every verdict. The approval
+This skill sequences, calls `local-ci-cli.js` and reports: the runner owns
+the clone and the run, the CLI every verdict. The approval
 set and trusted command list come from `.ensemble/local-ci.yaml` at the PR's
 base branch ref, never the working tree.
 
@@ -24,7 +24,7 @@ base branch ref, never the working tree.
 |---|---|---|
 | `MODE` | `'gate'` \| `'check'` | `gate`: run CI and post the status. `check`: only decide whether the PR may merge now. |
 | `HEAD_SHA` | string | Full 40-hex PR head commit, resolved before starting (never a branch name). |
-| `REPO` | string | `owner/name`, needed to post or read statuses. |
+| `REPO` | string | `owner/name`; on Azure DevOps `project/repository`. |
 | `DRY_RUN` | boolean | `gate` only. Report merge-readiness and post nothing. |
 
 ---
@@ -47,7 +47,7 @@ refusal. Payloads over 1 MiB or malformed JSON are rejected, no effect.
 
 ### `check` (merge-readiness)
 
-1. Fetch the commit statuses for the PR head and recent commits:
+1. Not on GitHub: skip, and omit `statuses`. Fetch the statuses for the PR head and recent commits:
    `gh api repos/$REPO/commits/$HEAD_SHA/status` plus the statuses of earlier
    PR commits, as `[{context, state, description, sha}]` (`sha` = commit the
    status is on).
@@ -93,8 +93,8 @@ refusal. Payloads over 1 MiB or malformed JSON are rejected, no effect.
 
 ## Trust model and provenance
 
-The status is posted with the maintainer's own `gh` login, so `gate` and `merge`
-need that `gh` session. Any identity with write access can post a status under
+The status is posted with the maintainer's own `gh` login (other hosts: `RUNBOOK.md`), which `gate` and `merge`
+need. Any identity with write access can post a status under
 the agreed name; `pr-merge` verifies the head SHA, the run record and the review
 state but not who posted it. The gate stops accidents and unverified agent
 merges, not deliberate forgery.
