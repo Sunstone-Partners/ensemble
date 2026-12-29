@@ -122,13 +122,14 @@ describe('what a step left running', () => {
   });
 
   test('is killed one by one; signal 0 only asks; nothing left is ESRCH; this process is never touched', () => {
+    const [A, B] = [5000020, 5000030]; // above any pid Linux gives, so neither is this process's real parent, which kill skips
     const killed = [];
-    const killOne = (pid) => { killed.push(pid); if (pid === 20) throw new Error('gone'); };
-    const list = () => [p(20, 10, 5), p(30, 20, 6), p(process.pid, 10, 5)];
+    const killOne = (pid) => { killed.push(pid); if (pid === A) throw new Error('gone'); };
+    const list = () => [p(A, 10, 5), p(B, A, 6), p(process.pid, 10, 5)];
     expect(kill(-10, 0, { list, killOne })).toBe(true);
     expect(killed).toEqual([]);
     kill(-10, 'SIGKILL', { list, killOne });
-    expect(killed).toEqual([20, 30]);
+    expect(killed).toEqual([A, B]);
     expect(() => kill(-99, 0, { list, killOne })).toThrow(expect.objectContaining({ code: 'ESRCH' }));
   });
 });
