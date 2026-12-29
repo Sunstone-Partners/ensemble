@@ -465,6 +465,18 @@ describe('openrig backend: a TRD is a mission (implement-trd-tasks scaffold)', (
     expect(b.ready().items.map((i) => i.id)).toEqual([story]);
   });
 
+  test('a remembered mission that no longer exists lists as empty, so scaffold can create it again', () => {
+    const file = state();
+    fs.writeFileSync(file, 'gone-mission\n');
+    const missing = (bin, argv) => {
+      if (argv.includes('ls') && argv.includes('--mission')) throw new Error('Mission "gone-mission" not found under /w/missions. Command did not run.');
+      throw new Error(`unexpected ${argv.join(' ')}`);
+    };
+    const b = SCOPE.makeBackend({ ENSEMBLE_OPENRIG_BIN: 'rig', ENSEMBLE_OPENRIG_STATE: file }, missing);
+    expect(b.list('all').items).toEqual([]);
+    expect(b.ready().items).toEqual([]);
+  });
+
   test('resume: a fresh process reads the remembered mission, finds the graph, and the closed task is not offered again', () => {
     const file = state();
     const first = make(file);

@@ -280,7 +280,15 @@ function makeBackend(env = process.env, exec = execFileSync) {
   const show = (id) => readItem(findSlice(id), { strict: true }).item;
 
   function allItems(missionName) {
-    const doc = rig(['slice', 'ls', '--state', 'all', ...(missionName ? ['--mission', missionName] : [])]);
+    let doc;
+    try {
+      doc = rig(['slice', 'ls', '--state', 'all', ...(missionName ? ['--mission', missionName] : [])]);
+    } catch (error) {
+      // A remembered mission that no longer exists (a new workspace, a removed mission) holds no items yet; the epic create
+      // makes it again. Any other failure is a real one.
+      if (missionName && /Mission ".*" not found/.test(String(error && error.message))) return [];
+      throw error;
+    }
     return (doc.slices || []).map((s) => readItem(s).item);
   }
 
