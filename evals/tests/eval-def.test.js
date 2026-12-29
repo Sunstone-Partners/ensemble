@@ -83,13 +83,13 @@ describe('loading (TRD-001)', () => {
 
   test('a new eval directory is discovered by --dry-run with no registration', () => {
     const before = runDry([]);
-    expect(before.stdout).toMatch(/^5 eval\(s\)/m); // the legacy scenarios only
+    expect(before.stdout).toMatch(/^7 eval\(s\)/m); // the legacy scenarios only
     expect(before.stdout).not.toContain('[skill:');
     writeEval('ensemble-create-prd', { ...valid(), skill: 'ensemble-create-prd' });
     const r = runDry([]);
     expect(r.status).toBe(0);
     expect(r.stdout).toMatch(/ensemble-create-prd \[skill: ensemble-create-prd\] graders: fileExists/);
-    expect(r.stdout).toMatch(/^6 eval\(s\)/m);
+    expect(r.stdout).toMatch(/^8 eval\(s\)/m);
   });
 
   test('a complete definition carries task, workspace, skill and checks', () => {
