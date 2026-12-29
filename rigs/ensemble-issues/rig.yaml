@@ -1,0 +1,28 @@
+version: "0.2"
+name: ensemble-issues
+summary: >
+  Polls the Ensemble GitHub repository every five minutes and drives issues that a
+  trusted person labelled `darkship` to a pull request with ensemble-fix-issue.
+  One seat, no human watching. It acts only on issues a maintainer approved (see
+  agents/poller/guidance/role.md, "Trust boundary") and its Claude permissions are
+  limited by agents/poller/runtime/claude-permissions.fragment.json. Launch with
+  `rig up rigs/ensemble-issues/rig.yaml --cwd <your ensemble checkout>`; see
+  docs/rigs/ensemble-issues.md for the one import path to set first.
+pods:
+  - id: poll
+    label: Issue Polling
+    members:
+      - id: poller
+        agent_ref: local:agents/poller
+        profile: default
+        runtime: claude-code
+        cwd: "."
+        restore_policy: resume_if_possible
+    edges: []
+edges: []
+watchdogs:
+  - id: poll-github-bugs
+    policy: periodic-reminder
+    target: poll.poller
+    interval_seconds: 300
+    message: poll-github-bugs
