@@ -219,13 +219,34 @@ describe('openrig backend: work-graph', () => {
     expect(b.ready().items.map((i) => i.id)).toEqual([D]);
   });
 
-  test('ready has the shape the beads adapter returns: items of {id, title, status}', () => {
+  test('parity: work-graph.ready through the beads adapter (stub bv) and through this adapter give the same ready set in the same shape', async () => {
     const { b, A } = graph();
-    const item = b.ready().items[0];
-    expect(item).toMatchObject({ id: A, title: 'A', status: 'open' });
-    // beads `work-graph.ready` maps `$.plan.tracks[0].items` to { items: [...] } and its items carry id/title/status.
-    const beadsItem = { id: 'bd-1', title: 'A', status: 'open' };
-    for (const key of Object.keys(beadsItem)) expect(item).toHaveProperty(key);
+    const expectedReady = ['A']; // the fixture graph's ready set by title: only the root is unblocked
+
+    // Beads leg: the real beads manifest and parse mapping, a stub `bv` that answers with the plan
+    // track bv would print for this graph (only the root is unblocked).
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-parity-bin-'));
+    const plan = { plan: { tracks: [{ items: [{ id: 'bd-1', title: 'A', status: 'open' }] }] } };
+    fs.writeFileSync(path.join(bin, 'bv'), `#!/bin/sh\ncat <<'EOF'\n${JSON.stringify(plan)}\nEOF\n`, { mode: 0o755 });
+    const beads = yaml.load(fs.readFileSync(path.resolve(__dirname, '..', 'skills', 'adapter-tracker-beads', 'adapter.yaml'), 'utf8'));
+    const savedPath = process.env.PATH;
+    process.env.PATH = `${bin}${path.delimiter}${savedPath}`;
+    let beadsReady;
+    try {
+      beadsReady = await runCapability(beads, 'work-graph.ready', {}, { source: 'test' });
+    } finally {
+      process.env.PATH = savedPath;
+    }
+    expect(beadsReady.ok).toBe(true);
+
+    const ours = b.ready().items;
+    expect(ours.map((i) => i.title)).toEqual(expectedReady);
+    expect(beadsReady.data.items.map((i) => i.title)).toEqual(expectedReady);
+    expect(ours[0].id).toBe(A);
+    // the same normalized keys on both sides: id, title, status
+    const keys = (item) => ['id', 'title', 'status'].filter((k) => item[k] !== undefined);
+    expect(keys(ours[0])).toEqual(keys(beadsReady.data.items[0]));
+    expect(Object.keys(manifest.capabilities['work-graph.ready'].parse.arrayMap.items.item)).toEqual(['id', 'title', 'status']);
   });
 
   test('dep-add is idempotent and dep-remove undoes it', () => {
