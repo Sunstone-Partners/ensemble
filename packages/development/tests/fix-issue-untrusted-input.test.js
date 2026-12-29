@@ -45,9 +45,11 @@ describe('fix-issue treats issue text as untrusted data', () => {
     expect(section).toMatch(/--foreman/);
   });
 
-  test('it forbids running commands and fetching URLs found in the text', () => {
+  test('it forbids all four actions: run a command, fetch a URL, skip a gate, send data', () => {
     expect(section).toMatch(/never run a command/i);
     expect(section).toMatch(/fetch a URL/i);
+    expect(section).toMatch(/skip a gate/i);
+    expect(section).toMatch(/send data/i);
   });
 
   test('it allows reproduction commands only when planned and repo-owned, and surfaces requests', () => {

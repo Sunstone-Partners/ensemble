@@ -3,7 +3,7 @@
 
 #### Step 2.1: Codebase Analysis
 
-Identify affected files, related tests, framework, and scope (Grep, Glob, Read), optionally via tech-lead-orchestrator. Return a structured analysis with a scope estimate.
+Identify affected files, related tests, framework, and scope (Grep, Glob, Read), optionally via tech-lead-orchestrator. Return an analysis with a scope estimate.
 
 #### Step 2.2: Collaborative Planning
 

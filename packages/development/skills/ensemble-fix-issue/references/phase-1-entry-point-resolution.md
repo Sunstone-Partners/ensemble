@@ -12,8 +12,8 @@ None of description/issue/--status/--abandon given: call ISSUE_RUN_INDEX_CLI fin
 
 #### Step 1.2: --status -- Read-Only Run Report
 
-Only when --status is set. Call ISSUE_RUN_INDEX_CLI find-active; with no run print "No issue runs found for this project." and stop. Otherwise print the run identifier, stage, stageOutcome.kind (with detail when pending or failure), every artifacts[] and beadRefs[] entry, and "completed" or "abandoned". No mutate call is made.
+Only when --status is set. Call ISSUE_RUN_INDEX_CLI find-active; with no run print "No issue runs found for this project." and stop. Otherwise print the run identifier, stage, stageOutcome.kind (with detail when pending or failure), every artifacts[] and beadRefs[] entry, and "completed" or "abandoned". No stage executes; no mutate call is made.
 
 #### Step 1.3: --abandon -- Explicit Confirmation Required
 
-Only when --abandon is set. Call ISSUE_RUN_INDEX_CLI find-active; with no active run print "No active issue run exists to abandon." and stop. Otherwise ask via AskUserQuestion "Abandon issue run <runId> at stage <stage>? [yes/no]"; no or no answer changes nothing. On an explicit yes call ISSUE_RUN_INDEX_CLI abandon with runId and reason (reason defaults to "User abandoned run"); it sets status "abandoned" and releases active.lock.
+Only when --abandon is set. Call ISSUE_RUN_INDEX_CLI find-active; with no active run print "No active issue run exists to abandon." and stop. Otherwise ask via AskUserQuestion "Abandon issue run <runId> at stage <stage>? [yes/no]"; no or no answer changes nothing. On an explicit yes call ISSUE_RUN_INDEX_CLI abandon with runId and reason (reason defaults to "User abandoned run"); it sets status "abandoned" and releases active.lock. History is never deleted.

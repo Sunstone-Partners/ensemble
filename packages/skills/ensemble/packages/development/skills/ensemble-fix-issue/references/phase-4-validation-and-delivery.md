@@ -4,7 +4,7 @@ TOOLCHAIN_CLI and RUN_ID come from Branch Creation's preflight (a resume runs it
 
 #### Step 4.1: Test Validation
 
-Detect the framework and test command, run the suite, and parse pass/fail. On failure analyze, fix, and run once more (at most 2 attempts). Still failing: report the failures, call ISSUE_RUN_INDEX_CLI mutate with setStageOutcome kind failure, detail <failure summary>, to park the run at the CURRENT stage (validation_delivery; `stage` is not advanced, so a later bare invocation asks "Retry <stage>?"), HALT without a PR. With --skip-tests warn and skip execution. When tests pass (or --skip-tests) proceed to Local Review and Batch Fix.
+Detect the framework and test command, run the suite, and parse pass/fail. On failure analyze, fix, and run once more (at most 2 attempts). Still failing: report the failures, call ISSUE_RUN_INDEX_CLI mutate with setStageOutcome kind failure, detail <failure summary>, to park the run at the CURRENT stage (validation_delivery; `stage` is not advanced, so a later bare invocation asks "Retry <stage>?"), HALT without creating a PR, and give recovery instructions. With --skip-tests warn and skip execution. When tests pass (or --skip-tests) proceed to Local Review and Batch Fix.
 
 #### Step 4.2: Local Review and Batch Fix
 
