@@ -82,11 +82,6 @@ capabilities:
       - node
       - "${ADAPTER_DIR}/openrig-scope.js"
       - list
-      - "--filter"
-      - "${filter}"
-    variants:
-      filter:
-        "*": ["node", "${ADAPTER_DIR}/openrig-scope.js", "list", "--filter", "${filter}"]
     parse:
       format: json
       root: "$"
@@ -112,6 +107,8 @@ capabilities:
       - "${title}"
       - "--description"
       - "${description}"
+      - "--type"
+      - "${type}"
     parse:
       format: json
       root: "$"
@@ -213,6 +210,8 @@ capabilities:
       - "${id}"
       - "--depends-on"
       - "${dependsOnId}"
+      - "--type"
+      - "${type}"
     parse:
       format: json
       root: "$"

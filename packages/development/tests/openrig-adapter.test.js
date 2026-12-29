@@ -67,6 +67,7 @@ function fakeRig(root) {
   const missions = path.join(root, 'missions');
   const slices = []; // {mission, name, id, path}
   const next = new Map();
+  const made = []; // missions created through `mission create`
   const ok = (extra) => JSON.stringify({ ok: true, ...extra });
   const fm = (p) => {
     const m = fs.readFileSync(path.join(p, 'SPEC.md'), 'utf8').match(/^---\n([\s\S]*?)\n---/);
@@ -78,7 +79,8 @@ function fakeRig(root) {
     const [tier, verb] = args;
     const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
     const find = (p) => slices.find((s) => s.path === p);
-    if (tier === 'mission' && verb === 'ls') return ok({ missions: [] });
+    if (tier === 'mission' && verb === 'ls') return ok({ missions: [...next.keys()].concat(made).map((name) => ({ name })) });
+    if (tier === 'mission' && verb === 'create') { made.push(args[2]); return ok({}); }
     if (tier !== 'slice') throw new Error(`fake rig: ${args.join(' ')}`);
     if (verb === 'create') {
       const [mission, slug] = [args[2], args[3]];
@@ -412,6 +414,73 @@ describe('openrig backend: clearing dependencies', () => {
 // The same dependency graph as a beads plan track: a root, two dependants, and a join.
 //   A  <-  B  <-  D
 //   A  <-  C  <-  D     (C is blocked on A only)
+describe('work-graph dispatch passes the adapter directory to an argv capability', () => {
+  test('work-graph.ready (argv, ${ADAPTER_DIR}) resolves through dispatchWorkGraphCapability', async () => {
+    const { dispatchWorkGraphCapability } = require('../lib/toolchain/work-graph-resolve');
+    let seen;
+    const result = await dispatchWorkGraphCapability({ manifest, dir: ADAPTER_DIR }, 'work-graph.ready', {}, {
+      runCapabilityImpl: async (m, cap, args, opts) => { seen = opts; return { ok: true }; }
+    });
+    expect(result.ok).toBe(true);
+    expect(seen.adapterDir).toBe(ADAPTER_DIR);
+  });
+});
+
+describe('openrig backend: a TRD is a mission (implement-trd-tasks scaffold)', () => {
+  const state = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-state-')), 'openrig-mission');
+  const make = (stateFile, extra = {}) => {
+    const exec = extra.exec || fakeRig(fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-adapter-')));
+    return { exec, b: SCOPE.makeBackend({ ENSEMBLE_OPENRIG_BIN: 'rig', ENSEMBLE_OPENRIG_STATE: stateFile }, exec) };
+  };
+
+  test('an epic create makes the mission, remembers it, and later creates go into it', () => {
+    const file = state();
+    const { b } = make(file);
+    const epic = b.create('TRD: Widgets', 'the epic', 'epic');
+    expect(fs.readFileSync(file, 'utf8').trim()).toBe('trd-widgets');
+    const story = b.create('Phase 1', 's', 'story');
+    const task = b.create('Take payment', 't', 'task');
+    expect(b.show(epic.id).labels).toEqual(['kind:epic']);
+    expect(b.show(story.id).labels).toEqual(['kind:story']);
+    expect(b.show(task.id).labels).toEqual([]);
+  });
+
+  test('as in beads, the epic and stories are blocked by their children; a parent-child edge is only structure', () => {
+    const { b } = make(state());
+    const epic = b.create('TRD: Widgets', '', 'epic').id;
+    const story = b.create('Phase 1', '', 'feature').id;
+    const one = b.create('One', '', 'task').id;
+    const two = b.create('Two', '', 'task').id;
+    b.depAdd(epic, story, 'blocks');
+    b.depAdd(story, one, 'blocks');
+    b.depAdd(story, two, 'blocks');
+    b.depAdd(two, one, 'blocks');
+    b.depAdd(one, story, 'parent-child'); // structure only: it must not create a cycle
+    expect(b.show(one).dependencies).toEqual([]);
+    expect(b.show(story).labels).toEqual(['kind:story']);
+    expect(b.ready().items.map((i) => i.id)).toEqual([one]);
+    b.close(one, 'done', 'x');
+    expect(b.ready().items.map((i) => i.id)).toEqual([two]);
+    b.close(two, 'done', 'x');
+    expect(b.ready().items.map((i) => i.id)).toEqual([story]);
+  });
+
+  test('resume: a fresh process reads the remembered mission, finds the graph, and the closed task is not offered again', () => {
+    const file = state();
+    const first = make(file);
+    first.b.create('TRD: Widgets', '', 'epic');
+    const one = first.b.create('One', '', 'task').id;
+    const two = first.b.create('Two', '', 'task').id;
+    first.b.depAdd(two, one, 'blocks');
+    first.b.close(one, 'done', 'x');
+    const second = make(file, { exec: first.exec }); // a new backend over the same workspace: a new session
+    expect(second.b.list('all').items.map((i) => i.id)).toEqual(expect.arrayContaining([one, two]));
+    const offered = second.b.ready().items.map((i) => i.id);
+    expect(offered).toContain(two);
+    expect(offered).not.toContain(one);
+  });
+});
+
 describe('openrig backend: work-graph', () => {
   function graph() {
     const b = backend();
@@ -579,7 +648,7 @@ describeReal('openrig adapter through the runner, real rig, no beads', () => {
     expect((await call('tracker.label', { ids: `${idA},${idB}`, labels: 'area:core,p2' })).ok).toBe(true);
     expect((await call('tracker.show', { id: idB })).data.labels).toEqual(['area:core', 'p2']);
     expect((await call('tracker.show', { id: idA })).data.labels).toEqual(['p1', 'area:core', 'p2']);
-    expect((await call('tracker.dep-add', { id: idB, dependsOnId: idA })).ok).toBe(true);
+    expect((await call('tracker.dep-add', { id: idB, dependsOnId: idA, type: 'blocks' })).ok).toBe(true);
     expect((await call('tracker.show', { id: idB })).data).toMatchObject({ id: idB, title: 'Second', status: 'open' });
 
     expect((await call('work-graph.ready')).data.items.map((i) => i.id)).toEqual([idA]);

@@ -226,7 +226,27 @@ function setIntentSection(text, description) {
 
 function makeBackend(env = process.env, exec = execFileSync) {
   const rig = makeRig(env, exec);
-  const mission = () => env.ENSEMBLE_OPENRIG_MISSION || '';
+  // The mission new tasks go in: ENSEMBLE_OPENRIG_MISSION, else the one the TRD's epic created (kept in the project so a
+  // later session resumes into the same graph).
+  const stateFile = () => env.ENSEMBLE_OPENRIG_STATE || path.join(process.cwd(), '.ensemble', 'openrig-mission');
+  function mission() {
+    if (env.ENSEMBLE_OPENRIG_MISSION) return env.ENSEMBLE_OPENRIG_MISSION;
+    try {
+      return fs.readFileSync(stateFile(), 'utf8').trim();
+    } catch {
+      return '';
+    }
+  }
+
+  /** The TRD is the mission: an `epic` create makes (or reuses) the mission named for the epic's title and remembers it. */
+  function ensureMission(title) {
+    const name = slugify(title);
+    const known = (rig(['mission', 'ls']).missions || []).some((m) => m.name === name);
+    if (!known) rig(['mission', 'create', name, '--title', title]);
+    fs.mkdirSync(path.dirname(stateFile()), { recursive: true });
+    fs.writeFileSync(stateFile(), `${name}\n`);
+    return name;
+  }
 
   function findSlice(id) {
     if (!id) throw new ScopeError('an id is required', 'INVALID_ARG');
@@ -275,13 +295,17 @@ function makeBackend(env = process.env, exec = execFileSync) {
     return { items };
   }
 
-  function create(title, description) {
+  function create(title, description, type) {
+    if (type === 'epic') ensureMission(title);
     const m = mission();
     if (!m) throw new ScopeError('ENSEMBLE_OPENRIG_MISSION must name the mission a new task is created in', 'INVALID_ARG');
     if (!title) throw new ScopeError('a title is required', 'INVALID_ARG');
     const doc = rig(['slice', 'create', m, slugify(title), '--title', title, '--intent', title]);
     const entry = { path: doc.slice.path, id: doc.slice.id };
     if (description) writeSpec(entry, (t) => setIntentSection(t, description));
+    // The epic and the phase stories are slices too (so they can be shown and closed) and carry a kind: label. As in beads
+    // they are blocked by their children, so they become ready only after every task under them is closed.
+    if (type === 'epic' || type === 'feature' || type === 'story') labelOne(doc.slice.id, `kind:${type === 'epic' ? 'epic' : 'story'}`);
     return { id: doc.slice.id };
   }
 
@@ -337,7 +361,9 @@ function makeBackend(env = process.env, exec = execFileSync) {
     else rig(['slice', 'set', entry.path, '--execution-depends-on', ...ids]);
   }
 
-  function depAdd(id, dependsOnId) {
+  function depAdd(id, dependsOnId, type) {
+    // `blocks` edges are execution dependencies. Any other type (a parent-child edge) is structure the mission already carries.
+    if (type && type !== 'blocks') return { id };
     const entry = findSlice(id);
     const target = findSlice(dependsOnId);
     if (entry.mission !== target.mission) {
@@ -428,13 +454,13 @@ function main(argv, env = process.env, exec = execFileSync) {
   const b = makeBackend(env, exec);
   switch (verb) {
     case 'show': return b.show(f.id);
-    case 'list': return b.list(f.filter);
-    case 'create': return b.create(f.title, f.description);
+    case 'list': return b.list(f.filter || 'all');
+    case 'create': return b.create(f.title, f.description, f.type);
     case 'update': return b.update(f.id, f.fields);
     case 'close': return b.close(f.id, f.reason, f.commit);
     case 'comment': return b.comment(f.id, f.text);
     case 'comments': return b.comments(f.id);
-    case 'dep-add': return b.depAdd(f.id, f['depends-on']);
+    case 'dep-add': return b.depAdd(f.id, f['depends-on'], f.type);
     case 'dep-remove': return b.depRemove(f.id, f['depends-on']);
     case 'label': return b.labelMany(f.id, f.label);
     case 'label-one': return b.labelOne(f.id, f.label);
