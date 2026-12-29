@@ -183,7 +183,7 @@
     "ensemble/packages/development/lib/handoff-restore.js": "fb5b8a35542095f69e323a6159011bb41b298b444367a084f8062cdcfb1921a9",
     "ensemble/packages/development/lib/handoff.js": "9eb00f884ef42c385efa53f10804f4d8e1e52fae34d768c2b666b3b4795cbd83",
     "ensemble/packages/development/lib/index.js": "123b731b13e5feaa17062c74304cbfe0b21456736f06061dd3ee643871c7065d",
-    "ensemble/packages/development/lib/interaction-cli.js": "ecdba44c170227864c5ef20cb950b8da8d13349b3f37282346f53c2bcfdfb9f5",
+    "ensemble/packages/development/lib/interaction-cli.js": "a880617554acb254872f2e534ee22b551f7c58ff51f50b0eb2b54a88ee3fd32d",
     "ensemble/packages/development/lib/issue-run-index-cli.js": "460da4e4957bef7e873b9cc872b7daa5b27240cf93ff7d2d0a795bc5085ef7ab",
     "ensemble/packages/development/lib/lifecycle-report-cli.js": "b70a0d1fba63dba210d035c7844e805c996f51524e4c69e81d79527baa67e8d7",
     "ensemble/packages/development/lib/lifecycle-report.js": "01ca60cdc959dd0fe9b9378f600204d04d46a4293ae6516439718cb2aa094527",

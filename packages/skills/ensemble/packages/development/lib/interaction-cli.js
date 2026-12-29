@@ -50,8 +50,9 @@ const LIST_LIMIT = 1000;
 
 /**
  * The project root a document belongs to: an explicit `projectRoot`, else the git top level of the
- * document's own directory, else the working directory. The marker id hashes the path relative to it, so
- * the same document gets the same id whichever directory the command is run from.
+ * document's own directory, else null. The marker id hashes the path relative to a root, and the
+ * absolute path when there is none, so the same document gets the same id whichever directory the
+ * command is run from, inside or outside a git checkout.
  */
 function projectRootOf(docPath, explicit) {
   if (explicit) return path.resolve(explicit);
@@ -65,13 +66,15 @@ function projectRootOf(docPath, explicit) {
   } catch (error) {
     // not a git checkout: fall through
   }
-  return process.cwd();
+  return null;
 }
 
 /** A stable id for one marker: the project-relative document path and the question it asks. */
 function markerId(docPath, clarification, projectRoot) {
-  const relative = path.relative(projectRootOf(docPath, projectRoot), path.resolve(docPath)).split(path.sep).join('/');
-  const basis = `${relative}\n${clarification.question || clarification.text}`;
+  const root = projectRootOf(docPath, projectRoot);
+  const absolute = path.resolve(docPath);
+  const where = root ? path.relative(root, absolute) : absolute;
+  const basis = `${where.split(path.sep).join('/')}\n${clarification.question || clarification.text}`;
   return crypto.createHash('sha256').update(basis).digest('hex').slice(0, 12);
 }
 
@@ -146,7 +149,9 @@ function describe(result) {
 async function ask(docPath, options = {}) {
   const ctx = { ...(options.ctx || {}) };
   ctx.env = ctx.env || process.env;
-  ctx.projectRoot = projectRootOf(docPath, ctx.projectRoot);
+  // The toolchain config is read from here; with no project root it is the working directory, as before.
+  const documentRoot = projectRootOf(docPath, ctx.projectRoot);
+  ctx.projectRoot = documentRoot || process.cwd();
 
   let markdown;
   try {
@@ -202,7 +207,7 @@ async function ask(docPath, options = {}) {
   const skipped = [];
   const failed = [];
   for (const clarification of clarifications) {
-    const id = markerId(docPath, clarification, ctx.projectRoot);
+    const id = markerId(docPath, clarification, documentRoot);
     const markerTag = `marker:${id}`;
     const entry = { marker: id, line: clarification.line };
     if (openTags.has(markerTag)) {
