@@ -266,6 +266,14 @@ posix('which rows count as open', () => {
     expect(runCli().json.posted).toHaveLength(2);
   });
 
+  test('a --command value with a comma or space is refused, so it cannot add queue tags', () => {
+    for (const bad of ['create-prd,extra', 'create prd']) {
+      const result = spawnSync(process.execPath, [CLI, 'ask-clarifications', doc, '--project-root', projectDir, '--command', bad], { env: env(), encoding: 'utf8', timeout: 60000 });
+      expect(result.status).not.toBe(0);
+      expect(creates()).toHaveLength(0);
+    }
+  });
+
   test('an open row in another rig (visible only with --all-rigs) stops a duplicate', () => {
     const [first] = markers();
     seedRow(first, { rig: 'other-rig' });

@@ -200,6 +200,8 @@ async function ask(docPath, options = {}) {
   for (const row of rows) for (const tag of tagsOf(row)) openTags.add(tag);
 
   const command = options.command || 'planning';
+  // The name becomes a queue tag; a comma or space would add tags to the row, so it is limited to the run-id characters.
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(command)) throw new Error(`--command must match [A-Za-z0-9][A-Za-z0-9_-]{0,127}, got '${command}'`);
   const dir = bodyDir(ctx.env);
   fs.mkdirSync(dir, { recursive: true });
 
