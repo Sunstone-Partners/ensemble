@@ -412,18 +412,230 @@ function actionName(uses) {
 }
 
 /**
- * Flags that make an install or test command more lenient than the same command without them. An `equivalents` entry says
- * a configured step covers a workflow step; that is only true when the configured command is at least as strict, so a
- * configured command carrying one of these flags that the workflow step does not carry is NOT an equivalent (the gate
- * would pass where hosted CI fails: `npm ci --legacy-peer-deps` for plain `npm ci`).
+ * An `equivalents` entry says a configured command covers a workflow step. That is only true when the configured command
+ * is at least as strict, and "laxer" cannot be listed flag by flag (`--legacy-peer-deps=true`, `-f`, `--omit peer`, an
+ * `npm_config_*=` prefix are all spellings of the same thing), so the rule is default-deny: the workflow step's package-manager
+ * commands (npm, npx, node, yarn, pnpm, bun) are compared token by token with the configured command's, and anything the
+ * comparison does not positively recognise as no weaker is a problem.
+ *
+ * For each package-manager command of the workflow step, the configured command must contain one command with the same
+ * executable and subcommand whose
+ *   - positional arguments are identical;
+ *   - flags are the workflow's, each with the same value or a stricter one (STRICTER_FLAGS), and no others, except the
+ *     NEUTRAL_FLAGS (output and telemetry options that change what is printed, never what runs or what fails);
+ *   - environment assignments (`VAR=x cmd`, `env VAR=x cmd`) are the workflow step's own (prefix, `env:` of the step, job or
+ *     workflow), and every assignment the step makes itself is kept (a dropped strict value is a weaker command).
+ * It must also be free of constructs that can hide a failure (`||`, a pipe, `&`, a `;` outside an if/for/while block) and
+ * of `$`/backtick expansion in the compared command. Commands the workflow step runs that are not package-manager
+ * commands (git, echo, a shell test) are not compared; the config author declares those equivalent.
  */
-const LAXER_FLAGS = ['--legacy-peer-deps', '--force', '--ignore-scripts', '--no-engine-strict', '--no-strict-ssl', '--omit=peer'];
+const PM_EXECUTABLES = new Set(['npm', 'npx', 'node', 'yarn', 'pnpm', 'bun']);
 
-/** The laxer flags `localCmd` carries that `workflowRun` does not; [] when the local command is not laxer. */
-function laxerFlags(workflowRun, localCmd) {
-  const flags = (cmd) => new Set((String(cmd).match(/--[a-z][a-z-]*(?:=[^\s]+)?/gi) || []).map((f) => f.toLowerCase()));
-  const have = flags(workflowRun);
-  return [...flags(localCmd)].filter((f) => LAXER_FLAGS.includes(f) && !have.has(f));
+/**
+ * Flags a configured command may add. Each changes only what is printed or reported, never which checks run or whether they
+ * pass: `--no-audit` and `--no-fund` skip the install-time advisory and funding notices (the repo's install steps use
+ * neither today); `--no-update-notifier`, `--progress`/`--no-progress` and `--color`/`--no-color` are display only;
+ * `--loglevel`, `--silent` and `--quiet` set how much is logged.
+ */
+const NEUTRAL_FLAGS = new Set(['--no-audit', '--no-fund', '--no-update-notifier', '--progress', '--no-progress', '--color', '--no-color', '--loglevel', '--silent', '--quiet']);
+
+/** Flags where a different value can be stricter, not just different. */
+const STRICTER_FLAGS = {
+  '--engine-strict': 'true',
+  '--strict-peer-deps': 'true',
+  '--strict-ssl': 'true',
+  '--max-warnings': 'lower',
+};
+
+const SHELL_OPENERS = new Set(['if', 'for', 'while', 'until', 'case']);
+const SHELL_CLOSERS = new Set(['fi', 'done', 'esac']);
+const SHELL_LEADERS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'time']);
+
+/** Shell-style tokenisation: quotes, backslashes, `$(...)` and backticks kept inside a token, operators split into commands. */
+function parseShellCommand(cmd) {
+  const text = String(cmd);
+  const segments = [];
+  const unsafe = [];
+  let tokens = [];
+  let cur = null;
+  let depth = 0;
+  const pushToken = () => { if (cur !== null) { tokens.push(cur); cur = null; } };
+  const endSegment = (semicolon) => {
+    pushToken();
+    if (tokens.length > 0) {
+      segments.push(tokens);
+      if (SHELL_OPENERS.has(tokens[0])) depth += 1;
+      if (SHELL_CLOSERS.has(tokens[0])) depth -= 1;
+      if (semicolon && depth <= 0) unsafe.push('a `;` outside an if/for/while block');
+    }
+    tokens = [];
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "'") {
+      const j = text.indexOf("'", i + 1);
+      if (j < 0) return { error: 'an unterminated quote' };
+      cur = (cur || '') + text.slice(i + 1, j);
+      i = j;
+    } else if (c === '"') {
+      let s = '';
+      let j = i + 1;
+      for (; j < text.length && text[j] !== '"'; j++) {
+        if (text[j] === '\\' && j + 1 < text.length) j += 1;
+        s += text[j];
+      }
+      if (j >= text.length) return { error: 'an unterminated quote' };
+      cur = (cur || '') + s;
+      i = j;
+    } else if (c === '\\') {
+      if (text[i + 1] !== '\n') cur = (cur || '') + (text[i + 1] === undefined ? '' : text[i + 1]);
+      i += 1;
+    } else if (c === '#' && cur === null) {
+      while (i < text.length && text[i] !== '\n') i += 1;
+      i -= 1;
+    } else if (c === '$' && text[i + 1] === '(') {
+      let level = 0;
+      let j = i + 1;
+      for (; j < text.length; j++) {
+        if (text[j] === '(') level += 1;
+        if (text[j] === ')') { level -= 1; if (level === 0) break; }
+      }
+      cur = (cur || '') + text.slice(i, j + 1);
+      i = j;
+    } else if (c === '`') {
+      const j = text.indexOf('`', i + 1);
+      if (j < 0) return { error: 'an unterminated backtick' };
+      cur = (cur || '') + text.slice(i, j + 1);
+      i = j;
+    } else if (c === '\n') {
+      endSegment(false);
+    } else if (/\s/.test(c)) {
+      pushToken();
+    } else if (c === ';') {
+      endSegment(true);
+    } else if (c === '&' && text[i + 1] === '&') {
+      endSegment(false);
+      i += 1;
+    } else if (c === '&' && (text[i - 1] === '>' || text[i - 1] === '<')) {
+      cur = (cur || '') + c;
+    } else if (c === '&') {
+      unsafe.push('a background `&`');
+      endSegment(false);
+    } else if (c === '|') {
+      unsafe.push(text[i + 1] === '|' ? 'a `||` fallback' : 'a pipe');
+      if (text[i + 1] === '|') i += 1;
+      endSegment(false);
+    } else {
+      cur = (cur || '') + c;
+    }
+  }
+  endSegment(false);
+  return { segments, unsafe };
+}
+
+const ASSIGNMENT_RE = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
+
+/** One command's executable, environment assignments, positional arguments and flags; null for one that cannot be read. */
+function analyzeCommand(tokens) {
+  let i = 0;
+  while (i < tokens.length && SHELL_LEADERS.has(tokens[i])) i += 1;
+  const env = {};
+  const takeAssignments = () => {
+    for (let m; i < tokens.length && (m = ASSIGNMENT_RE.exec(tokens[i])); i += 1) env[m[1]] = m[2];
+  };
+  takeAssignments();
+  if (tokens[i] === 'env') {
+    i += 1;
+    takeAssignments();
+    if (tokens[i] !== undefined && tokens[i].startsWith('-')) return null;
+  }
+  if (i >= tokens.length) return null;
+  const exec = tokens[i];
+  const positionals = [];
+  const flags = new Map();
+  let terminated = false;
+  for (const token of tokens.slice(i + 1)) {
+    if (terminated || !token.startsWith('-') || token === '-') {
+      positionals.push(token);
+    } else if (token === '--') {
+      terminated = true;
+      positionals.push(token);
+    } else {
+      const eq = token.indexOf('=');
+      const name = (eq < 0 ? token : token.slice(0, eq)).toLowerCase();
+      const value = eq < 0 ? 'true' : token.slice(eq + 1).toLowerCase();
+      flags.set(name, [...(flags.get(name) || []), value]);
+    }
+  }
+  return { exec, env, positionals, flags };
+}
+
+const isExpanded = (token) => token.includes('$') || token.includes('`');
+
+/** Why `local` is not at least as strict as `workflow` (both from analyzeCommand); [] when it is. */
+function commandProblems(workflow, local, workflowEnv) {
+  const problems = [];
+  if (JSON.stringify(workflow.positionals) !== JSON.stringify(local.positionals)) {
+    problems.push(`its arguments (${local.positionals.join(' ') || 'none'}) differ from the workflow's (${workflow.positionals.join(' ') || 'none'})`);
+  }
+  for (const [name, values] of local.flags) {
+    const had = workflow.flags.get(name);
+    if (had === undefined) {
+      const strict = STRICTER_FLAGS[name];
+      const stricterAdd = strict === 'true' ? values.every((v) => v === 'true') : false;
+      if (!NEUTRAL_FLAGS.has(name) && !stricterAdd) problems.push(`it adds ${name}${values[0] === 'true' ? '' : `=${values.join(',')}`}, which the workflow step does not have`);
+    } else if (JSON.stringify(had) !== JSON.stringify(values) && !NEUTRAL_FLAGS.has(name)) {
+      const strict = STRICTER_FLAGS[name];
+      const ok = strict === 'true' ? values.length === 1 && values[0] === 'true'
+        : strict === 'lower' ? values.length === 1 && had.length === 1 && Number(values[0]) <= Number(had[0])
+          : false;
+      if (!ok) problems.push(`it sets ${name} to ${values.join(',')} where the workflow step has ${had.join(',')}`);
+    }
+  }
+  for (const [name] of workflow.flags) {
+    if (!local.flags.has(name) && !NEUTRAL_FLAGS.has(name)) problems.push(`it drops ${name}, which the workflow step has`);
+  }
+  for (const [name, value] of Object.entries(local.env)) {
+    if (workflowEnv.all[name] !== value) problems.push(`it sets ${name}=${value}, which the workflow step does not`);
+  }
+  for (const [name, value] of Object.entries(workflowEnv.step)) {
+    if (local.env[name] !== value) problems.push(`it drops ${name}=${value}, which the workflow step sets`);
+  }
+  for (const [name, value] of Object.entries(workflowEnv.all)) {
+    if (/^npm_config_/i.test(name) && local.env[name] !== value && workflowEnv.step[name] === undefined) problems.push(`it drops ${name}=${value}, which the workflow sets`);
+  }
+  return problems;
+}
+
+/**
+ * Why `localCmd` is not an acceptable equivalent of the workflow step's `run`; [] when it is. `env` is the step's, job's and
+ * workflow's `env:` mappings.
+ */
+function equivalenceProblems(workflowRun, localCmd, env = {}) {
+  const wf = parseShellCommand(workflowRun);
+  const local = parseShellCommand(localCmd);
+  const wfCommands = wf.segments ? wf.segments.map(analyzeCommand).filter((c) => c && PM_EXECUTABLES.has(c.exec)) : [];
+  // Nothing to compare mechanically (git, echo, a shell test): the equivalence is the config author's declaration.
+  if (wf.error || wfCommands.length === 0) return [];
+  if (local.error) return [`the command cannot be read (${local.error})`];
+  const problems = local.unsafe.map((u) => `it contains ${u}, which can hide a failure`);
+  const localCommands = local.segments
+    .map((tokens) => { const c = analyzeCommand(tokens); return c && PM_EXECUTABLES.has(c.exec) ? { ...c, expanded: tokens.some(isExpanded) } : null; })
+    .filter(Boolean);
+  const asEnv = (obj) => Object.fromEntries(Object.entries(obj || {}).filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v)).map(([k, v]) => [k, String(v)]));
+  const inherited = { ...asEnv(env.workflow), ...asEnv(env.job), ...asEnv(env.step) };
+  for (const w of wfCommands) {
+    const sameExec = localCommands.filter((l) => l.exec === w.exec && l.positionals[0] === w.positionals[0]);
+    const exact = sameExec.filter((l) => JSON.stringify(l.positionals) === JSON.stringify(w.positionals));
+    const candidates = exact.length > 0 ? exact : sameExec;
+    const shown = `${w.exec} ${w.positionals.join(' ')}`.trim();
+    if (candidates.length === 0) { problems.push(`it runs no \`${shown}\``); continue; }
+    const workflowEnv = { all: { ...inherited, ...w.env }, step: { ...asEnv(env.step), ...w.env } };
+    const tries = candidates.map((l) => (l.expanded ? ['it uses $ or backtick expansion'] : commandProblems(w, l, workflowEnv)));
+    if (tries.some((p) => p.length === 0)) continue;
+    for (const p of tries[0]) problems.push(`\`${shown}\`: ${p}`);
+  }
+  return problems;
 }
 
 /**
@@ -474,16 +686,18 @@ function findUnmirroredSteps({ workflows, approvalSet, runnable, equivalents = [
         const eq = equivalents.find(
           (e) => isObject(e) && (e.workflowStep === label || (typeof step.run === 'string' && normalizeCmd(e.workflowStep) === normalizeCmd(step.run)))
         );
-        const laxer = eq && byName.has(eq.runs) && typeof step.run === 'string' ? laxerFlags(step.run, cmdOf.get(eq.runs)) : [];
-        if (eq && byName.has(eq.runs) && laxer.length === 0) continue;
+        const weaker = eq && byName.has(eq.runs) && typeof step.run === 'string'
+          ? equivalenceProblems(step.run, cmdOf.get(eq.runs), { workflow: isObject(doc) ? doc.env : undefined, job: jobDef.env, step: step.env })
+          : [];
+        if (eq && byName.has(eq.runs) && weaker.length === 0) continue;
         unmirrored.push({
           workflow: wf.file,
           job: job.id,
           step: label,
           reason: !eq
             ? 'no configured step mirrors it'
-            : laxer.length > 0
-              ? `equivalent step "${eq.runs}" runs a laxer command (${laxer.join(', ')}); an equivalent must be at least as strict as the workflow step`
+            : weaker.length > 0
+              ? `equivalent step "${eq.runs}" is not at least as strict as the workflow step: ${weaker.join('; ')}`
               : `equivalent step "${eq.runs}" is not in the configured step list`,
         });
       }
