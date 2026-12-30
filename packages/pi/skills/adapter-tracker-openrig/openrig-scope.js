@@ -99,20 +99,28 @@ function parseDependsOn(yamlText) {
   const lines = String(yamlText || '').split(/\r?\n/);
   const unreadable = (why) => new ScopeError(`slice.yaml execution.depends_on cannot be read: ${why}`, 'UNREADABLE');
   let inExecution = false;
+  let executionIndent = null;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const top = line.match(/^execution:(.*)$/);
     if (top) {
-      if (stripComment(top[1]) !== '') throw unreadable(`'execution:' has an inline value (${stripComment(top[1])})`);
+      const inlineValue = stripComment(top[1]);
+      if (['{}', 'null', '~'].includes(inlineValue)) return [];
+      if (inlineValue !== '') throw unreadable(`'execution:' has an inline value (${inlineValue})`);
       inExecution = true;
+      executionIndent = null;
       continue;
     }
     if (inExecution && /^\S/.test(line) && !/^\s*#/.test(line)) inExecution = false;
     if (!inExecution) continue;
-    const key = line.match(/^\s+depends_on:(.*)$/);
-    if (!key) continue;
-    const value = stripComment(key[1]);
-    if (value === '' ) {
+    // The first non-blank, non-comment line under `execution:` sets the indent of its keys; a `depends_on:` nested deeper
+    // (under another key) is not the slice's own.
+    const indent = line.match(/^(\s+)\S/);
+    if (indent && !/^\s*#/.test(line) && executionIndent === null) executionIndent = indent[1].length;
+    const key = line.match(/^(\s+)depends_on:(.*)$/);
+    if (!key || key[1].length !== executionIndent) continue;
+    const value = stripComment(key[2]);
+    if (value === '') {
       const ids = [];
       for (let j = i + 1; j < lines.length; j++) {
         const text = lines[j];
@@ -127,7 +135,10 @@ function parseDependsOn(yamlText) {
     }
     if (value === 'null' || value === '~') return [];
     if (value.startsWith('[') && value.endsWith(']')) {
-      return value.slice(1, -1).split(',').map((x) => unquote(x)).filter(Boolean);
+      return value.slice(1, -1).split(',').map((x) => unquote(x)).filter(Boolean).map((id) => {
+        if (!/^[^\s{}[\],:#]+$/.test(id)) throw unreadable(`list item '${id}' is not a plain id`);
+        return id;
+      });
     }
     throw unreadable(`value '${value}' is neither an inline list nor a block list`);
   }

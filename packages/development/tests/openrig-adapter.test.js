@@ -334,11 +334,15 @@ describe('openrig backend: a description round-trips exactly, and SPEC.md is nev
     fs.writeFileSync(lock, '');
     fs.utimesSync(lock, old, old);
     const seen = fs.statSync(lock);
-    // the faster waiter removes the stale lock and takes a fresh one before this waiter acts on what it saw
+    // the faster waiter removes the stale lock and takes a fresh one before this waiter acts on what it saw. The old file
+    // is held open until the new one exists, so the two cannot share an inode number whatever the file system does.
+    const holdOld = fs.openSync(lock, 'r');
     fs.rmSync(lock);
     fs.writeFileSync(lock, 'live');
     const live = fs.statSync(lock).ino;
+    expect(live).not.toBe(seen.ino);
     expect(SCOPE.takeOverStaleLock(lock, seen)).toBe(false);
+    fs.closeSync(holdOld);
     expect(fs.statSync(lock).ino).toBe(live); // the live lock is back, same file
     expect(fs.readdirSync(dir).filter((f) => f.includes('.stale.'))).toEqual([]);
     // an untouched stale lock is taken over
@@ -357,9 +361,12 @@ describe('openrig backend: a description round-trips exactly, and SPEC.md is nev
     SCOPE.updateSidecar(dir, (d) => {
       calls += 1;
       if (calls === 1) {
-        // another writer judged this lock stale, took it over and now holds a fresh one
+        // another writer judged this lock stale, took it over and now holds a fresh one (the old file is held open until the
+        // new one exists, so the inode numbers differ whatever the file system does)
+        const holdOld = fs.openSync(lock, 'r');
         fs.rmSync(lock);
         fs.writeFileSync(lock, 'other holder');
+        fs.closeSync(holdOld);
         SCOPE.readSidecar(dir);
         fs.writeFileSync(path.join(dir, 'tracker.json'), JSON.stringify({ labels: ['theirs'] }));
         fs.rmSync(lock);
@@ -404,6 +411,10 @@ describe('openrig backend: a description round-trips exactly, and SPEC.md is nev
     expect(P('execution:\n  other: 1\n')).toEqual([]);
     expect(P('')).toEqual([]);
     expect(() => P('execution: {depends_on: [A.1]}\n')).toThrow(/UNREADABLE|inline value/);
+    expect(() => P('execution:\n  depends_on: ["a: b"]\n')).toThrow(/not a plain id/);
+    expect(P('execution:\n  nested:\n    depends_on: [X.9]\n  depends_on: [A.1]\n')).toEqual(['A.1']);
+    expect(P('execution:\n  nested:\n    depends_on: [X.9]\n')).toEqual([]);
+    for (const empty of ['execution: {}\n', 'execution: null\n', 'execution: ~\n']) expect(P(empty)).toEqual([]);
     expect(() => P('execution:\n  depends_on: [A.1,\n    B.2]\n')).toThrow(/neither an inline list nor a block list/);
     expect(() => P('execution:\n  depends_on:\n    - {id: A.1}\n')).toThrow(/not a plain id/);
   });
