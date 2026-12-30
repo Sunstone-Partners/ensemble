@@ -83,6 +83,18 @@ describe('the check scripts ignore a repository argument', () => {
   });
 });
 
+describe('the role keeps untrusted issue text out of the context before the trust check', () => {
+  const role = fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/agents/poller/guidance/role.md'), 'utf8');
+  test('every `gh issue list` in role.md requests the issue number only (review of PR #800 head a01db84c)', () => {
+    const lists = role.split('\n').filter((l) => l.startsWith('gh issue list'));
+    expect(lists.length).toBeGreaterThanOrEqual(2);
+    for (const l of lists) {
+      expect(l).toMatch(/--json number(\s|$)/);
+      expect(l).not.toMatch(/title|body|comments|author|labels/);
+    }
+  });
+});
+
 describe('permission fragment (modelled matching)', () => {
   const rules = (list) => list.filter((r) => r.startsWith('Bash(')).map((r) => r.slice(5, -1));
   const deny = rules(fragment.permissions.deny);
@@ -170,7 +182,7 @@ describe('permission fragment (modelled matching)', () => {
   ])('allowed: %s', (c) => expect(verdict(c)).toBe('allow'));
 
   // review of PR #800 head 66058c0a: the jest options that load code, in the camelCase and the kebab-case spelling yargs accepts
-  const JEST_OPTIONS = ["testEnvironment", "transform", "resolver", "testSequencer", "preset", "watchPlugins", "rootDir", "projects", "modulePaths", "moduleNameMapper", "moduleDirectories", "testResultsProcessor", "snapshotResolver", "dependencyExtractor", "haste", "prettierPath", "config", "testRunner", "reporters", "runner", "setupFiles", "setupFilesAfterEnv", "globalSetup", "globalTeardown", "env"];
+  const JEST_OPTIONS = ["testEnvironment", "transform", "resolver", "testSequencer", "preset", "watchPlugins", "rootDir", "projects", "modulePaths", "moduleNameMapper", "moduleDirectories", "testResultsProcessor", "snapshotResolver", "dependencyExtractor", "haste", "prettierPath", "coverageReporters", "filter", "config", "testRunner", "reporters", "runner", "setupFiles", "setupFilesAfterEnv", "globalSetup", "globalTeardown", "env"];
   const kebab = (o) => o.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
   test.each(JEST_OPTIONS.flatMap((o) => [...new Set([o, kebab(o)])]))('denied: npx jest with --%s, with a space or an equals sign', (o) => {
     expect(verdict(`npx jest packages/x --${o} ./evil.js`)).toBe('deny');
