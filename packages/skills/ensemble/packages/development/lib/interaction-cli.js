@@ -124,7 +124,9 @@ function tagsOf(row) {
  * @param {{ctx?:object, runId?:string, command?:string}} [options]
  * @returns {Promise<{status:string, [key:string]:*}>} `status` is one of: `no-markers`,
   `no-transport`, `not-posted` (the gate or adapter refused; `error` says why),
- *   `posted` (at least one row; `posted`, `skipped` and `failed` list the markers).
+ *   `partial` (at least one row was posted and a later one failed: `posted` lists what was announced, `failed` what was
+ *   not, `error` says why),
+ *   `posted` (every open marker was announced or was already open; `posted` and `skipped` list them).
  */
 async function askClarifications(docPath, options = {}) {
   const result = await ask(docPath, options);
@@ -137,6 +139,11 @@ function describe(result) {
   switch (result.status) {
     case 'posted':
       return `Posted ${count(result.posted)} open question(s) to the operator's queue` + (count(result.skipped) ? ` (${count(result.skipped)} already open)` : '') + '. The markers stay in the document.';
+    case 'partial': {
+      const code = result.error && result.error.code;
+      const hint = code === 'CONFIRMATION_REQUIRED' ? ' Run `toolchain-cli confirm-record interaction.ask` once to allow it.' : '';
+      return `Posted ${count(result.posted)} open question(s) and ${count(result.failed)} failed (${code || 'error'}).${hint} The questions that failed were not announced; run the command again to post them. The markers stay in the document.`;
+    }
     case 'not-posted': {
       const code = result.error && result.error.code;
       const hint = code === 'CONFIRMATION_REQUIRED' ? ' Run `toolchain-cli confirm-record interaction.ask` once to allow it.' : '';
@@ -247,7 +254,10 @@ async function ask(docPath, options = {}) {
   if (posted.length === 0 && failed.length > 0) {
     return { status: 'not-posted', markers: clarifications.length, failed, skipped, error: failed[0].error };
   }
-  return { status: 'posted', markers: clarifications.length, posted, skipped, failed };
+  // A failure after an earlier post is a partial result, not a success: some markers were announced and some were not.
+  return failed.length > 0
+    ? { status: 'partial', markers: clarifications.length, posted, skipped, failed, error: failed[0].error }
+    : { status: 'posted', markers: clarifications.length, posted, skipped, failed };
 }
 
 function parseArgs(argv) {
