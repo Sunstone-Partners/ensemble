@@ -28,6 +28,8 @@ excluded: []
 # (whitespace-normalised) or an `equivalents` entry; a step whose text drifts becomes
 # unmirrored and fails the gate, never passes.
 steps:
+  # --legacy-peer-deps kept: plain npm ci is not yet proven on the gate's Node 22/24 legs; drop after test.yml
+  # (which now runs plain `npm ci`, see equivalents) passes on CI (br-e4f0y).
   - name: install
     cmd: npm ci --legacy-peer-deps
   - name: scripts-tests
@@ -80,6 +82,10 @@ steps:
 
 # A workflow step covered by a differently-named ci:local step.
 equivalents:
+  # test.yml's matrix job runs plain `npm ci` (br-e4f0y); ci:local's install step runs a superset (it also passes
+  # --legacy-peer-deps), so a clean plain-npm-ci step is covered by it. Only takes effect once this file is on the base ref.
+  - workflowStep: npm ci
+    runs: install
   # ci:local's generated-drift step runs `npm run generate` (and the other
   # generators) and fails on ANY git status difference: a superset of this step.
   - workflowStep: Check generated markdown is up to date

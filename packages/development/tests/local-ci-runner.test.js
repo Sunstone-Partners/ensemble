@@ -457,7 +457,9 @@ describe("local-ci-runner: this repository's real approval set", () => {
   });
 
   test('dropping the generated-markdown equivalent makes that step unmirrored', () => {
-    expect(unmirrored({ equivalents: [] })).toEqual(['Check generated markdown is up to date']);
+    // test.yml's plain `npm ci` install (br-e4f0y) is covered by an equivalent too, so dropping all equivalents frees both.
+    expect(unmirrored({ equivalents: [] })).toEqual(['Check generated markdown is up to date', 'Install dependencies']);
+
   });
 
   test('dropping the recorded exclusion makes the coverage upload unmirrored', () => {

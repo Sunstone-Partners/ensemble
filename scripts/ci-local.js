@@ -25,6 +25,7 @@ const path = require('path');
 const CI_NODE_MATRIX = [22, 24];
 
 const STEPS = [
+  // --legacy-peer-deps kept: plain npm ci not yet proven on Node 22/24 in CI; test.yml now runs plain `npm ci` (br-e4f0y).
   { name: 'install', cmd: 'npm ci --legacy-peer-deps' },
   { name: 'scripts-tests', cmd: 'npx jest scripts/tests' },
   { name: 'validate', cmd: 'npm run validate' },

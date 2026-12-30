@@ -41,7 +41,7 @@ describe('buildPlan', () => {
     const driftYml = runs('generated-drift.yml');
     // the CI test job installs then runs `npm test` directly, with no build in between
     const testCmds = testYml.slice(0, testYml.indexOf('npm test') + 1);
-    expect(testCmds).toEqual(['npm ci --legacy-peer-deps', 'npm test']);
+    expect(testCmds).toEqual(['npm ci', 'npm test']);
 
     const names = STEPS.map((s) => s.name);
     const buildPi = driftYml.find((c) => /npm run build --workspace=packages\/pi/.test(c));
