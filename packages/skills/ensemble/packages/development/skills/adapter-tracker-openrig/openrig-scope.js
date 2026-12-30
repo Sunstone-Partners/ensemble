@@ -213,6 +213,21 @@ function toItem(slice, dependsOn, markdown, sidecar = {}) {
   return item;
 }
 
+/**
+ * The `rig scope slice close --reason` word for a caller's reason. `tracker.close-with-reason` takes free text (the
+ * build skills pass a sentence about the work), so only an explicit lead-in is read: the whole reason is one of the words,
+ * or it starts with `<word>:` (`wontfix: out of scope`, `superseded: replaced by TRD-014`). `dropped` and `won't fix` mean
+ * `wontfix`. Anything else, including a sentence that merely contains one of the words, closes as `delivered`, which is what a
+ * close after finished work is. A slice cannot be reopened, so the lead-in is the only way to record another outcome.
+ */
+const CLOSURE_WORDS = { delivered: 'delivered', wontfix: 'wontfix', "won't fix": 'wontfix', 'wont fix': 'wontfix', dropped: 'wontfix', deferred: 'deferred', superseded: 'superseded', stale: 'stale' };
+function closureReason(reason) {
+  const text = String(reason || '').trim().toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(CLOSURE_WORDS, text)) return CLOSURE_WORDS[text];
+  const lead = text.match(/^([a-z' ]+?)\s*:/);
+  return lead && Object.prototype.hasOwnProperty.call(CLOSURE_WORDS, lead[1].trim()) ? CLOSURE_WORDS[lead[1].trim()] : 'delivered';
+}
+
 /** One slice's adapter-owned state file. Absent means empty; a file that is not a JSON object is a hard error. */
 const SIDECAR = 'tracker.json';
 
@@ -286,7 +301,9 @@ function takeOverStaleLock(lock, seen) {
   } catch {
     return false;
   }
-  if (moved.ino === seen.ino && moved.dev === seen.dev) {
+  // The renamed file must be the very one judged abandoned (same inode) and still look abandoned (its owner is gone): a
+  // live lock that took the old one's name between the judgement and the rename is put back below.
+  if (moved.ino === seen.ino && moved.dev === seen.dev && lockIsAbandoned(aside, moved)) {
     fs.rmSync(aside, { force: true });
     return true;
   }
@@ -409,7 +426,7 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
    * is marked `unreadable` and kept out of `ready()`; `strict` (every verb that writes or reports edges) throws
    * instead, so an unreadable file is never overwritten with a list rebuilt from nothing.
    */
-  function readItem(entry, { strict = false } = {}) {
+  function readItem(entry, { strict = false, withSidecar = true } = {}) {
     const doc = rig(['slice', 'show', entry.path]);
     const slice = doc.slice;
     let yamlText = '';
@@ -421,11 +438,13 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
     }
     if (unreadable && strict) throw new ScopeError(unreadable, 'UNREADABLE');
     let sidecar = {};
-    try {
-      sidecar = readSidecar(entry.path);
-    } catch (err) {
-      if (strict) throw err;
-      unreadable = unreadable || err.message;
+    if (withSidecar) {
+      try {
+        sidecar = readSidecar(entry.path);
+      } catch (err) {
+        if (strict) throw err;
+        unreadable = unreadable || err.message;
+      }
     }
     let dependsOn = [];
     try {
@@ -499,16 +518,29 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
     if (unknown.length > 0) {
       throw new ScopeError(`tracker.update cannot set ${unknown.join(', ')}; the fields it keeps are ${UPDATABLE.join(', ')}`, 'INVALID_ARG');
     }
-    const changes = {};
-    for (const key of UPDATABLE) if (patch[key] !== undefined && patch[key] !== null && patch[key] !== '') changes[key] = patch[key];
-    if (Object.keys(changes).length > 0) updateSidecar(entry.path, (doc) => ({ ...doc, ...changes }));
+    if (patch.title === '' || patch.title === null) throw new ScopeError('a title cannot be empty', 'INVALID_ARG');
+    // A value sets the field; null (or an empty description, priority or owner) clears it back to the slice's own.
+    const set = {};
+    const clear = [];
+    for (const key of UPDATABLE) {
+      if (patch[key] === undefined) continue;
+      if (patch[key] === null || patch[key] === '') clear.push(key);
+      else set[key] = patch[key];
+    }
+    if (clear.length > 0 || Object.keys(set).length > 0) {
+      updateSidecar(entry.path, (doc) => {
+        const next = { ...doc, ...set };
+        for (const key of clear) delete next[key];
+        return next;
+      });
+    }
     return { id };
   }
 
   function close(id, reason, commit) {
     const entry = findSlice(id);
     const note = [reason, commit ? `(commit ${commit})` : ''].filter(Boolean).join(' ');
-    rig(['slice', 'close', entry.path, '--in-place', '--reason', 'delivered', ...(note ? ['--note', note] : [])]);
+    rig(['slice', 'close', entry.path, '--in-place', '--reason', closureReason(reason), ...(note ? ['--note', note] : [])]);
     return { id, status: 'closed' };
   }
 
@@ -546,14 +578,16 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
         'INVALID_ARG',
       );
     }
-    const deps = readItem(entry, { strict: true }).item.dependencies.map((d) => d.id);
+    // dependency edges live in slice.yaml: a corrupt tracker.json must not block them
+    const deps = readItem(entry, { strict: true, withSidecar: false }).item.dependencies.map((d) => d.id);
     if (!deps.includes(dependsOnId)) setDeps(entry, [...deps, dependsOnId]);
     return { id };
   }
 
   function depRemove(id, dependsOnId) {
     const entry = findSlice(id);
-    const deps = readItem(entry, { strict: true }).item.dependencies.map((d) => d.id);
+    // dependency edges live in slice.yaml: a corrupt tracker.json must not block them
+    const deps = readItem(entry, { strict: true, withSidecar: false }).item.dependencies.map((d) => d.id);
     if (deps.includes(dependsOnId)) setDeps(entry, deps.filter((d) => d !== dependsOnId));
     return { id };
   }
@@ -677,6 +711,7 @@ module.exports = {
   section,
   statusOf,
   toItem,
+  closureReason,
   readSidecar,
   updateSidecar,
   takeOverStaleLock,

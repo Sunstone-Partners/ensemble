@@ -43,8 +43,8 @@ work-graph: openrig
 | --- | --- |
 | `tracker.show` / `list` | `rig scope slice ls --state all` + `slice show` |
 | `tracker.create` | `rig scope slice create <mission> <slug>`; mission from `ENSEMBLE_OPENRIG_MISSION` |
-| `tracker.update` | `title`, `description`, `priority` and `owner` in the slice's `tracker.json`; any other field fails with `INVALID_ARG` |
-| `tracker.close` / `close-with-reason` | `rig scope slice close --in-place --reason delivered` |
+| `tracker.update` | `title`, `description`, `priority` and `owner` in the slice's `tracker.json`; any other field fails with `INVALID_ARG`. `null` (or an empty description, priority or owner) clears the field back to the slice's own; an empty title is refused |
+| `tracker.close` / `close-with-reason` | `rig scope slice close --in-place --reason <word>`. `close` is `delivered`. `close-with-reason` takes free text, so only an explicit lead-in picks another outcome: the whole reason is, or starts with `<word>:`, one of `delivered`, `wontfix` (also `dropped`, `won't fix`), `deferred`, `superseded`, `stale`; any other text, even one containing those words, is `delivered`. A closed slice cannot be reopened, so say `wontfix:` etc. when the work was not done. The full reason and the commit go in the closure note |
 | `tracker.comment` / `comments` | the `## Comments` section of PROGRESS.md (`slice progress --add --section Comments`) |
 | `tracker.dep-add` / `dep-remove` | read-modify-write of `execution.depends_on` via `slice set --execution-depends-on` |
 | `tracker.label` / `label-one` | `labels` in the slice's `tracker.json` (`rig scope` has no label verb). `tracker.label` takes comma-separated `ids` and `labels` and adds every label to every id (an unknown id changes nothing); `label-one` takes one of each |

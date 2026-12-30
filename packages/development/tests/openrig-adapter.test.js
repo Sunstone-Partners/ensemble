@@ -139,6 +139,10 @@ function fakeRig(root) {
   };
 }
 
+function readEdgesOf(b, id) {
+  return SCOPE.parseDependsOn(fs.readFileSync(path.join(slicePath(b, id), 'slice.yaml'), 'utf8'));
+}
+
 function backend(env = {}, wrap = (e) => e) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-adapter-'));
   const exec = wrap(fakeRig(root));
@@ -438,6 +442,57 @@ describe('openrig backend: a description round-trips exactly, and SPEC.md is nev
     expect(b.ready().items.map((i) => i.id)).toEqual([y]);
     b.setStatus(x, 'open');
     expect(b.ready().items.map((i) => i.id)).toEqual([x, y]);
+  });
+
+  test('close-with-reason maps an explicit lead-in onto rig scope closure reasons and defaults to delivered', () => {
+    const C = SCOPE.closureReason;
+    expect(['delivered', 'wontfix', "won't fix", 'Dropped', 'deferred', 'superseded', 'stale'].map(C)).toEqual(['delivered', 'wontfix', 'wontfix', 'wontfix', 'deferred', 'superseded', 'stale']);
+    expect(C('wontfix: out of scope for this release')).toBe('wontfix');
+    expect(C('Superseded: replaced by TRD-014')).toBe('superseded');
+    expect(C('deferred : until the API lands')).toBe('deferred');
+    // free text about finished work, or one that merely contains a word, is a normal close
+    expect(C('Implemented the parser; the stale cache is gone and nothing is deferred (commit abc)')).toBe('delivered');
+    expect(C('Stale TRD refreshed and the task implemented')).toBe('delivered');
+    expect(C('')).toBe('delivered');
+    expect(C(undefined)).toBe('delivered');
+    expect(C('constructor: x')).toBe('delivered');
+  });
+
+  test('close passes the mapped reason to rig scope and keeps the full text in the note', () => {
+    const seen = [];
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-close-'));
+    const inner = fakeRig(root);
+    const b = SCOPE.makeBackend({ ENSEMBLE_OPENRIG_BIN: 'rig', ENSEMBLE_OPENRIG_MISSION: 'trd-a' }, (bin, argv, o) => {
+      if (argv.includes('close')) seen.push({ reason: argv[argv.indexOf('--reason') + 1], note: argv[argv.indexOf('--note') + 1] });
+      return inner(bin, argv, o);
+    });
+    const x = b.create('X').id;
+    const y = b.create('Y').id;
+    const z = b.create('Z').id;
+    b.close(x, 'wontfix: out of scope', 'abc123');
+    b.close(y, 'Implemented and verified against the acceptance criteria');
+    b.close(z);
+    expect(seen.map((c) => c.reason)).toEqual(['wontfix', 'delivered', 'delivered']);
+    expect(seen[0].note).toBe('wontfix: out of scope (commit abc123)');
+    expect(b.show(x).status).toBe('closed');
+  });
+
+  test('a corrupt tracker.json does not block dependency edits; update can clear a field with null', () => {
+    const b = backend();
+    const a = b.create('A').id;
+    const c = b.create('C').id;
+    fs.writeFileSync(path.join(slicePath(b, c), 'tracker.json'), '{bad');
+    b.depAdd(c, a);
+    expect(readEdgesOf(b, c)).toEqual([a]);
+    b.depRemove(c, a);
+    expect(readEdgesOf(b, c)).toEqual([]);
+    const d = b.create('D').id;
+    b.update(d, JSON.stringify({ priority: 2, owner: 'sam', description: 'text' }));
+    expect(b.show(d)).toMatchObject({ priority: 2, owner: 'sam', description: 'text' });
+    b.update(d, JSON.stringify({ priority: null, owner: '', description: '' }));
+    expect(b.show(d)).toMatchObject({ priority: null, owner: null });
+    expect(b.show(d).description).toBe('D'); // cleared back to the slice's own Intent section
+    expect(() => b.update(d, JSON.stringify({ title: '' }))).toThrow(/title cannot be empty/);
   });
 
   test('a legacy description with a Markdown rule in it is read whole', () => {
