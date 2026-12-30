@@ -29,6 +29,11 @@ const flag = (name) => { const i = args.indexOf(name); return i === -1 ? null : 
 if (args[0] === '--version') { console.log('rig 0.0.0'); process.exit(0); }
 if (args[0] === 'whoami') { console.log('{"sessionName":"seat@rig"}'); process.exit(0); }
 if (args[0] === 'queue' && args[1] === 'create') {
+  const failFile = dir + '/fail-create-after.json'; // a row count: creates beyond it are refused
+  if (fs.existsSync(failFile) && rows.length >= JSON.parse(fs.readFileSync(failFile, 'utf8'))) {
+    console.error('fake rig: queue create refused');
+    process.exit(1);
+  }
   const row = { qitemId: 'qitem-' + (rows.length + 1), destinationSession: flag('--destination'), summary: flag('--summary'),
     humanIntent: flag('--human-intent'), tags: String(flag('--tags') || '').split(','), state: 'pending', body: fs.readFileSync(flag('--body-file'), 'utf8') };
   rows.push(row);
@@ -149,6 +154,33 @@ posix('halt path with interaction: openrig-queue selected', () => {
     runCli();
     const bodyFlags = creates().map((c) => c.args[c.args.indexOf('--body-file') + 1]);
     for (const file of bodyFlags) expect(file.startsWith(path.join(root, 'home', '.omp'))).toBe(true);
+  });
+
+  test('a failure after an earlier marker was posted is a partial result, not a success', () => {
+    fs.writeFileSync(path.join(fakeDir, 'fail-create-after.json'), '1');
+    const { json, status } = runCli();
+    expect(creates()).toHaveLength(2); // the first row was created; the second attempt was refused
+    expect(json.status).toBe('partial');
+    expect(json.posted).toHaveLength(1);
+    expect(json.failed).toHaveLength(1);
+    expect(json.error).toBeDefined();
+    expect(json.message).toMatch(/Posted 1 open question\(s\) and 1 failed/);
+    expect(json.message).toMatch(/not announced/);
+    expect(status).toBe(0); // the exit code is unchanged: the caller reads `status`
+    // run again once the transport works: only the marker that failed is posted, the first is not repeated
+    fs.rmSync(path.join(fakeDir, 'fail-create-after.json'));
+    const again = runCli();
+    expect(again.json.status).toBe('posted');
+    expect(again.json.posted).toHaveLength(1);
+    expect(again.json.skipped).toHaveLength(1);
+    expect(creates()).toHaveLength(3); // one more attempt than before, and it succeeded
+  });
+
+  test('a failure on the first marker is still not-posted', () => {
+    fs.writeFileSync(path.join(fakeDir, 'fail-create-after.json'), '0');
+    const { json } = runCli();
+    expect(json.status).toBe('not-posted');
+    expect(json.posted).toBeUndefined();
   });
 
   test('a document with no markers posts nothing', () => {
