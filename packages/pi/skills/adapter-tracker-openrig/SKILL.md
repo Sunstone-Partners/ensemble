@@ -51,7 +51,7 @@ work-graph: openrig
 | `tracker.set-status` | `closed` closes in place; `in_progress` is `status: in_progress` in `tracker.json`; `open` clears it |
 | `tracker.sync` | answered natively `{status: synced}` (every write is a file write) |
 | `tracker.stage-export` | answered natively `{text: "", status: unavailable}` |
-| `work-graph.ready` | open slices whose every dependency is closed, in slice order |
+| `work-graph.ready` | open slices whose every dependency is closed, in slice order; a slice claimed with `set-status in_progress` is not offered again |
 | `work-graph.plan` / `graph-health` | shared `scanWorkGraph` over the slices' edges; `scope` names the mission, as for `ready` |
 
 ## Environment (names only)
@@ -75,3 +75,5 @@ mission `create` writes into and the default scope of list, ready and plan).
 - `work-graph.plan` returns `items` in dependency order plus `orderingSource`, `dependencyAware` and `findings`. The beads adapter returns bv's first track (`plan.tracks[0].items`) and omits those three fields, so callers read `data.items` only. `work-graph.ready` returns every ready slice, where beads returns the first track.
 - Absent optional capabilities: `tracker.create-detailed`, `update-detailed` and `find-by-key`. Callers that gate on them (findings-as-beads, external-key dedupe) are off with this adapter, and no error says so.
 - `readItem` runs `rig scope slice show` once per slice, so listing a mission with N slices is N+1 calls. Fine for a TRD's few dozen tasks.
+- `tracker.json` writes are locked per slice. A lock is taken over only when it is over 30 s old and its owner pid no longer exists, so a live holder is never robbed; that test holds for writers on one machine, not for seats on different hosts sharing a file system.
+- `slice.yaml` `execution.depends_on` is read as an inline list or a block list (blank and comment lines allowed). Any other form marks the slice unreadable rather than dependency-free.

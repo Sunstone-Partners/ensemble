@@ -85,34 +85,51 @@ function slugify(title) {
   return slug || 'task';
 }
 
-/** `execution.depends_on` from slice.yaml text: inline `[a, "b"]` or a block list under the key. */
+const stripComment = (text) => String(text).replace(/\s+#.*$/, '').replace(/^#.*$/, '').trim();
+const unquote = (text) => text.trim().replace(/^["']|["']$/g, '');
+
+/**
+ * `execution.depends_on` from slice.yaml text. Understood: an inline list `[a, "b"]`, or a block list under the key in which
+ * blank lines and `#` comment lines are skipped; a trailing `# comment` after `execution:` or `depends_on:` is allowed.
+ * Anything else under `execution:` that holds the key in a form this parser cannot read (a flow mapping, a multi-line flow
+ * list, an item that is not a plain id) throws `UNREADABLE`, so the slice is kept out of `ready()` instead of being read as
+ * having no dependencies.
+ */
 function parseDependsOn(yamlText) {
   const lines = String(yamlText || '').split(/\r?\n/);
+  const unreadable = (why) => new ScopeError(`slice.yaml execution.depends_on cannot be read: ${why}`, 'UNREADABLE');
   let inExecution = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (/^execution:\s*$/.test(line)) {
+    const top = line.match(/^execution:(.*)$/);
+    if (top) {
+      if (stripComment(top[1]) !== '') throw unreadable(`'execution:' has an inline value (${stripComment(top[1])})`);
       inExecution = true;
       continue;
     }
     if (inExecution && /^\S/.test(line) && !/^\s*#/.test(line)) inExecution = false;
     if (!inExecution) continue;
-    const inline = line.match(/^\s+depends_on:\s*\[(.*)\]\s*(?:#.*)?$/);
-    if (inline) {
-      return inline[1]
-        .split(',')
-        .map((s) => s.trim().replace(/^["']|["']$/g, ''))
-        .filter(Boolean);
-    }
-    if (/^\s+depends_on:\s*$/.test(line)) {
+    const key = line.match(/^\s+depends_on:(.*)$/);
+    if (!key) continue;
+    const value = stripComment(key[1]);
+    if (value === '' ) {
       const ids = [];
       for (let j = i + 1; j < lines.length; j++) {
-        const item = lines[j].match(/^\s+-\s*["']?([^"'\s#]+)["']?\s*(?:#.*)?$/);
+        const text = lines[j];
+        if (/^\s*$/.test(text) || /^\s*#/.test(text)) continue;
+        const item = text.match(/^\s+-\s+(.*)$/);
         if (!item) break;
-        ids.push(item[1]);
+        const id = unquote(stripComment(item[1]));
+        if (!/^[^\s{}[\],:#]+$/.test(id)) throw unreadable(`list item '${stripComment(item[1])}' is not a plain id`);
+        ids.push(id);
       }
       return ids;
     }
+    if (value === 'null' || value === '~') return [];
+    if (value.startsWith('[') && value.endsWith(']')) {
+      return value.slice(1, -1).split(',').map((x) => unquote(x)).filter(Boolean);
+    }
+    throw unreadable(`value '${value}' is neither an inline list nor a block list`);
   }
   return [];
 }
@@ -208,11 +225,41 @@ function readSidecar(dir) {
 
 const LOCK_STALE_MS = 30000;
 
+/** True when no process with this pid exists on this machine (`kill -0`: EPERM means it exists, ESRCH that it does not). */
+function pidIsGone(pid) {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (err) {
+    return !!err && err.code === 'ESRCH';
+  }
+}
+
 /**
- * Take over a lock judged stale, atomically. `seen` is the stat taken when it was judged stale. The lock is renamed to a
+ * Is this lock left behind by a writer that is gone? The lock file holds its owner's pid. It is abandoned only when it is
+ * older than 30 s AND its owner process no longer exists (or it was never written: a writer that died between creating
+ * the file and writing its pid). A live owner is never judged abandoned, however old the lock, so a holder that is slow
+ * cannot lose its lock to a waiter, and a takeover only ever removes the lock of a writer that can no longer commit.
+ * The guarantee is for writers on one machine: the pid is not meaningful across hosts sharing a file system.
+ */
+function lockIsAbandoned(lock, seen) {
+  if (Date.now() - seen.mtimeMs <= LOCK_STALE_MS) return false;
+  let text;
+  try {
+    text = fs.readFileSync(lock, 'utf8').trim();
+  } catch {
+    return false; // gone or replaced while we looked: not ours to remove
+  }
+  if (text === '') return true;
+  const pid = Number(text);
+  return Number.isInteger(pid) && pid > 0 && pidIsGone(pid);
+}
+
+/**
+ * Take over a lock judged abandoned, atomically. `seen` is the stat taken when it was judged. The lock is renamed to a
  * name only this caller knows, so of several waiters only one rename succeeds; the renamed file is then compared by
- * device and inode with `seen`. If it is a different file, another waiter had already replaced the stale lock with a live
- * one and this call moved that one aside: it is put back, and the takeover is reported as not done.
+ * device and inode with `seen`. If it is a different file, another waiter had already replaced the abandoned lock with a
+ * live one and this call moved that one aside: it is put back, and the takeover is reported as not done.
  */
 function takeOverStaleLock(lock, seen) {
   const aside = `${lock}.stale.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
@@ -241,13 +288,14 @@ function takeOverStaleLock(lock, seen) {
   return false;
 }
 
-/** Take the lock; returns the lock file's inode, which the holder re-checks before it commits. */
-function acquireLock(lock) {
-  const deadline = Date.now() + 10000;
+/** Take the lock (its file holds this process's pid); returns the lock file's inode, which the holder re-checks before it commits. */
+function acquireLock(lock, waitMs = 10000) {
+  const deadline = Date.now() + waitMs;
   for (;;) {
     try {
       const fd = fs.openSync(lock, 'wx');
       try {
+        fs.writeSync(fd, String(process.pid));
         return fs.fstatSync(fd).ino;
       } finally {
         fs.closeSync(fd);
@@ -261,22 +309,27 @@ function acquireLock(lock) {
     } catch {
       continue; // released between the open and the stat
     }
-    if (Date.now() - seen.mtimeMs > LOCK_STALE_MS && takeOverStaleLock(lock, seen)) continue;
+    if (lockIsAbandoned(lock, seen) && takeOverStaleLock(lock, seen)) continue;
     if (Date.now() > deadline) throw new ScopeError(`timed out waiting for ${lock}`, 'LOCKED');
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
   }
 }
 
 /**
- * Read-modify-write of the sidecar under an exclusive lock file (`tracker.json.lock`, created with `wx`), written to a
- * temp file and renamed so a reader never sees half a file. A lock older than 30 s is taken over (a crashed writer) by
- * `takeOverStaleLock`. The holder checks that the lock file is still the one it created just before it commits; if not
- * (its lock was taken as stale while it ran for over 30 s) it starts the whole cycle again, so no update is lost.
+ * Read-modify-write of the sidecar under an exclusive lock file (`tracker.json.lock`, created with `wx`, holding its
+ * owner's pid), written to a temp file and renamed so a reader never sees half a file.
+ *
+ * What is guaranteed: a lock is taken over only when it is older than 30 s and its owner process is gone
+ * (`lockIsAbandoned`), so a holder that is alive keeps its lock for as long as it runs and no waiter can commit in the gap
+ * between the holder's last check and its rename. A takeover removes the lock of a writer that cannot commit any more. As a
+ * second line, the holder checks its lock file is still the one it created just before it commits, and runs the cycle
+ * again if not. The limit: the pid test is meaningful for writers on one machine only; seats on different hosts sharing a
+ * file system could judge each other's live lock abandoned. `waitMs` bounds how long a waiter waits for a live holder.
  */
-function updateSidecar(dir, edit) {
+function updateSidecar(dir, edit, { waitMs } = {}) {
   const lock = path.join(dir, `${SIDECAR}.lock`);
   for (let attempt = 0; attempt < 5; attempt++) {
-    const mine = acquireLock(lock);
+    const mine = acquireLock(lock, waitMs);
     let committed = false;
     try {
       const next = edit(readSidecar(dir));
@@ -363,7 +416,14 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
       if (strict) throw err;
       unreadable = unreadable || err.message;
     }
-    const item = toItem(slice, parseDependsOn(yamlText), slice.readme, sidecar);
+    let dependsOn = [];
+    try {
+      dependsOn = parseDependsOn(yamlText);
+    } catch (err) {
+      if (strict) throw err;
+      unreadable = unreadable || `${err.message} (slice '${entry.id}')`;
+    }
+    const item = toItem(slice, dependsOn, slice.readme, sidecar);
     if (unreadable) item.unreadable = unreadable;
     return { item, slice };
   }
@@ -539,7 +599,8 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
   function ready(missionName) {
     const items = allItems(missionName || mission());
     const byId = new Map(items.map((i) => [i.id, i]));
-    const open = items.filter((i) => i.status !== 'closed' && !i.unreadable);
+    // Only open slices are offered: one a seat has claimed (`in_progress`) must not go to a second seat.
+    const open = items.filter((i) => i.status === 'open' && !i.unreadable);
     return {
       items: open.filter((i) => i.dependencies.every((d) => byId.has(d.id) && byId.get(d.id).status === 'closed')),
     };
@@ -608,4 +669,5 @@ module.exports = {
   readSidecar,
   updateSidecar,
   takeOverStaleLock,
+  lockIsAbandoned,
 };

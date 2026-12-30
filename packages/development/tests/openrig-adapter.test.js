@@ -371,6 +371,64 @@ describe('openrig backend: a description round-trips exactly, and SPEC.md is nev
     expect(fs.existsSync(lock)).toBe(false);
   });
 
+  test('a lock whose owner is alive is never abandoned, however old; one whose owner is gone is, once 30 s old', () => {
+    const b = backend();
+    const dir = slicePath(b, b.create('Owners').id);
+    const lock = path.join(dir, 'tracker.json.lock');
+    const old = new Date(Date.now() - 120000);
+    const age = (text) => {
+      fs.writeFileSync(lock, text);
+      fs.utimesSync(lock, old, old);
+      return SCOPE.lockIsAbandoned(lock, fs.statSync(lock));
+    };
+    expect(age(String(process.pid))).toBe(false); // a live (slow) holder keeps its lock
+    const gone = spawnSync(process.execPath, ['-e', '0']);
+    expect(gone.status).toBe(0);
+    expect(age(String(gone.pid))).toBe(true); // its owner has exited
+    expect(age('')).toBe(true); // died between creating the file and writing its pid
+    fs.writeFileSync(lock, String(gone.pid)); // fresh: under 30 s old
+    expect(SCOPE.lockIsAbandoned(lock, fs.statSync(lock))).toBe(false);
+    // a waiter does not steal the old lock of a live holder: it times out instead
+    fs.writeFileSync(lock, String(process.pid));
+    fs.utimesSync(lock, old, old);
+    expect(() => SCOPE.updateSidecar(dir, (d) => d, { waitMs: 150 })).toThrow(/timed out waiting/);
+    expect(fs.readFileSync(lock, 'utf8')).toBe(String(process.pid));
+  });
+
+  test('parseDependsOn skips blank and comment lines inside a block, allows trailing comments, and refuses forms it cannot read', () => {
+    const P = SCOPE.parseDependsOn;
+    expect(P('execution:\n  depends_on:\n    - A.1\n\n    # a note\n    - "B.2" # why\n    - C.3\nother: x\n')).toEqual(['A.1', 'B.2', 'C.3']);
+    expect(P('execution: # the gate\n  depends_on: # edges\n    - A.1\n')).toEqual(['A.1']);
+    expect(P('execution:\n  depends_on: [A.1, "B.2"] # inline\n')).toEqual(['A.1', 'B.2']);
+    expect(P('execution:\n  depends_on: []\n')).toEqual([]);
+    expect(P('execution:\n  other: 1\n')).toEqual([]);
+    expect(P('')).toEqual([]);
+    expect(() => P('execution: {depends_on: [A.1]}\n')).toThrow(/UNREADABLE|inline value/);
+    expect(() => P('execution:\n  depends_on: [A.1,\n    B.2]\n')).toThrow(/neither an inline list nor a block list/);
+    expect(() => P('execution:\n  depends_on:\n    - {id: A.1}\n')).toThrow(/not a plain id/);
+  });
+
+  test('a slice.yaml whose depends_on cannot be parsed is unreadable: kept out of ready() and fatal for show', () => {
+    const b = backend();
+    const a = b.create('A').id;
+    const c = b.create('C').id;
+    fs.writeFileSync(path.join(slicePath(b, c), 'slice.yaml'), 'schema: x\nexecution: {depends_on: ["' + a + '"]}\n');
+    expect(b.allItems('trd-a').find((i) => i.id === c).unreadable).toMatch(/cannot be read/);
+    expect(b.ready().items.map((i) => i.id)).toEqual([a]);
+    expect(() => b.show(c)).toThrow(/cannot be read/);
+  });
+
+  test('ready() does not offer a slice a seat has claimed with set-status in_progress', () => {
+    const b = backend();
+    const x = b.create('X').id;
+    const y = b.create('Y').id;
+    expect(b.ready().items.map((i) => i.id)).toEqual([x, y]);
+    b.setStatus(x, 'in_progress');
+    expect(b.ready().items.map((i) => i.id)).toEqual([y]);
+    b.setStatus(x, 'open');
+    expect(b.ready().items.map((i) => i.id)).toEqual([x, y]);
+  });
+
   test('a legacy description with a Markdown rule in it is read whole', () => {
     const md = '---\nid: X\n---\n\n# S\n\n## Intent\n\nbefore\n\n---\n\nafter the rule\n\n## Status\n\n- TODO\n';
     expect(SCOPE.section(md, 'Intent')).toBe('before\n\n---\n\nafter the rule');
