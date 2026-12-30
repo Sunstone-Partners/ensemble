@@ -40,7 +40,7 @@
       "Bash(git branch*--force*)",
       "Bash(git checkout fix/* *)",
       "Bash(git commit*--file*)",
-      "Bash(git commit*-F*)",
+      "Bash(git commit* -F*)",
       "Bash(git commit*--template*)",
       "Bash(*ensemble-cli.js*--project-root*)",
       "Bash(gh -*)",

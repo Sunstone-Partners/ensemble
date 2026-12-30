@@ -17,10 +17,14 @@
  *     trusted `dev`) touch none of PROTECTED: the guards and the seat's own rules, CI workflows, hooks, MCP and package
  *     manager configuration. It returns the commit id that was checked, and the push uses that id.
  *
- * What it cannot do: the code that checks is itself on disk. A seat that gets altered guard bytes onto disk (it cannot
- * with Edit or Write, which are denied there, and the fragment now lists the few git forms that could carry them in) runs
- * the altered check, and no comparison inside the same file can stop that. The permissions fragment is the first line,
- * this check the second, and a person approving the PR the third.
+ * What it cannot do: the code that checks is itself on disk, and the seat runs code it wrote. The fragment allows
+ * `npx jest scripts/*`, `npm test` and `npm run generate*`, and Edit and Write are open outside the protected paths, so a
+ * seat can write a test file that rewrites this file (or runs `git push` as a child process, around push-fix-branch.js and
+ * every Bash rule), run it, and then pass every check here: reproduced in a scratch clone (PR #800, round 4). No comparison
+ * inside a file the seat can overwrite stops that. What this check does stop is a mistake, stale state, a seat that moves a
+ * ref or a branch, a change to a protected path that reaches the pushed branch, and the git forms the fragment still allows.
+ * What bounds the rest is outside this repository and is the operator's decision: see "What this rig cannot enforce" in
+ * docs/rigs/ensemble-issues.md.
  *
  * The repository checked is the one this file is in, never the working directory's: git runs with `-C <repository>`, with
  * `--no-replace-objects`, and without any GIT_* variable that names a repository, an index, a work tree or configuration
