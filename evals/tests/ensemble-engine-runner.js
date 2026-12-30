@@ -109,11 +109,15 @@ if (mode === 'export' || mode === 'sync') {
   write(fx.dir, '.beads/issues.jsonl', '');
   git(fx, 'add', '--force', '--', '.beads/issues.jsonl');
   git(fx, 'add', '--', 'bin', 'fixture-bin', 'packages', '.ensemble/toolchain.yaml', 'REVIEW.md');
-  git(fx, 'commit', '--quiet', '-m', 'install deterministic native adapters');
+  // Staleness reads commit times (#755), so the fixture's source files must not be committed
+  // after the TRD. Stamp the install commit with the TRD's own commit time (the comparison is
+  // strict, so equal is not newer); a file mtime no longer decides this.
+  const trdTime = git(fx, 'log', '-1', '--format=%cI', '--', TRD);
+  const stamped = { ...fx.env, GIT_AUTHOR_DATE: trdTime, GIT_COMMITTER_DATE: trdTime };
+  const commit = exec(fx, 'git', ['commit', '--quiet', '-m', 'install deterministic native adapters'], undefined, stamped);
+  if (commit.status !== 0) throw new Error(`fixture git commit: ${commit.stderr}`);
   git(fx, 'push', '--quiet', 'origin', 'main');
   fx.base = git(fx, 'rev-parse', 'HEAD');
-  const stamp = new Date(Date.now() + 10000);
-  fs.utimesSync(path.join(fx.dir, TRD), stamp, stamp);
   return fx;
 }
 
