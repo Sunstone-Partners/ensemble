@@ -36,7 +36,51 @@ describe('planAcCheck', () => {
     expect(noTasks.reqs[0]).toMatchObject({ req: 'REQ-001', files: [], noFiles: true });
   });
   it('the skip flag yields an empty plan', () => {
-    expect(planAcCheck({ prdMarkdown, trd, skip: true })).toEqual({ skipped: true, reqs: [] });
+    expect(planAcCheck({ prdMarkdown, trd, skip: true })).toEqual({ skipped: true, reqs: [], notes: [] });
+  });
+});
+
+describe('planAcCheck heading shapes (issue #822 f3)', () => {
+  const prd = (...heads) => heads.map((h, i) => `${h}\n\n**Priority:** Must\n\n- AC-00${i + 1}-1: criterion of ${i + 1}\n`).join('\n');
+  const plan = (md) => planAcCheck({ prdMarkdown: md, trd: { tasksById: {} } });
+
+  it('keeps both REQs, each with its own criteria, for the reproduced pair (colon heading then parenthesised priority)', () => {
+    const md = '### REQ-001: One (Must)\n\n- AC-001-1: first\n\n### REQ-002 (Must)\n\n- AC-002-1: second\n';
+    const p = plan(md);
+    expect(p.reqs.map((r) => r.req)).toEqual(['REQ-001', 'REQ-002']);
+    expect(p.reqs[0].acs.map((a) => a.id)).toEqual(['AC-001-1']);
+    expect(p.reqs[1].acs.map((a) => a.id)).toEqual(['AC-002-1']);
+    expect(p.notes).toEqual([]);
+  });
+
+  it.each([
+    ['colon', '### REQ-001: One'],
+    ['dash', '### REQ-001 - One'],
+    ['em dash', '### REQ-001 — One'],
+    ['no spaces around a dash', '### REQ-001-One'],
+    ['parenthesised priority', '### REQ-001 (Must)'],
+    ['bracketed priority', '### REQ-001 [Must]'],
+    ['no separator', '### REQ-001 One'],
+    ['id only', '### REQ-001'],
+  ])('a %s heading starts its own section', (_name, head) => {
+    const md = prd(head, '### REQ-002 (Must)', '#### REQ-003: Three');
+    const p = plan(md);
+    expect(p.reqs.map((r) => r.req)).toEqual(['REQ-001', 'REQ-002', 'REQ-003']);
+    p.reqs.forEach((r, i) => expect(r.acs.map((a) => a.id)).toEqual([`AC-00${i + 1}-1`]));
+  });
+
+  it('notes a Must REQ the priority scan found but the section parser did not, instead of dropping it', () => {
+    jest.isolateModules(() => {
+      jest.doMock('../lib/prd-parser', () => ({
+        extractPrdContext: () => ({ requirements: {}, acs: {} }),
+        extractReqPriorities: () => [{ id: 'REQ-007', title: 'x', priority: 'Must' }],
+      }));
+      const { planAcCheck: isolated } = require('../lib/ac-unmet');
+      const p = isolated({ prdMarkdown: '### REQ-007 (Must)\n', trd: { tasksById: {} } });
+      expect(p.reqs).toEqual([]);
+      expect(p.notes).toEqual(['NOTE: REQ-007 is a Must REQ but its PRD section was not found; AC check skipped']);
+    });
+    jest.dontMock('../lib/prd-parser');
   });
 });
 
@@ -154,7 +198,7 @@ describe('CLI the skill calls', () => {
   it('plan prints the plan, and --skip prints an empty skipped plan', () => {
     const p = JSON.parse(cli('plan', path.join(FX, 'prd.md'), path.join(FX, 'trd.md')).stdout);
     expect(p.reqs.map((r) => r.req)).toEqual(['REQ-001']);
-    expect(JSON.parse(cli('plan', path.join(FX, 'prd.md'), path.join(FX, 'trd.md'), '--skip').stdout)).toEqual({ skipped: true, reqs: [] });
+    expect(JSON.parse(cli('plan', path.join(FX, 'prd.md'), path.join(FX, 'trd.md'), '--skip').stdout)).toEqual({ skipped: true, reqs: [], notes: [] });
   });
   it('validate keeps the cited gap and drops the one without file:line', () => {
     const dir = mkScratch();

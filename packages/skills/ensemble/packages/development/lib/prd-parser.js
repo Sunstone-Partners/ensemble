@@ -37,7 +37,10 @@
  * @property {string} text      full "Given...when...then..." prose
  */
 
-const REQ_RE = /^#{1,4}\s+(REQ-\d+)\s*(?:[—–-]|:)\s*(.+)/i;
+// One REQ heading grammar for the section boundary here and the priority scan below (REQ_PRIORITY_HEADING_RE): `REQ-NNN`
+// then an optional `:`/dash separator and a title, so "### REQ-1: T", "### REQ-1 - T", "### REQ-1 (Must)" and "### REQ-1 T" all
+// start a section. A heading that only the priority scan accepted used to leave its REQ without a section.
+const REQ_RE = /^#{1,4}\s+(REQ-\d+)(?!\w|\.\d)\s*(?:[—–-]|:)?\s*(.*)/i;
 const AC_RE = /^\s*(?:[-*+]\s+)?(?:\*\*)?(AC-\d+-\d+):?(?:\*\*)?:?\s*(.+)/i;
 
 // ---------------------------------------------------------------------------
@@ -65,7 +68,8 @@ const AC_RE = /^\s*(?:[-*+]\s+)?(?:\*\*)?(AC-\d+-\d+):?(?:\*\*)?:?\s*(.+)/i;
 // as informational-only, so the Must/Should coverage gate never fired and the
 // skill reported a clean 0-gap pass on a PRD it had not checked.
 
-const REQ_PRIORITY_HEADING_RE = /^#{3,4}\s+(REQ-\d+)\s*:?\s*(.*)$/i;
+// Same id/separator/title grammar as REQ_RE (H3-H4 only), so a REQ found here always has a section there.
+const REQ_PRIORITY_HEADING_RE = /^#{3,4}\s+(REQ-\d+)(?!\w|\.\d)\s*(?:[—–-]|:)?\s*(.*)$/i;
 const REQ_PRIORITY_SCOPE_END_RE = /^#{1,4}\s+/;
 const REQ_PRIORITY_LINE_RE = /\*\*Priority:\*\*\s*(Must|Should|Could|Won'?t)/i;
 // A priority tag is bracketed AND at end of the heading (a "[RISK: ...]" or

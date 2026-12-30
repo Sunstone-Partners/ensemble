@@ -328,3 +328,30 @@ Body prose.
     expect(reqs.find((r) => r.id === 'REQ-010').priority).toBe('Should');
   });
 });
+
+describe('one REQ heading grammar for sections and the priority scan (issue #822 f3)', () => {
+  const HEADINGS = ['### REQ-001: One (Must)', '### REQ-002 (Must)', '### REQ-003 - Three (Should)', '### REQ-004 Four (Must)', '#### REQ-005', '### REQ-006-Six (Must)'];
+  const md = HEADINGS.map((h, i) => `${h}\n\n- AC-00${i + 1}-1: criterion ${i + 1}\n`).join('\n');
+
+  test('every REQ the priority scan finds has a section holding only its own criteria', () => {
+    const { requirements } = extractPrdContext(md);
+    for (const { id } of extractReqPriorities(md)) {
+      const n = Number(id.slice(4));
+      expect(requirements[id]).toBeDefined();
+      expect(requirements[id].acIds).toEqual([`AC-00${n}-1`]);
+    }
+    expect(Object.keys(requirements)).toEqual(['REQ-001', 'REQ-002', 'REQ-003', 'REQ-004', 'REQ-005', 'REQ-006']);
+  });
+
+  test('a parenthesised-priority heading ends the section before it (the reproduction)', () => {
+    const { requirements } = extractPrdContext('### REQ-001: One (Must)\n\n- AC-001-1: a\n\n### REQ-002 (Must)\n\n- AC-002-1: b\n');
+    expect(requirements['REQ-001'].acIds).toEqual(['AC-001-1']);
+    expect(requirements['REQ-002'].acIds).toEqual(['AC-002-1']);
+  });
+
+  test('a sub-numbered id is not a REQ heading in either grammar', () => {
+    const doc = '### REQ-001: One (Must)\n\n### REQ-1.2 (Must)\n';
+    expect(extractReqPriorities(doc).map((r) => r.id)).toEqual(['REQ-001']);
+    expect(Object.keys(extractPrdContext(doc).requirements)).toEqual(['REQ-001']);
+  });
+});

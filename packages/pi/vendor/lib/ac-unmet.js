@@ -1,0 +1,160 @@
+'use strict';
+
+/**
+ * ac-unmet.js - deterministic plumbing for completion-verification's AC-UNMET step (Step 3b).
+ *
+ * The judgment (does the code implement this acceptance criterion?) is made by a read-only subagent and is NOT
+ * decided here. This module owns the parts that are plain data handling:
+ *   - planAcCheck: which Must REQs, which ACs, which implementing files the TRD tasks name (nothing else is checked);
+ *   - validateFindings: keep only findings that name a Must REQ/AC from the plan, carry file:line evidence and a reason;
+ *   - applyToGapSummary: fold the gaps into the report's Gap Summary and count, and change nothing when there are none
+ *     or the step was skipped (so a skipped run is byte for byte today's report).
+ * Report only: nothing here edits a TRD or adds tasks.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const { extractPrdContext, extractReqPriorities } = require('./prd-parser');
+
+const EVIDENCE_RE = /^([^:]+?):([1-9]\d*)(?:-([1-9]\d*))?$/;
+
+/**
+ * @param {object} o
+ * @param {string} o.prdMarkdown
+ * @param {object} o.trd parseTRD() result (tasksById)
+ * @param {boolean} [o.skip] the skip flag; true yields an empty plan
+ * @returns {{skipped: boolean, reqs: Array<{req: string, title: string, acs: Array<{id: string, text: string}>, files: string[], noFiles: boolean}>, notes: string[]}}
+ */
+function planAcCheck(o) {
+  if (o.skip) return { skipped: true, reqs: [], notes: [] };
+  const prd = extractPrdContext(o.prdMarkdown);
+  const must = new Set(extractReqPriorities(o.prdMarkdown).filter((r) => r.priority === 'Must').map((r) => r.id));
+  const tasks = Object.values((o.trd && o.trd.tasksById) || {});
+  const reqs = [];
+  const notes = [];
+  for (const id of [...must].sort()) {
+    const r = prd.requirements[id];
+    // A Must REQ the priority scan found but the section parser did not is never dropped silently.
+    if (!r) {
+      notes.push(`NOTE: ${id} is a Must REQ but its PRD section was not found; AC check skipped`);
+      continue;
+    }
+    if (r.acIds.length === 0) continue;
+    const files = new Set();
+    for (const t of tasks) {
+      if (t.isTest || !(t.satisfies || []).includes(id)) continue;
+      for (const f of t.targetFiles || []) files.add(f);
+    }
+    reqs.push({
+      req: id,
+      title: r.title,
+      acs: r.acIds.map((ac) => ({ id: ac, text: (prd.acs[ac] && (prd.acs[ac].text || prd.acs[ac].raw)) || '' })),
+      files: [...files].sort(),
+      noFiles: files.size === 0,
+    });
+  }
+  return { skipped: false, reqs, notes };
+}
+
+function evidenceOk(evidence, root) {
+  const m = typeof evidence === 'string' ? evidence.trim().match(EVIDENCE_RE) : null;
+  if (!m) return false;
+  if (path.isAbsolute(m[1]) || m[1].split(/[\\/]/).includes('..')) return false;
+  if (m[3] && Number(m[3]) < Number(m[2])) return false;
+  if (root == null) return true;
+  try {
+    const real = fs.realpathSync(path.join(root, m[1]));
+    const base = fs.realpathSync(root);
+    if (real !== base && !real.startsWith(base + path.sep)) return false;
+    const parts = fs.readFileSync(real, 'utf8').split('\n');
+    const lines = parts[parts.length - 1] === '' ? parts.length - 1 : parts.length;
+    return Number(m[3] || m[2]) <= lines;
+  } catch (_e) {
+    return false;
+  }
+}
+
+/**
+ * @param {object} plan planAcCheck() result
+ * @param {Array<{req:string, ac:string, evidence:string, reason:string}>} findings AC-UNMET candidates from the subagent
+ * @param {{root?: string}} [opts] root: when given, the evidence file must exist there and the line must be inside it
+ * @returns {{gaps: Array, rejected: Array<{finding: object, why: string}>}}
+ */
+function validateFindings(plan, findings, opts) {
+  const root = opts && opts.root != null ? opts.root : null;
+  const gaps = [];
+  const rejected = [];
+  if (!plan || plan.skipped) return { gaps, rejected };
+  const known = new Map();
+  for (const r of plan.reqs) for (const a of r.acs) known.set(`${r.req}/${a.id}`, true);
+  const seen = new Set();
+  for (const f of Array.isArray(findings) ? findings : []) {
+    const reject = (why) => rejected.push({ finding: f, why });
+    if (!f || typeof f !== 'object') { reject('not an object'); continue; }
+    const key = `${f.req}/${f.ac}`;
+    if (!known.has(key)) { reject('not an AC of a Must REQ in the plan'); continue; }
+    if (!evidenceOk(f.evidence, root)) { reject('evidence is not a usable file:line'); continue; }
+    if (typeof f.reason !== 'string' || f.reason.trim() === '') { reject('no reason'); continue; }
+    if (seen.has(key)) { reject('duplicate'); continue; }
+    seen.add(key);
+    gaps.push({ req: f.req, ac: f.ac, evidence: f.evidence.trim(), reason: f.reason.trim().replace(/\s+/g, ' ') });
+  }
+  return { gaps, rejected };
+}
+
+/** `### AC-UNMET (n)` section, or '' when there are no gaps. */
+function renderSection(gaps) {
+  if (!gaps || gaps.length === 0) return '';
+  const lines = gaps.map((g) => `- ${g.req} ${g.ac}: ${g.reason} (${g.evidence})`);
+  return `### AC-UNMET (${gaps.length})\n${lines.join('\n')}\n`;
+}
+
+/**
+ * Fold the gaps into the report's Gap Summary body (the text after "Total gaps: N" and its blank line, each section
+ * ending in a newline). Inserted before `### TEST-SUITE-FAILURE` when present, else appended. Returns the inputs
+ * unchanged when there are no gaps.
+ */
+function applyToGapSummary(gapSummary, gapCount, gaps) {
+  const section = renderSection(gaps);
+  if (section === '') return { gapSummary, gapCount };
+  const at = gapSummary.indexOf('### TEST-SUITE-FAILURE');
+  const body = at === -1 ? `${gapSummary}${gapSummary === '' || gapSummary.endsWith('\n\n') ? '' : '\n'}${section}`
+    : `${gapSummary.slice(0, at)}${section}\n${gapSummary.slice(at)}`;
+  return { gapSummary: body, gapCount: gapCount + gaps.length };
+}
+
+/**
+ * CLI (JSON on stdout): `plan <prd.md> <trd.md> [--skip]` and `validate <plan.json> <findings.json> <root>`, `apply <gapSummary.txt> <count> <gaps.json>`.
+ * @param {string[]} argv
+ * @returns {object}
+ */
+function run(argv) {
+  const [cmd, a, b, c] = argv;
+  if (cmd === 'plan' && a && b) {
+    const { parseTRD } = require('./trd-parser');
+    return planAcCheck({
+      prdMarkdown: fs.readFileSync(a, 'utf8'),
+      trd: parseTRD(fs.readFileSync(b, 'utf8')),
+      skip: argv.includes('--skip'),
+    });
+  }
+  if (cmd === 'validate' && a && b && c) {
+    return validateFindings(JSON.parse(fs.readFileSync(a, 'utf8')), JSON.parse(fs.readFileSync(b, 'utf8')), { root: c });
+  }
+  if (cmd === 'apply' && a && b && c) {
+    if (!/^\d+$/.test(b)) throw new Error(`apply: count must be a non-negative integer, got "${b}"`);
+    return applyToGapSummary(fs.readFileSync(a, 'utf8'), Number(b), JSON.parse(fs.readFileSync(c, 'utf8')));
+  }
+  throw new Error('usage: ac-unmet.js plan <prd.md> <trd.md> [--skip] | validate <plan.json> <findings.json> <root> | apply <gapSummary.txt> <count> <gaps.json>');
+}
+
+if (require.main === module) {
+  try {
+    process.stdout.write(`${JSON.stringify(run(process.argv.slice(2)))}\n`);
+  } catch (e) {
+    process.stderr.write(`${e.message}\n`);
+    process.exit(1);
+  }
+}
+
+module.exports = { planAcCheck, validateFindings, renderSection, applyToGapSummary, run, EVIDENCE_RE };

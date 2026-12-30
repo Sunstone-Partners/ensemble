@@ -171,7 +171,7 @@ resolve, or no Must REQ has ACs. Read-only: edits no TRD or source, appends no t
    ```
 
    Each gap counts, so the verdict is `INCOMPLETE`.
-   A Must REQ with no `files` (`noFiles: true`) is skipped, noted as `NOTE: <REQ-NNN> has no implementing files; AC check skipped`. A non-zero exit from `$AC_UNMET_CLI` or an unusable subagent result is never "no findings": record `GAP: class=PARSE-FAILURE, reason="AC-UNMET check failed: <message>"`.
+   A Must REQ with no `files` (`noFiles: true`) is skipped, noted as `NOTE: <REQ-NNN> has no implementing files; AC check skipped`. Print each `notes[]` entry of the plan the same way (a Must REQ with no PRD section). A non-zero exit from `$AC_UNMET_CLI` or an unusable subagent result is never "no findings": record `GAP: class=PARSE-FAILURE, reason="AC-UNMET check failed: <message>"`.
 
 ---
 

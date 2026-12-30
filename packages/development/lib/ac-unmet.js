@@ -23,17 +23,23 @@ const EVIDENCE_RE = /^([^:]+?):([1-9]\d*)(?:-([1-9]\d*))?$/;
  * @param {string} o.prdMarkdown
  * @param {object} o.trd parseTRD() result (tasksById)
  * @param {boolean} [o.skip] the skip flag; true yields an empty plan
- * @returns {{skipped: boolean, reqs: Array<{req: string, title: string, acs: Array<{id: string, text: string}>, files: string[], noFiles: boolean}>}}
+ * @returns {{skipped: boolean, reqs: Array<{req: string, title: string, acs: Array<{id: string, text: string}>, files: string[], noFiles: boolean}>, notes: string[]}}
  */
 function planAcCheck(o) {
-  if (o.skip) return { skipped: true, reqs: [] };
+  if (o.skip) return { skipped: true, reqs: [], notes: [] };
   const prd = extractPrdContext(o.prdMarkdown);
   const must = new Set(extractReqPriorities(o.prdMarkdown).filter((r) => r.priority === 'Must').map((r) => r.id));
   const tasks = Object.values((o.trd && o.trd.tasksById) || {});
   const reqs = [];
+  const notes = [];
   for (const id of [...must].sort()) {
     const r = prd.requirements[id];
-    if (!r || r.acIds.length === 0) continue;
+    // A Must REQ the priority scan found but the section parser did not is never dropped silently.
+    if (!r) {
+      notes.push(`NOTE: ${id} is a Must REQ but its PRD section was not found; AC check skipped`);
+      continue;
+    }
+    if (r.acIds.length === 0) continue;
     const files = new Set();
     for (const t of tasks) {
       if (t.isTest || !(t.satisfies || []).includes(id)) continue;
@@ -47,7 +53,7 @@ function planAcCheck(o) {
       noFiles: files.size === 0,
     });
   }
-  return { skipped: false, reqs };
+  return { skipped: false, reqs, notes };
 }
 
 function evidenceOk(evidence, root) {
