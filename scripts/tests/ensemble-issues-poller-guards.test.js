@@ -9,6 +9,8 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const yaml = require('js-yaml');
+const os = require('os');
+const adversarial = require('./fixtures/ensemble-issues-adversarial');
 const { validBranch, pushArgs } = require('../../rigs/ensemble-issues/bin/push-fix-branch');
 const { handledBy, closes } = require('../../rigs/ensemble-issues/bin/pr-handles-issue');
 
@@ -104,10 +106,51 @@ describe('permission fragment (modelled matching)', () => {
   // `prefix:*` is the prefix itself or the prefix followed by a space and anything; a `*` inside the prefix is a glob.
   const matches = (rule, cmd) => (rule.endsWith(':*') ? re(rule.slice(0, -2)).test(cmd) || new RegExp(`^${re(rule.slice(0, -2)).source.slice(1, -1)} .*$`).test(cmd) : re(rule).test(cmd));
   const part = (cmd) => ({ denied: deny.some((r) => matches(r, cmd)), allowed: allow.some((r) => matches(r, cmd)) });
+  // Edit(...) deny rules, as repository-relative prefixes ("/rigs/ensemble-issues/**" is anchored at the project root)
+  const editDenied = fragment.permissions.deny.filter((r) => /^(Edit|Write)\(\//.test(r)).map((r) => r.replace(/^\w+\(\//, '').replace(/\*\*\)$/, ''));
+  const pathVerdict = (target) => {
+    if (target === '/dev/null') return 'allow';
+    if (target.startsWith('~') || target.includes('$') || /[*?[\]{}]/.test(target)) return 'not-allowed'; // the engine asks about these
+    if (target.startsWith('/')) return 'not-allowed'; // outside the clone
+    const rel = target.replace(/^\.\//, '');
+    return editDenied.some((d) => rel === d.replace(/\/$/, '') || rel.startsWith(d)) ? 'deny' : 'allow';
+  };
+  // Documented behaviour (code.claude.com permissions): the separators are && || ; | |& & and newlines; a deny rule applies to a
+  // command nested in a command substitution; an output redirect is checked against the Edit rules and the working directories;
+  // `2>&1` and /dev/null are not checked. The model is stricter than that where the docs are silent: a substitution, a backtick or a
+  // process substitution is a command of its own that must itself be allowed, an unbalanced one is not allowed, and a quote is not
+  // parsed, so a separator inside a quoted string splits it (and fails closed).
+  const nested = (cmd) => {
+    const found = [];
+    let rest = cmd;
+    for (const open of ['$(', '<(', '>(']) {
+      for (let i = rest.indexOf(open); i !== -1; i = rest.indexOf(open, i + 1)) {
+        let depth = 1;
+        let j = i + open.length;
+        for (; j < rest.length && depth > 0; j++) depth += rest[j] === '(' ? 1 : rest[j] === ')' ? -1 : 0;
+        if (depth !== 0) return null;
+        found.push(rest.slice(i + open.length, j - 1));
+      }
+    }
+    const ticks = rest.split('`');
+    if (ticks.length % 2 === 0) return null;
+    for (let k = 1; k < ticks.length; k += 2) found.push(ticks[k]);
+    return found;
+  };
   const verdict = (command) => {
-    const parts = command.split(/\s*(?:&&|\|\||;|\|)\s*/).filter(Boolean).map(part);
-    if (parts.some((p) => p.denied)) return 'deny';
-    return parts.every((p) => p.allowed) ? 'allow' : 'not-allowed';
+    const flat = command.replace(/\d*>&\d+/g, '').replace(/&>\s*\/dev\/null/g, '');
+    const subs = nested(flat);
+    if (subs === null) return 'not-allowed';
+    const parts = flat.split(/\n|&&|\|\||\|&|;|\||&/).map((x) => x.trim()).filter(Boolean);
+    const verdicts = [];
+    for (const raw of parts) {
+      const redirects = [...raw.matchAll(/(?:^|[^<>\d])\d*>>?\s*([^\s>&|;<]+)/g)].map((m) => m[1]);
+      for (const t of redirects) verdicts.push({ denied: pathVerdict(t) === 'deny', allowed: pathVerdict(t) === 'allow' });
+      verdicts.push(part(raw.replace(/\d*>>?\s*[^\s>&|;<]+/g, '').trim()));
+    }
+    const subVerdicts = subs.map((x) => verdict(x));
+    if (verdicts.some((v) => v.denied) || subVerdicts.includes('deny')) return 'deny';
+    return verdicts.every((v) => v.allowed) && subVerdicts.every((v) => v === 'allow') ? 'allow' : 'not-allowed';
   };
 
   test.each([
@@ -240,14 +283,17 @@ describe('permission fragment (modelled matching)', () => {
     const nodeRules = allow.filter((r) => /^node /.test(r));
     expect(nodeRules.every((r) => /^node "?(rigs\/ensemble-issues\/bin|packages\/development\/lib)\/[\w-]+\.js"?( [\w.-]+){0,3}(:\*)?$/.test(r))).toBe(true);
     // no repository CLI is allowed with any subcommand (the review of PR #800 head 7969141d: toolchain-cli.js:* let the seat merge)
-    expect(nodeRules.filter((r) => /packages\/development\/lib/.test(r) && /^node "?[^ ]+"?:\*$/.test(r))).toEqual([]);
+    const bare = nodeRules.filter((r) => /packages\/development\/lib/.test(r) && /^node "?[^ ]+"?:\*$/.test(r)).map((r) => r.match(/lib\/([\w-]+\.js)/)[1]);
+    expect([...new Set(bare)].sort()).toEqual(['pr-review-beads-cli.js', 'pr-review-carry-hash-cli.js', 'pr-review-clear-cli.js', 'pr-review-cli.js']);
     expect(allow.filter((r) => r.includes('*/'))).toEqual([]);
   });
 
   test('the fix skill may be invoked with arguments, as role.md invokes it', () => {
     const skills = fragment.permissions.allow.filter((r) => r.startsWith('Skill('));
     expect(skills).toEqual(expect.arrayContaining(['Skill(ensemble-full:ensemble-fix-issue)', 'Skill(ensemble-full:ensemble-fix-issue *)']));
-    expect(skills.every((r) => r.startsWith('Skill(ensemble-full:ensemble-fix-issue'))).toBe(true);
+    // the fix workflow hands its body and local review to pr-review-cycle (Step 4.2 of its phase-4 reference), so that skill is allowed too
+    const names = [...new Set(skills.map((r) => r.replace(/^Skill\(/, '').replace(/( \*)?\)$/, '')))].sort();
+    expect(names).toEqual(['ensemble-full:ensemble-fix-issue', 'ensemble-full:pr-review-cycle']);
   });
 
   test('no deny rule is a decoy: a branch-name deny on a capability that ignores its argument is not used', () => {
@@ -354,5 +400,267 @@ describe('permission fragment (modelled matching)', () => {
 
   test('the doc names every tool family it relies on', () => {
     for (const w of ['mcp__*', 'dontAsk', 'host.change-request-merge', 'WebSearch', 'Capability table']) expect(docText).toContain(w);
+  });
+
+  // ----- review of PR #800 head fdae98ac, round 3 -----
+  test('the fix workflow\'s own review snapshot is allowed (Step 4.2 halts the run without it), and nothing else of ensemble-cli', () => {
+    expect(verdict('node "packages/development/lib/ensemble-cli.js" review snapshot')).toBe('allow');
+    expect(verdict('node packages/development/lib/ensemble-cli.js review snapshot --json')).toBe('allow');
+    for (const c of ['node packages/development/lib/ensemble-cli.js review run', 'node packages/development/lib/ensemble-cli.js implement next x', 'node packages/development/lib/ensemble-cli.js --describe']) expect(verdict(c)).not.toBe('allow');
+  });
+
+  test('Edit and Write are allowed only as path rules (Edit(*)), never bare, and the file tools cannot leave the clone', () => {
+    expect(fragment.permissions.allow).not.toContain('Edit');
+    expect(fragment.permissions.allow).not.toContain('Write');
+    expect(fragment.permissions.allow).toEqual(expect.arrayContaining(['Edit(*)', 'Write(*)']));
+    expect(fragment.permissions.blockWritesOutsideWorkingDirectories).toBe(true);
+    expect(fragment.permissions.blockReadsOutsideWorkingDirectories).toBe(true);
+    expect(fragment.permissions.defaultMode).toBe('dontAsk');
+  });
+
+  describe('a command that publishes text cannot carry a local file, another repository or a substitution', () => {
+    test.each([
+      'gh pr comment 1 --body-file ~/.config/gh/hosts.yml', 'gh pr comment 1 -F x', 'gh pr comment 1 --repo a/b --body x', 'gh pr comment 1 -R a/b --body x',
+      'gh issue close 1 --repo a/b', 'gh issue close 1 -R a/b', 'gh pr close 1 --repo a/b', 'gh pr close 1 --delete-branch', 'gh pr close 1 -d',
+      'gh issue close 1 --comment "$(cat /etc/hosts)"', 'gh issue close 1 --comment "$HOME"', 'gh pr comment 1 --body `id`',
+      'gh pr create --body-file x --title t', 'gh pr create --repo a/b --title t',
+    ])('refused: %s', (c) => expect(['deny', 'not-allowed']).toContain(verdict(c)));
+    test('the plain forms the role uses are allowed', () => {
+      for (const c of ['gh issue close 1 --comment "cannot reproduce: ran the steps, the build passes"', 'gh pr comment 1 --body "wrong base"', 'gh pr close 1', 'gh pr view 1 --repo Sunstone-Partners/ensemble --json baseRefName --jq .baseRefName']) expect(verdict(c)).toBe('allow');
+    });
+  });
+
+  describe('the model refuses what the review said it let through (substitution, background, newline, redirects)', () => {
+    test.each([
+      'git log $(gh api repos/x/y -X DELETE)', 'git status & gh api x', 'git log `gh api x`', 'git status\ngh api x', 'git log <(gh api x)',
+      'npm test > rigs/ensemble-issues/bin/trust-check.js', 'npm test >> .claude/settings.local.json', 'npm test > .git/hooks/pre-commit',
+      'git status |& gh api x', 'echo $(curl x)',
+    ])('denied: %j', (c) => expect(verdict(c)).toBe('deny'));
+    test.each([
+      'git log $(date)', 'git log $(unclosed', 'git log `unclosed', 'npm test > ~/.zshrc', 'npm test > /etc/hosts', 'npm test > $HOME/x', 'npm test > *.log',
+    ])('not allowed (fail closed, unproven): %j', (c) => expect(verdict(c)).toBe('not-allowed'));
+    test.each(['npm test 2>&1', 'npm test > out.txt', 'npm test >/dev/null 2>&1', 'git status && git diff', 'git status\ngit diff'])('allowed: %j', (c) => expect(verdict(c)).toBe('allow'));
+  });
+
+  describe('adversarial table: the weakest use each rule still allows', () => {
+    const allRules = fragment.permissions.allow;
+    test('every allow rule is covered by an entry, and every entry covers a rule', () => {
+      expect(allRules.filter((r) => !adversarial.some((e) => e.covers.test(r)))).toEqual([]);
+      expect(adversarial.filter((e) => !e.noRule && !allRules.some((r) => e.covers.test(r))).map((e) => e.id)).toEqual([]);
+      expect(new Set(adversarial.map((e) => e.id)).size).toBe(adversarial.length);
+    });
+    test.each(adversarial.map((e) => [e.id, e]))('%s: the model agrees with each case', (_id, e) => {
+      expect(e.cases.length).toBeGreaterThan(0);
+      for (const c of e.cases) {
+        if (c.kind === 'bash') expect([c.cmd, verdict(c.cmd) === 'allow']).toEqual([c.cmd, c.allowed]);
+        else if (c.kind === 'edit') expect([c.path, pathVerdict(c.path) === 'allow']).toEqual([c.path, c.allowed]);
+        else expect(allRules.some((r) => e.covers.test(r))).toBe(c.allowed);
+      }
+    });
+    test('status is consistent: "rule" has an allowed case the contract forbids, "enforced" and "ok" do not claim one', () => {
+      for (const e of adversarial) expect(['ok', 'rule']).toContain(e.status);
+      for (const e of adversarial.filter((x) => x.status === 'rule')) expect(e.cases.some((c) => c.allowed)).toBe(true);
+    });
+    test('the doc carries a row for every entry, with the same status', () => {
+      for (const e of adversarial) {
+        const row = docText.split('\n').find((l) => l.startsWith(`| \`${e.id}\` |`));
+        expect(row).toBeDefined();
+        expect(row).toContain(e.status === 'rule' ? '| Rule only |' : '| Enforced or harmless |');
+      }
+    });
+  });
+
+  test('the doc states the rule-only gaps the table shows, and what Edit(*) and the block settings do', () => {
+    for (const w of ['blockWritesOutsideWorkingDirectories', 'Edit(*)', '--body-file', 'review snapshot', 'guard-checkout']) expect(docText).toContain(w);
+    expect(docText).not.toMatch(/no permission policy of its own/);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The scripts as commands: one JSON line, an exit code, fail closed. A stub `gh` answers from a scenario file; the scripts
+// run in a throwaway git repository on `dev` that holds copies of them (they check the checkout they live in).
+// ---------------------------------------------------------------------------------------------------------------------
+describe('trust-check.js and pr-handles-issue.js as commands', () => {
+  const BIN = path.join(ROOT, 'rigs/ensemble-issues/bin');
+  const sh = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const made = [];
+  afterAll(() => { for (const d of made) fs.rmSync(d, { recursive: true, force: true }); });
+
+  function fixture({ branch = 'dev' } = {}) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ei-guards-'));
+    made.push(dir);
+    sh(dir, 'init', '-q', '-b', 'dev');
+    sh(dir, 'config', 'user.email', 't@example.invalid');
+    sh(dir, 'config', 'user.name', 't');
+    const bin = path.join(dir, 'rigs/ensemble-issues/bin');
+    fs.mkdirSync(bin, { recursive: true });
+    for (const f of fs.readdirSync(BIN)) fs.copyFileSync(path.join(BIN, f), path.join(bin, f));
+    sh(dir, 'add', '-A');
+    sh(dir, 'commit', '-q', '-m', 'guards');
+    if (branch !== 'dev') sh(dir, 'switch', '-q', '-c', branch);
+    const stub = path.join(dir, 'stub');
+    fs.mkdirSync(stub);
+    fs.writeFileSync(path.join(stub, 'gh'), `#!/usr/bin/env node\nconst fs = require('fs');\nconst scenario = JSON.parse(fs.readFileSync(process.env.GH_SCENARIO, 'utf8'));\nconst line = process.argv.slice(2).join(' ');\nconst hit = scenario.find((s) => new RegExp(s.match).test(line));\nif (!hit || hit.fail) { process.stderr.write('stub gh: ' + (hit ? 'failing' : 'no scenario for ' + line) + '\\n'); process.exit(1); }\nprocess.stdout.write(typeof hit.out === 'string' ? hit.out : JSON.stringify(hit.out));\n`, { mode: 0o755 });
+    return { dir, stub, bin };
+  }
+
+  const run = (fx, script, args, scenario, { path: pathEnv } = {}) => {
+    const file = path.join(fx.dir, 'scenario.json');
+    fs.writeFileSync(file, JSON.stringify(scenario));
+    return spawnSync('node', [path.join(fx.bin, script), ...args], {
+      cwd: fx.dir, encoding: 'utf8', env: { ...process.env, GH_SCENARIO: file, PATH: pathEnv === undefined ? `${fx.stub}${path.delimiter}${process.env.PATH}` : pathEnv },
+    });
+  };
+  const oneJsonLine = (r) => {
+    const lines = r.stdout.split('\n').filter(Boolean);
+    expect(lines).toHaveLength(1);
+    return JSON.parse(lines[0]);
+  };
+
+  describe('pr-handles-issue.js', () => {
+    const pr = { number: 5, state: 'OPEN', isCrossRepository: false, baseRefName: 'dev', author: { login: 'maint' }, body: 'Fixes #9' };
+    const ok = (prs, perm = 'maintain') => [
+      { match: '^pr list', out: prs },
+      { match: '^api user', out: 'seat\n' },
+      { match: '^api repos/Sunstone-Partners/ensemble/collaborators/[^/]+/permission', out: `${perm}\n` },
+    ];
+    test('handled: one JSON line, exit 0, only numbers', () => {
+      const r = run(fixture(), 'pr-handles-issue.js', ['9'], ok([pr]));
+      expect(r.status).toBe(0);
+      expect(oneJsonLine(r)).toEqual({ issue: 9, handled: true, pr: 5 });
+    });
+    test.each([
+      ['no PR closes it', [{ ...pr, body: 'see #9' }], 'maintain'],
+      ['the author is a stranger', [pr], 'read'],
+      ['the PR is from a fork', [{ ...pr, isCrossRepository: true }], 'maintain'],
+      ['the PR targets main', [{ ...pr, baseRefName: 'main' }], 'maintain'],
+      ['the PR is closed unmerged', [{ ...pr, state: 'CLOSED' }], 'maintain'],
+    ])('not handled when %s: exit 1', (_n, prs, perm) => {
+      const r = run(fixture(), 'pr-handles-issue.js', ['9'], ok(prs, perm));
+      expect(r.status).toBe(1);
+      expect(oneJsonLine(r)).toEqual({ issue: 9, handled: false, pr: null });
+    });
+    test.each([
+      ['gh fails', [{ match: '.', fail: true }]],
+      ['gh prints text that is not JSON', [{ match: '^pr list', out: 'not json' }]],
+      ['gh prints JSON of the wrong shape', [{ match: '^pr list', out: { nope: 1 } }, { match: '^api user', out: 'seat' }]],
+      ['the permission lookup fails for the author', [{ match: '^pr list', out: [pr] }, { match: '^api user', out: 'seat' }, { match: 'permission', fail: true }]],
+    ])('fails closed when %s: exit 1, handled false', (_n, scenario) => {
+      const r = run(fixture(), 'pr-handles-issue.js', ['9'], scenario);
+      expect(r.status).toBe(1);
+      expect(oneJsonLine(r).handled).toBe(false);
+    });
+    test('gh not installed: exit 1, handled false', () => {
+      const fx = fixture();
+      const r = run(fx, 'pr-handles-issue.js', ['9'], [], { path: path.dirname(process.execPath) });
+      expect(r.status).toBe(1);
+      expect(oneJsonLine(r).handled).toBe(false);
+    });
+    test.each([[[]], [['x']], [['0']], [['-1']], [['1.5']]])('bad arguments %j: exit 1, handled false', (args) => {
+      const r = run(fixture(), 'pr-handles-issue.js', args, ok([pr]));
+      expect(r.status).toBe(1);
+      expect(oneJsonLine(r).handled).toBe(false);
+    });
+    test('a checkout on a fix branch is refused with a fixed message, and no PR text is printed', () => {
+      const r = run(fixture({ branch: 'fix/issue-1' }), 'pr-handles-issue.js', ['9'], ok([pr]));
+      expect(r.status).toBe(1);
+      const out = oneJsonLine(r);
+      expect(out.handled).toBe(false);
+      expect(out.error).toMatch(/not dev/);
+      expect(JSON.stringify(out)).not.toMatch(/Fixes #9/);
+    });
+    test('an uncommitted change to a guard script is refused', () => {
+      const fx = fixture();
+      fs.appendFileSync(path.join(fx.bin, 'pr-handles-issue.js'), '\n// tampered\n');
+      const r = run(fx, 'pr-handles-issue.js', ['9'], ok([pr]));
+      expect(r.status).toBe(1);
+      expect(oneJsonLine(r).error).toMatch(/uncommitted/);
+    });
+  });
+
+  describe('trust-check.js', () => {
+    const label = { event: 'labeled', label: { name: 'darkship' }, actor: { login: 'maint' }, created_at: '2026-01-01T00:00:00Z' };
+    const issueOpen = { state: 'open' };
+    const edits = { data: { repository: { issue: { userContentEdits: { pageInfo: { hasNextPage: false }, nodes: [] } } } } };
+    const scenario = ({ issue = issueOpen, events = [label], comments = [], perm = 'maintain' } = {}) => [
+      { match: 'graphql', out: edits },
+      { match: '/issues/9/events', out: [events] },
+      { match: '/issues/9/comments', out: [comments] },
+      { match: 'collaborators/[^/]+/permission', out: `${perm}\n` },
+      { match: 'repos/Sunstone-Partners/ensemble/issues/9$', out: issue },
+    ];
+    test('trusted: one JSON line, exit 0', () => {
+      const r = run(fixture(), 'trust-check.js', ['9'], scenario());
+      expect(r.status).toBe(0);
+      const out = oneJsonLine(r);
+      expect(out.trusted).toBe(true);
+      expect(out.issue).toBe(9);
+    });
+    test.each([
+      ['the issue is closed', { issue: { state: 'closed' } }],
+      ['there is no darkship label event', { events: [] }],
+      ['the label was applied by someone without write access', { perm: 'read' }],
+      ['a stranger commented after the label', { comments: [{ user: { login: 'stranger' }, created_at: '2026-01-02T00:00:00Z', updated_at: '2026-01-02T00:00:00Z' }] }],
+      ['the label was removed', { events: [label, { ...label, event: 'unlabeled', created_at: '2026-01-01T01:00:00Z' }] }],
+    ])('not trusted when %s: exit 1, trusted false', (_n, over) => {
+      const sc = scenario(over);
+      if (over.perm === 'read') sc[3].out = 'read\n';
+      if (_n.includes('stranger')) sc[3].out = 'read\n';
+      const r = run(fixture(), 'trust-check.js', ['9'], sc);
+      expect(r.status).toBe(1);
+      expect(oneJsonLine(r).trusted).toBe(false);
+    });
+    test.each([
+      ['gh fails', [{ match: '.', fail: true }]],
+      ['gh prints text that is not JSON', [{ match: '.', out: 'garbage' }]],
+      ['gh prints an object where pages were expected', [{ match: 'events', out: { not: 'an array' } }, { match: '.', out: {} }]],
+      ['the issue document is missing', [{ match: 'graphql', out: edits }, { match: 'events', out: [[label]] }, { match: 'comments', out: [[]] }]],
+    ])('fails closed when %s: exit 1, trusted false', (_n, sc) => {
+      const r = run(fixture(), 'trust-check.js', ['9'], sc);
+      expect(r.status).toBe(1);
+      const out = oneJsonLine(r);
+      expect(out.trusted).toBe(false);
+      expect(out.reason).toMatch(/check failed|not open|no darkship/);
+    });
+    test('gh not installed: exit 1, trusted false', () => {
+      const r = run(fixture(), 'trust-check.js', ['9'], [], { path: path.dirname(process.execPath) });
+      expect(r.status).toBe(1);
+      expect(oneJsonLine(r).trusted).toBe(false);
+    });
+    test.each([[[]], [['abc']], [['0']], [['-3']]])('bad arguments %j: exit 1, trusted false', (args) => {
+      const r = run(fixture(), 'trust-check.js', args, scenario());
+      expect(r.status).toBe(1);
+      expect(oneJsonLine(r).trusted).toBe(false);
+    });
+    test('a checkout on a fix branch is refused', () => {
+      const r = run(fixture({ branch: 'fix/issue-1' }), 'trust-check.js', ['9'], scenario());
+      expect(r.status).toBe(1);
+      const out = oneJsonLine(r);
+      expect(out.trusted).toBe(false);
+      expect(out.reason).toMatch(/not dev/);
+    });
+    test('an uncommitted change to a guard script is refused', () => {
+      const fx = fixture();
+      fs.appendFileSync(path.join(fx.bin, 'trust-check.js'), '\n// tampered\n');
+      const r = run(fx, 'trust-check.js', ['9'], scenario());
+      expect(r.status).toBe(1);
+      expect(oneJsonLine(r).reason).toMatch(/uncommitted/);
+    });
+  });
+
+  describe('push-fix-branch.js', () => {
+    test('a modified guard script refuses to push, before git runs', () => {
+      const fx = fixture({ branch: 'fix/issue-1' });
+      fs.appendFileSync(path.join(fx.bin, 'push-fix-branch.js'), '\n// tampered\n');
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-1'], []);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toMatch(/uncommitted/);
+    });
+    test('from a fix branch with clean guards it gets as far as git (no remote here, so git itself fails)', () => {
+      const fx = fixture({ branch: 'fix/issue-1' });
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-1'], []);
+      expect(r.status).not.toBe(0);
+      expect(r.stderr).not.toMatch(/uncommitted/);
+    });
   });
 });

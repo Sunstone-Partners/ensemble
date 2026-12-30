@@ -13,6 +13,7 @@
  * written by anyone, so they are never printed: the seat sees only the numbers this script chooses to print.
  */
 const { execFileSync } = require('node:child_process');
+const { assertGuardCheckout } = require('./guard-checkout');
 
 const TRUSTED = new Set(['admin', 'maintain', 'write']);
 const BASE = 'dev';
@@ -59,13 +60,20 @@ if (require.main === module) {
   const number = Number(process.argv[2]);
   const repo = REPO;
   let pr;
+  let guard = null; // only this script's own fixed text is ever printed, never text from GitHub
   try {
     if (!Number.isInteger(number) || number < 1 || !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('usage: pr-handles-issue.js <issue-number>');
+    try {
+      assertGuardCheckout({ requireDev: true });
+    } catch (err) {
+      guard = String(err.message).split('\n')[0];
+      throw err;
+    }
     pr = check(number, repo);
   } catch {
     pr = null;
   }
-  console.log(JSON.stringify({ issue: number, handled: pr !== null, pr }));
+  console.log(JSON.stringify({ issue: number, handled: pr !== null, pr, ...(guard ? { error: guard } : {}) }));
   process.exit(pr !== null ? 0 : 1);
 }
 

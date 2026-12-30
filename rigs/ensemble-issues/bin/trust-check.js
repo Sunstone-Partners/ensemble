@@ -15,6 +15,7 @@
  * edit (all pages, a deleted editor counts as untrusted), or a comment created or edited.
  */
 const { execFileSync } = require('node:child_process');
+const { assertGuardCheckout } = require('./guard-checkout');
 
 const TRUSTED = new Set(['admin', 'maintain', 'write']);
 const LABEL = 'darkship';
@@ -111,6 +112,7 @@ if (require.main === module) {
   let result;
   try {
     if (!Number.isInteger(number) || number < 1 || !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('usage: trust-check.js <issue-number>');
+    assertGuardCheckout({ requireDev: true });
     result = check(number, repo);
   } catch (err) {
     result = { trusted: false, reason: `check failed: ${String(err.message).split('\n')[0]}` };

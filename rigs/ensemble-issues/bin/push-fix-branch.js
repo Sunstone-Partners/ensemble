@@ -11,6 +11,7 @@
  * through execFileSync, so no shell ever sees the name. Anything else exits 2 and runs nothing.
  */
 const { execFileSync } = require('node:child_process');
+const { assertGuardCheckout } = require('./guard-checkout');
 
 const BRANCH = /^fix\/[A-Za-z0-9._-]+$/;
 
@@ -35,7 +36,9 @@ if (require.main === module) {
   const args = process.argv.slice(2);
   try {
     if (args.length !== 1) throw new Error('usage: push-fix-branch.js fix/<name> (exactly one argument)');
-    execFileSync('git', pushArgs(args[0]), { stdio: 'inherit' });
+    const argv = pushArgs(args[0]);
+    assertGuardCheckout();
+    execFileSync('git', argv, { stdio: 'inherit' });
   } catch (err) {
     if (err.status) process.exit(err.status);
     process.stderr.write(`push-fix-branch: ${String(err.message).split('\n')[0]}\n`);
