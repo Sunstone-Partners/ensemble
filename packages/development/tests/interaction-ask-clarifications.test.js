@@ -34,6 +34,12 @@ if (args[0] === 'queue' && args[1] === 'create') {
     console.error('fake rig: queue create refused');
     process.exit(1);
   }
+  if (fs.existsSync(dir + '/record-mode')) {
+    const f = flag('--body-file');
+    const modes = fs.existsSync(dir + '/modes.json') ? JSON.parse(fs.readFileSync(dir + '/modes.json', 'utf8')) : [];
+    modes.push({ file: (fs.statSync(f).mode & 0o777).toString(8), dir: (fs.statSync(require('path').dirname(f)).mode & 0o777).toString(8) });
+    fs.writeFileSync(dir + '/modes.json', JSON.stringify(modes));
+  }
   const row = { qitemId: 'qitem-' + (rows.length + 1), destinationSession: flag('--destination'), summary: flag('--summary'),
     humanIntent: flag('--human-intent'), tags: String(flag('--tags') || '').split(','), state: 'pending', body: fs.readFileSync(flag('--body-file'), 'utf8') };
   rows.push(row);
@@ -154,6 +160,36 @@ posix('halt path with interaction: openrig-queue selected', () => {
     runCli();
     const bodyFlags = creates().map((c) => c.args[c.args.indexOf('--body-file') + 1]);
     for (const file of bodyFlags) expect(file.startsWith(path.join(root, 'home', '.omp'))).toBe(true);
+  });
+
+  // review of PR #814 head fb1c35f8: the body files (marker text, document paths) were left in ~/.omp/ensemble-interaction/
+  const leftovers = () => {
+    const dir = path.join(root, 'home', '.omp', 'ensemble-interaction');
+    return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+  };
+
+  test('no body file is left behind after a successful post', () => {
+    runCli();
+    expect(creates().length).toBeGreaterThan(0);
+    expect(leftovers()).toEqual([]);
+  });
+
+  test('no body file is left behind when the adapter refuses the post, including after an earlier marker posted', () => {
+    fs.writeFileSync(path.join(fakeDir, 'fail-create-after.json'), '1');
+    runCli();
+    expect(leftovers()).toEqual([]);
+    fs.writeFileSync(path.join(fakeDir, 'fail-create-after.json'), '0');
+    runCli();
+    expect(leftovers()).toEqual([]);
+  });
+
+  test('a body file is written private to the user while it exists (mode 0600, directory 0700)', () => {
+    // the fake rig records the mode of the file it was handed
+    fs.writeFileSync(path.join(fakeDir, 'record-mode'), '1');
+    runCli();
+    const modes = JSON.parse(fs.readFileSync(path.join(fakeDir, 'modes.json'), 'utf8'));
+    expect(modes.length).toBeGreaterThan(0);
+    for (const m of modes) expect(m).toEqual({ file: '600', dir: '700' });
   });
 
   test('a failure after an earlier marker was posted is a partial result, not a success', () => {
