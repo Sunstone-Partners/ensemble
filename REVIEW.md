@@ -139,6 +139,7 @@ logins).
     "packages/full/commands/git"
   ],
   "highPaths": [
+    "packages/guards/lib/**",
     "packages/development/lib/trust-cli.js",
     "packages/development/lib/trust-runtime/**",
     "packages/development/lib/old-guards.js",
@@ -160,8 +161,10 @@ and a change that **increases Ensemble's token usage**. Ordinary internal code, 
 mirrors that change no surface, and bug fixes do not need one when the review is clean, required CI is green and the PR
 targets `dev`. `highPaths` therefore lists only the places where those three live and a path alone is a reliable signal:
 
-- the trust and guard code (`trust-cli.js`, `trust-runtime/**`, `old-guards.js`; the review gate and approval code is
-  already under `sensitivePaths`);
+- the trust and guard code: its source in `packages/guards/lib/**` (the guard rules, the trust-accept rule, the shell
+  splitter they rely on and the trust runtime) and the copies the generator makes of it under `packages/development/lib`
+  (`trust-cli.js`, `trust-runtime/**`) plus `old-guards.js`; the review gate and approval code is already under
+  `sensitivePaths`;
 - the published `agent-core` and `pi-extension` packages, whose exports are the public surface;
 - `scripts/prompt-budget-baseline.json`, the one place the repository records what Ensemble's prompts cost a model
   (the word count of each skill, agent and command, ratcheted by `npm run validate`). A prompt cannot grow past its
