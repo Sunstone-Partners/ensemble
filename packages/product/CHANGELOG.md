@@ -9,7 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- 7.2.2: the create-prd and refine-prd output phases locate `interaction-cli.js` through tool-path-resolution and print "Open questions not announced: interaction-cli unavailable" when it does not resolve (for example a standalone ensemble-product install), instead of skipping silently.
 - Initial release extracted from ensemble v3.x monolith
 - Plugin structure created for modular installation
 
@@ -17,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- 7.2.2: the create-prd and refine-prd output phases locate `interaction-cli.js` through tool-path-resolution and print "Open questions not announced: interaction-cli unavailable" when it does not resolve (for example a standalone ensemble-product install), instead of skipping silently.
 - 7.2.1: `create-prd --from-meeting` extraction changed in 7.2.0 and the 7.2.0 entry below said it was unchanged. It now also searches the summary for scope and non-goals, failure cases and open risks, and marks each `[NEEDS CLARIFICATION]` when the summary is silent: a risk the summary never surfaced is a gap, not a pass. `from-meeting-fold.test.js` now fails if any of the three is dropped from the search rule or the gap rule.
 - 7.2.1: the interview step now names the ask tool that exists in each runtime (`AskUserQuestion` in Claude Code, `ask` in Pi and OMP); it named `ask_user` for Pi, a tool no Pi runtime ships.
 
