@@ -95,6 +95,25 @@ function slugify(title) {
   return slug || 'task';
 }
 
+/** A required argument that was not given: absent, empty or blank. */
+const blank = (value) => value === undefined || value === null || String(value).trim() === '';
+
+/** Throw `INVALID_ARG` with `message` when a required argument is missing. Called before any lookup or comparison that uses it. */
+function need(value, message) {
+  if (blank(value)) throw new ScopeError(message, 'INVALID_ARG');
+}
+
+/**
+ * A stored or hand-written value as the string the normalized work item types it as: a string (not blank) or a finite number
+ * is text (`priority: 2` in SPEC.md frontmatter, which `rig scope` and people write, is `'2'`); null, a boolean, an array and an
+ * object are no value, so the field is left out instead of failing the runner's schema check ("must be string").
+ */
+function textOf(value) {
+  if (typeof value === 'string') return blank(value) ? null : value;
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return null;
+}
+
 const stripComment = (text) => String(text).replace(/\s+#.*$/, '').replace(/^#.*$/, '').trim();
 
 /**
@@ -278,20 +297,22 @@ function statusOf(frontmatter, slicePath) {
 
 function toItem(slice, dependsOn, markdown, sidecar = {}) {
   const fm = slice.frontmatter || {};
-  const pick = (key, fmKey) => (sidecar[key] !== undefined ? sidecar[key] : fm[fmKey || key]);
-  const labels = [...(Array.isArray(fm.labels) ? fm.labels : []), ...(Array.isArray(sidecar.labels) ? sidecar.labels : [])].map(String);
+  // the adapter's own file first, then the frontmatter; a value of no usable type (`textOf`) falls through to the next
+  const pick = (key, fmKey) => textOf(sidecar[key]) || textOf(fm[fmKey || key]);
+  const listed = (value) => (Array.isArray(value) ? value.map(textOf).filter(Boolean) : []);
+  const labels = [...listed(fm.labels), ...listed(sidecar.labels)];
   const status = statusOf(fm, slice.path);
   const item = {
     id: slice.id,
-    title: String(sidecar.title || fm.intent || slice.name || slice.id),
-    type: String(pick('type', 'ensemble_type') || 'task'),
-    priority: pick('priority') === undefined ? null : pick('priority'),
-    owner: pick('owner') === undefined ? null : pick('owner'),
+    title: textOf(sidecar.title) || textOf(fm.intent) || textOf(slice.name) || String(slice.id),
+    type: pick('type', 'ensemble_type') || 'task',
+    priority: pick('priority') || null,
+    owner: pick('owner') || null,
     status: status === 'open' && sidecar.status === 'in_progress' ? 'in_progress' : status,
     labels: [...new Set(labels)],
     dependencies: dependsOn.map((id) => ({ id, type: 'blocks' })),
   };
-  const description = sidecar.description !== undefined ? sidecar.description : section(markdown, 'Intent');
+  const description = textOf(sidecar.description) || section(markdown, 'Intent');
   if (description) item.description = description;
   return item;
 }
@@ -477,7 +498,7 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
   const mission = () => env.ENSEMBLE_OPENRIG_MISSION || '';
 
   function findSlice(id) {
-    if (!id) throw new ScopeError('an id is required', 'INVALID_ARG');
+    need(id, 'an id is required');
     const doc = rig(['slice', 'ls', '--state', 'all']);
     const hit = (doc.slices || []).find((s) => s.id === id);
     if (!hit) throw new ScopeError(`no slice with id '${id}'`, 'NOT_FOUND');
@@ -541,9 +562,9 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
   }
 
   function create(title, description, type) {
+    need(title, 'a title is required');
     const m = mission();
     if (!m) throw new ScopeError('ENSEMBLE_OPENRIG_MISSION must name the mission a new task is created in', 'INVALID_ARG');
-    if (!title) throw new ScopeError('a title is required', 'INVALID_ARG');
     const doc = rig(['slice', 'create', m, slugify(title), '--title', title, '--intent', title]);
     const entry = { path: doc.slice.path, id: doc.slice.id };
     // SPEC.md is left alone (a plan-approved slice locks it); the description and the requested type (bug, feature, ...)
@@ -557,9 +578,36 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
 
   const UPDATABLE = ['title', 'description', 'priority', 'owner'];
 
+  /**
+   * What `update` accepts for each field, so that what it stores is what `tracker.show` can report (the normalized work item
+   * types all four as strings, and the runner refuses a slice whose `priority` is a number): a string for every field, and for
+   * `priority` also a finite number, which is stored as its string. `null` or a blank string clears the field back to the
+   * slice's own (a title cannot be cleared). Any other value (a boolean, an array, an object) is `INVALID_ARG` naming the field.
+   */
+  function checkedPatch(patch) {
+    const set = {};
+    const clear = [];
+    for (const key of UPDATABLE) {
+      const value = patch[key];
+      if (value === undefined) continue;
+      if (value === null || (typeof value === 'string' && blank(value))) {
+        if (key === 'title') throw new ScopeError('a title cannot be empty', 'INVALID_ARG');
+        clear.push(key);
+      } else if (typeof value === 'string') {
+        set[key] = value;
+      } else if (key === 'priority' && typeof value === 'number') {
+        set[key] = String(value);
+      } else {
+        const kind = Array.isArray(value) ? 'an array' : value === null ? 'null' : typeof value === 'object' ? 'an object' : `a ${typeof value}`;
+        throw new ScopeError(`${key} must be ${key === 'priority' ? 'a string or a number' : 'a string'}, not ${kind}`, 'INVALID_ARG');
+      }
+    }
+    return { set, clear };
+  }
+
   function update(id, fields) {
-    if (fields === undefined || fields === '') throw new ScopeError('fields is required: a JSON object of the fields to set, or the new description', 'INVALID_ARG');
-    const entry = findSlice(id);
+    need(id, 'an id is required');
+    need(fields, 'fields is required: a JSON object of the fields to set, or the new description');
     let patch = { description: fields };
     try {
       const parsed = JSON.parse(fields);
@@ -571,15 +619,8 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
     if (unknown.length > 0) {
       throw new ScopeError(`tracker.update cannot set ${unknown.join(', ')}; the fields it keeps are ${UPDATABLE.join(', ')}`, 'INVALID_ARG');
     }
-    if (patch.title === '' || patch.title === null) throw new ScopeError('a title cannot be empty', 'INVALID_ARG');
-    // A value sets the field; null (or an empty description, priority or owner) clears it back to the slice's own.
-    const set = {};
-    const clear = [];
-    for (const key of UPDATABLE) {
-      if (patch[key] === undefined) continue;
-      if (patch[key] === null || patch[key] === '') clear.push(key);
-      else set[key] = patch[key];
-    }
+    const { set, clear } = checkedPatch(patch);
+    const entry = findSlice(id);
     if (clear.length > 0 || Object.keys(set).length > 0) {
       updateSidecar(entry.path, (doc) => {
         const next = { ...doc, ...set };
@@ -598,11 +639,11 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
   }
 
   function comment(id, text) {
-    if (!text) throw new ScopeError('comment text is required', 'INVALID_ARG');
+    need(id, 'an id is required');
+    need(text, 'comment text is required');
     // rig writes the text raw into PROGRESS.md, so a newline followed by `## ` would start a new section and cut every later
     // comment off. A comment is one row (`comments` reads one row per comment), so line breaks become spaces.
     const row = String(text).replace(/\s*\r?\n\s*/g, ' ').trim();
-    if (!row) throw new ScopeError('comment text is required', 'INVALID_ARG');
     rig(['slice', 'progress', findSlice(id).path, '--add', row, '--section', 'Comments']);
     return { id };
   }
@@ -626,6 +667,8 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
   }
 
   function depAdd(id, dependsOnId) {
+    need(id, 'an id is required');
+    need(dependsOnId, 'a dependency id is required');
     if (id === dependsOnId) throw new ScopeError(`'${id}' cannot depend on itself`, 'INVALID_ARG');
     const entry = findSlice(id);
     const target = findSlice(dependsOnId);
@@ -642,8 +685,9 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
   }
 
   function depRemove(id, dependsOnId) {
+    need(id, 'an id is required');
+    need(dependsOnId, 'a dependency id is required');
     const entry = findSlice(id);
-    if (!dependsOnId) throw new ScopeError('a dependency id is required', 'INVALID_ARG');
     // dependency edges live in slice.yaml: a corrupt tracker.json must not block them
     const deps = readItem(entry, { strict: true, withSidecar: false }).item.dependencies.map((d) => d.id);
     if (deps.includes(dependsOnId)) setDeps(entry, deps.filter((d) => d !== dependsOnId));
@@ -651,7 +695,8 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
   }
 
   function labelOne(id, label) {
-    if (!label) throw new ScopeError('a label is required', 'INVALID_ARG');
+    need(id, 'an id is required');
+    need(label, 'a label is required');
     const entry = findSlice(id);
     let next = [];
     updateSidecar(entry.path, (doc) => {
@@ -682,8 +727,9 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
   }
 
   function setStatus(id, status) {
+    need(id, 'an id is required');
+    need(status, 'a status is required');
     const entry = findSlice(id);
-    if (!status) throw new ScopeError('a status is required', 'INVALID_ARG');
     if (status === 'closed') return { ...close(id), owner: undefined };
     const current = readItem(entry).item.status;
     if (current === 'closed') {

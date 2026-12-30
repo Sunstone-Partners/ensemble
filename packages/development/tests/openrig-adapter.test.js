@@ -308,7 +308,7 @@ describe('openrig backend: a description round-trips exactly, and SPEC.md is nev
     b.labelMany(id, 'b,c');
     b.setStatus(id, 'in_progress');
     expect(fs.readFileSync(spec, 'utf8')).toBe(before);
-    expect(b.show(id)).toMatchObject({ title: 'Locked, renamed', description: 'second', priority: 1, owner: 'sam', type: 'bug', status: 'in_progress', labels: ['a', 'b', 'c'] });
+    expect(b.show(id)).toMatchObject({ title: 'Locked, renamed', description: 'second', priority: '1', owner: 'sam', type: 'bug', status: 'in_progress', labels: ['a', 'b', 'c'] });
     b.setStatus(id, 'open');
     expect(b.show(id).status).toBe('open');
   });
@@ -597,7 +597,8 @@ describe('openrig backend: a description round-trips exactly, and SPEC.md is nev
     expect(readEdgesOf(b, c)).toEqual([]);
     const d = b.create('D').id;
     b.update(d, JSON.stringify({ priority: 2, owner: 'sam', description: 'text' }));
-    expect(b.show(d)).toMatchObject({ priority: 2, owner: 'sam', description: 'text' });
+    // the normalized work item types priority as a string (work-item.json), so a number set through update is shown as its string
+    expect(b.show(d)).toMatchObject({ priority: '2', owner: 'sam', description: 'text' });
     b.update(d, JSON.stringify({ priority: null, owner: '', description: '' }));
     expect(b.show(d)).toMatchObject({ priority: null, owner: null });
     expect(b.show(d).description).toBe('D'); // cleared back to the slice's own Intent section
@@ -867,7 +868,9 @@ describe('openrig backend: work-graph', () => {
       expect(beads.data.items.length).toBe(expected.length ? 1 : 0);
       for (const [o, bd] of [[ours[0], beads.data.items[0]]].filter(([x]) => x)) {
         expect(Object.keys(o).sort()).toEqual(Object.keys(bd).sort()); // the same normalized keys, priority included
-        expect(o.priority).toBe(bd.priority);
+        // the beads work-graph.ready has no schema gate and reports its raw number; ours is the normalized string of the same value
+        expect(typeof o.priority).toBe('string');
+        expect(o.priority).toBe(String(bd.priority));
         expect(o.status).toBe(bd.status);
       }
     }
