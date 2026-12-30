@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.0.40
+
+- Regenerated output for the AC-UNMET review fixes (development 7.12.8).
+
 ## 6.0.39
 
 - Regenerated output for the interaction category review fixes (development 7.12.7).
