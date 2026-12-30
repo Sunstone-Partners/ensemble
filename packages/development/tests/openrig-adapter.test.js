@@ -324,6 +324,70 @@ describe('openrig backend: a description round-trips exactly, and SPEC.md is nev
     expect(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([]);
   });
 
+  test('a stale-lock takeover cannot remove a live lock another waiter put in its place', () => {
+    const b = backend();
+    const dir = slicePath(b, b.create('Takeover').id);
+    const lock = path.join(dir, 'tracker.json.lock');
+    const old = new Date(Date.now() - 60000);
+    fs.writeFileSync(lock, '');
+    fs.utimesSync(lock, old, old);
+    const seen = fs.statSync(lock);
+    // the faster waiter removes the stale lock and takes a fresh one before this waiter acts on what it saw
+    fs.rmSync(lock);
+    fs.writeFileSync(lock, 'live');
+    const live = fs.statSync(lock).ino;
+    expect(SCOPE.takeOverStaleLock(lock, seen)).toBe(false);
+    expect(fs.statSync(lock).ino).toBe(live); // the live lock is back, same file
+    expect(fs.readdirSync(dir).filter((f) => f.includes('.stale.'))).toEqual([]);
+    // an untouched stale lock is taken over
+    fs.rmSync(lock);
+    fs.writeFileSync(lock, '');
+    fs.utimesSync(lock, old, old);
+    expect(SCOPE.takeOverStaleLock(lock, fs.statSync(lock))).toBe(true);
+    expect(fs.existsSync(lock)).toBe(false);
+  });
+
+  test('a holder whose lock was taken while it worked does not commit over the new holder; it runs the cycle again', () => {
+    const b = backend();
+    const dir = slicePath(b, b.create('Lost lock').id);
+    const lock = path.join(dir, 'tracker.json.lock');
+    let calls = 0;
+    SCOPE.updateSidecar(dir, (d) => {
+      calls += 1;
+      if (calls === 1) {
+        // another writer judged this lock stale, took it over and now holds a fresh one
+        fs.rmSync(lock);
+        fs.writeFileSync(lock, 'other holder');
+        SCOPE.readSidecar(dir);
+        fs.writeFileSync(path.join(dir, 'tracker.json'), JSON.stringify({ labels: ['theirs'] }));
+        fs.rmSync(lock);
+      }
+      return { ...d, owner: `mine-${calls}`, labels: [...(SCOPE.readSidecar(dir).labels || []), 'mine'] };
+    });
+    expect(calls).toBe(2);
+    expect(SCOPE.readSidecar(dir)).toMatchObject({ labels: ['theirs', 'mine'], owner: 'mine-2' });
+    expect(fs.existsSync(lock)).toBe(false);
+  });
+
+  test('a legacy description with a Markdown rule in it is read whole', () => {
+    const md = '---\nid: X\n---\n\n# S\n\n## Intent\n\nbefore\n\n---\n\nafter the rule\n\n## Status\n\n- TODO\n';
+    expect(SCOPE.section(md, 'Intent')).toBe('before\n\n---\n\nafter the rule');
+    expect(SCOPE.toItem({ id: 'X', frontmatter: {}, name: 'n' }, [], md).description).toBe('before\n\n---\n\nafter the rule');
+  });
+
+  test('work-graph.plan runs rig scope in ctx.cwd, not the process directory', async () => {
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-cwd-bin-'));
+    const where = path.join(bin, 'cwd.txt');
+    const other = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-cwd-other-')));
+    const script = path.join(bin, 'rig');
+    fs.writeFileSync(script, `#!/bin/sh\npwd -P > "${where}"\necho '{"ok":true,"slices":[]}'\n`, { mode: 0o755 });
+    const env = { ENSEMBLE_OPENRIG_BIN: script, ENSEMBLE_OPENRIG_MISSION: 'trd-a', PATH: process.env.PATH };
+    expect(fs.realpathSync(process.cwd())).not.toBe(other);
+    const plan = await GRAPH.run('work-graph.plan', {}, { manifest, env, cwd: other });
+    expect(plan.ok).toBe(true);
+    expect(fs.readFileSync(where, 'utf8').trim()).toBe(other);
+  });
+
   test('a stale lock from a crashed writer is taken over, and a sidecar that is not JSON fails loudly', () => {
     const b = backend();
     const id = b.create('Crash').id;

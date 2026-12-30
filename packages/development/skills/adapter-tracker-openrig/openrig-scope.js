@@ -26,6 +26,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 
 class ScopeError extends Error {
@@ -37,7 +38,7 @@ class ScopeError extends Error {
 }
 
 /** Build a `rig scope ... --json` caller. `exec` is injectable so tests need no rig binary. */
-function makeRig(env = process.env, exec = execFileSync) {
+function makeRig(env = process.env, exec = execFileSync, cwd) {
   const bin = env.ENSEMBLE_OPENRIG_BIN || 'rig';
   return function rig(args) {
     const argv = ['scope'];
@@ -45,7 +46,7 @@ function makeRig(env = process.env, exec = execFileSync) {
     argv.push(...args, '--json');
     let out;
     try {
-      out = exec(bin, argv, { encoding: 'utf8', env, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+      out = exec(bin, argv, { encoding: 'utf8', env, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'], ...(cwd ? { cwd } : {}) });
     } catch (err) {
       const stdout = err && err.stdout ? String(err.stdout) : '';
       let detail;
@@ -123,7 +124,8 @@ function section(markdown, heading) {
   if (start === -1) return null;
   let end = lines.length;
   for (let i = start + 1; i < lines.length; i++) {
-    if (/^## /.test(lines[i]) || /^---\s*$/.test(lines[i])) {
+    // Only the next `## ` heading ends a section: a Markdown rule (`---`) inside a description is part of it.
+    if (/^## /.test(lines[i])) {
       end = i;
       break;
     }
@@ -204,48 +206,110 @@ function readSidecar(dir) {
   return doc;
 }
 
+const LOCK_STALE_MS = 30000;
+
+/**
+ * Take over a lock judged stale, atomically. `seen` is the stat taken when it was judged stale. The lock is renamed to a
+ * name only this caller knows, so of several waiters only one rename succeeds; the renamed file is then compared by
+ * device and inode with `seen`. If it is a different file, another waiter had already replaced the stale lock with a live
+ * one and this call moved that one aside: it is put back, and the takeover is reported as not done.
+ */
+function takeOverStaleLock(lock, seen) {
+  const aside = `${lock}.stale.${process.pid}.${crypto.randomBytes(4).toString('hex')}`;
+  try {
+    fs.renameSync(lock, aside);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return false;
+    throw err;
+  }
+  let moved;
+  try {
+    moved = fs.statSync(aside);
+  } catch {
+    return false;
+  }
+  if (moved.ino === seen.ino && moved.dev === seen.dev) {
+    fs.rmSync(aside, { force: true });
+    return true;
+  }
+  try {
+    fs.linkSync(aside, lock); // put the live lock back (fails if a third writer has already taken the free name)
+  } catch {
+    // the holder's own check before it commits (below) notices a lost lock
+  }
+  fs.rmSync(aside, { force: true });
+  return false;
+}
+
+/** Take the lock; returns the lock file's inode, which the holder re-checks before it commits. */
+function acquireLock(lock) {
+  const deadline = Date.now() + 10000;
+  for (;;) {
+    try {
+      const fd = fs.openSync(lock, 'wx');
+      try {
+        return fs.fstatSync(fd).ino;
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch (err) {
+      if (!err || err.code !== 'EEXIST') throw err;
+    }
+    let seen;
+    try {
+      seen = fs.statSync(lock);
+    } catch {
+      continue; // released between the open and the stat
+    }
+    if (Date.now() - seen.mtimeMs > LOCK_STALE_MS && takeOverStaleLock(lock, seen)) continue;
+    if (Date.now() > deadline) throw new ScopeError(`timed out waiting for ${lock}`, 'LOCKED');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+  }
+}
+
 /**
  * Read-modify-write of the sidecar under an exclusive lock file (`tracker.json.lock`, created with `wx`), written to a
- * temp file and renamed so a reader never sees half a file. A lock older than 30 s is taken over (a crashed writer).
+ * temp file and renamed so a reader never sees half a file. A lock older than 30 s is taken over (a crashed writer) by
+ * `takeOverStaleLock`. The holder checks that the lock file is still the one it created just before it commits; if not
+ * (its lock was taken as stale while it ran for over 30 s) it starts the whole cycle again, so no update is lost.
  */
 function updateSidecar(dir, edit) {
   const lock = path.join(dir, `${SIDECAR}.lock`);
-  const deadline = Date.now() + 10000;
-  let held = false;
-  while (!held) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const mine = acquireLock(lock);
+    let committed = false;
     try {
-      fs.closeSync(fs.openSync(lock, 'wx'));
-      held = true;
-    } catch (err) {
-      if (!err || err.code !== 'EEXIST') throw err;
-      let age;
+      const next = edit(readSidecar(dir));
+      const tmp = path.join(dir, `${SIDECAR}.${process.pid}.tmp`);
+      fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`);
+      let still = false;
       try {
-        age = Date.now() - fs.statSync(lock).mtimeMs;
+        still = fs.statSync(lock).ino === mine;
       } catch {
-        continue; // released between the open and the stat
+        still = false;
       }
-      if (age > 30000) {
-        fs.rmSync(lock, { force: true });
-        continue;
+      if (still) {
+        fs.renameSync(tmp, path.join(dir, SIDECAR));
+        committed = true;
+      } else {
+        fs.rmSync(tmp, { force: true });
       }
-      if (Date.now() > deadline) throw new ScopeError(`timed out waiting for ${lock}`, 'LOCKED');
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+    } finally {
+      try {
+        if (fs.statSync(lock).ino === mine) fs.rmSync(lock, { force: true });
+      } catch {
+        // already gone
+      }
     }
+    if (committed) return;
   }
-  try {
-    const next = edit(readSidecar(dir));
-    const tmp = path.join(dir, `${SIDECAR}.${process.pid}.tmp`);
-    fs.writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`);
-    fs.renameSync(tmp, path.join(dir, SIDECAR));
-  } finally {
-    fs.rmSync(lock, { force: true });
-  }
+  throw new ScopeError(`could not commit ${SIDECAR} in '${dir}': the lock was lost five times`, 'LOCKED');
 }
 
 // ---- the backend ------------------------------------------------------------------------------
 
-function makeBackend(env = process.env, exec = execFileSync) {
-  const rig = makeRig(env, exec);
+function makeBackend(env = process.env, exec = execFileSync, cwd) {
+  const rig = makeRig(env, exec, cwd);
   const mission = () => env.ENSEMBLE_OPENRIG_MISSION || '';
 
   function findSlice(id) {
@@ -509,4 +573,5 @@ module.exports = {
   toItem,
   readSidecar,
   updateSidecar,
+  takeOverStaleLock,
 };
