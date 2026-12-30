@@ -43,6 +43,16 @@ health:
 
 detect: []
 
+# A coded error crosses the process boundary as the exit code of `openrig-scope.js` (EXIT_CODES in that file). The runner keeps
+# `error.code` as TOOL_FAILED for every non-zero exit but names a listed one: the message reads `exit <n> (<name>)` and the
+# error carries `exitCode` and `exitName`. Exit 1 (any other failure, including an error `rig` reported) is unnamed.
+exitCodeNames:
+  "3": INVALID_ARG
+  "4": NOT_FOUND
+  "5": UNREADABLE
+  "6": LOCKED
+  "7": BAD_OUTPUT
+
 timeouts:
   short: 60000
   long: 120000

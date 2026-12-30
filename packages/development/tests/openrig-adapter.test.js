@@ -62,80 +62,7 @@ describe('openrig adapter manifest', () => {
 
 // ---- 2. the backend over an in-memory rig scope ------------------------------------------------
 
-/** A tiny `rig scope` that keeps slices as real files under `root`, enough for the adapter's verbs. */
-function fakeRig(root) {
-  const missions = path.join(root, 'missions');
-  const slices = []; // {mission, name, id, path}
-  const next = new Map();
-  const ok = (extra) => JSON.stringify({ ok: true, ...extra });
-  const fm = (p) => {
-    const m = fs.readFileSync(path.join(p, 'SPEC.md'), 'utf8').match(/^---\n([\s\S]*?)\n---/);
-    return yaml.load(m[1]);
-  };
-  return function exec(bin, argv) {
-    expect(bin).toBe('rig');
-    const args = argv.slice(1).filter((a) => a !== '--json');
-    const [tier, verb] = args;
-    const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
-    const find = (p) => slices.find((s) => s.path === p);
-    if (tier === 'mission' && verb === 'ls') return ok({ missions: [] });
-    if (tier !== 'slice') throw new Error(`fake rig: ${args.join(' ')}`);
-    if (verb === 'create') {
-      const [mission, slug] = [args[2], args[3]];
-      const n = (next.get(mission) || 0) + 1;
-      next.set(mission, n);
-      const name = `${String(n).padStart(2, '0')}-${slug}`;
-      const dir = path.join(missions, mission, 'slices', name);
-      fs.mkdirSync(dir, { recursive: true });
-      const id = `OPR.99.0.1.${slices.length + 1}`;
-      fs.writeFileSync(path.join(dir, 'SPEC.md'), `---\nid: ${id}\nslice: ${name}\nmission: ${mission}\nstatus: placeholder\nintent: ${JSON.stringify(opt('--intent'))}\n---\n\n# Slice\n\n## Intent\n\n${opt('--intent')}\n\n## Status\n\n- TODO\n`);
-      fs.writeFileSync(path.join(dir, 'PROGRESS.md'), '# Progress\n\n## Rail\n\n- [ ] start\n');
-      fs.writeFileSync(path.join(dir, 'slice.yaml'), 'schema: openrig.slice/v0alpha1\nkind: slice\nexecution:\n  depends_on: []\n');
-      slices.push({ mission, name, id, path: dir });
-      return ok({ slice: { mission, name, id, path: dir } });
-    }
-    if (verb === 'ls') {
-      const m = opt('--mission');
-      return ok({ slices: slices.filter((s) => !m || s.mission === m).map((s) => ({ ...s, status: fm(s.path).status })) });
-    }
-    if (verb === 'show') {
-      const s = find(args[2]);
-      const frontmatter = fm(s.path);
-      return ok({ slice: { ...s, status: frontmatter.status, frontmatter, readme: fs.readFileSync(path.join(s.path, 'SPEC.md'), 'utf8') } });
-    }
-    if (verb === 'progress') {
-      const p = path.join(args[2], 'PROGRESS.md');
-      let t = fs.readFileSync(p, 'utf8');
-      const heading = `## ${opt('--section')}`;
-      if (!t.includes(heading)) t += `\n${heading}\n`;
-      t += `\n- [ ] ${opt('--add')}\n`;
-      fs.writeFileSync(p, t);
-      return ok({});
-    }
-    if (verb === 'set') {
-      // Like rig: `--execution-depends-on` replaces the list and needs at least one id; only
-      // `--clear-execution-depends-on` empties it; with neither flag the file is left alone.
-      const p = path.join(args[2], 'slice.yaml');
-      const base = 'schema: openrig.slice/v0alpha1\nkind: slice\nexecution:\n';
-      const at = args.indexOf('--execution-depends-on');
-      const clear = args.includes('--clear-execution-depends-on');
-      const ids = at === -1 ? [] : args.slice(at + 1).filter((a) => !a.startsWith('--'));
-      if (at !== -1 && ids.length === 0) throw new Error('fake rig: --execution-depends-on needs at least one dot-ID');
-      if (at !== -1 && clear) throw new Error('fake rig: --execution-depends-on and --clear-execution-depends-on conflict');
-      if (at !== -1) fs.writeFileSync(p, `${base}  depends_on: [${ids.map((i) => `"${i}"`).join(', ')}]\n`);
-      else if (clear) fs.writeFileSync(p, `${base}  depends_on: []\n`);
-      return ok({});
-    }
-    if (verb === 'close') {
-      const p = path.join(args[2], 'SPEC.md');
-      const reason = opt('--reason');
-      const word = reason === 'delivered' ? 'done' : `closed-${reason}`;
-      fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace('status: placeholder', `status: ${word}`));
-      return ok({ closed: {} });
-    }
-    throw new Error(`fake rig: ${args.join(' ')}`);
-  };
-}
+const { fakeRig } = require('./helpers/openrig-fake-rig');
 
 function readEdgesOf(b, id) {
   return SCOPE.parseDependsOn(fs.readFileSync(path.join(slicePath(b, id), 'slice.yaml'), 'utf8'));
@@ -226,11 +153,58 @@ describe('openrig backend: tracker capabilities', () => {
 
 // ---- review round 1 of PR #808 (issue #811) ----------------------------------------------------
 
-describe('openrig backend: closed statuses (every word rig scope reads as finished)', () => {
+// Review of PR #808 head 20331aba: this suite claimed every word rig scope reads as finished, but the rig indexer also reads any
+// word containing `done`, `ship` or `close` as finished, so `shipped-pending`, `close-pending` and `almost-done` read as open here
+// and `ready()` could offer a finished slice. The reference is `sliceStatusBucket` in the installed rig (rig 0.8.5:
+// @openrig/cli daemon/dist/domain/slices/slice-indexer.js, the code `GET /api/slices` and `rig scope slice ls` use). RIG_BUCKETS is
+// its answer for each word, recorded from that function; the real-rig suite at the end of this file re-asks the installed rig for
+// every word here and for every combination of the fragments below, so the table cannot drift from the rig it names.
+const RIG_BUCKETS = {
+  done: 'done', shipped: 'done', promoted: 'done', closed: 'done', Closed: 'done', DONE: 'done', ' done ': 'done', ' promoted ': 'done',
+  'closed-wontfix': 'closed', 'closed-deferred': 'closed', 'closed-superseded': 'closed', 'closed-stale': 'closed',
+  'closed-somereasonaddedlater': 'done', 'closed-blocked': 'done',
+  'shipped-pending': 'done', 'close-pending': 'done', 'almost-done': 'done', 'done-but-blocked': 'done', 'parked-and-closed': 'done',
+  'ship-it': 'done', 'closure-note': 'active', undone: 'done', disclosed: 'done', 'blocked-done': 'done',
+  blocked: 'blocked', Blocked: 'blocked', 'parked-with-evidence': 'blocked', parked: 'blocked', 'blocked-on-review': 'blocked',
+  unblocking: 'blocked', 'PARKED-until-q3': 'blocked',
+  placeholder: 'draft', draft: 'draft', 'draft-pending': 'draft', pending: 'draft', '': 'draft',
+  active: 'active', 'in-flight': 'active', ratified: 'active', complete: 'active', wontfix: 'active', review: 'active',
+};
+const FROM_BUCKET = { done: 'closed', closed: 'closed', blocked: 'blocked', draft: 'open', active: 'open' };
+const adapterReading = (word) => SCOPE.statusOf({ status: word }, '/ws/missions/m/slices/05-x');
+
+describe('openrig backend: closed statuses (the rig indexer\'s predicate, sliceStatusBucket)', () => {
+  test.each(Object.entries(RIG_BUCKETS))('status %j: rig reads bucket %s, the adapter reads it as the matching status', (word, bucket) => {
+    const expected = word === 'in-flight' ? 'in_progress' : FROM_BUCKET[bucket];
+    expect(adapterReading(word)).toBe(expected);
+  });
+
+  test.each(['shipped-pending', 'close-pending', 'almost-done', 'closed-anything', 'unshipped', 'Shipped (pending review)'])(
+    'a slice whose status is %s is finished: ready() does not offer it and its dependants are unblocked',
+    (word) => {
+      const b = backend();
+      const a = b.create('A').id;
+      const d = b.create('D').id;
+      b.depAdd(d, a);
+      expect(b.ready().items.map((i) => i.id)).toEqual([a]);
+      setSpecLine(b, a, 'status', JSON.stringify(word));
+      expect(b.show(a).status).toBe('closed');
+      expect(b.list('open').items.map((i) => i.id)).toEqual([d]);
+      expect(b.ready().items.map((i) => i.id)).toEqual([d]);
+    }
+  );
+
+  test('the done, ship and close substrings win over the block and park ones, in rig\'s order', () => {
+    expect(adapterReading('parked-and-closed')).toBe('closed');
+    expect(adapterReading('blocked-done')).toBe('closed');
+    expect(adapterReading('unblocking')).toBe('blocked');
+  });
+
   test.each([
     ['status', 'done'], ['status', 'shipped'], ['status', 'promoted'], ['status', 'closed'], ['status', 'Closed'],
     ['status', 'closed-wontfix'], ['status', 'closed-deferred'], ['status', 'closed-superseded'], ['status', 'closed-stale'],
-    ['status', 'closed-somereasonaddedlater'], ['stage', 'retired'], ['stage', 'superseded'],
+    ['status', 'closed-somereasonaddedlater'], ['status', 'shipped-pending'], ['status', 'close-pending'], ['status', 'almost-done'],
+    ['stage', 'retired'], ['stage', 'superseded'],
   ])('a slice with %s: %s is closed, leaves the open list and unblocks its dependants', (key, word) => {
     const b = backend();
     const a = b.create('A').id;
@@ -416,6 +390,27 @@ describe('openrig backend: a description round-trips exactly, and SPEC.md is nev
     expect(fs.existsSync(lock)).toBe(false);
   });
 
+  test('a takeover removes only the lock file it judged abandoned: a different file that also looks abandoned is put back', () => {
+    const b = backend();
+    const dir = slicePath(b, b.create('Replaced').id);
+    const lock = path.join(dir, 'tracker.json.lock');
+    fs.writeFileSync(lock, '');
+    const old = new Date(Date.now() - 60000);
+    fs.utimesSync(lock, old, old);
+    const seen = fs.statSync(lock);
+    expect(SCOPE.lockIsAbandoned(lock, seen)).toBe(true);
+    // another waiter took the abandoned lock over and a third writer's lock took its name; that file is stale too (empty, 60 s old),
+    // but it is not the file this caller judged, so this caller must not remove it
+    const holdOld = fs.openSync(lock, 'r');
+    fs.rmSync(lock);
+    fs.writeFileSync(lock, '');
+    fs.utimesSync(lock, old, old);
+    fs.closeSync(holdOld);
+    expect(fs.statSync(lock).ino).not.toBe(seen.ino);
+    expect(SCOPE.takeOverStaleLock(lock, seen)).toBe(false);
+    expect(fs.existsSync(lock)).toBe(true);
+  });
+
   test('a lock whose owner is alive is never abandoned, however old; one whose owner is gone is, once 30 s old', () => {
     const b = backend();
     const dir = slicePath(b, b.create('Owners').id);
@@ -455,6 +450,75 @@ describe('openrig backend: a description round-trips exactly, and SPEC.md is nev
     for (const empty of ['execution: {}\n', 'execution: null\n', 'execution: ~\n']) expect(P(empty)).toEqual([]);
     expect(() => P('execution:\n  depends_on: [A.1,\n    B.2]\n')).toThrow(/neither an inline list nor a block list/);
     expect(() => P('execution:\n  depends_on:\n    - {id: A.1}\n')).toThrow(/not a plain id/);
+  });
+
+  // Review of PR #808 head 20331aba: a block `depends_on:` whose value was not a list broke out of the loop and returned [] instead of
+  // throwing UNREADABLE, so ready() could offer work whose edges were malformed. Every malformed form below must throw and none may
+  // return a silent empty (audit class c).
+  test.each([
+    ['a mapping under depends_on', 'execution:\n  depends_on:\n    foo: bar\n'],
+    ['a mapping as the whole value', 'execution:\n  depends_on: {a: b}\n'],
+    ['a scalar', 'execution:\n  depends_on: foo\n'],
+    ['a quoted scalar', 'execution:\n  depends_on: "A.1"\n'],
+    ['an empty value with nothing under it', 'execution:\n  depends_on:\nother: 1\n'],
+    ['an empty value at the end of the file', 'execution:\n  depends_on:\n'],
+    ['an empty value followed by a sibling key', 'execution:\n  depends_on:\n  owner: x\n'],
+    ['a tab-indented list item', 'execution:\n  depends_on:\n\t- A.1\n'],
+    ['a tab-indented key', 'execution:\n\tdepends_on: [A.1]\n'],
+    ['a list item after a tab-indented one', 'execution:\n  depends_on:\n    - A.1\n\t- B.2\n'],
+    ['a continuation line under an item', 'execution:\n  depends_on:\n    - A.1\n      B.2\n'],
+    ['a mapping item', 'execution:\n  depends_on:\n    - id: A.1\n'],
+    ['an empty item', 'execution:\n  depends_on:\n    -\n'],
+    ['an item with a one-sided quote', 'execution:\n  depends_on:\n    - "A.1\n'],
+    ['an inline entry with a one-sided quote', 'execution:\n  depends_on: ["A.1]\n'],
+    ['an inline list with an empty entry', 'execution:\n  depends_on: [A.1,,B.2]\n'],
+    ['an inline list that does not close', 'execution:\n  depends_on: [A.1,\n    B.2]\n'],
+    ['a duplicate depends_on', 'execution:\n  depends_on: [A.1]\n  depends_on: [B.2]\n'],
+    ['a duplicate execution block', 'execution:\n  depends_on: [A.1]\nexecution:\n  depends_on: [B.2]\n'],
+    ['a second execution block that holds no depends_on', 'execution:\n  depends_on: [A.1]\nexecution:\n  other: 1\n'],
+    ['a document in flow style', '{"execution": {"depends_on": ["A.1"]}}'],
+    ['depends_on with no execution block', 'schema: x\ndepends_on: [A.1]\n'],
+    ['an item that starts with a dash', 'execution:\n  depends_on: [-x]\n'],
+    ['CRLF with a mapping under depends_on', 'execution:\r\n  depends_on:\r\n    foo: bar\r\n'],
+  ])('parseDependsOn throws UNREADABLE for %s, never an empty list', (name, text) => {
+    let err = null;
+    let result;
+    try {
+      result = SCOPE.parseDependsOn(text);
+    } catch (e) {
+      err = e;
+    }
+    expect(result).toBeUndefined();
+    expect(err).toBeInstanceOf(SCOPE.ScopeError);
+    expect(err.code).toBe('UNREADABLE');
+  });
+
+  test.each([
+    ['CRLF line ends in a block list', 'execution:\r\n  depends_on:\r\n    - A.1\r\n    - "B.2"\r\nother: x\r\n', ['A.1', 'B.2']],
+    ['CRLF in an inline list', 'execution:\r\n  depends_on: [A.1, B.2]\r\n', ['A.1', 'B.2']],
+    ['a leading byte-order mark', '\uFEFFexecution:\n  depends_on: [A.1]\n', ['A.1']],
+    ['items at the key\'s own indent', 'execution:\n  depends_on:\n  - A.1\n  - B.2\n', ['A.1', 'B.2']],
+    ['a trailing-comma inline list', 'execution:\n  depends_on: [A.1, B.2, ]\n', ['A.1', 'B.2']],
+    ['a comment between items and after the list', 'execution:\n  depends_on:\n    - A.1\n    # note\n\n    - B.2\n  # tail\n  other: 1\n', ['A.1', 'B.2']],
+    ['a comment at column 0 inside the execution block', 'execution:\n# note\n  depends_on: [A.1]\n', ['A.1']],
+    ['null', 'execution:\n  depends_on: null\n', []],
+    ['an empty inline list', 'execution:\n  depends_on: []\n', []],
+    ['no execution block and no depends_on at all', 'schema: x\nkind: slice\n', []],
+    ['a depends_on nested under another key is not the slice\'s own', 'execution:\n  gate:\n    depends_on: [X.9]\n', []],
+  ])('parseDependsOn reads %s', (name, text, expected) => {
+    expect(SCOPE.parseDependsOn(text)).toEqual(expected);
+  });
+
+  test('a slice whose depends_on holds a mapping is unreadable end to end: kept out of ready(), fatal for show, dep-add and dep-remove', () => {
+    const b = backend();
+    const a = b.create('A').id;
+    const m = b.create('Malformed').id;
+    fs.writeFileSync(path.join(slicePath(b, m), 'slice.yaml'), 'schema: x\nexecution:\n  depends_on:\n    foo: bar\n');
+    expect(b.allItems('trd-a').find((i) => i.id === m).unreadable).toMatch(/cannot be read/);
+    expect(b.ready().items.map((i) => i.id)).toEqual([a]);
+    for (const call of [() => b.show(m), () => b.depAdd(m, a), () => b.depRemove(m, a)]) {
+      expect(call).toThrow(expect.objectContaining({ code: 'UNREADABLE' }));
+    }
   });
 
   test('a slice.yaml whose depends_on cannot be parsed is unreadable: kept out of ready() and fatal for show', () => {
@@ -509,6 +573,17 @@ describe('openrig backend: a description round-trips exactly, and SPEC.md is nev
     expect(seen.map((c) => c.reason)).toEqual(['wontfix', 'delivered', 'delivered']);
     expect(seen[0].note).toBe('wontfix: out of scope (commit abc123)');
     expect(b.show(x).status).toBe('closed');
+  });
+
+  test('labelling twice with the same label stores it once in tracker.json, not only in what show reads back', () => {
+    const b = backend();
+    const id = b.create('Twice').id;
+    b.labelOne(id, 'p1');
+    b.labelOne(id, 'p1');
+    expect(SCOPE.readSidecar(slicePath(b, id)).labels).toEqual(['p1']);
+    b.labelMany(id, 'p1,p2');
+    b.labelMany(id, 'p2');
+    expect(SCOPE.readSidecar(slicePath(b, id)).labels).toEqual(['p1', 'p2']);
   });
 
   test('a corrupt tracker.json does not block dependency edits; update can clear a field with null', () => {
@@ -820,16 +895,76 @@ describe('openrig backend: work-graph', () => {
     }
   });
 
-  test('plan and graph-health read the same mission scope that ready does', async () => {
-    const b = backend({ ENSEMBLE_OPENRIG_MISSION: 'trd-a' });
-    b.create('In A');
-    const seen = [];
-    const spyBackend = (args) => {
-      seen.push(args && args.scope);
-      return [];
+  // Review of PR #808 head 20331aba: the test of this name injected a `fetchItems` spy into plan with an explicit scope, so it bypassed
+  // the default scope resolution it named, never called graph-health or ready, and the slice it made was unused. This one runs the
+  // three entry points with NO explicit scope, against a rig that serves two missions, and each must read the mission named by
+  // ENSEMBLE_OPENRIG_MISSION: `ready` is the argv capability through the runner (a child process), `plan` and `graph-health` are the
+  // in-process module on its default fetch. trd-a is healthy; trd-b holds a slice with a dangling edge, so graph-health differs by
+  // mission and plan's and ready's items differ by mission. (Mutation check: make any one of them ignore the mission and this fails.)
+  describe('ready, plan and graph-health read the same mission when no scope is given', () => {
+    // set up in beforeAll, so a fault in the adapter fails these tests one by one instead of the whole file at collection
+    let root;
+    let a1;
+    let a2;
+    let b1;
+    let b2;
+    beforeAll(() => {
+      root = fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-scope-'));
+      const state = { slices: [], next: {} };
+      const exec = fakeRig(root, state);
+      const inA = SCOPE.makeBackend({ ENSEMBLE_OPENRIG_BIN: 'rig', ENSEMBLE_OPENRIG_MISSION: 'trd-a' }, exec);
+      const inB = SCOPE.makeBackend({ ENSEMBLE_OPENRIG_BIN: 'rig', ENSEMBLE_OPENRIG_MISSION: 'trd-b' }, exec);
+      a1 = inA.create('A one').id;
+      a2 = inA.create('A two').id;
+      inA.depAdd(a2, a1);
+      b1 = inB.create('B one').id;
+      b2 = inB.create('B two').id;
+      fs.writeFileSync(path.join(slicePath(inB, b2), 'slice.yaml'), 'schema: x\nexecution:\n  depends_on: ["OPR.99.0.1.404"]\n');
+      fs.writeFileSync(path.join(root, 'state.json'), JSON.stringify(state));
+    });
+    const bin = path.join(__dirname, 'fixtures', 'openrig-scope', 'fake-rig.js');
+    const envFor = (mission) => ({ ...process.env, OPENRIG_WORK_ROOT: root, ENSEMBLE_OPENRIG_BIN: bin, ENSEMBLE_OPENRIG_MISSION: mission });
+
+    const entryPoints = async (mission) => {
+      const env = envFor(mission);
+      const saved = process.env;
+      process.env = env;
+      let ready;
+      try {
+        ready = await runCapability(manifest, 'work-graph.ready', {}, { source: 'test', adapterDir: ADAPTER_DIR, execFileOptions: { cwd: root } });
+      } finally {
+        process.env = saved;
+      }
+      const plan = await GRAPH.run('work-graph.plan', {}, { manifest, env, cwd: root });
+      const health = await GRAPH.run('work-graph.graph-health', {}, { manifest, env, cwd: root });
+      expect(ready.ok && plan.ok && health.ok).toBe(true);
+      return { ready: ready.data.items.map((i) => i.id), plan: plan.data.items.map((i) => i.id), health: health.data };
     };
-    await GRAPH.run('work-graph.plan', { scope: 'trd-other' }, { manifest, fetchItems: async (a) => spyBackend(a) });
-    expect(seen).toEqual(['trd-other']);
+
+    test('with ENSEMBLE_OPENRIG_MISSION=trd-a all three see only trd-a, which is healthy', async () => {
+      const seen = await entryPoints('trd-a');
+      expect(seen.ready).toEqual([a1]);
+      expect(seen.plan).toEqual([a1, a2]);
+      expect(seen.health).toMatchObject({ status: 'healthy', findings: [] });
+    });
+
+    test('with ENSEMBLE_OPENRIG_MISSION=trd-b all three see only trd-b, whose dangling edge graph-health reports and plan leaves out', async () => {
+      const seen = await entryPoints('trd-b');
+      expect(seen.ready).toEqual([b1]);
+      expect(seen.plan).toEqual([b1]);
+      expect(seen.health.status).not.toBe('healthy');
+      expect(JSON.stringify(seen.health.findings)).toContain(b2);
+    });
+
+    test('an explicit scope still wins over the environment, for all three', async () => {
+      const env = envFor('trd-a');
+      const plan = await GRAPH.run('work-graph.plan', { scope: 'trd-b' }, { manifest, env, cwd: root });
+      expect(plan.data.items.map((i) => i.id)).toEqual([b1]);
+      const health = await GRAPH.run('work-graph.graph-health', { scope: 'trd-b' }, { manifest, env, cwd: root });
+      expect(health.data.status).not.toBe('healthy');
+      const r = spawnSync(process.execPath, [path.join(ADAPTER_DIR, 'openrig-scope.js'), 'ready', '--scope', 'trd-b'], { env, encoding: 'utf8' });
+      expect(JSON.parse(r.stdout).items.map((i) => i.id)).toEqual([b1]);
+    });
   });
 
   test('dep-add is idempotent and dep-remove undoes it', () => {
@@ -888,6 +1023,7 @@ describe('openrig helpers', () => {
   test('slugify, parseDependsOn, section and parseComments', () => {
     expect(SCOPE.slugify('Build the Widget, now!')).toBe('build-the-widget-now');
     expect(SCOPE.slugify('!!!')).toBe('task');
+    expect(SCOPE.slugify('  (!) Leading punctuation')).toBe('leading-punctuation');
     expect(SCOPE.parseDependsOn('execution:\n  depends_on: ["A.1", B.2]\n')).toEqual(['A.1', 'B.2']);
     expect(SCOPE.parseDependsOn('execution:\n  depends_on:\n    - A.1\n    - "B.2"\nother: x\n')).toEqual(['A.1', 'B.2']);
     expect(SCOPE.parseDependsOn('kind: slice\n')).toEqual([]);
@@ -1381,7 +1517,7 @@ describe('a value that rig would read as an option cannot reach it (review of PR
     expect(() => b.comment(id, ' \n ')).toThrow(/comment text is required/);
   });
 
-  test('tracker.update with no --fields is refused, like show, comment and label with a missing argument', () => {
+  test('tracker.update with no fields, or an empty string, is refused (the other verbs\' missing arguments are in openrig-adapter-cli.test.js)', () => {
     const b = backend();
     const id = b.create('A').id;
     expect(() => b.update(id)).toThrow(/fields is required/);
@@ -1510,4 +1646,42 @@ describeReal('openrig adapter through the runner, real rig, no beads', () => {
     expect((await call('work-graph.ready')).data.items.map((i) => i.id)).toEqual([idB]);
     expect((await call('tracker.sync', {})).data.status).toBe('synced');
   }, 120000);
+});
+
+describeReal('the status words: the adapter reads each as the installed rig\'s own indexer does (sliceStatusBucket)', () => {
+  // Ask the installed rig, not a copy of its rule: import its indexer in a child process and print its bucket for each word.
+  const bucketsFromRig = (words) => {
+    const bin = fs.realpathSync(spawnSync('which', ['rig'], { encoding: 'utf8' }).stdout.trim());
+    let dir = path.dirname(bin);
+    while (dir !== path.dirname(dir) && !fs.existsSync(path.join(dir, 'daemon', 'dist', 'domain', 'slices', 'slice-indexer.js'))) dir = path.dirname(dir);
+    const indexer = path.join(dir, 'daemon', 'dist', 'domain', 'slices', 'slice-indexer.js');
+    if (!fs.existsSync(indexer)) return null;
+    const code = `import(${JSON.stringify(indexer)}).then((m) => console.log(JSON.stringify(${JSON.stringify(words)}.map((w) => m.sliceStatusBucket(w)))))`;
+    const r = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8' });
+    return r.status === 0 ? JSON.parse(r.stdout) : null;
+  };
+
+  test('the recorded table is what the installed rig answers, and the adapter agrees on every word (and on every join of the fragments)', () => {
+    const fragments = ['done', 'ship', 'shipped', 'close', 'closed', 'block', 'blocked', 'park', 'parked', 'draft', 'pending', 'active', 'in-flight', 'promoted', 'wontfix', 'x'];
+    const words = [...Object.keys(RIG_BUCKETS)];
+    for (const f of fragments) {
+      words.push(f, f.toUpperCase());
+      for (const g of fragments) words.push(`${f}-${g}`, `${f}${g}`);
+    }
+    const live = bucketsFromRig(words);
+    if (live === null) {
+      console.warn('status-word conformance SKIPPED: the installed rig\'s slice-indexer.js was not found (set ENSEMBLE_REQUIRE_REAL_RIG=1 to fail instead)');
+      expect(process.env.ENSEMBLE_REQUIRE_REAL_RIG).not.toBe('1');
+      return;
+    }
+    const wrong = [];
+    words.forEach((word, i) => {
+      const expected = word.trim().toLowerCase() === 'in-flight' ? 'in_progress' : FROM_BUCKET[live[i]];
+      if (adapterReading(word) !== expected) wrong.push({ word, rig: live[i], adapter: adapterReading(word) });
+      if (word in RIG_BUCKETS && !(live[i] === RIG_BUCKETS[word] || (RIG_BUCKETS[word] === 'done' && live[i] === 'closed') || (RIG_BUCKETS[word] === 'closed' && live[i] === 'done'))) {
+        wrong.push({ word, recorded: RIG_BUCKETS[word], rig: live[i] });
+      }
+    });
+    expect(wrong).toEqual([]);
+  });
 });

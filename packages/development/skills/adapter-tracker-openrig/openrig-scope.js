@@ -8,7 +8,8 @@
  * which does not change when a slice is closed in place.
  *
  * Run by `adapter.yaml` as `node ${ADAPTER_DIR}/openrig-scope.js <verb> [--flag value ...]`: every
- * verb prints one JSON document on stdout and exits 0, or prints the reason on stderr and exits 1.
+ * verb prints one JSON document on stdout and exits 0, or prints the reason on stderr and exits non-zero: 1 for any failure, or the
+ * code in `EXIT_CODES` (adapter.yaml `exitCodeNames`) for a coded `ScopeError`, which is how the code survives the process boundary.
  * `work-graph-module.js` requires this file for the in-process plan/graph-health capabilities.
  *
  * Where `rig scope` has no verb, the adapter keeps its own state outside SPEC.md (a plan-approved slice locks
@@ -36,6 +37,15 @@ class ScopeError extends Error {
     this.code = code || 'SCOPE_FAILED';
   }
 }
+
+/**
+ * The process exit code for each `ScopeError.code`, declared to the toolchain as `exitCodeNames` in adapter.yaml. The runner
+ * (lib/toolchain/runner.js, `nonZeroExitEnvelope`) keeps `error.code` as `TOOL_FAILED` for every non-zero exit, but names an
+ * exit the manifest lists: the message reads `exit <n> (<name>)` ahead of the tool's own words and the error carries
+ * `exitCode` and `exitName`. That is how a code crosses the process boundary; the CLI writes only the message to stderr.
+ * Exit 1 (any other failure, including a `rig` error) and 2 (usage) are left unnamed, as in the kata adapter.
+ */
+const EXIT_CODES = { INVALID_ARG: 3, NOT_FOUND: 4, UNREADABLE: 5, LOCKED: 6, BAD_OUTPUT: 7 };
 
 /** Build a `rig scope ... --json` caller. `exec` is injectable so tests need no rig binary. */
 function makeRig(env = process.env, exec = execFileSync, cwd) {
@@ -86,7 +96,6 @@ function slugify(title) {
 }
 
 const stripComment = (text) => String(text).replace(/\s+#.*$/, '').replace(/^#.*$/, '').trim();
-const unquote = (text) => text.trim().replace(/^["']|["']$/g, '');
 
 /**
  * A slice dot-ID as it may be passed to `rig scope slice set --execution-depends-on <dot-id...>`: no whitespace or YAML
@@ -98,23 +107,44 @@ const PLAIN_ID = /^(?!-)[^\s{}[\],:#]+$/;
 const SAFE_ID = /^(?!-)\S+$/;
 
 /**
- * `execution.depends_on` from slice.yaml text. Understood: an inline list `[a, "b"]`, or a block list under the key in which
- * blank lines and `#` comment lines are skipped; a trailing `# comment` after `execution:` or `depends_on:` is allowed.
- * Anything else under `execution:` that holds the key in a form this parser cannot read (a flow mapping, a multi-line flow
- * list, an item that is not a plain id) throws `UNREADABLE`, so the slice is kept out of `ready()` instead of being read as
- * having no dependencies.
+ * `execution.depends_on` from slice.yaml text. Understood, and nothing else:
+ *   - an inline list `[a, "b"]` (also `[]`), or `null` or `~` (no dependencies; rig writes the inline form);
+ *   - a block list under the key, items at or deeper than the key, in which blank and `#` comment lines are skipped;
+ *   - a trailing `# comment` after `execution:` or `depends_on:`; `execution: {}` or `null` (no dependencies);
+ *   - LF or CRLF line ends and a leading byte-order mark.
+ * Every other form throws `UNREADABLE`, so the slice is kept out of `ready()` instead of being read as having no
+ * dependencies: a scalar or a mapping as the value, a bare `depends_on:` with no value and no items, anything nested under the key that is not a list item (a mapping, a
+ * continuation line), a list item that is not one plain id (empty, quoted on one side, holding a colon or whitespace), a
+ * flow list that does not close on its line or holds an empty entry, a tab in the indentation of a line under `execution:`
+ * (YAML forbids it), a second `execution:` or a second `depends_on:`, and any `depends_on` in a file that has no `execution:`
+ * block to hold it (which is also what a document written as a flow mapping, `{"execution": {...}}`, looks like to this reader).
  */
 function parseDependsOn(yamlText) {
-  const lines = String(yamlText || '').split(/\r?\n/);
+  const lines = String(yamlText || '').replace(/^\uFEFF/, '').split(/\r?\n/);
   const unreadable = (why) => new ScopeError(`slice.yaml execution.depends_on cannot be read: ${why}`, 'UNREADABLE');
+  const idOf = (raw) => {
+    const text = stripComment(raw);
+    const quoted = text.match(/^(["'])(.*)\1$/);
+    const id = quoted ? quoted[2] : text;
+    if ((!quoted && /["']/.test(text)) || !PLAIN_ID.test(id)) throw unreadable(`list item '${text}' is not a plain id`);
+    return id;
+  };
+  let sawExecution = false;
   let inExecution = false;
   let executionIndent = null;
+  let found = null;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const top = line.match(/^execution:(.*)$/);
     if (top) {
+      if (sawExecution) throw unreadable("'execution:' appears twice");
+      sawExecution = true;
       const inlineValue = stripComment(top[1]);
-      if (['{}', 'null', '~'].includes(inlineValue)) return [];
+      if (['{}', 'null', '~'].includes(inlineValue)) {
+        found = [];
+        inExecution = false;
+        continue;
+      }
       if (inlineValue !== '') throw unreadable(`'execution:' has an inline value (${inlineValue})`);
       inExecution = true;
       executionIndent = null;
@@ -122,36 +152,46 @@ function parseDependsOn(yamlText) {
     }
     if (inExecution && /^\S/.test(line) && !/^\s*#/.test(line)) inExecution = false;
     if (!inExecution) continue;
-    // The first non-blank, non-comment line under `execution:` sets the indent of its keys; a `depends_on:` nested deeper
-    // (under another key) is not the slice's own.
-    const indent = line.match(/^(\s+)\S/);
-    if (indent && !/^\s*#/.test(line) && executionIndent === null) executionIndent = indent[1].length;
-    const key = line.match(/^(\s+)depends_on:(.*)$/);
+    if (/^\s*$/.test(line) || /^\s*#/.test(line)) continue;
+    if (/^[ ]*\t/.test(line)) throw unreadable('a line under execution: is indented with a tab');
+    // The first content line under `execution:` sets the indent of its keys; a `depends_on:` nested deeper (under another
+    // key) is not the slice's own.
+    const indent = line.match(/^( +)\S/);
+    if (indent && executionIndent === null) executionIndent = indent[1].length;
+    const key = line.match(/^( +)depends_on:(.*)$/);
     if (!key || key[1].length !== executionIndent) continue;
+    if (found !== null) throw unreadable("'depends_on:' appears twice under execution:");
     const value = stripComment(key[2]);
     if (value === '') {
       const ids = [];
       for (let j = i + 1; j < lines.length; j++) {
         const text = lines[j];
         if (/^\s*$/.test(text) || /^\s*#/.test(text)) continue;
-        const item = text.match(/^\s+-\s+(.*)$/);
-        if (!item) break;
-        const id = unquote(stripComment(item[1]));
-        if (!PLAIN_ID.test(id)) throw unreadable(`list item '${stripComment(item[1])}' is not a plain id`);
-        ids.push(id);
+        const depth = text.match(/^( *)/)[1].length;
+        const item = text.match(/^ *-(?:\s+(.*))?$/);
+        if (item && depth >= key[1].length) {
+          ids.push(idOf(item[1] || ''));
+          continue;
+        }
+        if (depth > key[1].length) throw unreadable(`'${text.trim()}' under depends_on: is not a list item`);
+        break;
       }
-      return ids;
+      if (ids.length === 0) throw unreadable("'depends_on:' has no value and no list items (write [] for no dependencies)");
+      found = ids;
+    } else if (value === 'null' || value === '~') {
+      found = [];
+    } else if (value.startsWith('[') && value.endsWith(']')) {
+      const entries = value.slice(1, -1).split(',').map((x) => x.trim());
+      if (entries.slice(0, -1).includes('')) throw unreadable('the inline list holds an empty entry');
+      found = entries.filter(Boolean).map(idOf);
+    } else {
+      throw unreadable(`value '${value}' is neither an inline list nor a block list`);
     }
-    if (value === 'null' || value === '~') return [];
-    if (value.startsWith('[') && value.endsWith(']')) {
-      return value.slice(1, -1).split(',').map((x) => unquote(x)).filter(Boolean).map((id) => {
-        if (!PLAIN_ID.test(id)) throw unreadable(`list item '${id}' is not a plain id`);
-        return id;
-      });
-    }
-    throw unreadable(`value '${value}' is neither an inline list nor a block list`);
   }
-  return [];
+  if (!sawExecution && lines.some((l) => !/^\s*#/.test(l) && /depends_on/.test(l))) {
+    throw unreadable("'depends_on' appears in a file with no execution: block that holds it");
+  }
+  return found || [];
 }
 
 /** The text of one `## Heading` section, without the heading. */
@@ -182,10 +222,16 @@ function parseComments(progressMarkdown) {
 }
 
 /**
- * Frontmatter `status:` words rig scope reads as finished (sdlc-conventions.md, "status:" table: the `done` and
- * `closed` buckets), matched ignoring case: `done`, `shipped`, `promoted`, `closed`, and the `closed-<reason>` words
- * `rig scope slice close` writes (`closed-wontfix`, `closed-deferred`, `closed-superseded`, `closed-stale`). Any
- * `closed-*` word counts, so a reason rig adds later is not read as open. A slice whose `stage:` is one of the exits
+ * Frontmatter `status:` words rig scope reads as finished, by the rig indexer's own predicate: `sliceStatusBucket` in the
+ * installed rig (`@openrig/cli` daemon `dist/domain/slices/slice-indexer.js`, rig 0.8.5; sdlc-conventions.md, "status:"
+ * table). It lowercases and trims the word, looks it up in a table (`done`, `shipped`, `promoted`, `closed` are the `done`
+ * bucket; `closed-wontfix`, `closed-deferred`, `closed-superseded`, `closed-stale` the `closed` bucket), and for a word the
+ * table does not hold falls back to a substring rule: a word containing `done`, `ship` or `close` is finished, then a word
+ * containing `block` or `park` is blocked, then `draft` or `pending` is a draft, and anything else is active. This function
+ * applies the same rule in the same order, so `shipped-pending`, `close-pending`, `almost-done` and `closed-anything` are
+ * finished here exactly as rig reads them, and `tests/openrig-adapter.test.js` checks it against the installed rig's own
+ * `sliceStatusBucket` when rig is present. (The rig's table is the exact-word step; a word it lists is also caught by the
+ * substring rule except `promoted`, which is the one exact word kept here.) A slice whose `stage:` is one of the exits
  * `retired` or `superseded`, or that sits under `<mission>/closed/`, is closed too (`rig scope slice ls --state closed`).
  *
  * Two more words are not open work either: the blocked bucket (`blocked`, `parked-with-evidence`, any word containing
@@ -193,7 +239,8 @@ function parseComments(progressMarkdown) {
  * `list` shows `in_progress` slices (an in-flight slice is listed) and leaves `blocked` out; `list all` and `list blocked`
  * show a blocked slice.
  */
-const CLOSED_STATUS = new Set(['done', 'shipped', 'promoted', 'closed']);
+const CLOSED_EXACT = new Set(['promoted']);
+const CLOSED_SUBSTRINGS = ['done', 'ship', 'close'];
 const CLOSED_STAGES = new Set(['retired', 'superseded']);
 
 /**
@@ -215,11 +262,11 @@ const isPlanned = (item) => item.status !== 'closed' && item.status !== 'blocked
 
 /** Normalized lifecycle status of a slice's frontmatter; `slicePath` is the slice directory when known. */
 function statusOf(frontmatter, slicePath) {
-  const status = String(frontmatter.status || '').toLowerCase();
+  const status = String(frontmatter.status || '').toLowerCase().trim();
   const stage = String(frontmatter.stage || '').toLowerCase();
   // `rig scope` files a closed slice directly under a `closed/` folder; only that parent counts, never an ancestor.
   const inClosedDir = typeof slicePath === 'string' && path.basename(path.dirname(slicePath)) === 'closed';
-  if (CLOSED_STATUS.has(status) || status.startsWith('closed-') || CLOSED_STAGES.has(stage) || inClosedDir) return 'closed';
+  if (CLOSED_EXACT.has(status) || CLOSED_SUBSTRINGS.some((word) => status.includes(word)) || CLOSED_STAGES.has(stage) || inClosedDir) return 'closed';
   // rig scope's blocked bucket: `blocked`, `parked-with-evidence`, and any other word containing `block` or `park`.
   // Somebody has said this slice cannot move, so it is neither offered as ready work nor listed as open.
   if (status.includes('block') || status.includes('park')) return 'blocked';
@@ -596,6 +643,7 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
 
   function depRemove(id, dependsOnId) {
     const entry = findSlice(id);
+    if (!dependsOnId) throw new ScopeError('a dependency id is required', 'INVALID_ARG');
     // dependency edges live in slice.yaml: a corrupt tracker.json must not block them
     const deps = readItem(entry, { strict: true, withSidecar: false }).item.dependencies.map((d) => d.id);
     if (deps.includes(dependsOnId)) setDeps(entry, deps.filter((d) => d !== dependsOnId));
@@ -635,6 +683,7 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
 
   function setStatus(id, status) {
     const entry = findSlice(id);
+    if (!status) throw new ScopeError('a status is required', 'INVALID_ARG');
     if (status === 'closed') return { ...close(id), owner: undefined };
     const current = readItem(entry).item.status;
     if (current === 'closed') {
@@ -711,12 +760,13 @@ if (require.main === module) {
     process.stdout.write(`${JSON.stringify(main(process.argv.slice(2)))}\n`);
   } catch (err) {
     process.stderr.write(`${err && err.message ? err.message : err}\n`);
-    process.exit(1);
+    process.exit((err instanceof ScopeError && EXIT_CODES[err.code]) || 1);
   }
 }
 
 module.exports = {
   ScopeError,
+  EXIT_CODES,
   makeRig,
   makeBackend,
   main,
