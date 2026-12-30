@@ -27,6 +27,7 @@ const EVIDENCE_RE = /^([^:]+?):([1-9]\d*)(?:-([1-9]\d*))?$/;
  */
 function planAcCheck(o) {
   if (o.skip) return { skipped: true, reqs: [], notes: [] };
+  if (typeof o.prdMarkdown !== 'string') throw new Error('plan: the PRD text is not a string, so no Must REQ could be read');
   const prd = extractPrdContext(o.prdMarkdown);
   const must = new Set(extractReqPriorities(o.prdMarkdown).filter((r) => r.priority === 'Must').map((r) => r.id));
   const tasks = Object.values((o.trd && o.trd.tasksById) || {});
@@ -39,7 +40,10 @@ function planAcCheck(o) {
       notes.push(`NOTE: ${id} is a Must REQ but its PRD section was not found; AC check skipped`);
       continue;
     }
-    if (r.acIds.length === 0) continue;
+    if (r.acIds.length === 0) {
+      notes.push(`NOTE: ${id} is a Must REQ with no acceptance criteria; AC check skipped`);
+      continue;
+    }
     const files = new Set();
     for (const t of tasks) {
       if (t.isTest || !(t.satisfies || []).includes(id)) continue;
@@ -84,11 +88,15 @@ function validateFindings(plan, findings, opts) {
   const root = opts && opts.root != null ? opts.root : null;
   const gaps = [];
   const rejected = [];
-  if (!plan || plan.skipped) return { gaps, rejected };
+  // An empty result must only ever mean "checked, nothing unmet": a plan or a findings value that cannot be read is an error.
+  if (!plan || typeof plan !== 'object' || Array.isArray(plan)) throw new Error('validate: the plan is not a JSON object');
+  if (plan.skipped) return { gaps, rejected };
+  if (!Array.isArray(plan.reqs)) throw new Error('validate: the plan has no reqs array');
+  if (!Array.isArray(findings)) throw new Error(`validate: the findings are ${findings === null ? 'null' : typeof findings === 'object' ? 'an object' : `a ${typeof findings}`}, not a JSON array of findings; an unusable subagent result is a failed check, not "no findings"`);
   const known = new Map();
   for (const r of plan.reqs) for (const a of r.acs) known.set(`${r.req}/${a.id}`, true);
   const seen = new Set();
-  for (const f of Array.isArray(findings) ? findings : []) {
+  for (const f of findings) {
     const reject = (why) => rejected.push({ finding: f, why });
     if (!f || typeof f !== 'object') { reject('not an object'); continue; }
     const key = `${f.req}/${f.ac}`;
@@ -115,6 +123,7 @@ function renderSection(gaps) {
  * unchanged when there are no gaps.
  */
 function applyToGapSummary(gapSummary, gapCount, gaps) {
+  if (!Array.isArray(gaps)) throw new Error('apply: the gaps are not a JSON array');
   const section = renderSection(gaps);
   if (section === '') return { gapSummary, gapCount };
   const at = gapSummary.indexOf('### TEST-SUITE-FAILURE');

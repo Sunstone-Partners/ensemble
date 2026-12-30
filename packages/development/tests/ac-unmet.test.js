@@ -159,6 +159,45 @@ describe('validateFindings', () => {
   });
 });
 
+describe('an unusable input is an error, never an empty result (issue #825 f2)', () => {
+  const plan = planAcCheck({ prdMarkdown, trd });
+  it.each([
+    ['an object wrapper', { findings: [f('AC-001-2', 'src/report.js:6')] }],
+    ['null', null],
+    ['a string', 'no findings'],
+    ['a number', 0],
+    ['an empty object', {}],
+    ['undefined', undefined],
+  ])('validateFindings throws for %s', (_name, bad) => {
+    expect(() => validateFindings(plan, bad)).toThrow(/not a JSON array/);
+  });
+  it.each([[null], ['x'], [[]], [{}], [{ skipped: false }]])('validateFindings throws for the unusable plan %j', (badPlan) => {
+    expect(() => validateFindings(badPlan, [])).toThrow(/plan/);
+  });
+  it('a skipped plan still yields an empty result, and an empty array of findings is "nothing unmet"', () => {
+    expect(validateFindings({ skipped: true, reqs: [], notes: [] }, undefined)).toEqual({ gaps: [], rejected: [] });
+    expect(validateFindings(plan, [])).toEqual({ gaps: [], rejected: [] });
+  });
+  it('planAcCheck refuses a PRD that is not text, and applyToGapSummary refuses gaps that are not an array', () => {
+    expect(() => planAcCheck({ prdMarkdown: undefined, trd })).toThrow(/not a string/);
+    expect(() => applyToGapSummary(BASE_SUMMARY, 2, null)).toThrow(/not a JSON array/);
+    expect(() => applyToGapSummary(BASE_SUMMARY, 2, { gaps: [] })).toThrow(/not a JSON array/);
+  });
+  it('notes a Must REQ with no acceptance criteria instead of skipping it silently', () => {
+    const p = planAcCheck({ prdMarkdown: '### REQ-001: One (Must)\n\nNo criteria here.\n', trd: { tasksById: {} } });
+    expect(p.reqs).toEqual([]);
+    expect(p.notes).toEqual(['NOTE: REQ-001 is a Must REQ with no acceptance criteria; AC check skipped']);
+  });
+  it('a repeated heading for the same id does not drop the real requirement (the reproduction)', () => {
+    const md = '### REQ-001: Real (Must)\n\n- AC-001-1: first\n\n### REQ-001 Notes\n\nSome notes.\n';
+    const p = planAcCheck({ prdMarkdown: md, trd: { tasksById: {} } });
+    expect(p.reqs.map((r) => r.req)).toEqual(['REQ-001']);
+    expect(p.reqs[0].title).toBe('Real (Must)');
+    expect(p.reqs[0].acs.map((a) => a.id)).toEqual(['AC-001-1']);
+    expect(p.notes).toEqual([]);
+  });
+});
+
 describe('report and verdict plumbing', () => {
   const plan = planAcCheck({ prdMarkdown, trd });
   const { gaps } = validateFindings(plan, [f('AC-001-2', 'src/report.js:6', 'old reports are never removed'), f('AC-001-3', 'src/report.js:5', 'write errors are uncaught')]);
@@ -219,6 +258,39 @@ describe('CLI the skill calls', () => {
     expect(JSON.parse(cli('apply', sum, '2', g).stdout).gapCount).toBe(3);
     fs.writeFileSync(g, '[]');
     expect(JSON.parse(cli('apply', sum, '2', g).stdout)).toEqual({ gapSummary: BASE_SUMMARY, gapCount: 2 });
+  });
+  it('validate exits non-zero, with a message, for a result that is not a JSON array or not JSON at all', () => {
+    const dir = mkScratch();
+    const plan = path.join(dir, 'plan.json');
+    fs.writeFileSync(plan, cli('plan', path.join(FX, 'prd.md'), path.join(FX, 'trd.md')).stdout);
+    const bad = path.join(dir, 'bad.json');
+    const cases = [
+      ['wrapper', JSON.stringify({ findings: [f('AC-001-2', 'src/report.js:6')] })],
+      ['null', 'null'],
+      ['string', '"none"'],
+      ['number', '3'],
+      ['empty object', '{}'],
+      ['truncated JSON', '[{"req":"REQ-001"'],
+      ['empty file', ''],
+    ];
+    for (const [name, text] of cases) {
+      fs.writeFileSync(bad, text);
+      const r = cli('validate', plan, bad, path.join(FX, 'partial'));
+      expect([name, r.status]).toEqual([name, 1]);
+      expect(r.stdout).toBe('');
+      expect(r.stderr.length).toBeGreaterThan(0);
+    }
+    expect(cli('validate', plan, path.join(dir, 'missing.json'), path.join(FX, 'partial')).status).toBe(1);
+    fs.writeFileSync(bad, '[]');
+    expect(cli('validate', plan, bad, path.join(FX, 'partial')).status).toBe(0);
+  });
+  it('apply exits non-zero for gaps that are not an array', () => {
+    const dir = mkScratch();
+    const sum = path.join(dir, 's.txt');
+    const g = path.join(dir, 'g.json');
+    fs.writeFileSync(sum, BASE_SUMMARY);
+    fs.writeFileSync(g, 'null');
+    expect(cli('apply', sum, '2', g).status).toBe(1);
   });
   it('exits non-zero on bad usage', () => {
     expect(cli('bogus').status).toBe(1);

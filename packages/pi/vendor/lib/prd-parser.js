@@ -37,6 +37,27 @@
  * @property {string} text      full "Given...when...then..." prose
  */
 
+/**
+ * Tracks fenced code blocks (``` or ~~~, up to 3 spaces of indent) so a heading-looking line inside one (an example in the
+ * PRD, a quoted template) is never read as a REQ heading. Returns true for the fence lines themselves and for every line
+ * inside a fence. Closing needs the same character and at least the opening length, as in CommonMark.
+ */
+function makeFenceTracker() {
+  let open = null;
+  return (line) => {
+    const m = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    if (open) {
+      if (m && m[1][0] === open.ch && m[1].length >= open.len && /^ {0,3}[`~]+\s*$/.test(line)) open = null;
+      return true;
+    }
+    if (m) {
+      open = { ch: m[1][0], len: m[1].length };
+      return true;
+    }
+    return false;
+  };
+}
+
 // One REQ heading grammar for the section boundary here and the priority scan below (REQ_PRIORITY_HEADING_RE): `REQ-NNN`
 // then an optional `:`/dash separator and a title, so "### REQ-1: T", "### REQ-1 - T", "### REQ-1 (Must)" and "### REQ-1 T" all
 // start a section. A heading that only the priority scan accepted used to leave its REQ without a section.
@@ -68,7 +89,8 @@ const AC_RE = /^\s*(?:[-*+]\s+)?(?:\*\*)?(AC-\d+-\d+):?(?:\*\*)?:?\s*(.+)/i;
 // as informational-only, so the Must/Should coverage gate never fired and the
 // skill reported a clean 0-gap pass on a PRD it had not checked.
 
-// Same id/separator/title grammar as REQ_RE (H3-H4 only), so a REQ found here always has a section there.
+// Same id/separator/title grammar as REQ_RE, at H3-H4 only (a legacy "# REQ-NNN — Title" heading is deliberately not a priority
+// heading), so a REQ found here always has a section there.
 const REQ_PRIORITY_HEADING_RE = /^#{3,4}\s+(REQ-\d+)(?!\w|\.\d)\s*(?:[—–-]|:)?\s*(.*)$/i;
 const REQ_PRIORITY_SCOPE_END_RE = /^#{1,4}\s+/;
 const REQ_PRIORITY_LINE_RE = /\*\*Priority:\*\*\s*(Must|Should|Could|Won'?t)/i;
@@ -108,7 +130,9 @@ function extractReqPriorities(prdMarkdown) {
   const reqs = [];
   let current = null;
 
+  const inFence = makeFenceTracker();
   for (const line of text.split('\n')) {
+    if (inFence(line)) continue;
     const headingMatch = line.match(REQ_PRIORITY_HEADING_RE);
     if (headingMatch) {
       current = { id: headingMatch[1].toUpperCase(), priority: null };
@@ -223,36 +247,37 @@ function extractPrdContext(prdMarkdown) {
     return { requirements: {}, acs: {} };
   }
 
-  const lines = prdMarkdown.split('\n');
+  const lines = prdMarkdown.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
   const requirements = {};
   const acs = {};
 
-  let i = 0;
-  while (i < lines.length) {
-    const reqMatch = lines[i].match(REQ_RE);
+  // Sections in document order, outside fenced code. A heading for an id already seen (`### REQ-001 Notes` after
+  // `### REQ-001: Real`) adds its lines to the first section: the first heading names the requirement, and the criteria
+  // under either heading belong to it. It never replaces the first section.
+  const sections = new Map();
+  const inFence = makeFenceTracker();
+  let current = null;
+  for (const line of lines) {
+    const fenced = inFence(line);
+    const reqMatch = fenced ? null : line.match(REQ_RE);
     if (reqMatch) {
       const reqId = reqMatch[1].toUpperCase();
-      const title = reqMatch[2].trim();
-      const reqLines = [lines[i]];
+      if (!sections.has(reqId)) sections.set(reqId, { title: reqMatch[2].trim(), lines: [] });
+      current = sections.get(reqId);
+    }
+    if (current) current.lines.push(line);
+  }
 
-      i++;
-      while (i < lines.length && !REQ_RE.test(lines[i])) {
-        reqLines.push(lines[i]);
-        i++;
+  for (const [reqId, { title, lines: reqLines }] of sections) {
+    const { text, acIds } = parseReqSection(reqId, title, reqLines);
+    requirements[reqId] = { id: reqId, title, text, acIds };
+
+    for (const line of reqLines) {
+      const acMatch = line.match(AC_RE);
+      if (acMatch) {
+        const acId = acMatch[1].toUpperCase();
+        acs[acId] = parseAcLine(acId, reqId, acMatch[2]);
       }
-
-      const { text, acIds } = parseReqSection(reqId, title, reqLines);
-      requirements[reqId] = { id: reqId, title, text, acIds };
-
-      for (const line of reqLines) {
-        const acMatch = line.match(AC_RE);
-        if (acMatch) {
-          const acId = acMatch[1].toUpperCase();
-          acs[acId] = parseAcLine(acId, reqId, acMatch[2]);
-        }
-      }
-    } else {
-      i++;
     }
   }
 

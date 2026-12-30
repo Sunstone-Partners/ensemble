@@ -355,3 +355,69 @@ describe('one REQ heading grammar for sections and the priority scan (issue #822
     expect(Object.keys(extractPrdContext(doc).requirements)).toEqual(['REQ-001']);
   });
 });
+
+describe('what the widened REQ heading grammar does with each shape (issue #825)', () => {
+  const must = (md) => extractReqPriorities(md).filter((r) => r.priority === 'Must').map((r) => r.id);
+  const REAL = '### REQ-001: Real (Must)\n\n- AC-001-1: the real criterion\n\n';
+
+  test.each([
+    ['the same id repeated with a colon', `${REAL}### REQ-001: Again\n\nprose\n`],
+    ['the same id repeated without a colon', `${REAL}### REQ-001 Notes\n\nprose\n`],
+    ['the same id repeated in another case', `${REAL}### req-001 notes\n\nprose\n`],
+    ['the same id repeated at a deeper level', `${REAL}#### REQ-001 Notes\n\nprose\n`],
+  ])('%s keeps the first section, its title and its criteria', (_name, md) => {
+    const r = extractPrdContext(md).requirements['REQ-001'];
+    expect(r.title).toBe('Real (Must)');
+    expect(r.acIds).toEqual(['AC-001-1']);
+    expect(must(md)).toContain('REQ-001');
+  });
+
+  test('criteria under a repeated heading join the first section and never another REQ', () => {
+    const md = `${REAL}### REQ-002: Other (Must)\n\n- AC-002-1: other\n\n### REQ-001 More\n\n- AC-001-2: added later\n`;
+    const { requirements } = extractPrdContext(md);
+    expect(requirements['REQ-001'].acIds).toEqual(['AC-001-1', 'AC-001-2']);
+    expect(requirements['REQ-002'].acIds).toEqual(['AC-002-1']);
+  });
+
+  test('a heading-looking line inside a code fence is not a heading, in either grammar', () => {
+    const md = `${REAL}\`\`\`md\n### REQ-001 Example (Should)\n### REQ-009 (Must)\n- AC-009-1: example only\n\`\`\`\n\n~~~\n### REQ-008 (Must)\n~~~\n`;
+    const { requirements } = extractPrdContext(md);
+    expect(Object.keys(requirements)).toEqual(['REQ-001']);
+    expect(requirements['REQ-001'].title).toBe('Real (Must)');
+    expect(extractReqPriorities(md).map((r) => r.id)).toEqual(['REQ-001']);
+  });
+
+  test('a longer fence is closed only by a fence at least as long', () => {
+    const md = `${REAL}\`\`\`\`md\n\`\`\`\n### REQ-009 (Must)\n\`\`\`\`\n\n### REQ-002 (Must)\n`;
+    expect(Object.keys(extractPrdContext(md).requirements)).toEqual(['REQ-001', 'REQ-002']);
+  });
+
+  test.each([
+    ['a blockquote', '> ### REQ-009 (Must)'],
+    ['a table row', '| REQ-009 | (Must) |'],
+    ['a list item', '- REQ-009 (Must)'],
+    ['a deeper heading level', '##### REQ-009 (Must)'],
+    ['a sub-numbered id', '### REQ-9.1 (Must)'],
+    ['an id inside a longer word', '### REQ-9a (Must)'],
+  ])('%s is not a REQ heading: it opens no section and is not read as a REQ', (_name, line) => {
+    const md = `${REAL}${line}\n\n- AC-009-1: stays in the section above\n`;
+    expect(Object.keys(extractPrdContext(md).requirements)).toEqual(['REQ-001']);
+    expect(extractReqPriorities(md).map((r) => r.id)).toEqual(['REQ-001']);
+  });
+
+  test('trailing whitespace and CRLF line endings do not hide a Must REQ', () => {
+    const md = '### REQ-001: One (Must)  \r\n\r\n- AC-001-1: a\r\n\r\n### REQ-002 (Must)\t\r\n\r\n- AC-002-1: b\r\n';
+    expect(must(md)).toEqual(['REQ-001', 'REQ-002']);
+    const { requirements } = extractPrdContext(md);
+    expect(requirements['REQ-001'].acIds).toEqual(['AC-001-1']);
+    expect(requirements['REQ-002'].acIds).toEqual(['AC-002-1']);
+    expect(requirements['REQ-002'].title).toBe('(Must)');
+  });
+
+  test('an id in another case is read as the same id', () => {
+    const md = '### req-001: One (must)\n\n- AC-001-1: a\n';
+    expect(must(md)).toEqual(['REQ-001']);
+    expect(extractPrdContext(md).requirements['REQ-001'].acIds).toEqual(['AC-001-1']);
+  });
+});
+
