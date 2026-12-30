@@ -412,6 +412,21 @@ function actionName(uses) {
 }
 
 /**
+ * Flags that make an install or test command more lenient than the same command without them. An `equivalents` entry says
+ * a configured step covers a workflow step; that is only true when the configured command is at least as strict, so a
+ * configured command carrying one of these flags that the workflow step does not carry is NOT an equivalent (the gate
+ * would pass where hosted CI fails: `npm ci --legacy-peer-deps` for plain `npm ci`).
+ */
+const LAXER_FLAGS = ['--legacy-peer-deps', '--force', '--ignore-scripts', '--no-engine-strict', '--no-strict-ssl', '--omit=peer'];
+
+/** The laxer flags `localCmd` carries that `workflowRun` does not; [] when the local command is not laxer. */
+function laxerFlags(workflowRun, localCmd) {
+  const flags = (cmd) => new Set((String(cmd).match(/--[a-z][a-z-]*(?:=[^\s]+)?/gi) || []).map((f) => f.toLowerCase()));
+  const have = flags(workflowRun);
+  return [...flags(localCmd)].filter((f) => LAXER_FLAGS.includes(f) && !have.has(f));
+}
+
+/**
  * Pure: compare the REQUIRED steps of the approval-set workflow jobs with the
  * steps the runner actually runs.
  *
@@ -435,6 +450,7 @@ function findUnmirroredSteps({ workflows, approvalSet, runnable, equivalents = [
   const ignored = new Set(ignoredActions.map((a) => a.toLowerCase()));
   const byCmd = new Set(runnable.map((r) => normalizeCmd(r.cmd)));
   const byName = new Set(runnable.map((r) => r.name));
+  const cmdOf = new Map(runnable.map((r) => [r.name, r.cmd]));
   const unmirrored = [];
   const parsed = new Map(workflows.map((w) => [w.file, w.doc]));
 
@@ -458,12 +474,17 @@ function findUnmirroredSteps({ workflows, approvalSet, runnable, equivalents = [
         const eq = equivalents.find(
           (e) => isObject(e) && (e.workflowStep === label || (typeof step.run === 'string' && normalizeCmd(e.workflowStep) === normalizeCmd(step.run)))
         );
-        if (eq && byName.has(eq.runs)) continue;
+        const laxer = eq && byName.has(eq.runs) && typeof step.run === 'string' ? laxerFlags(step.run, cmdOf.get(eq.runs)) : [];
+        if (eq && byName.has(eq.runs) && laxer.length === 0) continue;
         unmirrored.push({
           workflow: wf.file,
           job: job.id,
           step: label,
-          reason: eq ? `equivalent step "${eq.runs}" is not in the configured step list` : 'no configured step mirrors it',
+          reason: !eq
+            ? 'no configured step mirrors it'
+            : laxer.length > 0
+              ? `equivalent step "${eq.runs}" runs a laxer command (${laxer.join(', ')}); an equivalent must be at least as strict as the workflow step`
+              : `equivalent step "${eq.runs}" is not in the configured step list`,
         });
       }
     }

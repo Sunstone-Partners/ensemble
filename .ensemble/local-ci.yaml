@@ -28,8 +28,9 @@ excluded: []
 # (whitespace-normalised) or an `equivalents` entry; a step whose text drifts becomes
 # unmirrored and fails the gate, never passes.
 steps:
-  # --legacy-peer-deps kept: plain npm ci is not yet proven on the gate's Node 22/24 legs; drop after test.yml
-  # (which now runs plain `npm ci`, see equivalents) passes on CI (br-e4f0y).
+  # `install` keeps --legacy-peer-deps because validate.yml's required job still runs `npm ci --legacy-peer-deps` and must match
+  # a trusted command exactly. test.yml's matrix job runs plain `npm ci` (br-e4f0y): the `install-plain` step at the end of
+  # this list runs exactly that, under every required Node version, so a peer-dependency conflict the flag hides fails the gate.
   - name: install
     cmd: npm ci --legacy-peer-deps
   - name: scripts-tests
@@ -79,13 +80,13 @@ steps:
       else
         echo "WARNING: packages/opencode/.claude-plugin/plugin.json not found"
       fi
+  - name: install-plain
+    cmd: npm ci
 
-# A workflow step covered by a differently-named ci:local step.
+# A workflow step covered by a differently-named ci:local step. An entry only counts when the configured command is at
+# least as strict as the workflow step: one that adds a laxer flag (--legacy-peer-deps, --force, ...) is refused
+# (packages/development/lib/local-ci-runner.js, LAXER_FLAGS), so `npm ci --legacy-peer-deps` can never stand in for `npm ci`.
 equivalents:
-  # test.yml's matrix job runs plain `npm ci` (br-e4f0y); ci:local's install step runs a superset (it also passes
-  # --legacy-peer-deps), so a clean plain-npm-ci step is covered by it. Only takes effect once this file is on the base ref.
-  - workflowStep: npm ci
-    runs: install
   # ci:local's generated-drift step runs `npm run generate` (and the other
   # generators) and fails on ANY git status difference: a superset of this step.
   - workflowStep: Check generated markdown is up to date
@@ -119,6 +120,7 @@ hosted_reuse:
     - reject-windows-invalid-filenames
     - check-package-json-consistency
     - validate-opencode-plugin-json
+    - install-plain
   extra_workflows:
     - file: .github/workflows/generated-drift.yml
       jobs:

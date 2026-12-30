@@ -398,6 +398,39 @@ jobs:
     expect(u[0].step).toBe('Lint');
   });
 
+  describe('an equivalent must be at least as strict as the workflow step (issue #826)', () => {
+    const run = (workflowRun, localCmd, extra = {}) =>
+      findUnmirroredSteps({
+        workflows: [{ file: 'w.yml', doc: { jobs: { j: { steps: [{ name: 'Install', run: workflowRun }] } } } }],
+        approvalSet: { workflows: [{ file: 'w.yml', jobs: [{ id: 'j' }] }] },
+        runnable: [{ name: 'install', cmd: localCmd }],
+        equivalents: [{ workflowStep: 'Install', runs: 'install' }],
+        ...extra,
+      });
+
+    test('`npm ci --legacy-peer-deps` is refused as the equivalent of plain `npm ci`, and the step is reported unmirrored', () => {
+      const u = run('npm ci', 'npm ci --legacy-peer-deps');
+      expect(u).toHaveLength(1);
+      expect(u[0].step).toBe('Install');
+      expect(u[0].reason).toMatch(/laxer command \(--legacy-peer-deps\)/);
+    });
+
+    test.each(['--force', '--ignore-scripts', '--no-engine-strict', '--omit=peer'])('a local command that adds %s is refused', (flag) => {
+      expect(run('npm ci', `npm ci ${flag}`)).toHaveLength(1);
+    });
+
+    test('a local command that is at least as strict is accepted: the same command, the same flag, or extra strictness', () => {
+      expect(run('npm ci', 'npm ci')).toEqual([]);
+      expect(run('npm ci --legacy-peer-deps', 'npm ci --legacy-peer-deps')).toEqual([]);
+      expect(run('npm ci --legacy-peer-deps', 'npm ci --legacy-peer-deps --foreground-scripts')).toEqual([]);
+      expect(run('npm ci', 'npm ci --foreground-scripts')).toEqual([]);
+    });
+
+    test('the same flag in an unrelated position is not a laxer flag when the workflow step also carries it', () => {
+      expect(run('npm ci --force', 'npm ci --force')).toEqual([]);
+    });
+  });
+
   test('a required job missing from the workflow fails closed', () => {
     const u = findUnmirroredSteps({
       workflows: [{ file: 'w.yml', doc: { jobs: {} } }],
@@ -457,8 +490,7 @@ describe("local-ci-runner: this repository's real approval set", () => {
   });
 
   test('dropping the generated-markdown equivalent makes that step unmirrored', () => {
-    // test.yml's plain `npm ci` install (br-e4f0y) is covered by an equivalent too, so dropping all equivalents frees both.
-    expect(unmirrored({ equivalents: [] })).toEqual(['Check generated markdown is up to date', 'Install dependencies']);
+    expect(unmirrored({ equivalents: [] })).toEqual(['Check generated markdown is up to date']);
 
   });
 
