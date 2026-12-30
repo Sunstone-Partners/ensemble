@@ -57,7 +57,8 @@ function defaultFetchItems(ctx) {
   const env = ctx.env || process.env;
   const missionName = env.ENSEMBLE_OPENRIG_MISSION || '';
   // `scope` names a mission, as it does for work-graph.ready; without it the project's current mission is planned.
-  return async (args) => makeBackend(env).allItems((args && args.scope) || missionName);
+  // `rig scope` runs in the caller's project directory (`ctx.cwd`), not the process's own, as the kata adapter module does.
+  return async (args) => makeBackend(env, undefined, ctx.cwd).allItems((args && args.scope) || missionName);
 }
 
 async function run(capability, args, ctx = {}) {
