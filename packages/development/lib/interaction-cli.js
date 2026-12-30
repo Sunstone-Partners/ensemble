@@ -231,9 +231,9 @@ async function ask(docPath, options = {}) {
       continue;
     }
     // `runId` was validated above (`isValidRunId`: no separators, no dots), so this stays inside `dir`.
-    const bodyFile = path.join(dir, `${runId}-${id}.md`);
-    // `wx` would refuse a leftover file of an interrupted run; the mode is applied at creation, before any content is written.
-    fs.rmSync(bodyFile, { force: true });
+    // A random suffix makes the name this call's own: two invocations sharing a `--run-id` never write, read or remove each
+    // other's file, so nothing is deleted before the create. `wx` refuses an existing file; the mode is applied at creation.
+    const bodyFile = path.join(dir, `${runId}-${id}-${crypto.randomBytes(4).toString('hex')}.md`);
     fs.writeFileSync(bodyFile, bodyFor(docPath, clarification), { mode: 0o600, flag: 'wx' });
     let result;
     try {

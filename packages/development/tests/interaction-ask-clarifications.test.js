@@ -177,10 +177,27 @@ posix('halt path with interaction: openrig-queue selected', () => {
   test('no body file is left behind when the adapter refuses the post, including after an earlier marker posted', () => {
     fs.writeFileSync(path.join(fakeDir, 'fail-create-after.json'), '1');
     runCli();
+    expect(creates().length).toBeGreaterThan(0);
     expect(leftovers()).toEqual([]);
     fs.writeFileSync(path.join(fakeDir, 'fail-create-after.json'), '0');
     runCli();
     expect(leftovers()).toEqual([]);
+  });
+
+  // review of PR #814 head a8cdfc55 (O8): the cleanup must only ever touch the command's own file
+  test('another invocation sharing the run id keeps its body file, and each post gets its own name', () => {
+    const dir = path.join(root, 'home', '.omp', 'ensemble-interaction');
+    fs.mkdirSync(dir, { recursive: true });
+    // a file a concurrent invocation with the same run id would be holding (any marker id, any suffix)
+    const theirs = [path.join(dir, 'run-1_a-0123456789ab-deadbeef.md'), path.join(dir, 'run-1_a-aaaaaaaaaaaa.md')];
+    for (const f of theirs) fs.writeFileSync(f, 'someone else');
+    const result = spawnSync(process.execPath, [CLI, 'ask-clarifications', doc, '--project-root', projectDir, '--command', 'create-prd', '--run-id', 'run-1_a'], { env: env(), encoding: 'utf8', timeout: 60000 });
+    expect(result.status).toBe(0);
+    expect(creates().length).toBeGreaterThan(0);
+    for (const f of theirs) expect(fs.readFileSync(f, 'utf8')).toBe('someone else');
+    const names = creates().map((c) => c.args[c.args.indexOf('--body-file') + 1]);
+    expect(new Set(names).size).toBe(names.length);
+    expect(fs.readdirSync(dir).sort()).toEqual(theirs.map((f) => path.basename(f)).sort());
   });
 
   test('a body file is written private to the user while it exists (mode 0600, directory 0700)', () => {
