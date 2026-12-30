@@ -172,13 +172,18 @@ describe('SKILL.md: each verb that "fails with" a code does, at the CLI entry (e
     expect(r.stderr).toMatch(/closed/);
   });
 
-  test('claiming a blocked slice is refused (INVALID_ARG); releasing a claim on a parked slice is not', () => {
+  test('claiming a blocked slice is refused (INVALID_ARG), and so is releasing one: neither would leave show reporting the status asked for', () => {
     const d = w.create('D');
     w.setSpec(d, 'status', 'parked-with-evidence');
-    const r = w.cli('set-status', { id: d, status: 'in_progress' });
-    expect(r.status).toBe(EXIT.INVALID_ARG);
-    expect(r.stderr).toMatch(/blocked/);
-    expect(w.cli('set-status', { id: d, status: 'open' }).status).toBe(0);
+    const sidecar = () => fs.readFileSync(path.join(w.sliceDir(d), 'tracker.json'), 'utf8');
+    const before = sidecar();
+    for (const status of ['in_progress', 'open']) {
+      const r = w.cli('set-status', { id: d, status });
+      expect(r.status).toBe(EXIT.INVALID_ARG);
+      expect(r.stderr).toMatch(/blocked/);
+      expect(r.stderr).toMatch(/status: parked-with-evidence/);
+    }
+    expect(sidecar()).toBe(before); // nothing written by either refusal
   });
 
   test('dep-add across missions is INVALID_ARG and writes nothing', () => {

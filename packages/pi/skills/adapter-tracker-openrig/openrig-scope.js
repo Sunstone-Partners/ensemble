@@ -248,8 +248,12 @@ function parseComments(progressMarkdown) {
  * table does not hold falls back to a substring rule: a word containing `done`, `ship` or `close` is finished, then a word
  * containing `block` or `park` is blocked, then `draft` or `pending` is a draft, and anything else is active. This function
  * applies the same rule in the same order, so `shipped-pending`, `close-pending`, `almost-done` and `closed-anything` are
- * finished here exactly as rig reads them, and `tests/openrig-adapter.test.js` checks it against the installed rig's own
- * `sliceStatusBucket` when rig is present. (The rig's table is the exact-word step; a word it lists is also caught by the
+ * finished here exactly as rig reads them. What checks that, and where: `tests/openrig-adapter.test.js` holds the rig's rule as a
+ * recorded table (`RIG_BUCKETS`) and tests this function against it, in every run. Whether the recorded table is still what a
+ * rig answers is checked against the installed rig's own `sliceStatusBucket` only in a run where `rig` is on PATH (the last
+ * `describeReal` block there; it is skipped otherwise, and `ENSEMBLE_REQUIRE_REAL_RIG=1` makes a missing rig a failure, which no
+ * workflow or `.ensemble/local-ci.yaml` step sets). Hosted CI does not install rig, so there the recorded table is all that checks
+ * it; the local gate runs the real-rig check only on a machine that has rig. (The rig's table is the exact-word step; a word it lists is also caught by the
  * substring rule except `promoted`, which is the one exact word kept here.) A slice whose `stage:` is one of the exits
  * `retired` or `superseded`, or that sits under `<mission>/closed/`, is closed too (`rig scope slice ls --state closed`).
  *
@@ -279,21 +283,32 @@ const CLOSED_STAGES = new Set(['retired', 'superseded']);
 const isOffered = (item) => item.status === 'open' && !item.unreadable;
 const isPlanned = (item) => item.status !== 'closed' && item.status !== 'blocked' && !item.unreadable;
 
-/** Normalized lifecycle status of a slice's frontmatter; `slicePath` is the slice directory when known. */
-function statusOf(frontmatter, slicePath) {
-  const status = String(frontmatter.status || '').toLowerCase().trim();
+/**
+ * Normalized lifecycle status of a slice's frontmatter, and WHERE it is held: `field` names what in the slice's own files
+ * decides it (`status: in-flight`, `ensemble_status: in_progress`, `stage: retired`, the `closed/` folder), or is null when
+ * nothing does and the slice is open. `statusOf` is the status alone; `set-status` uses `field` to say what a person has to change.
+ * `slicePath` is the slice directory when known.
+ */
+function statusHolder(frontmatter, slicePath) {
+  const raw = String(frontmatter.status || '').trim();
+  const status = raw.toLowerCase();
   const stage = String(frontmatter.stage || '').toLowerCase();
   // `rig scope` files a closed slice directly under a `closed/` folder; only that parent counts, never an ancestor.
   const inClosedDir = typeof slicePath === 'string' && path.basename(path.dirname(slicePath)) === 'closed';
-  if (CLOSED_EXACT.has(status) || CLOSED_SUBSTRINGS.some((word) => status.includes(word)) || CLOSED_STAGES.has(stage) || inClosedDir) return 'closed';
+  if (CLOSED_EXACT.has(status) || CLOSED_SUBSTRINGS.some((word) => status.includes(word))) return { status: 'closed', field: `status: ${raw}` };
+  if (CLOSED_STAGES.has(stage)) return { status: 'closed', field: `stage: ${String(frontmatter.stage).trim()}` };
+  if (inClosedDir) return { status: 'closed', field: 'the closed/ folder' };
   // rig scope's blocked bucket: `blocked`, `parked-with-evidence`, and any other word containing `block` or `park`.
   // Somebody has said this slice cannot move, so it is neither offered as ready work nor listed as open.
-  if (status.includes('block') || status.includes('park')) return 'blocked';
+  if (status.includes('block') || status.includes('park')) return { status: 'blocked', field: `status: ${raw}` };
   // rig scope's `in-flight` (active bucket): another seat is working it. A hand-authored `ensemble_status: in_progress` in the
   // frontmatter reads the same way; `set-status` itself records a claim in the slice's `tracker.json`, not in the frontmatter.
-  if (status === 'in-flight' || frontmatter.ensemble_status === 'in_progress') return 'in_progress';
-  return 'open';
+  if (status === 'in-flight') return { status: 'in_progress', field: `status: ${raw}` };
+  if (frontmatter.ensemble_status === 'in_progress') return { status: 'in_progress', field: 'ensemble_status: in_progress' };
+  return { status: 'open', field: null };
 }
+
+const statusOf = (frontmatter, slicePath) => statusHolder(frontmatter, slicePath).status;
 
 function toItem(slice, dependsOn, markdown, sidecar = {}) {
   const fm = slice.frontmatter || {};
@@ -635,6 +650,9 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
     const entry = findSlice(id);
     const note = [reason, commit ? `(commit ${commit})` : ''].filter(Boolean).join(' ');
     rig(['slice', 'close', entry.path, '--in-place', '--reason', closureReason(reason), ...(note ? ['--note', note] : [])]);
+    // Post-condition: `show` reads the slice as closed. rig said it closed it; check, so a close that did not take is never reported.
+    const after = readItem(entry).item.status;
+    if (after !== 'closed') throw new ScopeError(`rig closed '${id}' but it still reads as ${after}`);
     return { id, status: 'closed' };
   }
 
@@ -726,27 +744,50 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
     return { id: idList[0], label: labelList[0], ids: idList, labels: labelList };
   }
 
+  /**
+   * `tracker.set-status`. The contract: after it succeeds, `show` reports the status asked for (`closed`, `in_progress`, `open`;
+   * a blocked slice is reported as `in_progress` only by the runner's statusMap, never as `open`). Enforced, not assumed:
+   *   - `closed` is rig's own close, re-read afterwards (`close`);
+   *   - `in_progress` and `open` write only the claim marker in `tracker.json` (SPEC.md is never written: a plan-approved slice
+   *     locks it), so a slice whose frontmatter already decides its state keeps reading that way. The status the slice WOULD read
+   *     with the new marker is computed with the same `toItem`/`statusOf` path `show` uses BEFORE anything is written, and a
+   *     mismatch is `INVALID_ARG` naming the frontmatter field a person has to change; nothing is written. After the write the
+   *     slice is read back once more; if it still does not read as asked (somebody changed SPEC.md in between) the marker is
+   *     put back and the call fails.
+   */
   function setStatus(id, status) {
     need(id, 'an id is required');
     need(status, 'a status is required');
     const entry = findSlice(id);
     if (status === 'closed') return { ...close(id), owner: undefined };
-    const current = readItem(entry).item.status;
-    if (current === 'closed') {
-      throw new ScopeError(`'${id}' is closed and rig scope has no reopen verb`, 'INVALID_ARG');
-    }
-    if (current === 'blocked' && status === 'in_progress') {
-      // The claim is only a marker in tracker.json; the slice would keep reading as blocked, so a success reply would be untrue.
-      // Releasing (`open`) is allowed: it only removes the marker, and a seat that parked its own claimed slice must be able to.
-      throw new ScopeError(`'${id}' is blocked (rig scope's blocked bucket): tracker.set-status cannot claim it`, 'INVALID_ARG');
-    }
     if (status !== 'open' && status !== 'in_progress') throw new ScopeError(`unknown status '${status}'`, 'INVALID_ARG');
-    updateSidecar(entry.path, (doc) => {
+    const { item, slice } = readItem(entry);
+    const held = statusHolder(slice.frontmatter || {}, slice.path);
+    if (item.status === 'closed') {
+      throw new ScopeError(`'${id}' is closed (${held.field}) and rig scope has no reopen verb`, 'INVALID_ARG');
+    }
+    const marker = (doc) => {
       const next = { ...doc };
       if (status === 'in_progress') next.status = 'in_progress';
       else delete next.status;
       return next;
-    });
+    };
+    // What `show` would report once the marker is written: the same function, over the sidecar as it would then be.
+    const sidecar = readSidecar(entry.path);
+    const reports = toItem(slice, [], slice.readme, marker(sidecar)).status;
+    if (reports !== status) {
+      const claim = status === 'in_progress' ? 'claim' : 'release';
+      throw new ScopeError(
+        `'${id}' is ${held.status === 'blocked' ? 'blocked (rig scope\'s blocked bucket)' : held.status} because of \`${held.field}\` in its SPEC.md frontmatter: tracker.set-status only writes the claim marker in tracker.json and never SPEC.md, so it cannot ${claim} it (it would still read as ${reports}). A person changes \`${held.field.split(':')[0]}\` in SPEC.md`,
+        'INVALID_ARG',
+      );
+    }
+    updateSidecar(entry.path, marker);
+    const after = readItem(entry).item.status;
+    if (after !== status) {
+      updateSidecar(entry.path, () => sidecar);
+      throw new ScopeError(`'${id}' reads as ${after}, not ${status}, after the marker was written (its frontmatter changed meanwhile); the marker was put back`, 'INVALID_ARG');
+    }
     return { id, status };
   }
 
@@ -821,6 +862,7 @@ module.exports = {
   parseComments,
   section,
   statusOf,
+  statusHolder,
   isOffered,
   isPlanned,
   toItem,

@@ -157,8 +157,10 @@ describe('openrig backend: tracker capabilities', () => {
 // word containing `done`, `ship` or `close` as finished, so `shipped-pending`, `close-pending` and `almost-done` read as open here
 // and `ready()` could offer a finished slice. The reference is `sliceStatusBucket` in the installed rig (rig 0.8.5:
 // @openrig/cli daemon/dist/domain/slices/slice-indexer.js, the code `GET /api/slices` and `rig scope slice ls` use). RIG_BUCKETS is
-// its answer for each word, recorded from that function; the real-rig suite at the end of this file re-asks the installed rig for
-// every word here and for every combination of the fragments below, so the table cannot drift from the rig it names.
+// its answer for each word, recorded from that function. This file tests the adapter against the recorded table in every run. The
+// real-rig suite at the end of this file re-asks the installed rig for every word here and every combination of the fragments
+// below, but only in a run where `rig` is on PATH: it is skipped otherwise, hosted CI does not install rig, and
+// ENSEMBLE_REQUIRE_REAL_RIG=1 (which would make a missing rig fail) is set by no workflow or local-CI step.
 const RIG_BUCKETS = {
   done: 'done', shipped: 'done', promoted: 'done', closed: 'done', Closed: 'done', DONE: 'done', ' done ': 'done', ' promoted ': 'done',
   'closed-wontfix': 'closed', 'closed-deferred': 'closed', 'closed-superseded': 'closed', 'closed-stale': 'closed',
@@ -1234,13 +1236,17 @@ describe('a blocked or parked slice means the same at show, list, ready, plan an
     expect(fs.existsSync(path.join(slicePath(b, stuck), 'tracker.json'))).toBe(false);
   });
 
-  test('a seat that parks its own claimed slice can still release the claim, so it is offered again once unparked (review of 18689f0)', () => {
+  test('a seat that parks its own claimed slice cannot release the claim while it is parked (round 5 of #811: set-status open must leave show reporting open); once a person unparks it the release works and it is offered again', () => {
     const b = backend();
     const id = b.create('A').id;
     b.setStatus(id, 'in_progress');
     setSpecLine(b, id, 'status', 'parked-with-evidence');
-    expect(b.setStatus(id, 'open')).toEqual({ id, status: 'open' });
+    const marker = fs.readFileSync(path.join(slicePath(b, id), 'tracker.json'), 'utf8');
+    expect(() => b.setStatus(id, 'open')).toThrow(/status: parked-with-evidence/);
+    expect(fs.readFileSync(path.join(slicePath(b, id), 'tracker.json'), 'utf8')).toBe(marker); // nothing written by the refusal
     setSpecLine(b, id, 'status', 'placeholder');
+    expect(b.show(id).status).toBe('in_progress'); // the marker is still there
+    expect(b.setStatus(id, 'open')).toEqual({ id, status: 'open' });
     expect(b.show(id).status).toBe('open');
     expect(b.ready().items.map((i) => i.id)).toEqual([id]);
   });
