@@ -435,9 +435,12 @@ const PM_EXECUTABLES = new Set(['npm', 'npx', 'node', 'yarn', 'pnpm', 'bun']);
  * Flags a configured command may add. Each changes only what is printed or reported, never which checks run or whether they
  * pass: `--no-audit` and `--no-fund` skip the install-time advisory and funding notices (the repo's install steps use
  * neither today); `--no-update-notifier`, `--progress`/`--no-progress` and `--color`/`--no-color` are display only;
- * `--loglevel`, `--silent` and `--quiet` set how much is logged.
+ * `--loglevel` sets how much npm logs. `--quiet` and `--silent` are deliberately NOT here: on `eslint` `--quiet` stops warn-level
+ * rules from running at all (quietRuleFilter in eslint's lib/shared/translate-cli-options.js), so `eslint . --quiet
+ * --max-warnings=0` exits 0 where `eslint . --max-warnings=0` exits 1 (checked on eslint 10.11.0, issue #828), and nothing
+ * the repo configures needs either flag.
  */
-const NEUTRAL_FLAGS = new Set(['--no-audit', '--no-fund', '--no-update-notifier', '--progress', '--no-progress', '--color', '--no-color', '--loglevel', '--silent', '--quiet']);
+const NEUTRAL_FLAGS = new Set(['--no-audit', '--no-fund', '--no-update-notifier', '--progress', '--no-progress', '--color', '--no-color', '--loglevel']);
 
 /** Flags where a different value can be stricter, not just different. */
 const STRICTER_FLAGS = {
@@ -447,12 +450,27 @@ const STRICTER_FLAGS = {
   '--max-warnings': 'lower',
 };
 
+const ASSIGNMENT_RE = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
 const SHELL_OPENERS = new Set(['if', 'for', 'while', 'until', 'case']);
 const SHELL_CLOSERS = new Set(['fi', 'done', 'esac']);
 const SHELL_LEADERS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'time']);
+/**
+ * Words the shell treats specially in command position. In `parseShellCommand(cmd, { strict: true })` (the configured
+ * command) any of them there is a problem: the shell would negate, condition, loop, group or time the command that follows
+ * rather than just run it, so nothing is skipped or stripped.
+ */
+const RESERVED_WORDS = new Set([
+  '!', '{', '}', '[[', 'if', 'then', 'elif', 'else', 'fi', 'for', 'while', 'until', 'do', 'done', 'case', 'esac', 'select',
+  'function', 'time', 'coproc', 'in'
+]);
 
-/** Shell-style tokenisation: quotes, backslashes, `$(...)` and backticks kept inside a token, operators split into commands. */
-function parseShellCommand(cmd) {
+/**
+ * Shell-style tokenisation: quotes, backslashes, `$(...)` and backticks kept inside a token, operators split into commands.
+ * `strict` is for the configured command, which must be ONE simple command: every control operator (`&&`, `||`, `;`, `&`,
+ * `|`, parentheses, a second line) and every reserved word in command position is reported in `unsafe` rather than
+ * understood. Without it (the workflow step's text, which only says which commands are required) it splits on them.
+ */
+function parseShellCommand(cmd, { strict = false } = {}) {
   const text = String(cmd);
   const segments = [];
   const unsafe = [];
@@ -466,7 +484,12 @@ function parseShellCommand(cmd) {
       segments.push(tokens);
       if (SHELL_OPENERS.has(tokens[0])) depth += 1;
       if (SHELL_CLOSERS.has(tokens[0])) depth -= 1;
-      if (semicolon && depth <= 0) unsafe.push('a `;` outside an if/for/while block');
+      if (semicolon && depth <= 0 && !strict) unsafe.push('a `;` outside an if/for/while block');
+      if (strict) {
+        let k = 0;
+        while (k < tokens.length && ASSIGNMENT_RE.test(tokens[k])) k += 1;
+        if (k < tokens.length && RESERVED_WORDS.has(tokens[k])) unsafe.push(`the shell word \`${tokens[k]}\` in command position`);
+      }
     }
     tokens = [];
   };
@@ -512,8 +535,13 @@ function parseShellCommand(cmd) {
     } else if (/\s/.test(c)) {
       pushToken();
     } else if (c === ';') {
+      if (strict) unsafe.push('a `;`');
       endSegment(true);
+    } else if (strict && (c === '(' || c === ')')) {
+      unsafe.push('a parenthesis (subshell, grouping or process substitution)');
+      endSegment(false);
     } else if (c === '&' && text[i + 1] === '&') {
+      if (strict) unsafe.push('a `&&`');
       endSegment(false);
       i += 1;
     } else if (c === '&' && (text[i - 1] === '>' || text[i - 1] === '<')) {
@@ -530,15 +558,14 @@ function parseShellCommand(cmd) {
     }
   }
   endSegment(false);
-  return { segments, unsafe };
+  if (strict && segments.length > 1) unsafe.push('more than one command');
+  return { segments, unsafe: [...new Set(unsafe)] };
 }
 
-const ASSIGNMENT_RE = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
-
 /** One command's executable, environment assignments, positional arguments and flags; null for one that cannot be read. */
-function analyzeCommand(tokens) {
+function analyzeCommand(tokens, { skipLeaders = false } = {}) {
   let i = 0;
-  while (i < tokens.length && SHELL_LEADERS.has(tokens[i])) i += 1;
+  if (skipLeaders) while (i < tokens.length && SHELL_LEADERS.has(tokens[i])) i += 1;
   const env = {};
   const takeAssignments = () => {
     for (let m; i < tokens.length && (m = ASSIGNMENT_RE.exec(tokens[i])); i += 1) env[m[1]] = m[2];
@@ -570,6 +597,8 @@ function analyzeCommand(tokens) {
   return { exec, env, positionals, flags };
 }
 
+/** `--max-warnings` takes a count; a negative one means no limit in eslint (the loosest value), so only non-negative integers compare. */
+const isCount = (value) => /^\d+$/.test(value);
 const isExpanded = (token) => token.includes('$') || token.includes('`');
 
 /** Why `local` is not at least as strict as `workflow` (both from analyzeCommand); [] when it is. */
@@ -587,7 +616,7 @@ function commandProblems(workflow, local, workflowEnv) {
     } else if (JSON.stringify(had) !== JSON.stringify(values) && !NEUTRAL_FLAGS.has(name)) {
       const strict = STRICTER_FLAGS[name];
       const ok = strict === 'true' ? values.length === 1 && values[0] === 'true'
-        : strict === 'lower' ? values.length === 1 && had.length === 1 && Number(values[0]) <= Number(had[0])
+        : strict === 'lower' ? values.length === 1 && had.length === 1 && isCount(values[0]) && isCount(had[0]) && Number(values[0]) <= Number(had[0])
           : false;
       if (!ok) problems.push(`it sets ${name} to ${values.join(',')} where the workflow step has ${had.join(',')}`);
     }
@@ -613,8 +642,8 @@ function commandProblems(workflow, local, workflowEnv) {
  */
 function equivalenceProblems(workflowRun, localCmd, env = {}) {
   const wf = parseShellCommand(workflowRun);
-  const local = parseShellCommand(localCmd);
-  const wfCommands = wf.segments ? wf.segments.map(analyzeCommand).filter((c) => c && PM_EXECUTABLES.has(c.exec)) : [];
+  const local = parseShellCommand(localCmd, { strict: true });
+  const wfCommands = wf.segments ? wf.segments.map((t) => analyzeCommand(t, { skipLeaders: true })).filter((c) => c && PM_EXECUTABLES.has(c.exec)) : [];
   // Nothing to compare mechanically (git, echo, a shell test): the equivalence is the config author's declaration.
   if (wf.error || wfCommands.length === 0) return [];
   if (local.error) return [`the command cannot be read (${local.error})`];

@@ -82,16 +82,22 @@ steps:
       fi
   - name: install-plain
     cmd: npm ci
+  # validate.yml's "Check generated markdown is up to date" runs `npm run generate` and then a `git diff`. An `equivalents` entry
+  # must name ONE simple command (no `&&`, `if`, `;`: the runner refuses any compound command, issue #828), so the package-manager
+  # half is this single step; the `git diff` half is checked by `generated-drift` above, which fails on any git status change.
+  - name: generate-markdown
+    cmd: npm run generate
 
 # A workflow step covered by a differently-named ci:local step. An entry only counts when the configured command is at
 # least as strict as the workflow step, judged token by token and default-deny (packages/development/lib/local-ci-runner.js,
-# equivalenceProblems): an extra flag, argument or env assignment, a dropped strict flag, or a `||`/pipe that can hide a
-# failure is refused, so `npm ci --legacy-peer-deps` (or `-f`, `--omit peer`, `npm_config_*=`) can never stand in for `npm ci`.
+# equivalenceProblems): the configured command must be exactly one simple command (a control operator or a shell word such as
+# `!`, `if`, `while`, `&&`, `||`, `;`, a pipe or `$(...)` is refused, never skipped), and an extra flag, argument or env
+# assignment or a dropped strict flag is refused, so `npm ci --legacy-peer-deps` (or `-f`, `--omit peer`, `npm_config_*=`)
+# can never stand in for `npm ci`.
 equivalents:
-  # ci:local's generated-drift step runs `npm run generate` (and the other
-  # generators) and fails on ANY git status difference: a superset of this step.
+  # `generate-markdown` runs the same `npm run generate` as this step; the drift check on its result is `generated-drift`.
   - workflowStep: Check generated markdown is up to date
-    runs: generated-drift
+    runs: generate-markdown
 
 # Steps that cannot run locally. Recorded, never silently skipped.
 excluded_steps:
@@ -122,6 +128,7 @@ hosted_reuse:
     - check-package-json-consistency
     - validate-opencode-plugin-json
     - install-plain
+    - generate-markdown
   extra_workflows:
     - file: .github/workflows/generated-drift.yml
       jobs:

@@ -1,0 +1,225 @@
+'use strict';
+
+/**
+ * Issue #828 (PR #823), rounds 2 and 3: the configured command of an `equivalents` entry must be exactly ONE simple
+ * command. Two rounds of skipping shell constructs (`!`, `if`, `while`, `&&` ...) each missed another, so nothing is
+ * skipped: a control operator or a reserved word anywhere in command position is a refusal, and the token comparison runs on
+ * what is left. These tests go through findUnmirroredSteps, the public entry, as the gate does.
+ */
+
+const { findUnmirroredSteps } = require('../lib/local-ci-runner');
+
+function reasonsFor(workflowRun, localCmd, stepEnv) {
+  return findUnmirroredSteps({
+    workflows: [{ file: 'w.yml', doc: { jobs: { j: { steps: [{ name: 'Step', run: workflowRun, ...(stepEnv ? { env: stepEnv } : {}) }] } } } }],
+    approvalSet: { workflows: [{ file: 'w.yml', jobs: [{ id: 'j' }] }] },
+    runnable: [{ name: 'local', cmd: localCmd }],
+    equivalents: [{ workflowStep: 'Step', runs: 'local' }],
+  }).map((u) => u.reason);
+}
+const refused = (wf, local, env) => reasonsFor(wf, local, env).length === 1;
+const accepted = (wf, local, env) => reasonsFor(wf, local, env).length === 0;
+
+describe('the configured command of an equivalent is one simple command (issue #828, round 2)', () => {
+  // Findings 1, 2 and 5 of the review, each form named there, plus the neighbours of each.
+  test.each([
+    ['! negation (exits 0 when npm ci fails)', '! npm ci'],
+    ['if with the command as the condition', 'if npm ci; then echo ok; fi'],
+    ['if that never runs the command', 'if false; then npm ci; fi'],
+    ['while', 'while npm ci; do :; done'],
+    ['until', 'until npm ci; do :; done'],
+    ['&& after a failing command', 'false && npm ci'],
+    ['&& before a failing command', 'npm ci && false'],
+    ['|| that swallows the failure', 'npm ci || true'],
+    ['a ; that ignores the status', 'npm ci; true'],
+    ['a ; before the command', 'true; npm ci'],
+    ['a pipe', 'npm ci | cat'],
+    ['a background &', 'npm ci &'],
+    ['a newline-separated pair', 'true\nnpm ci'],
+    ['a newline-separated pair, command first', 'npm ci\ntrue'],
+    ['time', 'time npm ci'],
+    ['a brace group', '{ npm ci; }'],
+    ['a subshell', '( npm ci )'],
+    ['a subshell without spaces', '(npm ci)'],
+    ['a command substitution', '$(npm ci)'],
+    ['a command substitution as the command', 'echo $(npm ci)'],
+    ['backticks', '`npm ci`'],
+    ['exec as a wrapper', 'exec npm ci'],
+    ['command as a wrapper', 'command npm ci'],
+    ['nohup as a wrapper', 'nohup npm ci'],
+    ['a [[ test', '[[ -f x ]] && npm ci'],
+    ['a for loop', 'for i in 1; do npm ci; done'],
+    ['a case', 'case x in x) npm ci;; esac'],
+    ['a function definition', 'function f { npm ci; }; f'],
+    ['coproc', 'coproc npm ci'],
+    ['then as the leader', 'then npm ci'],
+    ['else as the leader', 'else npm ci'],
+    ['do as the leader', 'do npm ci'],
+    ['! after an env assignment', 'A=b ! npm ci'],
+    ['a trailing &&', 'npm ci &&'],
+    ['a trailing ;', 'npm ci;'],
+    ['a trailing |', 'npm ci |'],
+    ['a process substitution', 'npm ci <(true)'],
+    ['two commands joined by &&', 'npm ci && npm ci'],
+  ])('%s is refused', (_name, local) => {
+    expect(refused('npm ci', local)).toBe(true);
+  });
+
+  test('the reason names the construct, so the author knows what to change', () => {
+    expect(reasonsFor('npm ci', '! npm ci')[0]).toMatch(/shell word `!` in command position/);
+    expect(reasonsFor('npm ci', 'false && npm ci')[0]).toMatch(/`&&`/);
+    expect(reasonsFor('npm ci', 'npm ci | cat')[0]).toMatch(/pipe/);
+    expect(reasonsFor('npm ci', 'true\nnpm ci')[0]).toMatch(/more than one command/);
+  });
+
+  // A reserved word only counts in command position.
+  test('a reserved word as an argument is not a shell word', () => {
+    expect(accepted('npm run build if', 'npm run build if')).toBe(true);
+    expect(accepted('npm run build done', 'npm run build done')).toBe(true);
+    expect(accepted('npm run x !', 'npm run x !')).toBe(true);
+    // and it still has to match the workflow step's arguments
+    expect(refused('npm run build', 'npm run build if')).toBe(true);
+  });
+
+  test('a reserved word in command position after an env assignment is still refused', () => {
+    expect(refused('npm ci', 'A=b if npm ci; then :; fi')).toBe(true);
+  });
+
+  test('a quoted operator is data, not an operator', () => {
+    expect(accepted("npm run 'a&&b'", "npm run 'a&&b'")).toBe(true);
+    expect(accepted('npm run "a;b"', 'npm run "a;b"')).toBe(true);
+    expect(refused('npm run a', 'npm run "a;b"')).toBe(true);
+  });
+
+  test.each([
+    ['the identical command', 'npm ci', 'npm ci'],
+    ['other spacing and a trailing newline', 'npm   ci', 'npm\tci\n'],
+    ['a trailing comment', 'npm ci', 'npm ci # the install'],
+    ['a neutral extra flag', 'npm ci', 'npm ci --no-audit --no-fund'],
+    ['a stricter flag value', 'npx eslint . --max-warnings=5', 'npx eslint . --max-warnings=0'],
+    ['a stricter added flag', 'npm ci', 'npm ci --engine-strict'],
+    ['the workflow step\'s own env assignment', 'CI=1 npm ci', 'CI=1 npm ci'],
+    ['the same env through env', 'CI=1 npm ci', 'env CI=1 npm ci'],
+  ])('%s is accepted', (_name, wf, local) => {
+    expect(accepted(wf, local)).toBe(true);
+  });
+
+  // Finding 3: eslint treats a negative --max-warnings as no limit.
+  test.each([
+    ['a negative value', 'npx eslint . --max-warnings=0', 'npx eslint . --max-warnings=-1'],
+    ['a large negative value', 'npx eslint . --max-warnings=0', 'npx eslint . --max-warnings=-100'],
+    ['a negative value against a limit of 5', 'npx eslint . --max-warnings=5', 'npx eslint . --max-warnings=-1'],
+    ['a non-numeric value', 'npx eslint . --max-warnings=0', 'npx eslint . --max-warnings=none'],
+    ['an empty value', 'npx eslint . --max-warnings=0', 'npx eslint . --max-warnings='],
+    ['a fractional value', 'npx eslint . --max-warnings=1', 'npx eslint . --max-warnings=0.5'],
+    ['an exponent', 'npx eslint . --max-warnings=1', 'npx eslint . --max-warnings=1e0'],
+    ['a hex value', 'npx eslint . --max-warnings=1', 'npx eslint . --max-warnings=0x0'],
+    ['a space-separated value (an extra argument)', 'npx eslint . --max-warnings=0', 'npx eslint . --max-warnings -1'],
+    ['a negative value added where the workflow has none', 'npx eslint .', 'npx eslint . --max-warnings=-1'],
+    ['a looser value', 'npx eslint . --max-warnings=0', 'npx eslint . --max-warnings=1'],
+    ['a workflow step that itself has a negative limit', 'npx eslint . --max-warnings=-1', 'npx eslint . --max-warnings=-2'],
+  ])('--max-warnings with %s is refused', (_name, wf, local) => {
+    expect(refused(wf, local)).toBe(true);
+  });
+
+  test('--max-warnings=0 and a lower non-negative value are accepted', () => {
+    expect(accepted('npx eslint . --max-warnings=3', 'npx eslint . --max-warnings=0')).toBe(true);
+    expect(accepted('npx eslint . --max-warnings=0', 'npx eslint . --max-warnings=0')).toBe(true);
+  });
+
+  // Finding 4 (disputed): on eslint 10.11.0 `--quiet` stops warn-level rules running, so `--quiet --max-warnings=0` passes
+  // where `--max-warnings=0` fails (evidence in the resolution of the queue row and in the comment on #828).
+  test.each(['--quiet', '--silent'])('%s is not a neutral flag on any compared command', (flag) => {
+    expect(refused('npx eslint . --max-warnings=0', `npx eslint . --max-warnings=0 ${flag}`)).toBe(true);
+    expect(refused('npm ci', `npm ci ${flag}`)).toBe(true);
+    expect(refused('npx eslint . --max-warnings=0', `npx eslint . ${flag} --max-warnings=0`)).toBe(true);
+  });
+
+  test('a workflow step that itself passes --quiet is matched like any other flag', () => {
+    expect(accepted('npx eslint . --quiet', 'npx eslint . --quiet')).toBe(true);
+    expect(refused('npx eslint . --quiet', 'npx eslint .')).toBe(true);
+  });
+});
+
+/**
+ * Three rounds each found a shell construct the parser did not know, so enumerating cases is not enough: build commands from
+ * a vocabulary of shell leaders, operators, wrappers and trailers around `npm ci` and assert that anything that is not a single
+ * plain `npm ci` (with only neutral flags) is refused. The oracle is a regular expression written independently of the parser.
+ */
+describe('a seeded generator: anything that is not one plain `npm ci` is refused', () => {
+  const LEADERS = ['', '', '!', 'if', 'then', 'else', 'elif', 'do', 'while', 'until', '{', '(', 'time', 'exec', 'command', 'builtin', 'nohup', 'sudo', 'env', 'coproc', 'function', 'for', 'case', '[[', 'select', 'A=b', 'CI=1', 'npx', 'sh -c', 'xargs', 'FOO=1 !', 'A=b if', '"npm ci" #'];
+  const OPERATORS = ['&&', '||', ';', '&', '|', '\n', ';\n', ' &&\n', '|&', ';;'];
+  const OTHERS = ['false', 'true', 'echo hi', 'npm ci', 'exit 0', 'npm test', ':', 'cd x', 'git diff'];
+  const TRAILERS = ['', '', '; fi', '; done', '; }', ')', '; then echo ok; fi', '| cat', '|| true', '&& true', '&', '; true', '\n', '  ', ' # note', ' --no-audit', ' --no-fund', ' --force', ' -f', ' --quiet', ' 2>&1', ' > /dev/null', ' $(true)', ' `true`'];
+  const SPACES = [' ', ' ', ' ', '  ', '\t'];
+
+  // mulberry32: a fixed seed, so a failure is the same failure next run
+  function rng(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  const pick = (r, list) => list[Math.floor(r() * list.length)];
+
+  // What a single plain `npm ci` with only the neutral flags looks like. Independent of the parser under test.
+  // (`env` with no assignments and no option runs the command unchanged, which the comparison accepts.)
+  const PLAIN = /^[ \t]*(env[ \t]+)?npm[ \t]+ci([ \t]+--no-audit|[ \t]+--no-fund)*[ \t]*(#[^\n]*)?\n?[ \t]*$/;
+
+  function generate(r) {
+    const shape = Math.floor(r() * 5);
+    const sp = () => pick(r, SPACES);
+    const leader = pick(r, LEADERS);
+    const lead = leader ? leader + sp() : '';
+    if (shape === 0) return `${lead}npm${sp()}ci${pick(r, TRAILERS)}`;
+    if (shape === 1) return `${pick(r, OTHERS)}${sp()}${pick(r, OPERATORS)}${sp()}${lead}npm${sp()}ci${pick(r, TRAILERS)}`;
+    if (shape === 2) return `${lead}npm${sp()}ci${sp()}${pick(r, OPERATORS)}${sp()}${pick(r, OTHERS)}${pick(r, TRAILERS)}`;
+    if (shape === 4) return `${pick(r, ['', 'env '])}npm${sp()}ci${pick(r, ['', '', ' --no-audit', ' --no-fund', ' --no-audit --no-fund', '\n', ' # c', ' --force'])}`;
+    return `${pick(r, OTHERS)}${sp()}${pick(r, OPERATORS)}${sp()}${lead}npm${sp()}ci${sp()}${pick(r, OPERATORS)}${sp()}${pick(r, OTHERS)}${pick(r, TRAILERS)}`;
+  }
+
+  test('2,000 seeded commands: accepted exactly when the independent oracle says they are one plain npm ci', () => {
+    const r = rng(828);
+    const wrongly = [];
+    let plain = 0;
+    for (let i = 0; i < 2000; i++) {
+      const cmd = generate(r);
+      const should = PLAIN.test(cmd);
+      if (should) plain += 1;
+      if (accepted('npm ci', cmd) !== should) wrongly.push(JSON.stringify(cmd));
+    }
+    expect(wrongly).toEqual([]);
+    expect(plain).toBeGreaterThan(100); // the generator does produce acceptable commands, so "refused" is not vacuous
+  });
+
+  test('every leader, operator and trailer on its own, in every position, is refused', () => {
+    const wrongly = [];
+    for (const leader of LEADERS.filter(Boolean)) {
+      for (const cmd of [`${leader} npm ci`, `${leader} npm ci; fi`, `A=b ${leader} npm ci`]) {
+        if (PLAIN.test(cmd)) continue;
+        if (!refused('npm ci', cmd)) wrongly.push(JSON.stringify(cmd));
+      }
+    }
+    for (const op of OPERATORS) {
+      for (const other of OTHERS) {
+        for (const cmd of [`${other} ${op} npm ci`, `npm ci ${op} ${other}`]) {
+          if (!refused('npm ci', cmd)) wrongly.push(JSON.stringify(cmd));
+        }
+      }
+    }
+    expect(wrongly).toEqual([]);
+  });
+
+  test('the oracle itself accepts the plain forms and refuses their neighbours, so it cannot agree by accident', () => {
+    expect(PLAIN.test('npm ci')).toBe(true);
+    expect(PLAIN.test('npm   ci --no-audit\n')).toBe(true);
+    expect(PLAIN.test('! npm ci')).toBe(false);
+    expect(PLAIN.test('npm ci --force')).toBe(false);
+    expect(PLAIN.test('npm ci && true')).toBe(false);
+    expect(PLAIN.test('true\nnpm ci')).toBe(false);
+  });
+});

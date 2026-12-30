@@ -456,6 +456,9 @@ jobs:
       ['an unterminated quote', 'npm ci "--x'],
       ['an empty command', ''],
       ['a laxer copy next to a strict one that is skipped', 'npm ci --force || npm ci'],
+      ['the right command inside a longer one (a compound command is never compared)', 'npm run build && npm ci && npm test'],
+      ['--quiet, which stops eslint running warn rules', 'npm ci --quiet'],
+      ['--silent', 'npm ci --silent'],
     ])('a local command with %s is refused', (_name, localCmd) => {
       expect(run('npm ci', localCmd)).toHaveLength(1);
     });
@@ -487,12 +490,10 @@ jobs:
       ['the same flags in another order', 'npm ci --force --omit=dev', 'npm ci --omit=dev --force'],
       ['an allowlisted neutral flag: --no-audit --no-fund', 'npm ci', 'npm ci --no-audit --no-fund'],
       ['an allowlisted neutral flag: --loglevel=error', 'npm ci', 'npm ci --loglevel=error'],
-      ['an allowlisted neutral flag: --silent', 'npm ci', 'npm ci --silent'],
       ['a neutral flag the workflow has and the local command drops', 'npm ci --no-audit', 'npm ci'],
       ['an added stricter flag', 'npm ci', 'npm ci --engine-strict'],
       ['a stricter value of a known flag', 'npm ci --engine-strict=false', 'npm ci --engine-strict'],
       ['a lower numeric limit', 'npx eslint . --max-warnings=5', 'npx eslint . --max-warnings=0'],
-      ['the same command inside a longer one', 'npm ci', 'npm run build && npm ci && npm test'],
       ['the same command with a quoted argument', 'npm run generate', "npm run 'generate'"],
       ['the same env prefix', 'npm_config_engine_strict=true npm ci', 'npm_config_engine_strict=true npm ci'],
       ['the same env through an env wrapper', 'npm_config_engine_strict=true npm ci', 'env npm_config_engine_strict=true npm ci'],
@@ -518,8 +519,9 @@ jobs:
 
     test('a laxer command is still refused when the workflow step is several commands', () => {
       const wf = 'npm run generate\ngit diff --exit-code || { echo stale; exit 1; }';
-      expect(run(wf, 'npm run generate --foo && git status --porcelain')).toHaveLength(1);
-      expect(run(wf, 'npm run build && npm run generate && if [ -n "$(git status --porcelain)" ]; then exit 1; fi')).toEqual([]);
+      expect(run(wf, 'npm run generate --foo')).toHaveLength(1);
+      expect(run(wf, 'npm run generate')).toEqual([]);
+      expect(run(wf, 'npm run build && npm run generate && if [ -n "$(git status --porcelain)" ]; then exit 1; fi')).toHaveLength(1);
     });
   });
 
