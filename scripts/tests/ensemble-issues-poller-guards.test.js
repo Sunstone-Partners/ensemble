@@ -414,7 +414,8 @@ describe('permission fragment (modelled matching)', () => {
     expect(fragment.permissions.allow).not.toContain('Write');
     expect(fragment.permissions.allow).toEqual(expect.arrayContaining(['Edit(*)', 'Write(*)']));
     expect(fragment.permissions.blockWritesOutsideWorkingDirectories).toBe(true);
-    expect(fragment.permissions.blockReadsOutsideWorkingDirectories).toBe(true);
+    // not blockReadsOutsideWorkingDirectories: no allow rule gets past it, and the skills read their reference files from the plugin directory
+    expect(fragment.permissions.blockReadsOutsideWorkingDirectories).toBeUndefined();
     expect(fragment.permissions.defaultMode).toBe('dontAsk');
   });
 
@@ -424,6 +425,7 @@ describe('permission fragment (modelled matching)', () => {
       'gh issue close 1 --repo a/b', 'gh issue close 1 -R a/b', 'gh pr close 1 --repo a/b', 'gh pr close 1 --delete-branch', 'gh pr close 1 -d',
       'gh issue close 1 --comment "$(cat /etc/hosts)"', 'gh issue close 1 --comment "$HOME"', 'gh pr comment 1 --body `id`',
       'gh pr create --body-file x --title t', 'gh pr create --repo a/b --title t',
+      'gh issue close https://github.com/a/b/issues/1', 'gh pr close https://github.com/a/b/pull/1', 'gh pr comment https://github.com/a/b/pull/1 --body x',
     ])('refused: %s', (c) => expect(['deny', 'not-allowed']).toContain(verdict(c)));
     test('the plain forms the role uses are allowed', () => {
       for (const c of ['gh issue close 1 --comment "cannot reproduce: ran the steps, the build passes"', 'gh pr comment 1 --body "wrong base"', 'gh pr close 1', 'gh pr view 1 --repo Sunstone-Partners/ensemble --json baseRefName --jq .baseRefName']) expect(verdict(c)).toBe('allow');
@@ -481,6 +483,8 @@ describe('permission fragment (modelled matching)', () => {
 // run in a throwaway git repository on `dev` that holds copies of them (they check the checkout they live in).
 // ---------------------------------------------------------------------------------------------------------------------
 describe('trust-check.js and pr-handles-issue.js as commands', () => {
+  // each case starts a git repository and two or three processes; under the gate's load the default 5 s is too tight
+  jest.setTimeout(60000);
   const BIN = path.join(ROOT, 'rigs/ensemble-issues/bin');
   const sh = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
   const made = [];
@@ -510,6 +514,14 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
     return spawnSync('node', [path.join(fx.bin, script), ...args], {
       cwd: fx.dir, encoding: 'utf8', env: { ...process.env, GH_SCENARIO: file, PATH: pathEnv === undefined ? `${fx.stub}${path.delimiter}${process.env.PATH}` : pathEnv },
     });
+  };
+  // a PATH that holds `node` and `git` and nothing else, so a real gh on the machine can never answer
+  const noGh = (fx) => {
+    const d = path.join(fx.dir, 'nogh');
+    fs.mkdirSync(d);
+    fs.symlinkSync(process.execPath, path.join(d, 'node'));
+    fs.symlinkSync(spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim(), path.join(d, 'git'));
+    return d;
   };
   const oneJsonLine = (r) => {
     const lines = r.stdout.split('\n').filter(Boolean);
@@ -552,7 +564,7 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
     });
     test('gh not installed: exit 1, handled false', () => {
       const fx = fixture();
-      const r = run(fx, 'pr-handles-issue.js', ['9'], [], { path: path.dirname(process.execPath) });
+      const r = run(fx, 'pr-handles-issue.js', ['9'], [], { path: noGh(fx) });
       expect(r.status).toBe(1);
       expect(oneJsonLine(r).handled).toBe(false);
     });
@@ -623,7 +635,8 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
       expect(out.reason).toMatch(/check failed|not open|no darkship/);
     });
     test('gh not installed: exit 1, trusted false', () => {
-      const r = run(fixture(), 'trust-check.js', ['9'], [], { path: path.dirname(process.execPath) });
+      const fx = fixture();
+      const r = run(fx, 'trust-check.js', ['9'], [], { path: noGh(fx) });
       expect(r.status).toBe(1);
       expect(oneJsonLine(r).trusted).toBe(false);
     });

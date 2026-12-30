@@ -81,7 +81,7 @@ The workflow cuts its fix branch in your own checkout (`workflow.branch-create` 
 cycle, you are on a fix branch. The three guard scripts run from the working tree and
 `trust-check.js` and `pr-handles-issue.js` refuse to run from any branch but `dev`
 (`bin/guard-checkout.js`), so: when a run has finished (its PR exists, or you stopped it),
-run `git status --porcelain`; if it prints nothing, `git checkout dev`. If it prints
+run `git status --porcelain`; if it prints nothing, `git fetch origin dev` and `git checkout -B dev origin/dev`. If it prints
 something, say what, and do not discard it. To resume a run that is parked on a fix branch,
 run the trust check from `dev` first (`git checkout dev`, which carries uncommitted changes
 across when they do not conflict), then `git checkout` the fix branch again. I chose a
@@ -121,9 +121,17 @@ poll cycle. A cycle may take a long time; do the whole thing before stopping.
 
 ### 0. Be on `dev`
 
-Start every cycle with `git checkout dev` when `git status --porcelain` prints nothing (see
-above for what to do when it does not). The trust and PR checks below fail closed on any
-other branch.
+Start every cycle with `git fetch origin dev` and, when `git status --porcelain` prints
+nothing (see above for what to do when it does not), `git checkout -B dev origin/dev`: it puts
+`dev` on the current tip, which matters because the fix branch is cut from wherever HEAD is.
+The trust and PR checks below fail closed on any other branch.
+
+Run every repository CLI by its repository-relative path from the clone root, for example
+`node packages/development/lib/toolchain-cli.js run ...`, even where a skill writes
+`node "$TOOLCHAIN_CLI" ...` or resolves the tool to an absolute path (the second tier of
+`tool-path-resolution` is exactly this relative path, and your working directory is the clone
+root). The permission rules match the command text, so an unexpanded variable or an absolute
+path is refused and the run halts.
 
 ### 1. Resume the active run, if there is one
 
