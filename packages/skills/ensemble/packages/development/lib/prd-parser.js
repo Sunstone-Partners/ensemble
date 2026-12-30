@@ -38,27 +38,45 @@
  */
 
 /**
- * Tracks fenced code blocks (``` or ~~~, up to 3 spaces of indent) so a heading-looking line inside one (an example in the
- * PRD, a quoted template) is never read as a REQ heading. Returns true for the fence lines themselves and for every line
- * inside a fence. Closing needs the same character and at least the opening length, as in CommonMark.
+ * Tracks fenced code blocks (``` or ~~~, with or without an info string) so a heading, criterion or priority line inside
+ * one (an example in the PRD, a quoted template) is never read as real. Returns true for the fence lines themselves and for
+ * every line inside a fence. Closing needs the same character and at least the opening length, as in CommonMark. A fence is
+ * recognised up to three spaces in, or at any indent inside a list item, and after blockquote or list markers
+ * ("> ```", "- ```"); a fence opened in a blockquote ends when the quote does; one never closed runs to the end of the text.
  */
 function makeFenceTracker() {
   let open = null;
-  return (line) => {
-    const m = line.match(/^ {0,3}(`{3,}|~{3,})/);
+  let inList = false;
+  return (raw) => {
+    const indent = raw.match(/^[ \t]*/)[0].replace(/\t/g, '    ').length;
+    if (raw.trim() !== '' && indent === 0) inList = LIST_MARKER_RE.test(raw);
+    const quoted = BLOCKQUOTE_RE.test(raw);
+    let body = raw;
+    while (BLOCKQUOTE_RE.test(body)) body = body.replace(BLOCKQUOTE_RE, '');
+    const marker = body.match(LIST_MARKER_RE);
+    const listed = marker !== null || (inList && indent > 0);
+    body = body.replace(LIST_MARKER_RE, '');
+    if (open && open.quoted && !quoted) open = null;
+    const lead = body.match(/^ */)[0].length;
+    const fenceOk = listed || lead <= 3;
     if (open) {
-      if (m && m[1][0] === open.ch && m[1].length >= open.len && /^ {0,3}[`~]+\s*$/.test(line)) open = null;
+      const m = body.trim().match(/^(`{3,}|~{3,})$/);
+      if (m && m[1][0] === open.ch && m[1].length >= open.len) open = null;
       return true;
     }
-    if (m) {
-      open = { ch: m[1][0], len: m[1].length };
+    const m = body.trim().match(/^(`{3,}|~{3,})(.*)$/);
+    if (m && fenceOk && !(m[1][0] === '`' && m[2].includes('`'))) {
+      open = { ch: m[1][0], len: m[1].length, quoted };
       return true;
     }
     return false;
   };
 }
 
-// One REQ heading grammar for the section boundary here and the priority scan below (REQ_PRIORITY_HEADING_RE): `REQ-NNN`
+const BLOCKQUOTE_RE = /^ {0,3}>\s?/;
+const LIST_MARKER_RE = /^\s*(?:[-*+]|\d{1,9}[.)])\s+/;
+
+// One REQ heading grammar for the section boundary and the priority scan (scanPrd): `REQ-NNN`
 // then an optional `:`/dash separator and a title, so "### REQ-1: T", "### REQ-1 - T", "### REQ-1 (Must)" and "### REQ-1 T" all
 // start a section. A heading that only the priority scan accepted used to leave its REQ without a section.
 const REQ_RE = /^#{1,4}\s+(REQ-\d+)(?!\w|\.\d)\s*(?:[—–-]|:)?\s*(.*)/i;
@@ -89,9 +107,9 @@ const AC_RE = /^\s*(?:[-*+]\s+)?(?:\*\*)?(AC-\d+-\d+):?(?:\*\*)?:?\s*(.+)/i;
 // as informational-only, so the Must/Should coverage gate never fired and the
 // skill reported a clean 0-gap pass on a PRD it had not checked.
 
-// Same id/separator/title grammar as REQ_RE, at H3-H4 only (a legacy "# REQ-NNN — Title" heading is deliberately not a priority
-// heading), so a REQ found here always has a section there.
-const REQ_PRIORITY_HEADING_RE = /^#{3,4}\s+(REQ-\d+)(?!\w|\.\d)\s*(?:[—–-]|:)?\s*(.*)$/i;
+// The priority scan reads the same headings as REQ_RE, at H3-H4 only (a legacy "# REQ-NNN — Title" heading is deliberately not a
+// priority heading), so a REQ found here always has a section there.
+const REQ_PRIORITY_MIN_LEVEL = 3;
 const REQ_PRIORITY_SCOPE_END_RE = /^#{1,4}\s+/;
 const REQ_PRIORITY_LINE_RE = /\*\*Priority:\*\*\s*(Must|Should|Could|Won'?t)/i;
 // A priority tag is bracketed AND at end of the heading (a "[RISK: ...]" or
@@ -118,59 +136,80 @@ function normalizeMoscowTag(raw) {
 }
 
 /**
+ * The one pass both public functions read, so they cannot disagree about which headings are REQs, which heading of an id
+ * counts, or where a section runs. Fenced lines are kept in a section's `lines` (flagged) and are never read as a heading,
+ * a criterion or a priority.
+ *
+ * The FIRST heading of an id (any of H1-H4, REQ_RE) defines it: its title, its level, its section and its priority. A later
+ * heading for the same id never changes any of them; the lines under it join the first section. Priority comes from a
+ * bracketed tag at the end of that first heading or, when it has none, a "**Priority:**" line before the next heading of any
+ * kind; only a first heading at H3-H4 is a priority heading (a legacy "# REQ-NNN — Title" is not), and a blockquote line is
+ * never read as a priority.
+ *
+ * @param {string} prdMarkdown
+ * @returns {Map<string, {id: string, title: string, level: number, priority: string|null, lines: Array<{text: string, fenced: boolean}>}>}
+ */
+function scanPrd(prdMarkdown) {
+  const text = String(prdMarkdown || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const sections = new Map();
+  const inFence = makeFenceTracker();
+  let current = null;
+  let priorityScope = null;
+  for (const line of text.split('\n')) {
+    const fenced = inFence(line);
+    const reqMatch = fenced ? null : line.match(REQ_RE);
+    if (reqMatch) {
+      const id = reqMatch[1].toUpperCase();
+      let section = sections.get(id);
+      priorityScope = null;
+      if (!section) {
+        const level = line.match(/^#+/)[0].length;
+        section = { id, title: reqMatch[2].trim(), level, priority: null, lines: [] };
+        sections.set(id, section);
+        if (level >= REQ_PRIORITY_MIN_LEVEL) {
+          const inline = reqMatch[2].match(REQ_PRIORITY_INLINE_RE);
+          if (inline) section.priority = normalizeMoscowTag(inline[1]);
+          priorityScope = section;
+        }
+      }
+      current = section;
+    } else if (!fenced && REQ_PRIORITY_SCOPE_END_RE.test(line)) {
+      // Any other heading ends the first heading's priority scope.
+      priorityScope = null;
+    } else if (!fenced && priorityScope && !priorityScope.priority && !BLOCKQUOTE_RE.test(line)) {
+      const priorityMatch = line.match(REQ_PRIORITY_LINE_RE);
+      if (priorityMatch) priorityScope.priority = normalizeMoscowTag(priorityMatch[1]);
+    }
+    if (current) current.lines.push({ text: line, fenced });
+  }
+  return sections;
+}
+
+/**
  * Scan a PRD's REQ-NNN headings and each requirement's MoSCoW priority, read
  * from an inline bracketed tag on the heading or, when it carries none, from
- * the requirement's "**Priority:**" line.
+ * the requirement's "**Priority:**" line. One entry per id, from its first heading (see scanPrd).
  *
  * @param {string} prdMarkdown
  * @returns {Array<{id: string, priority: 'Must'|'Should'|'Could'|"Won't"|null}>}
  */
 function extractReqPriorities(prdMarkdown) {
-  const text = String(prdMarkdown || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const reqs = [];
-  let current = null;
-
-  const inFence = makeFenceTracker();
-  for (const line of text.split('\n')) {
-    if (inFence(line)) continue;
-    const headingMatch = line.match(REQ_PRIORITY_HEADING_RE);
-    if (headingMatch) {
-      current = { id: headingMatch[1].toUpperCase(), priority: null };
-      const inlineMatch = (headingMatch[2] || '').match(REQ_PRIORITY_INLINE_RE);
-      if (inlineMatch) {
-        current.priority = normalizeMoscowTag(inlineMatch[1]);
-      }
-      reqs.push(current);
-      continue;
-    }
-
-    // Any other heading ends the current requirement's scope.
-    if (REQ_PRIORITY_SCOPE_END_RE.test(line)) {
-      current = null;
-      continue;
-    }
-
-    if (!current || current.priority) continue;
-
-    const priorityMatch = line.match(REQ_PRIORITY_LINE_RE);
-    if (priorityMatch) {
-      current.priority = normalizeMoscowTag(priorityMatch[1]);
-    }
-  }
-
-  return reqs;
+  return [...scanPrd(prdMarkdown).values()]
+    .filter((s) => s.level >= REQ_PRIORITY_MIN_LEVEL)
+    .map((s) => ({ id: s.id, priority: s.priority }));
 }
 
 /**
- * Parse a requirement section's raw lines to extract the full req text
+ * Parse a requirement section's lines ({text, fenced}) to extract the full req text
  * and list of AC ids.
  */
 function parseReqSection(reqId, title, lines) {
   const acIds = [];
   const textParts = [title];
 
-  for (const line of lines) {
-    const acMatch = line.match(AC_RE);
+  for (const { text: line, fenced } of lines) {
+    // A fenced line is example text: it stays in the prose below but never names a criterion.
+    const acMatch = fenced ? null : line.match(AC_RE);
     if (acMatch) {
       acIds.push(acMatch[1].toUpperCase());
     } else if (/^\s*#{1,6}\s+/.test(line)) {
@@ -247,33 +286,15 @@ function extractPrdContext(prdMarkdown) {
     return { requirements: {}, acs: {} };
   }
 
-  const lines = prdMarkdown.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
   const requirements = {};
   const acs = {};
 
-  // Sections in document order, outside fenced code. A heading for an id already seen (`### REQ-001 Notes` after
-  // `### REQ-001: Real`) adds its lines to the first section: the first heading names the requirement, and the criteria
-  // under either heading belong to it. It never replaces the first section.
-  const sections = new Map();
-  const inFence = makeFenceTracker();
-  let current = null;
-  for (const line of lines) {
-    const fenced = inFence(line);
-    const reqMatch = fenced ? null : line.match(REQ_RE);
-    if (reqMatch) {
-      const reqId = reqMatch[1].toUpperCase();
-      if (!sections.has(reqId)) sections.set(reqId, { title: reqMatch[2].trim(), lines: [] });
-      current = sections.get(reqId);
-    }
-    if (current) current.lines.push(line);
-  }
-
-  for (const [reqId, { title, lines: reqLines }] of sections) {
+  for (const [reqId, { title, lines: reqLines }] of scanPrd(prdMarkdown)) {
     const { text, acIds } = parseReqSection(reqId, title, reqLines);
     requirements[reqId] = { id: reqId, title, text, acIds };
 
-    for (const line of reqLines) {
-      const acMatch = line.match(AC_RE);
+    for (const { text: line, fenced } of reqLines) {
+      const acMatch = fenced ? null : line.match(AC_RE);
       if (acMatch) {
         const acId = acMatch[1].toUpperCase();
         acs[acId] = parseAcLine(acId, reqId, acMatch[2]);

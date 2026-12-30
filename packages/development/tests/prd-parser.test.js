@@ -421,3 +421,113 @@ describe('what the widened REQ heading grammar does with each shape (issue #825)
   });
 });
 
+
+describe('fenced and quoted lines never name a criterion, a heading or a priority (issue #827 f1)', () => {
+  const HEAD = '### REQ-001: Real (Must)\n\n- AC-001-1: the real criterion\n\n';
+  const TAIL = '\n- AC-001-2: another real criterion\n\n### REQ-002: Next (Must)\n\n- AC-002-1: next\n';
+  const acs = (md, id = 'REQ-001') => extractPrdContext(md).requirements[id].acIds;
+  const PHANTOM = ['- AC-001-9: only an example', '**AC-001-8**: only an example', 'AC-001-7: only an example', '### REQ-009 (Must)'];
+
+  test.each([
+    ['a backtick fence', '```', '```'],
+    ['a tilde fence', '~~~', '~~~'],
+    ['a fence with an info string', '```markdown title="x"', '```'],
+    ['a longer fence', '````md', '````'],
+    ['a fence indented one space', ' ```', ' ```'],
+    ['a fence indented three spaces', '   ~~~', '   ~~~'],
+    ['a tilde fence with an info string', '~~~ yaml', '~~~'],
+    ['a fence in a blockquote', '> ```', '> ```', '> '],
+    ['a fence in a nested blockquote', '> > ```', '> > ```', '> > '],
+    ['a fence opened on a list item line', '- ```', '  ```'],
+    ['a fence in a numbered list item', '1. item\n   ```', '   ```'],
+    ['a fence indented four spaces under a list item', '- item\n\n    ```', '    ```'],
+  ])('%s hides its lines from criteria and headings', (_n, open, close, prefix = '') => {
+    const inner = PHANTOM.map((l) => `${prefix}${l}`).join('\n');
+    const md = `${HEAD}${open}\n${inner}\n${close}\n${TAIL}`;
+    expect(acs(md)).toEqual(['AC-001-1', 'AC-001-2']);
+    expect(Object.keys(extractPrdContext(md).acs).sort()).toEqual(['AC-001-1', 'AC-001-2', 'AC-002-1']);
+    expect(Object.keys(extractPrdContext(md).requirements)).toEqual(['REQ-001', 'REQ-002']);
+    expect(extractReqPriorities(md).map((r) => r.id)).toEqual(['REQ-001', 'REQ-002']);
+  });
+
+  test('a fence never closed hides everything to the end of the text', () => {
+    const md = `${HEAD}\`\`\`\n- AC-001-9: example\n### REQ-009 (Must)\n- AC-009-1: example\n`;
+    expect(acs(md)).toEqual(['AC-001-1']);
+    expect(Object.keys(extractPrdContext(md).requirements)).toEqual(['REQ-001']);
+  });
+
+  test('a fence opened in a blockquote ends when the quote does', () => {
+    const md = `${HEAD}> \`\`\`\n> - AC-001-9: example\n\n- AC-001-2: after the quote\n`;
+    expect(acs(md)).toEqual(['AC-001-1', 'AC-001-2']);
+  });
+
+  test('a fence is closed only by its own character, and an info string does not close it', () => {
+    const md = `${HEAD}\`\`\`\n~~~\n\`\`\`js\n- AC-001-9: still inside\n\`\`\`\n- AC-001-2: after\n`;
+    expect(acs(md)).toEqual(['AC-001-1', 'AC-001-2']);
+  });
+
+  test('a backtick opener whose info string holds a backtick is not a fence (inline code)', () => {
+    const md = `${HEAD}\`\`\` use \`x\` here\n- AC-001-2: real\n`;
+    expect(acs(md)).toEqual(['AC-001-1', 'AC-001-2']);
+  });
+
+  test('four spaces of indent outside a list is code, not a fence, so the lines after it stay real', () => {
+    const md = '### REQ-001: Real (Must)\n\nprose\n\n    ```\n- AC-001-1: real\n';
+    expect(acs(md)).toEqual(['AC-001-1']);
+  });
+
+  test('fenced lines stay in the requirement text for other readers, as before', () => {
+    const md = `${HEAD}\`\`\`\nexample body text\n\`\`\`\n`;
+    expect(extractPrdContext(md).requirements['REQ-001'].text).toContain('example body text');
+  });
+
+  test.each([
+    ['a blockquote', '> - AC-001-9: quoted\n> **AC-001-8**: quoted'],
+    ['a table row', '| AC-001-9 | quoted |'],
+  ])('%s is not a criterion', (_n, block) => {
+    expect(acs(`${HEAD}${block}\n${TAIL}`)).toEqual(['AC-001-1', 'AC-001-2']);
+  });
+
+  test('a priority line inside a fence or a blockquote is not read', () => {
+    const fenced = '### REQ-001: One\n\n```\n**Priority:** Must\n```\n\n- AC-001-1: a\n';
+    const quoted = '### REQ-001: One\n\n> **Priority:** Must\n\n- AC-001-1: a\n';
+    expect(extractReqPriorities(fenced)).toEqual([{ id: 'REQ-001', priority: null }]);
+    expect(extractReqPriorities(quoted)).toEqual([{ id: 'REQ-001', priority: null }]);
+    expect(extractReqPriorities('### REQ-001: One\n\n**Priority:** Must\n')).toEqual([{ id: 'REQ-001', priority: 'Must' }]);
+  });
+});
+
+describe('the first heading of an id defines its priority and its section, for both readers (issue #827 f2)', () => {
+  const prio = (md) => Object.fromEntries(extractReqPriorities(md).map((r) => [r.id, r.priority]));
+  const ACS = '\n- AC-001-1: a\n';
+
+  test.each([
+    ['Should then a repeated (Must)', `### REQ-001: One (Should)\n${ACS}\n### REQ-001 Notes (Must)\n\nmore\n`, 'Should'],
+    ['Should then a repeated (Must), colon form', `### REQ-001: One (Should)\n${ACS}\n### REQ-001: Notes (Must)\n\nmore\n`, 'Should'],
+    ['Must then a repeated (Should)', `### REQ-001: One (Must)\n${ACS}\n### REQ-001 Notes (Should)\n\nmore\n`, 'Must'],
+    ['Must then a repeated (Should), colon form', `### REQ-001: One (Must)\n${ACS}\n### REQ-001: Notes (Should)\n\nmore\n`, 'Must'],
+    ['Should then a repeated (Must) at H4', `### REQ-001: One (Should)\n${ACS}\n#### REQ-001: Notes (Must)\n\nmore\n`, 'Should'],
+    ['no priority then a repeated (Must)', `### REQ-001: One\n${ACS}\n### REQ-001: Notes (Must)\n\nmore\n`, null],
+    ['a Priority line then a repeated (Must)', `### REQ-001: One\n\n**Priority:** Should\n${ACS}\n### REQ-001: Notes (Must)\n`, 'Should'],
+    ['a repeated heading followed by a Priority line', `### REQ-001: One (Should)\n${ACS}\n### REQ-001: Notes\n\n**Priority:** Must\n`, 'Should'],
+    ['no priority, a repeated heading, then a Priority line', `### REQ-001: One\n${ACS}\n### REQ-001: Notes\n\n**Priority:** Must\n`, null],
+  ])('%s: priority stays the first heading\'s', (_n, md, expected) => {
+    expect(prio(md)).toEqual({ 'REQ-001': expected });
+    expect(extractReqPriorities(md)).toHaveLength(1);
+    expect(extractPrdContext(md).requirements['REQ-001'].title).toMatch(/^One/);
+  });
+
+  test('planAcCheck does not promote a Should REQ whose id is repeated with (Must)', () => {
+    const { planAcCheck } = require('../lib/ac-unmet');
+    const md = `### REQ-001: One (Should)\n${ACS}\n### REQ-001: Notes (Must)\n\nmore\n`;
+    expect(planAcCheck({ prdMarkdown: md, trd: { tasksById: {} } }).reqs).toEqual([]);
+    const must = `### REQ-001: One (Must)\n${ACS}\n### REQ-001: Notes (Should)\n\nmore\n`;
+    expect(planAcCheck({ prdMarkdown: must, trd: { tasksById: {} } }).reqs.map((r) => r.req)).toEqual(['REQ-001']);
+  });
+
+  test('the two readers agree on which ids exist: every H3-H4 first heading is in both, an H1-H2 one only in the section reader', () => {
+    const md = '## REQ-001: Legacy (Must)\n\n- AC-001-1: a\n\n### REQ-001: Again (Must)\n\n### REQ-002: Two (Must)\n\n#### REQ-003: Three\n\n- AC-003-1: c\n';
+    expect(Object.keys(extractPrdContext(md).requirements)).toEqual(['REQ-001', 'REQ-002', 'REQ-003']);
+    expect(extractReqPriorities(md).map((r) => r.id)).toEqual(['REQ-002', 'REQ-003']);
+  });
+});

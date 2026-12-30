@@ -167,7 +167,7 @@ resolve, or no Must REQ has ACs. Read-only: edits no TRD or source, appends no t
 2. For each `reqs[]` entry, a read-only subagent (Read, Grep, Glob) reads its `files` and returns only the ACs
    it judges NOT implemented, as `{req, ac, evidence: "<repo-relative path>:<line>", reason}`. No file:line, no finding.
 3. Write both to scratch files and keep what `node "$AC_UNMET_CLI" validate <plan.json> <findings.json> "<repo root>"`
-   returns as `gaps` (the file must exist and the line be inside it); `rejected` ones are dropped.
+   returns as `gaps` (the file must be one of that REQ's planned `files`, exist, and the line be inside it); `rejected` ones are dropped.
 
    ```
    FOR each kept finding:
@@ -175,7 +175,7 @@ resolve, or no Must REQ has ACs. Read-only: edits no TRD or source, appends no t
    ```
 
    Each gap counts, so the verdict is `INCOMPLETE`.
-   A Must REQ with no `files` (`noFiles: true`) is skipped, noted as `NOTE: <REQ-NNN> has no implementing files; AC check skipped`. Print each plan `notes[]` entry likewise. A non-zero exit from `$AC_UNMET_CLI` (`validate` does so on findings that are not a JSON array) or an unusable subagent result is never "no findings": record `GAP: class=PARSE-FAILURE, reason="AC-UNMET check failed: <message>"`.
+   A Must REQ with no `files` (`noFiles: true`) is skipped, noted as `NOTE: <REQ-NNN> has no implementing files; AC check skipped`. Print each plan `notes[]` entry likewise. A non-zero exit from `$AC_UNMET_CLI` or an unusable subagent result is never "no findings": record `GAP: class=PARSE-FAILURE, reason="AC-UNMET check failed: <message>"`.
 
 ---
 

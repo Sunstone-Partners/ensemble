@@ -6,7 +6,8 @@
  * The judgment (does the code implement this acceptance criterion?) is made by a read-only subagent and is NOT
  * decided here. This module owns the parts that are plain data handling:
  *   - planAcCheck: which Must REQs, which ACs, which implementing files the TRD tasks name (nothing else is checked);
- *   - validateFindings: keep only findings that name a Must REQ/AC from the plan, carry file:line evidence and a reason;
+ *   - validateFindings: keep only findings that name a Must REQ/AC from the plan, carry file:line evidence in one of that
+ *     REQ's planned files, and a reason;
  *   - applyToGapSummary: fold the gaps into the report's Gap Summary and count, and change nothing when there are none
  *     or the step was skipped (so a skipped run is byte for byte today's report).
  * Report only: nothing here edits a TRD or adds tasks.
@@ -78,10 +79,53 @@ function evidenceOk(evidence, root) {
   }
 }
 
+/** A plan file as a repo-relative posix path ('' when it cannot be one), with a trailing "/" kept (a planned directory). */
+function plannedPath(file, root) {
+  if (typeof file !== 'string' || file.trim() === '') return '';
+  let s = file.trim().replace(/\\/g, '/');
+  if (path.isAbsolute(s)) {
+    if (root == null) return '';
+    s = path.relative(root, s).replace(/\\/g, '/');
+  }
+  const dir = s.endsWith('/');
+  s = path.posix.normalize(s);
+  if (s === '..' || s.startsWith('../') || s === '.') return '';
+  return dir && !s.endsWith('/') ? `${s}/` : s;
+}
+
+/**
+ * Is the evidence file one of the REQ's planned files? Compared as normalised repo-relative paths (leading ./, doubled
+ * slashes, absolute-under-root), then, when a root is given, by identity on disk, so a symlink to a planned file, a
+ * different case on a case-insensitive filesystem, or a planned directory containing the file all match, and an unplanned
+ * file never does. An empty planned list matches nothing.
+ */
+function inPlannedFiles(evidenceFile, planned, root) {
+  const ev = path.posix.normalize(evidenceFile.replace(/\\/g, '/'));
+  let evStat = null;
+  let evReal = null;
+  if (root != null) {
+    try { evStat = fs.statSync(path.join(root, ev)); evReal = fs.realpathSync.native(path.join(root, ev)); } catch (_e) { /* judged lexically only */ }
+  }
+  for (const entry of planned) {
+    const p = plannedPath(entry, root);
+    if (p === '') continue;
+    if (p === ev || (p.endsWith('/') && ev.startsWith(p))) return true;
+    if (root == null || evStat == null) continue;
+    try {
+      const target = path.join(root, p);
+      const st = fs.statSync(target);
+      if (st.isFile() && st.dev === evStat.dev && st.ino === evStat.ino) return true;
+      if (st.isDirectory() && evReal.startsWith(fs.realpathSync.native(target) + path.sep)) return true;
+    } catch (_e) { /* a planned file that is not there matches only lexically */ }
+  }
+  return false;
+}
+
 /**
  * @param {object} plan planAcCheck() result
  * @param {Array<{req:string, ac:string, evidence:string, reason:string}>} findings AC-UNMET candidates from the subagent
- * @param {{root?: string}} [opts] root: when given, the evidence file must exist there and the line must be inside it
+ * @param {{root?: string}} [opts] root: when given, the evidence file must exist there and the line must be inside it.
+ * Whatever the root, the evidence file must be one of the REQ's planned `files` (the only files the subagent was told to read).
  * @returns {{gaps: Array, rejected: Array<{finding: object, why: string}>}}
  */
 function validateFindings(plan, findings, opts) {
@@ -94,7 +138,10 @@ function validateFindings(plan, findings, opts) {
   if (!Array.isArray(plan.reqs)) throw new Error('validate: the plan has no reqs array');
   if (!Array.isArray(findings)) throw new Error(`validate: the findings are ${findings === null ? 'null' : typeof findings === 'object' ? 'an object' : `a ${typeof findings}`}, not a JSON array of findings; an unusable subagent result is a failed check, not "no findings"`);
   const known = new Map();
-  for (const r of plan.reqs) for (const a of r.acs) known.set(`${r.req}/${a.id}`, true);
+  for (const r of plan.reqs) {
+    if (!Array.isArray(r.acs) || !Array.isArray(r.files)) throw new Error(`validate: the plan entry for ${r && r.req} has no acs and files arrays`);
+    for (const a of r.acs) known.set(`${r.req}/${a.id}`, r);
+  }
   const seen = new Set();
   for (const f of findings) {
     const reject = (why) => rejected.push({ finding: f, why });
@@ -102,6 +149,7 @@ function validateFindings(plan, findings, opts) {
     const key = `${f.req}/${f.ac}`;
     if (!known.has(key)) { reject('not an AC of a Must REQ in the plan'); continue; }
     if (!evidenceOk(f.evidence, root)) { reject('evidence is not a usable file:line'); continue; }
+    if (!inPlannedFiles(f.evidence.trim().match(EVIDENCE_RE)[1], known.get(key).files, root)) { reject('evidence file is not one of the files planned for this REQ'); continue; }
     if (typeof f.reason !== 'string' || f.reason.trim() === '') { reject('no reason'); continue; }
     if (seen.has(key)) { reject('duplicate'); continue; }
     seen.add(key);

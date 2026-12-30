@@ -134,7 +134,10 @@ describe('validateFindings', () => {
       fs.writeFileSync(path.join(tmp, 'src', 'my file.js'), 'a\nb\n');
       fs.writeFileSync(outside, 'x\n');
       fs.symlinkSync(outside, path.join(tmp, 'src', 'link.js'));
-      const run = (ev) => validateFindings(plan, [f('AC-001-2', ev)], { root: tmp }).gaps.length;
+      // These files are all planned for REQ-001, so what is refused below is refused by the evidence checks alone.
+      const planned = { ...plan, reqs: plan.reqs.map((r) => ({ ...r, files: [...r.files, 'src/my file.js', 'src/link.js', 'src/ok-link.js'] })) };
+      const run = (ev) => validateFindings(planned, [f('AC-001-2', ev)], { root: tmp }).gaps.length;
+      expect(validateFindings(planned, [f('AC-001-2', 'src/link.js:1')], { root: tmp }).rejected[0].why).toMatch(/usable file:line/);
       expect(run('src/my file.js:2')).toBe(1);
       expect(run('src/my file.js:3')).toBe(0);
       expect(run('src/link.js:1')).toBe(0);
@@ -328,5 +331,83 @@ describe('SKILL.md wiring', () => {
     expect(SKILL).toMatch(/### AC-UNMET \(<count>\)/);
     expect(SKILL).toMatch(/ac-unmet\.js/);
     expect(SKILL).toMatch(/read-only/i);
+  });
+});
+
+describe('evidence must cite a file the plan listed for that REQ (issue #827 f3)', () => {
+  const mkPlan = (files) => ({
+    skipped: false,
+    notes: [],
+    reqs: [{ req: 'REQ-001', title: 't', acs: [{ id: 'AC-001-1', text: 'x' }], files, noFiles: files.length === 0 }],
+  });
+  const finding = (evidence) => ({ req: 'REQ-001', ac: 'AC-001-1', evidence, reason: 'not implemented' });
+  let scratch;
+  let root;
+  beforeAll(() => {
+    scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-unmet-planned-'));
+    root = path.join(scratch, 'root');
+    fs.mkdirSync(path.join(root, 'src', 'dir'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'lib'));
+    fs.writeFileSync(path.join(root, 'src', 'planned.js'), 'a\nb\n');
+    fs.writeFileSync(path.join(root, 'src', 'other.js'), 'a\nb\n');
+    fs.writeFileSync(path.join(root, 'src', 'dir', 'inner.js'), 'a\nb\n');
+    fs.symlinkSync(path.join(root, 'src', 'planned.js'), path.join(root, 'src', 'alias.js'));
+    fs.symlinkSync(path.join(root, 'src', 'other.js'), path.join(root, 'src', 'sneaky.js'));
+    fs.symlinkSync(path.join(root, 'src', 'dir'), path.join(root, 'lib', 'dirlink'));
+  });
+  afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  const kept = (files, evidence, opts = { root }) => validateFindings(mkPlan(files), [finding(evidence)], opts);
+
+  it('an existing file that is not in the plan is rejected, with a reason that says so', () => {
+    const out = kept(['src/planned.js'], 'src/other.js:1');
+    expect(out.gaps).toEqual([]);
+    expect(out.rejected).toHaveLength(1);
+    expect(out.rejected[0].why).toMatch(/not one of the files planned/);
+  });
+  it('a planned file is accepted', () => {
+    expect(kept(['src/planned.js'], 'src/planned.js:2').gaps).toHaveLength(1);
+  });
+  it('a plan with no files matches nothing', () => {
+    expect(kept([], 'src/planned.js:1').gaps).toEqual([]);
+  });
+  it('the check does not depend on a root: without one the paths are compared as written', () => {
+    expect(kept(['src/planned.js'], 'src/other.js:1', {}).gaps).toEqual([]);
+    expect(kept(['src/planned.js'], 'src/planned.js:1', {}).gaps).toHaveLength(1);
+  });
+  it.each([
+    ['../ that leaves the repo', 'src/planned.js', '../root/src/planned.js:1'],
+    ['../ that resolves to a planned file', 'src/planned.js', 'src/dir/../planned.js:1'],
+    ['../ that resolves to an unplanned file', 'src/planned.js', 'src/dir/../other.js:1'],
+  ])('a path with %s is rejected', (_n, planned, evidence) => {
+    expect(kept([planned], evidence).gaps).toEqual([]);
+  });
+  it.each([
+    ['a leading ./ on the evidence', ['src/planned.js'], './src/planned.js:1'],
+    ['a leading ./ on the planned file', ['./src/planned.js'], 'src/planned.js:1'],
+    ['a doubled slash', ['src//planned.js'], 'src/planned.js:1'],
+    ['an absolute planned path under the root', [null], 'src/planned.js:1'],
+    ['a symlink to a planned file', ['src/planned.js'], 'src/alias.js:1'],
+    ['a planned symlink, cited by its target', ['src/alias.js'], 'src/planned.js:1'],
+    ['a planned directory', ['src/dir/'], 'src/dir/inner.js:1'],
+    ['a planned directory without the slash', ['src/dir'], 'src/dir/inner.js:1'],
+    ['a planned directory reached through a symlink', ['lib/dirlink'], 'src/dir/inner.js:1'],
+  ])('%s is the same file', (_n, files, evidence) => {
+    const planned = files.map((x) => x || path.join(root, 'src', 'planned.js'));
+    expect(kept(planned, evidence).gaps).toHaveLength(1);
+  });
+  it('a symlink to an unplanned file is not the planned file', () => {
+    expect(kept(['src/planned.js'], 'src/sneaky.js:1').gaps).toEqual([]);
+  });
+  it('a directory is not a prefix match: src/dir does not cover src/dir2', () => {
+    fs.mkdirSync(path.join(root, 'src', 'dir2'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'src', 'dir2', 'x.js'), 'a\n');
+    expect(kept(['src/dir'], 'src/dir2/x.js:1').gaps).toEqual([]);
+  });
+  it('a different case is the planned file when the filesystem ignores case, and not otherwise', () => {
+    const insensitive = fs.existsSync(path.join(root, 'SRC', 'PLANNED.JS'));
+    expect(kept(['src/planned.js'], 'SRC/PLANNED.JS:1').gaps).toHaveLength(insensitive ? 1 : 0);
+  });
+  it('a plan entry without acs and files arrays is an error, not a pass', () => {
+    expect(() => validateFindings({ skipped: false, reqs: [{ req: 'REQ-001', acs: [{ id: 'AC-001-1' }] }] }, [], { root })).toThrow(/files/);
   });
 });
