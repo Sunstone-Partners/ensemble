@@ -5,13 +5,12 @@ description: Independently re-verify a TRD's completion against code, tests and 
 
 # TRD Completion Verification Gate
 
-Independently re-verify a TRD's completion state before any calling command may
-declare it "done." If gaps are found, block completion messaging and require
-an explicit user override.
+Independently re-verify a TRD's completion before any calling command may
+declare it "done." On gaps, block completion messaging and require an explicit user override.
 
 ## Motivation
 
-Completion logic that trusts self-reported state (bead status, checkbox ticks, `req-verified:` tokens) can declare a TRD done with large swaths missing. This skill recomputes completion (TRD parse, live state, a PRD requirement scan, a full test run) and blocks the calling command on disagreement. Sibling of `staleness-gate`, which gates the *start* of implementation; this skill gates the *end*.
+Completion logic that trusts self-reported state (bead status, checkbox ticks, `req-verified:` tokens) can declare a TRD done with large swaths missing. This skill recomputes completion (TRD parse, live state, a PRD requirement scan, a full test run) and blocks the calling command on disagreement. Sibling of `staleness-gate`, which gates the *start*; this skill gates the *end*.
 
 ---
 
@@ -24,7 +23,7 @@ Completion logic that trusts self-reported state (bead status, checkbox ticks, `
 | `TRACKING_MODE`   | string | `'beads'` or `'checkbox'` |
 | `ROOT_EPIC_ID`    | string | **Required when `TRACKING_MODE == 'beads'`.** The TRD's root epic bead id |
 | `TRD_TO_BEAD_MAP` | object | **Required when `TRACKING_MODE == 'beads'`.** Map of `taskId -> beadId` built during Scaffold |
-| `SKIP_AC_CHECK`   | boolean | Optional, default `false` (`--skip-ac-check`). Skips Step 3b; report unchanged |
+| `SKIP_AC_CHECK`   | boolean | Optional, default `false`. Caller-set; skips Step 3b, report unchanged. No command forwards it as a flag yet |
 
 ---
 
@@ -75,7 +74,7 @@ ELSE IF PARSED_COUNT == 0:
     SKIP Steps 2-4, go to Step 5, FORCE verdict=INCOMPLETE
 
 ELSE IF PARSED_COUNT != INDEPENDENT_COUNT:
-    GAP: class=PARSE-FAILURE, reason="deterministic parser found <PARSED_COUNT> task(s) but a raw grep of the TRD file found <INDEPENDENT_COUNT> task-shaped checkbox line(s) — the parser silently missed real tasks (check for a formatting deviation such as a missing **bold** wrap around a task id)"
+    GAP: class=PARSE-FAILURE, reason="deterministic parser found <PARSED_COUNT> task(s) but a raw grep of the TRD file found <INDEPENDENT_COUNT> task-shaped checkbox line(s) — the parser silently missed real tasks (check for a missing **bold** wrap around a task id)"
     SKIP Steps 2-4, go to Step 5, FORCE verdict=INCOMPLETE
 
 ELSE:
@@ -93,18 +92,17 @@ For every non-TEST task id in the inventory (`isTest == false`):
 ```
 IF TRACKING_MODE == 'beads':
     bead_id = TRD_TO_BEAD_MAP[task.id]
-    run: node "$TOOLCHAIN_CLI" run tracker.show --run-id "$RUN_ID" --arg id=<bead_id> --json   # live query — never trust a cached status
+    run: node "$TOOLCHAIN_CLI" run tracker.show --run-id "$RUN_ID" --arg id=<bead_id> --json   # live query
     require: status == 'closed'
 
 IF TRACKING_MODE == 'checkbox':
     require: the task's line in TRD_FILE_PATH reads "- [x] **<task.id>**" or
-             "- [X] **<task.id>**" (re-read the file now, not cached state)
+             "- [X] **<task.id>**" (re-read the file now)
 ```
 
 If the closure check fails: `GAP: class=TASK-OPEN, task=<task.id>`.
 
-Test-pair check (every task, closed or not): if `tasksById["<task.id>-TEST"]` exists, that TEST
-task must ALSO pass the same closure check. A task closed without its test pair
+Test-pair check (every task): if `tasksById["<task.id>-TEST"]` exists, it must ALSO pass the closure check. A task closed without its test pair
 closed is `GAP: class=TEST-GAP, task=<task.id>, testTask=<task.id>-TEST`.
 
 ---
@@ -128,7 +126,7 @@ Skipped if `trd.prdReference` is empty/null (no PRD to cross-check).
    ' "<dir of $TRD_CLI>/prd-parser.js" "<resolved PRD path>"
    ```
 
-   Returns `[{id: "REQ-011", priority: "Must"}, ...]`; no readable priority is `null`.
+   Returns `[{id: "REQ-011", priority: "Must"}, ...]`; an unreadable priority is `null`.
 
 3. For every REQ-NNN with `priority` in `{Must, Should}`: confirm at least one
    task in the inventory has `task.satisfies` containing that REQ-NNN
@@ -153,7 +151,7 @@ Skipped if `trd.prdReference` is empty/null (no PRD to cross-check).
 
 ### Step 3b — AC-UNMET Check (report only)
 
-Skipped with no report change when `SKIP_AC_CHECK` is true, Step 1 forced a `PARSE-FAILURE`, the PRD did not
+Skipped, report unchanged, when `SKIP_AC_CHECK` is true, Step 1 forced a `PARSE-FAILURE`, the PRD did not
 resolve, or no Must REQ has ACs. Read-only: edits no TRD or source, appends no tasks.
 
 1. Plan (Must REQs only), with `$AC_UNMET_CLI` = `ac-unmet.js` beside `$TRD_CLI`:
@@ -173,7 +171,7 @@ resolve, or no Must REQ has ACs. Read-only: edits no TRD or source, appends no t
    ```
 
    Each gap counts, so the verdict is `INCOMPLETE`.
-   A Must REQ with no `files` is skipped. A non-zero exit from `$AC_UNMET_CLI` or an unusable subagent result is never "no findings": record `GAP: class=PARSE-FAILURE, reason="AC-UNMET check failed: <message>"`.
+   A Must REQ with no `files` (`noFiles: true`) is skipped, noted as `NOTE: <REQ-NNN> has no implementing files; AC check skipped`. A non-zero exit from `$AC_UNMET_CLI` or an unusable subagent result is never "no findings": record `GAP: class=PARSE-FAILURE, reason="AC-UNMET check failed: <message>"`.
 
 ---
 

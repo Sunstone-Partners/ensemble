@@ -29,6 +29,11 @@ describe('planAcCheck', () => {
     expect(plan.reqs.map((r) => r.req)).toEqual(['REQ-001']);
     expect(plan.reqs[0].acs.map((a) => a.id)).toEqual(['AC-001-1', 'AC-001-2', 'AC-001-3']);
     expect(plan.reqs[0].files).toEqual(['src/report.js']);
+    expect(plan.reqs[0].noFiles).toBe(false);
+  });
+  it('flags a Must REQ whose TRD tasks name no implementing files', () => {
+    const noTasks = planAcCheck({ prdMarkdown, trd: { tasksById: {} } });
+    expect(noTasks.reqs[0]).toMatchObject({ req: 'REQ-001', files: [], noFiles: true });
   });
   it('the skip flag yields an empty plan', () => {
     expect(planAcCheck({ prdMarkdown, trd, skip: true })).toEqual({ skipped: true, reqs: [] });
@@ -46,7 +51,10 @@ describe('validateFindings', () => {
     for (const g of gaps) expect(g.evidence).toMatch(/^[^\s:]+:\d+(-\d+)?$/);
   });
 
-  it('full fixture: no findings, no gaps, no section', () => {
+  it('full fixture: line 12 exists only there, so the same finding is kept against full and rejected against partial; no findings, no section', () => {
+    const late = [f('AC-001-3', 'src/report.js:12')];
+    expect(validateFindings(plan, late, { root: path.join(FX, 'full') }).gaps).toHaveLength(1);
+    expect(validateFindings(plan, late, { root: path.join(FX, 'partial') }).gaps).toEqual([]);
     const { gaps } = validateFindings(plan, [], { root: path.join(FX, 'full') });
     expect(gaps).toEqual([]);
     expect(renderSection(gaps)).toBe('');
@@ -72,19 +80,26 @@ describe('validateFindings', () => {
   });
 
   it('accepts a path with a space, counts a trailing newline as no extra line, and refuses a symlink that leaves the root', () => {
-    const tmp = fs.mkdtempSync(path.join(os.homedir(), '.omp', 'ac-unmet-'));
+    // Everything lives under one os.tmpdir() scratch dir; root and the outside target are siblings inside it, so the
+    // symlink really leaves the root even where os.tmpdir() is itself a symlink (macOS /var -> /private/var).
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-unmet-'));
+    const tmp = path.join(scratch, 'root');
+    const outside = path.join(scratch, 'outside.js');
     try {
-      fs.mkdirSync(path.join(tmp, 'src'));
+      fs.mkdirSync(path.join(tmp, 'src'), { recursive: true });
       fs.writeFileSync(path.join(tmp, 'src', 'my file.js'), 'a\nb\n');
-      fs.writeFileSync(path.join(path.dirname(tmp), `${path.basename(tmp)}-outside.js`), 'x\n');
-      fs.symlinkSync(path.join(path.dirname(tmp), `${path.basename(tmp)}-outside.js`), path.join(tmp, 'src', 'link.js'));
+      fs.writeFileSync(outside, 'x\n');
+      fs.symlinkSync(outside, path.join(tmp, 'src', 'link.js'));
       const run = (ev) => validateFindings(plan, [f('AC-001-2', ev)], { root: tmp }).gaps.length;
       expect(run('src/my file.js:2')).toBe(1);
       expect(run('src/my file.js:3')).toBe(0);
       expect(run('src/link.js:1')).toBe(0);
+      // control: the same link pointing inside the root is accepted, so the refusal above is the escape check
+      fs.writeFileSync(path.join(tmp, 'src', 'inside.js'), 'y\n');
+      fs.symlinkSync(path.join(tmp, 'src', 'inside.js'), path.join(tmp, 'src', 'ok-link.js'));
+      expect(run('src/ok-link.js:1')).toBe(1);
     } finally {
-      fs.rmSync(path.join(path.dirname(tmp), `${path.basename(tmp)}-outside.js`), { force: true });
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(scratch, { recursive: true, force: true });
     }
   });
 
@@ -133,13 +148,16 @@ describe('report and verdict plumbing', () => {
 
 describe('CLI the skill calls', () => {
   const cli = (...args) => spawnSync('node', [CLI, ...args], { encoding: 'utf8' });
+  const scratchDirs = [];
+  const mkScratch = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-unmet-')); scratchDirs.push(d); return d; };
+  afterAll(() => { for (const d of scratchDirs) fs.rmSync(d, { recursive: true, force: true }); });
   it('plan prints the plan, and --skip prints an empty skipped plan', () => {
     const p = JSON.parse(cli('plan', path.join(FX, 'prd.md'), path.join(FX, 'trd.md')).stdout);
     expect(p.reqs.map((r) => r.req)).toEqual(['REQ-001']);
     expect(JSON.parse(cli('plan', path.join(FX, 'prd.md'), path.join(FX, 'trd.md'), '--skip').stdout)).toEqual({ skipped: true, reqs: [] });
   });
   it('validate keeps the cited gap and drops the one without file:line', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-unmet-'));
+    const dir = mkScratch();
     const plan = path.join(dir, 'plan.json');
     const findings = path.join(dir, 'findings.json');
     fs.writeFileSync(plan, cli('plan', path.join(FX, 'prd.md'), path.join(FX, 'trd.md')).stdout);
@@ -149,7 +167,7 @@ describe('CLI the skill calls', () => {
     expect(out.rejected).toHaveLength(1);
   });
   it('apply folds gaps in and leaves the summary alone when there are none', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ac-unmet-'));
+    const dir = mkScratch();
     const sum = path.join(dir, 's.txt');
     const g = path.join(dir, 'g.json');
     fs.writeFileSync(sum, BASE_SUMMARY);
@@ -161,6 +179,27 @@ describe('CLI the skill calls', () => {
   it('exits non-zero on bad usage', () => {
     expect(cli('bogus').status).toBe(1);
   });
+  it('exits non-zero on a missing file and on malformed JSON', () => {
+    const dir = mkScratch();
+    const sum = path.join(dir, 's.txt');
+    const bad = path.join(dir, 'bad.json');
+    fs.writeFileSync(sum, BASE_SUMMARY);
+    fs.writeFileSync(bad, '{not json');
+    const missing = cli('apply', sum, '2', path.join(dir, 'nope.json'));
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toMatch(/ENOENT/);
+    expect(cli('apply', sum, '2', bad).status).toBe(1);
+    expect(cli('validate', bad, bad, dir).status).toBe(1);
+    expect(cli('plan', path.join(dir, 'nope.md'), path.join(FX, 'trd.md')).status).toBe(1);
+  });
+  it('exits non-zero on a non-numeric apply count instead of a null gapCount', () => {
+    const dir = mkScratch();
+    const sum = path.join(dir, 's.txt');
+    const g = path.join(dir, 'g.json');
+    fs.writeFileSync(sum, BASE_SUMMARY);
+    fs.writeFileSync(g, JSON.stringify([{ req: 'REQ-001', ac: 'AC-001-2', evidence: 'src/report.js:6', reason: 'r' }]));
+    for (const bad of ['abc', '', '-1', '1.5']) expect(cli('apply', sum, bad, g).status).toBe(1);
+  });
 });
 
 describe('SKILL.md wiring', () => {
@@ -168,7 +207,8 @@ describe('SKILL.md wiring', () => {
     expect(SKILL).toMatch(/### Step 3b/);
     expect(SKILL).toMatch(/GAP: class=AC-UNMET/);
     expect(SKILL).toMatch(/SKIP_AC_CHECK/);
-    expect(SKILL).toMatch(/--skip-ac-check/);
+    expect(SKILL).not.toMatch(/--skip-ac-check/);
+    expect(SKILL).toMatch(/noFiles: true/);
     expect(SKILL).toMatch(/### AC-UNMET \(<count>\)/);
     expect(SKILL).toMatch(/ac-unmet\.js/);
     expect(SKILL).toMatch(/read-only/i);

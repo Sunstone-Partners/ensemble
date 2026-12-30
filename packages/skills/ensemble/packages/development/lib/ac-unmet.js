@@ -23,7 +23,7 @@ const EVIDENCE_RE = /^([^:]+?):([1-9]\d*)(?:-([1-9]\d*))?$/;
  * @param {string} o.prdMarkdown
  * @param {object} o.trd parseTRD() result (tasksById)
  * @param {boolean} [o.skip] the skip flag; true yields an empty plan
- * @returns {{skipped: boolean, reqs: Array<{req: string, title: string, acs: Array<{id: string, text: string}>, files: string[]}>}}
+ * @returns {{skipped: boolean, reqs: Array<{req: string, title: string, acs: Array<{id: string, text: string}>, files: string[], noFiles: boolean}>}}
  */
 function planAcCheck(o) {
   if (o.skip) return { skipped: true, reqs: [] };
@@ -44,6 +44,7 @@ function planAcCheck(o) {
       title: r.title,
       acs: r.acIds.map((ac) => ({ id: ac, text: (prd.acs[ac] && (prd.acs[ac].text || prd.acs[ac].raw)) || '' })),
       files: [...files].sort(),
+      noFiles: files.size === 0,
     });
   }
   return { skipped: false, reqs };
@@ -135,6 +136,7 @@ function run(argv) {
     return validateFindings(JSON.parse(fs.readFileSync(a, 'utf8')), JSON.parse(fs.readFileSync(b, 'utf8')), { root: c });
   }
   if (cmd === 'apply' && a && b && c) {
+    if (!/^\d+$/.test(b)) throw new Error(`apply: count must be a non-negative integer, got "${b}"`);
     return applyToGapSummary(fs.readFileSync(a, 'utf8'), Number(b), JSON.parse(fs.readFileSync(c, 'utf8')));
   }
   throw new Error('usage: ac-unmet.js plan <prd.md> <trd.md> [--skip] | validate <plan.json> <findings.json> <root> | apply <gapSummary.txt> <count> <gaps.json>');
