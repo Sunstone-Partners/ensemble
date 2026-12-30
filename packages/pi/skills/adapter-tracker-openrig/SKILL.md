@@ -31,7 +31,7 @@ work-graph: openrig
 | task | a slice (id = the slice dot-ID, e.g. `OPR.99.0.1.3`; unchanged when the slice closes) |
 | dependency | `execution.depends_on` in the slice's `slice.yaml` |
 | closed | written as `rig scope slice close --in-place` (status `done`; never moved to `closed/`). Read as closed: status `done`, `shipped`, `promoted`, `closed` or any `closed-*` (`closed-wontfix`, `closed-deferred`, `closed-superseded`, `closed-stale`), a `stage` of `retired` or `superseded`, or a slice under `<mission>/closed/` |
-| blocked | read from the `status:` word, never written: `blocked`, `parked-with-evidence`, or any word containing `block` or `park` (rig scope's blocked bucket). Not listed as open and never offered by `work-graph.ready`; `list blocked` and `list all` show it |
+| blocked | read from the `status:` word, never written: `blocked`, `parked-with-evidence`, or any word containing `block` or `park` (rig scope's blocked bucket). Not listed as open and never offered by `work-graph.ready`; `list blocked` and `list all` show it. The normalized work-item vocabulary has no `blocked`, so `tracker.show` and `tracker.list` report it as `in_progress` (unavailable, not free work), the way the beads adapter reports `deferred` as `open`. `tracker.set-status` does not accept `blocked` |
 | in_progress | `status: in_progress` in `tracker.json`, or the frontmatter word `in-flight`. Not offered by `work-graph.ready` |
 
 `tracker.*` capabilities must be argv, so they run `node ${ADAPTER_DIR}/openrig-scope.js <verb>`

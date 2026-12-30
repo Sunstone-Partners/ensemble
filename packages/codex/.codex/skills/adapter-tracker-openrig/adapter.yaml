@@ -81,6 +81,10 @@ capabilities:
         open: open
         in_progress: in_progress
         closed: closed
+        # `statusOf` reads rig scope's blocked bucket as `blocked`. The normalized work-item vocabulary is open, in_progress and
+        # closed, and a status with no entry is a BAD_OUTPUT, so a blocked slice is reported as `in_progress`: unavailable, never
+        # free work (the same convention as the beads adapter's deferred -> open and in_review -> in_progress).
+        blocked: in_progress
     timeoutClass: short
 
   tracker.list:
@@ -102,7 +106,13 @@ capabilities:
           item:
             id: "$.id"
             title: "$.title"
-            status: "$.status"
+            status:
+              path: "$.status"
+              statusMap:
+                open: open
+                in_progress: in_progress
+                closed: closed
+                blocked: in_progress
             labels:
               path: "$.labels"
               default: []

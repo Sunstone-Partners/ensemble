@@ -973,6 +973,48 @@ describe('tracker.list through the runner', () => {
   });
 });
 
+describe('tracker.show and tracker.list through the runner for a blocked slice (review of PR #808 head 0a65494d)', () => {
+  // A `rig` that serves one slice whose frontmatter status word is in the file `status` beside it: the runner's status map is what is under test.
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-blocked-bin-'));
+  const sliceDir = path.join(bin, 'slice');
+  fs.mkdirSync(sliceDir);
+  fs.writeFileSync(path.join(bin, 'rig'), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const status = require('fs').readFileSync(${JSON.stringify(path.join(bin, 'status'))}, 'utf8');
+const dir = ${JSON.stringify(sliceDir)};
+if (args[1] === 'slice' && args[2] === 'ls') console.log(JSON.stringify({ ok: true, slices: [{ id: 'M.1', name: '01-a', path: dir }] }));
+else if (args[1] === 'slice' && args[2] === 'show') console.log(JSON.stringify({ ok: true, slice: { id: 'M.1', name: '01-a', path: dir, frontmatter: { status, intent: 'A' }, readme: '# S\\n\\n## Intent\\n\\nA\\n' } }));
+else { console.error('unexpected: ' + args.join(' ')); process.exit(2); }
+`, { mode: 0o755 });
+  const call = (status, cap, args) => {
+    const savedEnv = { ...process.env };
+    process.env.ENSEMBLE_OPENRIG_BIN = path.join(bin, 'rig');
+    process.env.ENSEMBLE_OPENRIG_MISSION = 'trd-a';
+    fs.writeFileSync(path.join(bin, 'status'), status);
+    return runCapability(manifest, cap, args, { source: 'test', adapterDir: ADAPTER_DIR, execFileOptions: { cwd: bin } }).finally(() => {
+      process.env = savedEnv;
+    });
+  };
+
+  test.each(['blocked', 'parked-with-evidence', 'parked', 'in-flight', 'placeholder', 'done'])('tracker.show succeeds for a slice whose status word is %s, with a normalized status', async (word) => {
+    const r = await call(word, 'tracker.show', { id: 'M.1' });
+    expect(r.ok).toBe(true);
+    const expected = { blocked: 'in_progress', 'parked-with-evidence': 'in_progress', parked: 'in_progress', 'in-flight': 'in_progress', placeholder: 'open', done: 'closed' }[word];
+    expect(r.data.status).toBe(expected);
+  });
+
+  test('tracker.list: a blocked slice is left out of the default list and shown by `blocked` and `all`', async () => {
+    expect((await call('blocked', 'tracker.list', {})).data.items).toEqual([]);
+    expect((await call('blocked', 'tracker.list', { filter: 'blocked' })).data.items.map((i) => [i.id, i.status])).toEqual([['M.1', 'in_progress']]);
+    expect((await call('blocked', 'tracker.list', { filter: 'all' })).data.items.map((i) => i.status)).toEqual(['in_progress']);
+  });
+
+  test('work-graph.ready never offers a blocked slice', async () => {
+    expect((await call('blocked', 'work-graph.ready', {})).data.items).toEqual([]);
+    expect((await call('placeholder', 'work-graph.ready', {})).data.items.map((i) => i.id)).toEqual(['M.1']);
+  });
+});
+
 // ---- 3. the real rig, through the runner (guarded) ---------------------------------------------
 
 const rigPresent = spawnSync('rig', ['--version'], { encoding: 'utf8' }).status === 0;
