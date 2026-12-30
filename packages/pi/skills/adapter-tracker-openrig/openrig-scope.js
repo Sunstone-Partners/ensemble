@@ -89,6 +89,14 @@ const stripComment = (text) => String(text).replace(/\s+#.*$/, '').replace(/^#.*
 const unquote = (text) => text.trim().replace(/^["']|["']$/g, '');
 
 /**
+ * A slice dot-ID as it may be passed to `rig scope slice set --execution-depends-on <dot-id...>`: no whitespace or YAML
+ * punctuation, and no leading dash (rig would read it as an option; the option is variadic, so a `--` separator cannot
+ * be used). `PLAIN_ID` is the lenient shape of a parsed list item; `SAFE_ID` is what is allowed on the rig command line.
+ */
+const PLAIN_ID = /^(?!-)[^\s{}[\],:#]+$/;
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/**
  * `execution.depends_on` from slice.yaml text. Understood: an inline list `[a, "b"]`, or a block list under the key in which
  * blank lines and `#` comment lines are skipped; a trailing `# comment` after `execution:` or `depends_on:` is allowed.
  * Anything else under `execution:` that holds the key in a form this parser cannot read (a flow mapping, a multi-line flow
@@ -128,7 +136,7 @@ function parseDependsOn(yamlText) {
         const item = text.match(/^\s+-\s+(.*)$/);
         if (!item) break;
         const id = unquote(stripComment(item[1]));
-        if (!/^[^\s{}[\],:#]+$/.test(id)) throw unreadable(`list item '${stripComment(item[1])}' is not a plain id`);
+        if (!PLAIN_ID.test(id)) throw unreadable(`list item '${stripComment(item[1])}' is not a plain id`);
         ids.push(id);
       }
       return ids;
@@ -136,7 +144,7 @@ function parseDependsOn(yamlText) {
     if (value === 'null' || value === '~') return [];
     if (value.startsWith('[') && value.endsWith(']')) {
       return value.slice(1, -1).split(',').map((x) => unquote(x)).filter(Boolean).map((id) => {
-        if (!/^[^\s{}[\],:#]+$/.test(id)) throw unreadable(`list item '${id}' is not a plain id`);
+        if (!PLAIN_ID.test(id)) throw unreadable(`list item '${id}' is not a plain id`);
         return id;
       });
     }
@@ -180,11 +188,29 @@ function parseComments(progressMarkdown) {
  * `retired` or `superseded`, or that sits under `<mission>/closed/`, is closed too (`rig scope slice ls --state closed`).
  *
  * Two more words are not open work either: the blocked bucket (`blocked`, `parked-with-evidence`, any word containing
- * `block` or `park`, read as `blocked`) and `in-flight` (read as `in_progress`). `ready()` and the default `list` leave
- * both out; `list all` and `list blocked` show them.
+ * `block` or `park`, read as `blocked`) and `in-flight` (read as `in_progress`). `ready()` leaves both out. The default
+ * `list` shows `in_progress` slices (an in-flight slice is listed) and leaves `blocked` out; `list all` and `list blocked`
+ * show a blocked slice.
  */
 const CLOSED_STATUS = new Set(['done', 'shipped', 'promoted', 'closed']);
 const CLOSED_STAGES = new Set(['retired', 'superseded']);
+
+/**
+ * What `blocked` means to every consumer of this adapter, decided once here so the entry points cannot drift apart.
+ * A blocked slice (rig scope's blocked bucket) is unavailable work: somebody has said it cannot move. So it is:
+ *   - never offered by `work-graph.ready` (`isOffered`: open, readable);
+ *   - never scheduled by `work-graph.plan` or `work-graph.graph-health` (`isPlanned`: not closed, not blocked, readable);
+ *     a slice that depends on it gets a dangling-edge finding and is left out of the plan's order (the shared scan does
+ *     not place an item as though its blocker were done), as for an unreadable slice: the blocker is outside the
+ *     schedulable set and the dependant is waiting on it;
+ *   - never done: it does not satisfy a dependency, and nothing here reads it as closed;
+ *   - reported as `in_progress` by `tracker.show` and `tracker.list` (the normalized work-item vocabulary has no
+ *     `blocked`; see adapter.yaml): unavailable, never free work;
+ *   - not claimable or releasable through `tracker.set-status` (`setStatus` refuses it).
+ * A claimed (`in_progress`) slice is different: it stays in the plan, since its dependants are waiting on work somebody is doing.
+ */
+const isOffered = (item) => item.status === 'open' && !item.unreadable;
+const isPlanned = (item) => item.status !== 'closed' && item.status !== 'blocked' && !item.unreadable;
 
 /** Normalized lifecycle status of a slice's frontmatter; `slicePath` is the slice directory when known. */
 function statusOf(frontmatter, slicePath) {
@@ -196,7 +222,8 @@ function statusOf(frontmatter, slicePath) {
   // rig scope's blocked bucket: `blocked`, `parked-with-evidence`, and any other word containing `block` or `park`.
   // Somebody has said this slice cannot move, so it is neither offered as ready work nor listed as open.
   if (status.includes('block') || status.includes('park')) return 'blocked';
-  // rig scope's `in-flight` (active bucket): another seat is working it, the same as a claim made through set-status.
+  // rig scope's `in-flight` (active bucket): another seat is working it. A hand-authored `ensemble_status: in_progress` in the
+  // frontmatter reads the same way; `set-status` itself records a claim in the slice's `tracker.json`, not in the frontmatter.
   if (status === 'in-flight' || frontmatter.ensemble_status === 'in_progress') return 'in_progress';
   return 'open';
 }
@@ -482,6 +509,7 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
   const UPDATABLE = ['title', 'description', 'priority', 'owner'];
 
   function update(id, fields) {
+    if (fields === undefined || fields === '') throw new ScopeError('fields is required: a JSON object of the fields to set, or the new description', 'INVALID_ARG');
     const entry = findSlice(id);
     let patch = { description: fields };
     try {
@@ -522,7 +550,11 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
 
   function comment(id, text) {
     if (!text) throw new ScopeError('comment text is required', 'INVALID_ARG');
-    rig(['slice', 'progress', findSlice(id).path, '--add', text, '--section', 'Comments']);
+    // rig writes the text raw into PROGRESS.md, so a newline followed by `## ` would start a new section and cut every later
+    // comment off. A comment is one row (`comments` reads one row per comment), so line breaks become spaces.
+    const row = String(text).replace(/\s*\r?\n\s*/g, ' ').trim();
+    if (!row) throw new ScopeError('comment text is required', 'INVALID_ARG');
+    rig(['slice', 'progress', findSlice(id).path, '--add', row, '--section', 'Comments']);
     return { id };
   }
 
@@ -538,6 +570,8 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
   }
 
   function setDeps(entry, ids) {
+    const bad = ids.find((id) => !SAFE_ID.test(id));
+    if (bad !== undefined) throw new ScopeError(`'${bad}' is not a slice dot-ID rig scope can take as an execution dependency`, 'INVALID_ARG');
     if (ids.length === 0) rig(['slice', 'set', entry.path, '--clear-execution-depends-on']);
     else rig(['slice', 'set', entry.path, '--execution-depends-on', ...ids]);
   }
@@ -604,6 +638,10 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
     if (current === 'closed') {
       throw new ScopeError(`'${id}' is closed and rig scope has no reopen verb`, 'INVALID_ARG');
     }
+    if (current === 'blocked') {
+      // The claim is only a marker in tracker.json; the slice would keep reading as blocked, so a success reply would be untrue.
+      throw new ScopeError(`'${id}' is blocked (rig scope's blocked bucket): tracker.set-status cannot claim or release it`, 'INVALID_ARG');
+    }
     if (status !== 'open' && status !== 'in_progress') throw new ScopeError(`unknown status '${status}'`, 'INVALID_ARG');
     updateSidecar(entry.path, (doc) => {
       const next = { ...doc };
@@ -618,8 +656,8 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
   function ready(missionName) {
     const items = allItems(missionName || mission());
     const byId = new Map(items.map((i) => [i.id, i]));
-    // Only open slices are offered: one a seat has claimed (`in_progress`) must not go to a second seat.
-    const open = items.filter((i) => i.status === 'open' && !i.unreadable);
+    // Only open slices are offered: one a seat has claimed (`in_progress`) must not go to a second seat, and a blocked one is unavailable.
+    const open = items.filter(isOffered);
     return {
       items: open.filter((i) => i.dependencies.every((d) => byId.has(d.id) && byId.get(d.id).status === 'closed')),
     };
@@ -684,6 +722,8 @@ module.exports = {
   parseComments,
   section,
   statusOf,
+  isOffered,
+  isPlanned,
   toItem,
   closureReason,
   readSidecar,

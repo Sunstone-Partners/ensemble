@@ -1015,6 +1015,408 @@ else { console.error('unexpected: ' + args.join(' ')); process.exit(2); }
   });
 });
 
+// ---- 2c. what a blocked or parked slice means at every entry point (review of PR #808 head 3f2a637d) -------------
+//
+// One rule, tested at each entry point: a slice in rig scope's blocked bucket is unavailable work. show and list report it
+// as in_progress (the work-item vocabulary has no `blocked`); ready never offers it; plan and graph-health do not schedule
+// it, and a slice waiting on it is reported with a dangling edge; it never satisfies a dependency; set-status cannot claim it.
+
+describe('a blocked or parked slice means the same at show, list, ready, plan and graph-health', () => {
+  const WORDS = ['blocked', 'parked-with-evidence', 'parked', 'blocked-on-review'];
+
+  function blockedGraph(word) {
+    const b = backend();
+    const free = b.create('Free').id;
+    const stuck = b.create('Stuck').id;
+    const waiting = b.create('Waiting').id;
+    b.depAdd(waiting, stuck);
+    setSpecLine(b, stuck, 'status', word);
+    return { b, free, stuck, waiting };
+  }
+  const plan = (b) => GRAPH.run('work-graph.plan', {}, { manifest, fetchItems: async () => b.allItems('trd-a') });
+  const health = (b) => GRAPH.run('work-graph.graph-health', {}, { manifest, fetchItems: async () => b.allItems('trd-a') });
+
+  test.each(WORDS)('plan does not schedule a slice whose status word is %s, though ready also leaves it out', async (word) => {
+    const { b, free, stuck, waiting } = blockedGraph(word);
+    expect(b.ready().items.map((i) => i.id)).toEqual([free]);
+    const planned = await plan(b);
+    expect(planned.ok).toBe(true);
+    expect(planned.data.items.map((i) => i.id)).not.toContain(stuck);
+    // the slice waiting on it is not placed as though its blocker were done (the scan leaves an item with a dangling edge out
+    // of the order and names it in the findings), so the plan holds only what can be picked up
+    expect(planned.data.items.map((i) => i.id)).toEqual([free]);
+    expect(planned.data.findings).toEqual([expect.objectContaining({ type: 'dangling-edge', items: [waiting], dependency: stuck })]);
+  });
+
+  test.each(WORDS)('graph-health reports the slice waiting on a %s slice, and does not report a blocked slice nobody waits on', async (word) => {
+    const { b, stuck, waiting } = blockedGraph(word);
+    const unhealthy = await health(b);
+    expect(unhealthy.data.status).toBe('unhealthy');
+    expect(unhealthy.data.findings).toEqual([expect.objectContaining({ type: 'dangling-edge', items: [waiting], dependency: stuck })]);
+    b.depRemove(waiting, stuck);
+    const healthy = await health(b);
+    expect(healthy.data).toMatchObject({ status: 'healthy', findings: [] });
+  });
+
+  test('a blocked slice never satisfies a dependency: its dependant is not ready, and is ready once the blocker is closed', () => {
+    const { b, stuck, waiting } = blockedGraph('blocked');
+    expect(b.ready().items.map((i) => i.id)).not.toContain(waiting);
+    setSpecLine(b, stuck, 'status', 'closed');
+    expect(b.ready().items.map((i) => i.id)).toContain(waiting);
+  });
+
+  test('a claimed (in_progress) slice stays in the plan: the slices waiting on it are waiting on work somebody is doing', async () => {
+    const b = backend();
+    const a = b.create('A').id;
+    const c = b.create('C').id;
+    b.depAdd(c, a);
+    b.setStatus(a, 'in_progress');
+    expect(b.ready().items).toEqual([]);
+    const planned = await plan(b);
+    expect(planned.data.items.map((i) => i.id)).toEqual([a, c]);
+    expect(planned.data.findings).toEqual([]);
+  });
+
+  test('every entry point agrees for one blocked slice: show/list report in_progress, ready and plan leave it out', async () => {
+    const { b, stuck } = blockedGraph('blocked');
+    expect(b.show(stuck).status).toBe('blocked'); // the backend's own word; the runner's status map carries it to in_progress
+    expect(b.list().items.map((i) => i.id)).not.toContain(stuck);
+    expect(b.list('blocked').items.map((i) => i.id)).toEqual([stuck]);
+    expect(b.list('all').items.map((i) => i.id)).toContain(stuck);
+    expect(b.ready().items.map((i) => i.id)).not.toContain(stuck);
+    expect((await plan(b)).data.items.map((i) => i.id)).not.toContain(stuck);
+    expect(SCOPE.isOffered(b.show(stuck))).toBe(false);
+    expect(SCOPE.isPlanned(b.show(stuck))).toBe(false);
+  });
+
+  test.each(['open', 'in_progress'])('tracker.set-status %s refuses a blocked slice instead of replying success for a claim that changes nothing', (status) => {
+    const { b, stuck } = blockedGraph('parked-with-evidence');
+    expect(() => b.setStatus(stuck, status)).toThrow(/blocked.*cannot claim or release/);
+    expect(fs.existsSync(path.join(slicePath(b, stuck), 'tracker.json'))).toBe(false);
+  });
+});
+
+describe('plan and graph-health through the runner for a blocked slice', () => {
+  // A `rig` serving two slices: M.1 carries the status word written to the file `status`, M.2 is open and depends on nothing.
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-plan-bin-'));
+  const dirs = { 'M.1': path.join(bin, 'one'), 'M.2': path.join(bin, 'two') };
+  Object.values(dirs).forEach((d) => fs.mkdirSync(d));
+  fs.writeFileSync(path.join(bin, 'rig'), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const dirs = ${JSON.stringify(dirs)};
+const word = require('fs').readFileSync(${JSON.stringify(path.join(bin, 'status'))}, 'utf8');
+const word2 = (id) => (id === 'M.1' ? word : 'placeholder');
+const entry = (id) => ({ id, name: id, path: dirs[id], mission: 'trd-a' });
+if (args[1] === 'slice' && args[2] === 'ls') console.log(JSON.stringify({ ok: true, slices: Object.keys(dirs).map(entry) }));
+else if (args[1] === 'slice' && args[2] === 'show') {
+  const id = Object.keys(dirs).find((k) => dirs[k] === args[3]);
+  console.log(JSON.stringify({ ok: true, slice: { ...entry(id), frontmatter: { status: word2(id), intent: id }, readme: '## Intent\\n\\n' + id + '\\n' } }));
+} else { console.error('unexpected: ' + args.join(' ')); process.exit(2); }
+`, { mode: 0o755 });
+  const call = (word, cap) => {
+    const savedEnv = { ...process.env };
+    process.env.ENSEMBLE_OPENRIG_BIN = path.join(bin, 'rig');
+    process.env.ENSEMBLE_OPENRIG_MISSION = 'trd-a';
+    fs.writeFileSync(path.join(bin, 'status'), word);
+    return runCapability(manifest, cap, {}, { source: 'test', adapterDir: ADAPTER_DIR, execFileOptions: { cwd: bin } }).finally(() => {
+      process.env = savedEnv;
+    });
+  };
+  const viaModule = (word, cap) => {
+    const savedEnv = { ...process.env };
+    process.env.ENSEMBLE_OPENRIG_BIN = path.join(bin, 'rig');
+    fs.writeFileSync(path.join(bin, 'status'), word);
+    return GRAPH.run(cap, {}, { manifest, env: { ...process.env, ENSEMBLE_OPENRIG_MISSION: 'trd-a' }, cwd: bin }).finally(() => {
+      process.env = savedEnv;
+    });
+  };
+
+  test.each(['blocked', 'parked-with-evidence'])('work-graph.plan leaves a %s slice out and still lists the open one', async (word) => {
+    const planned = await viaModule(word, 'work-graph.plan');
+    expect(planned.ok).toBe(true);
+    expect(planned.data.items.map((i) => i.id)).toEqual(['M.2']);
+  });
+
+  test('the same plan lists both slices when the status word is not a blocked one', async () => {
+    expect((await viaModule('placeholder', 'work-graph.plan')).data.items.map((i) => i.id)).toEqual(['M.1', 'M.2']);
+  });
+
+  test('work-graph.graph-health is healthy with a blocked slice nobody waits on', async () => {
+    expect((await viaModule('blocked', 'work-graph.graph-health')).data).toMatchObject({ status: 'healthy', findings: [] });
+  });
+
+  test('work-graph.ready through the runner offers only the open slice', async () => {
+    expect((await call('blocked', 'work-graph.ready')).data.items.map((i) => i.id)).toEqual(['M.2']);
+    expect((await call('placeholder', 'work-graph.ready')).data.items.map((i) => i.id)).toEqual(['M.1', 'M.2']);
+  });
+});
+
+// ---- 2d. every rig command the adapter runs, checked against `rig scope ... --help` captured in a fixture -----------
+//
+// Review of PR #808 head 3f2a637d: the fake rig above takes any flag, and the real-rig suite is skipped where `rig` is not
+// installed, so a flag the real rig rejects would pass every CI run. This check needs no rig binary: the help text of every
+// command the adapter calls is a fixture (tests/fixtures/openrig-scope/help, captured from rig 0.8.5 by running
+// `rig scope <tier> <verb> --help`), and the argv the adapter builds for every verb is parsed against it the way the CLI's
+// own option parser would: a command that does not exist, a flag the command does not list, a flag that needs a value and
+// has none, a variadic flag with no ids, or the wrong number of operands is a failure. Where `rig` IS installed, the same
+// argv is also checked against the live help (describeReal below), which catches a rig that dropped a flag since the capture.
+
+const HELP_DIR = path.join(__dirname, 'fixtures', 'openrig-scope', 'help');
+const helpText = (name) => fs.readFileSync(path.join(HELP_DIR, `${name}.txt`), 'utf8');
+
+/** `{ operands, options: Map(flag -> { takesValue, variadic }), commands: Set }` from one `--help` text. */
+function parseHelp(text) {
+  const usage = (text.match(/^Usage: rig (.*)$/m) || [null, ''])[1];
+  const operands = (usage.match(/<[^>]+>/g) || []).length;
+  const options = new Map();
+  const commands = new Set();
+  let section = null;
+  for (const line of text.split('\n')) {
+    if (/^\S/.test(line)) section = line.replace(/:.*$/, '');
+    if (section === 'Options') {
+      const m = line.match(/^ {2}(?:-\w, )?(--[a-z][a-z-]*)(?: (<[^>]+>))?/);
+      if (m) options.set(m[1], { takesValue: !!m[2], variadic: !!m[2] && /\.\.\.>$/.test(m[2]) });
+    }
+    if (section === 'Commands') {
+      const m = line.match(/^ {2}([a-z][a-z-]*)\b/);
+      if (m) commands.add(m[1]);
+    }
+  }
+  return { operands, options, commands };
+}
+
+/** What is wrong with one `rig` argv the adapter built, judged against the help fixtures (or `helpFor`, the live help). */
+function argvProblems(argv, helpFor = (name) => helpText(name)) {
+  const problems = [];
+  const args = [...argv];
+  if (args.shift() !== 'scope') return ['not a `rig scope` call'];
+  const top = parseHelp(helpFor('scope'));
+  if (args[0] === '--workspace') {
+    if (!top.options.has('--workspace')) problems.push('`rig scope` does not list --workspace');
+    args.splice(0, 2);
+  }
+  const [tier, verb] = [args.shift(), args.shift()];
+  if (!parseHelp(helpFor(tier)).commands.has(verb)) return [...problems, `\`rig scope ${tier}\` has no command '${verb}'`];
+  const help = parseHelp(helpFor(`${tier}-${verb}`));
+  const operands = [];
+  for (let i = 0; i < args.length; i++) {
+    const t = args[i];
+    if (!t.startsWith('--')) {
+      operands.push(t);
+      continue;
+    }
+    const opt = help.options.get(t);
+    if (!opt) {
+      problems.push(`\`rig scope ${tier} ${verb}\` does not list ${t}`);
+      continue;
+    }
+    if (!opt.takesValue) continue;
+    if (opt.variadic) {
+      let n = 0;
+      while (i + 1 < args.length && !args[i + 1].startsWith('--')) {
+        i++;
+        n++;
+      }
+      if (n === 0) problems.push(`${t} needs at least one value`);
+    } else if (i + 1 >= args.length) problems.push(`${t} needs a value`);
+    else i++;
+  }
+  if (operands.length !== help.operands) problems.push(`\`rig scope ${tier} ${verb}\` takes ${help.operands} operand(s), got ${operands.length}`);
+  return problems;
+}
+
+/** Run every verb the adapter has through the fake rig, returning each `rig` argv it built. */
+function recordEveryRigCall() {
+  const calls = [];
+  const env = { ENSEMBLE_OPENRIG_BIN: 'rig', ENSEMBLE_OPENRIG_MISSION: 'trd-a', ENSEMBLE_OPENRIG_WORKSPACE: '/work/space' };
+  // the fake rig knows no --workspace; the argv is recorded as the adapter built it, and the fake gets it without
+  const strip = (argv) => (argv[1] === '--workspace' ? [argv[0], ...argv.slice(3)] : argv);
+  const b = backend(env, (exec) => (bin, argv, o) => {
+    calls.push(argv);
+    return exec(bin, strip(argv), o);
+  });
+  const a = b.create('First', 'one', 'bug').id;
+  const c = b.create('Second', 'two').id;
+  const d = b.create('Third', 'three').id;
+  b.comment(a, 'a note');
+  b.depAdd(c, a);
+  b.depAdd(c, d); // two ids in one --execution-depends-on
+  b.depRemove(c, a);
+  b.depRemove(c, d); // the last edge: --clear-execution-depends-on
+  b.labelOne(a, 'p1');
+  b.labelMany(`${a},${c}`, 'x,y');
+  b.update(a, JSON.stringify({ title: 'Renamed' }));
+  b.setStatus(a, 'in_progress');
+  b.setStatus(a, 'open');
+  b.show(a);
+  b.comments(a);
+  b.list('all');
+  b.ready();
+  b.close(a, 'wontfix: not needed', 'abc1234');
+  b.close(c);
+  expect(SCOPE.main(['health'], env, (bin, argv) => {
+    calls.push(argv);
+    return JSON.stringify({ ok: true, missions: [] });
+  })).toEqual({ status: 'ok' });
+  return calls;
+}
+
+describe('every rig command the adapter runs exists, with the flags it passes (rig scope --help fixtures)', () => {
+  let calls;
+  beforeAll(() => {
+    calls = recordEveryRigCall();
+  });
+  const commandOf = (argv) => {
+    const a = argv.slice(1);
+    if (a[0] === '--workspace') a.splice(0, 2);
+    return a.slice(0, 2).join(' ');
+  };
+  const flagsUsedBy = (cmd) => new Set(calls.filter((a) => commandOf(a) === cmd).flatMap((a) => a.filter((t) => t.startsWith('--') && t !== '--workspace')));
+  const idsAfter = (argv, flag) => {
+    const out = [];
+    for (let j = argv.indexOf(flag) + 1; j < argv.length && !argv[j].startsWith('--'); j++) out.push(argv[j]);
+    return out;
+  };
+
+  test('the help fixtures are of a real `rig scope`, with the version recorded', () => {
+    expect(helpText('VERSION')).toMatch(/^\d+\.\d+\.\d+ /);
+    expect(parseHelp(helpText('slice-set')).options.get('--execution-depends-on')).toEqual({ takesValue: true, variadic: true });
+    expect(parseHelp(helpText('slice-set')).options.get('--clear-execution-depends-on')).toEqual({ takesValue: false, variadic: false });
+    expect(parseHelp(helpText('slice')).commands).toEqual(new Set(['ls', 'show', 'create', 'set', 'ship', 'close', 'move', 'progress', 'repair', 'stage', 'verified', 'approve', 'help']));
+  });
+
+  test('every argv the adapter built for every verb is valid for the command it names', () => {
+    expect(calls.length).toBeGreaterThan(20);
+    const bad = calls.map((argv) => ({ argv: argv.join(' '), problems: argvProblems(argv) })).filter((r) => r.problems.length > 0);
+    expect(bad).toEqual([]);
+  });
+
+  test('the run covers each command the adapter calls, and the mutating flags: close, comment (progress), dependency set and clear', () => {
+    const commands = new Set(calls.map(commandOf));
+    expect([...commands].sort()).toEqual(['mission ls', 'slice close', 'slice create', 'slice ls', 'slice progress', 'slice set', 'slice show']);
+    expect(flagsUsedBy('slice set')).toEqual(new Set(['--execution-depends-on', '--clear-execution-depends-on', '--json']));
+    expect(flagsUsedBy('slice close')).toEqual(new Set(['--in-place', '--reason', '--note', '--json']));
+    expect(flagsUsedBy('slice progress')).toEqual(new Set(['--add', '--section', '--json']));
+    expect(flagsUsedBy('slice create')).toEqual(new Set(['--title', '--intent', '--json']));
+    // two ids reached one --execution-depends-on, and the last removal used the clear flag
+    const sets = calls.filter((a) => commandOf(a) === 'slice set');
+    expect(sets.some((a) => a.includes('--execution-depends-on') && idsAfter(a, '--execution-depends-on').length === 2)).toBe(true);
+    expect(sets.some((a) => a.includes('--clear-execution-depends-on'))).toBe(true);
+    // the global option goes before the tier, as `rig scope --help` documents
+    expect(calls.every((a) => a[1] === '--workspace' && a[2] === '/work/space')).toBe(true);
+  });
+
+  describe('the check itself fails on what the real rig would reject', () => {
+    const p = '/work/missions/trd-a/slices/01-a';
+    test.each([
+      [['scope', 'slice', 'set', p, '--clear-dependencies', '--json'], /does not list --clear-dependencies/],
+      [['scope', 'slice', 'set', p, '--execution-depends-on', '--json'], /needs at least one value/],
+      [['scope', 'slice', 'close', p, '--reason'], /--reason needs a value/],
+      [['scope', 'slice', 'close', '--in-place', '--json'], /takes 1 operand\(s\), got 0/],
+      [['scope', 'slice', 'frobnicate', p, '--json'], /has no command 'frobnicate'/],
+      [['scope', 'slice', 'progress', p, '--add', 'x', '--sections', 'Comments', '--json'], /does not list --sections/],
+      [['scope', 'mission', 'ls', 'extra', '--json'], /takes 0 operand\(s\), got 1/],
+    ])('%j', (argv, expected) => {
+      expect(argvProblems(argv).join('; ')).toMatch(expected);
+    });
+
+    test('and accepts the calls it should', () => {
+      expect(argvProblems(['scope', '--workspace', '/w', 'slice', 'set', p, '--execution-depends-on', 'A.1', 'A.2', '--json'])).toEqual([]);
+      expect(argvProblems(['scope', 'slice', 'set', p, '--clear-execution-depends-on', '--json'])).toEqual([]);
+      expect(argvProblems(['scope', 'slice', 'close', p, '--in-place', '--reason', 'delivered', '--note', 'a b', '--json'])).toEqual([]);
+    });
+  });
+});
+
+describe('a value that rig would read as an option cannot reach it (review of PR #808 head 0a65494d and 3f2a637d)', () => {
+  test('a dependency id with a leading dash is not read from slice.yaml, and is refused on the way out', () => {
+    expect(() => SCOPE.parseDependsOn('execution:\n  depends_on: ["-x"]\n')).toThrow(/not a plain id/);
+    expect(() => SCOPE.parseDependsOn('execution:\n  depends_on:\n    - --json\n')).toThrow(/not a plain id/);
+    // a rig that names the second slice `-x`: the id reaches setDeps from rig's own listing, not from slice.yaml
+    const calls = [];
+    const b = backend({}, (exec) => (bin, argv, o) => {
+      calls.push(argv);
+      const out = exec(bin, argv, o);
+      if (!argv.includes('ls')) return out;
+      const doc = JSON.parse(out);
+      return JSON.stringify({ ...doc, slices: doc.slices.map((s) => (s.name.endsWith('-c') ? { ...s, id: '-x' } : s)) });
+    });
+    const a = b.create('A').id;
+    b.create('C');
+    expect(() => b.depAdd(a, '-x')).toThrow(/'-x' is not a slice dot-ID/);
+    expect(calls.filter((argv) => argv.includes('set'))).toEqual([]);
+  });
+
+  test('a multi-line comment is one row: a `## ` line in it cannot start a section and hide later comments', () => {
+    const b = backend();
+    const id = b.create('A').id;
+    b.comment(id, 'first line\n## Hijacked\nsecond line\r\nthird');
+    b.comment(id, 'after');
+    const progress = fs.readFileSync(path.join(slicePath(b, id), 'PROGRESS.md'), 'utf8');
+    expect(progress).not.toMatch(/^## Hijacked/m);
+    expect(b.comments(id).comments).toEqual([{ text: 'first line ## Hijacked second line third' }, { text: 'after' }]);
+    expect(() => b.comment(id, ' \n ')).toThrow(/comment text is required/);
+  });
+
+  test('tracker.update with no --fields is refused, like show, comment and label with a missing argument', () => {
+    const b = backend();
+    const id = b.create('A').id;
+    expect(() => b.update(id)).toThrow(/fields is required/);
+    expect(() => b.update(id, '')).toThrow(/fields is required/);
+  });
+});
+
+// ---- 2e. the resolver's own dispatch, with the openrig adapter (finding f7 of the review of PR #808) --------------------
+
+describe('dispatchWorkGraphCapability with the openrig adapter (f7: the resolver passes the adapter directory on)', () => {
+  const resolver = require('../lib/toolchain/work-graph-resolve');
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-resolver-bin-'));
+  const sliceDir = path.join(bin, 'one');
+  fs.mkdirSync(sliceDir);
+  fs.writeFileSync(path.join(bin, 'rig'), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const dir = ${JSON.stringify(sliceDir)};
+if (args[1] === 'slice' && args[2] === 'ls') console.log(JSON.stringify({ ok: true, slices: [{ id: 'M.1', name: '01-a', path: dir, mission: 'trd-a' }] }));
+else if (args[1] === 'slice' && args[2] === 'show') console.log(JSON.stringify({ ok: true, slice: { id: 'M.1', name: '01-a', path: dir, frontmatter: { status: 'placeholder', intent: 'A' }, readme: '## Intent\\n\\nA\\n' } }));
+else { console.error('unexpected: ' + args.join(' ')); process.exit(2); }
+`, { mode: 0o755 });
+  const resolved = { value: 'openrig', source: 'project', autoVia: null, origin: 'installed', dir: ADAPTER_DIR, manifest };
+  const dispatch = (capability) => {
+    const savedEnv = { ...process.env };
+    process.env.ENSEMBLE_OPENRIG_BIN = path.join(bin, 'rig');
+    process.env.ENSEMBLE_OPENRIG_MISSION = 'trd-a';
+    return resolver.dispatchWorkGraphCapability(resolved, capability, {}, { source: 'project', cwd: bin }).finally(() => {
+      process.env = savedEnv;
+    });
+  };
+
+  test('work-graph.ready (an argv capability that names ${ADAPTER_DIR}) runs the adapter helper through the resolver', async () => {
+    const r = await dispatch('work-graph.ready');
+    expect(r.ok).toBe(true);
+    expect(r.data.items.map((i) => i.id)).toEqual(['M.1']);
+  });
+
+  test('work-graph.plan and work-graph.graph-health (in-process modules) answer through the resolver', async () => {
+    expect((await dispatch('work-graph.plan')).data.items.map((i) => i.id)).toEqual(['M.1']);
+    expect((await dispatch('work-graph.graph-health')).data.status).toBe('healthy');
+  });
+
+  test('without adapterDir the argv capability cannot run: the resolver line the review asked about is load-bearing', async () => {
+    const savedEnv = { ...process.env };
+    process.env.ENSEMBLE_OPENRIG_BIN = path.join(bin, 'rig');
+    try {
+      const r = await resolver.dispatchWorkGraphCapability(resolved, 'work-graph.ready', {}, {
+        source: 'project',
+        cwd: bin,
+        runCapabilityImpl: (m, cap, args, opts) => runCapability(m, cap, args, { ...opts, adapterDir: undefined }),
+      });
+      expect(r.ok).toBe(false);
+    } finally {
+      process.env = savedEnv;
+    }
+  });
+});
+
 // ---- 3. the real rig, through the runner (guarded) ---------------------------------------------
 
 const rigPresent = spawnSync('rig', ['--version'], { encoding: 'utf8' }).status === 0;
@@ -1024,6 +1426,21 @@ if (!rigPresent) {
 }
 test('the real-rig suite runs where ENSEMBLE_REQUIRE_REAL_RIG=1 says it must', () => {
   if (process.env.ENSEMBLE_REQUIRE_REAL_RIG === '1') expect(rigPresent).toBe(true);
+});
+
+describeReal('every rig command the adapter runs is valid against the installed rig\'s own --help', () => {
+  const liveHelp = (name) => {
+    const [tier, verb] = name === 'scope' ? [] : name.split('-');
+    const args = name === 'scope' ? ['scope'] : verb ? ['scope', tier, verb] : ['scope', tier];
+    const r = spawnSync('rig', [...args, '--help'], { encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`rig ${args.join(' ')} --help failed: ${r.stderr}`);
+    return r.stdout;
+  };
+
+  test('the argv the adapter builds for every verb names only commands and flags the installed rig lists', () => {
+    const bad = recordEveryRigCall().map((argv) => ({ argv: argv.join(' '), problems: argvProblems(argv, liveHelp) })).filter((r) => r.problems.length > 0);
+    expect(bad).toEqual([]);
+  });
 });
 
 describeReal('openrig adapter through the runner, real rig, no beads', () => {
@@ -1039,6 +1456,7 @@ describeReal('openrig adapter through the runner, real rig, no beads', () => {
   });
   afterAll(() => {
     process.env = saved;
+    fs.rmSync(root, { recursive: true, force: true });
   });
 
   test('create, comment, label, dependency, ready and close with no .beads and no br or bv', async () => {
@@ -1057,6 +1475,12 @@ describeReal('openrig adapter through the runner, real rig, no beads', () => {
     expect((await call('tracker.show', { id: idA })).data.labels).toEqual(['p1', 'area:core', 'p2']);
     expect((await call('tracker.dep-add', { id: idB, dependsOnId: idA })).ok).toBe(true);
     expect((await call('tracker.show', { id: idB })).data).toMatchObject({ id: idB, title: 'Second', status: 'open' });
+
+    // removing the only edge runs `rig scope slice set --clear-execution-depends-on` on the real rig (review of PR #808 head 3f2a637d)
+    expect((await call('work-graph.ready')).data.items.map((i) => i.id)).toEqual([idA]);
+    expect((await call('tracker.dep-remove', { id: idB, dependsOnId: idA })).ok).toBe(true);
+    expect((await call('work-graph.ready')).data.items.map((i) => i.id)).toEqual([idA, idB]);
+    expect((await call('tracker.dep-add', { id: idB, dependsOnId: idA })).ok).toBe(true);
 
     expect((await call('work-graph.ready')).data.items.map((i) => i.id)).toEqual([idA]);
     expect((await call('tracker.close', { id: idA })).data.status).toBe('closed');

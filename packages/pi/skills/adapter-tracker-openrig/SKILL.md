@@ -31,8 +31,8 @@ work-graph: openrig
 | task | a slice (id = the slice dot-ID, e.g. `OPR.99.0.1.3`; unchanged when the slice closes) |
 | dependency | `execution.depends_on` in the slice's `slice.yaml` |
 | closed | written as `rig scope slice close --in-place` (status `done`; never moved to `closed/`). Read as closed: status `done`, `shipped`, `promoted`, `closed` or any `closed-*` (`closed-wontfix`, `closed-deferred`, `closed-superseded`, `closed-stale`), a `stage` of `retired` or `superseded`, or a slice under `<mission>/closed/` |
-| blocked | read from the `status:` word, never written: `blocked`, `parked-with-evidence`, or any word containing `block` or `park` (rig scope's blocked bucket). Not listed as open and never offered by `work-graph.ready`; `list blocked` and `list all` show it. The normalized work-item vocabulary has no `blocked`, so `tracker.show` and `tracker.list` report it as `in_progress` (unavailable, not free work), the way the beads adapter reports `deferred` as `open`. `tracker.set-status` does not accept `blocked` |
-| in_progress | `status: in_progress` in `tracker.json`, or the frontmatter word `in-flight`. Not offered by `work-graph.ready` |
+| blocked | read from the `status:` word, never written: `blocked`, `parked-with-evidence`, or any word containing `block` or `park` (rig scope's blocked bucket). It means unavailable work, neither free nor done, at every entry point: `tracker.show` and `tracker.list` report it as `in_progress` (the work-item vocabulary has no `blocked`; the beads adapter does the same for `deferred`), the default `list` omits it (`list blocked` and `list all` show it), `work-graph.ready` never offers it, `plan` and `graph-health` do not schedule it, it never satisfies a dependency, and a slice waiting on it gets a `graph-health` dangling-edge finding. `tracker.set-status` refuses it (`INVALID_ARG`) |
+| in_progress | `status: in_progress` in `tracker.json`, or the frontmatter word `in-flight`. Not offered by `work-graph.ready`; still planned. The `set-status` claim is an advisory marker, not a lock |
 
 `tracker.*` capabilities must be argv, so they run `node ${ADAPTER_DIR}/openrig-scope.js <verb>`
 (same pattern as `adapter-docs-site-folder`), which calls `rig scope ... --json`.
@@ -50,11 +50,11 @@ work-graph: openrig
 | `tracker.comment` / `comments` | the `## Comments` section of PROGRESS.md (`slice progress --add --section Comments`) |
 | `tracker.dep-add` / `dep-remove` | read-modify-write of `execution.depends_on` via `slice set --execution-depends-on` |
 | `tracker.label` / `label-one` | `labels` in the slice's `tracker.json` (`rig scope` has no label verb). `tracker.label` takes comma-separated `ids` and `labels` and adds every label to every id (an unknown id changes nothing); `label-one` takes one of each |
-| `tracker.set-status` | `closed` closes in place; `in_progress` is `status: in_progress` in `tracker.json`; `open` clears it |
+| `tracker.set-status` | `closed` closes in place; `in_progress` is `status: in_progress` in `tracker.json`; `open` clears it; a blocked slice is refused |
 | `tracker.sync` | answered natively `{status: synced}` (every write is a file write) |
 | `tracker.stage-export` | answered natively `{text: "", status: unavailable}` |
 | `work-graph.ready` | open slices whose every dependency is closed, in slice order; a slice claimed with `set-status in_progress` is not offered again |
-| `work-graph.plan` / `graph-health` | shared `scanWorkGraph` over the slices' edges; `scope` names the mission, as for `ready` |
+| `work-graph.plan` / `graph-health` | shared `scanWorkGraph` over the slices' edges; `scope` names the mission, as for `ready`. Closed slices are satisfied; unreadable and blocked ones are left out |
 
 ## Environment (names only)
 
@@ -78,4 +78,6 @@ mission `create` writes into and the default scope of list, ready and plan).
 - Absent optional capabilities: `tracker.create-detailed`, `update-detailed` and `find-by-key`. Callers that gate on them (findings-as-beads, external-key dedupe) are off with this adapter, and no error says so.
 - `readItem` runs `rig scope slice show` once per slice, so listing a mission with N slices is N+1 calls. Fine for a TRD's few dozen tasks.
 - `tracker.json` writes are locked per slice. A lock is taken over only when it is over 30 s old and its owner pid no longer exists, so a live holder is never robbed; that test holds for writers on one machine, not for seats on different hosts sharing a file system.
-- `slice.yaml` `execution.depends_on` is read as an inline list or a block list (blank and comment lines allowed). Any other form marks the slice unreadable rather than dependency-free.
+- `slice.yaml` `execution.depends_on` is read as an inline list or a block list (blank and comment lines allowed). Any other form, or an id starting with a dash, marks the slice unreadable rather than dependency-free.
+- Every `rig` command the adapter runs is checked in CI against `rig scope ... --help` text captured from rig 0.8.5 (`tests/fixtures/openrig-scope/help`, whose README lists where the adapter and the CLI differ). Capture a new command's help there before the adapter calls it.
+- `dep-add` and `dep-remove` write the whole edge list back without a lock, so two seats editing one slice's edges at the same instant can lose one. If `create`'s `tracker.json` write fails after the slice is made, no id is returned and a retry makes a second slice.
