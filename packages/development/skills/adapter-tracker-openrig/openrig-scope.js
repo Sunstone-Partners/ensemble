@@ -178,6 +178,10 @@ function parseComments(progressMarkdown) {
  * `rig scope slice close` writes (`closed-wontfix`, `closed-deferred`, `closed-superseded`, `closed-stale`). Any
  * `closed-*` word counts, so a reason rig adds later is not read as open. A slice whose `stage:` is one of the exits
  * `retired` or `superseded`, or that sits under `<mission>/closed/`, is closed too (`rig scope slice ls --state closed`).
+ *
+ * Two more words are not open work either: the blocked bucket (`blocked`, `parked-with-evidence`, any word containing
+ * `block` or `park`, read as `blocked`) and `in-flight` (read as `in_progress`). `ready()` and the default `list` leave
+ * both out; `list all` and `list blocked` show them.
  */
 const CLOSED_STATUS = new Set(['done', 'shipped', 'promoted', 'closed']);
 const CLOSED_STAGES = new Set(['retired', 'superseded']);
@@ -189,7 +193,11 @@ function statusOf(frontmatter, slicePath) {
   // `rig scope` files a closed slice directly under a `closed/` folder; only that parent counts, never an ancestor.
   const inClosedDir = typeof slicePath === 'string' && path.basename(path.dirname(slicePath)) === 'closed';
   if (CLOSED_STATUS.has(status) || status.startsWith('closed-') || CLOSED_STAGES.has(stage) || inClosedDir) return 'closed';
-  if (frontmatter.ensemble_status === 'in_progress') return 'in_progress';
+  // rig scope's blocked bucket: `blocked`, `parked-with-evidence`, and any other word containing `block` or `park`.
+  // Somebody has said this slice cannot move, so it is neither offered as ready work nor listed as open.
+  if (status.includes('block') || status.includes('park')) return 'blocked';
+  // rig scope's `in-flight` (active bucket): another seat is working it, the same as a claim made through set-status.
+  if (status === 'in-flight' || frontmatter.ensemble_status === 'in_progress') return 'in_progress';
   return 'open';
 }
 

@@ -243,11 +243,47 @@ describe('openrig backend: closed statuses (every word rig scope reads as finish
     expect(b.ready().items.map((i) => i.id)).toEqual([d]);
   });
 
-  test.each(['placeholder', 'draft', 'active', 'in-flight', 'blocked', 'complete', 'wontfix'])('status %s stays open', (word) => {
+  test.each(['placeholder', 'draft', 'active', 'ratified', 'complete', 'wontfix'])('status %s stays open', (word) => {
     const b = backend();
     const a = b.create('A').id;
     setSpecLine(b, a, 'status', word);
     expect(b.show(a).status).toBe('open');
+    expect(b.ready().items.map((i) => i.id)).toEqual([a]);
+  });
+
+  // review of PR #808 head 9ea3a4a9: a slice another seat marked blocked, parked or in flight was handed out as free work
+  test.each([
+    ['blocked', 'blocked'], ['Blocked', 'blocked'], ['parked-with-evidence', 'blocked'], ['parked', 'blocked'],
+    ['blocked-on-review', 'blocked'], ['unblocking', 'blocked'], ['PARKED-until-q3', 'blocked'],
+    ['in-flight', 'in_progress'], ['In-Flight', 'in_progress'],
+  ])('status %s is %s: not offered by ready, not in the open list', (word, expected) => {
+    const b = backend();
+    const a = b.create('A').id;
+    const free = b.create('B').id;
+    setSpecLine(b, a, 'status', word);
+    expect(b.show(a).status).toBe(expected);
+    expect(b.ready().items.map((i) => i.id)).toEqual([free]);
+    const open = b.list('open').items.map((i) => i.id);
+    expect(open.includes(a)).toBe(expected === 'in_progress');
+    expect(open.includes(free)).toBe(true);
+    expect(b.list('all').items.map((i) => i.id)).toContain(a);
+  });
+
+  test('a blocked slice is listed by `list blocked`, and does not unblock its dependants', () => {
+    const b = backend();
+    const a = b.create('A').id;
+    const d = b.create('D').id;
+    b.depAdd(d, a);
+    setSpecLine(b, a, 'status', 'parked-with-evidence');
+    expect(b.list('blocked').items.map((i) => i.id)).toEqual([a]);
+    expect(b.ready().items).toEqual([]);
+  });
+
+  test('closed wins over blocked: `closed-blocked` is a closed slice', () => {
+    const b = backend();
+    const a = b.create('A').id;
+    setSpecLine(b, a, 'status', 'closed-blocked');
+    expect(b.show(a).status).toBe('closed');
   });
 
   test('a slice that sits under <mission>/closed/ is closed whatever its words say', () => {
