@@ -7,7 +7,7 @@ Branch name is --branch if given, else fix/issue-{number}-{slugified-description
 
 #### Step 3.2: Task List Generation
 
-Break the plan into 3-10 specific, testable tasks (implementation, test updates, validation), each tied to a file or component.
+Break the plan into 3-10 specific, testable tasks, each tied to a file or component.
 
 #### Step 3.3: Task Execution
 

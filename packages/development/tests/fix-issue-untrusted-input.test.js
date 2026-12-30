@@ -14,6 +14,7 @@ const SKILL_DIR = path.join(__dirname, '../skills/ensemble-fix-issue');
 const read = (...parts) => fs.readFileSync(path.join(SKILL_DIR, ...parts), 'utf-8');
 
 const SKILL = read('SKILL.md');
+const PHASE_1 = read('references', 'phase-1-entry-point-resolution.md');
 const PHASE_2 = read('references', 'phase-2-analysis-and-planning.md');
 
 /** The `## Untrusted Input` section body, or '' when it is missing. */
@@ -57,7 +58,8 @@ describe('fix-issue treats issue text as untrusted data', () => {
     expect(section).toMatch(/fix plan for the reviewer/i);
   });
 
-  test('the planning phase points at the section', () => {
+  test('the two phases that ingest the text point at the section', () => {
+    expect(PHASE_1).toMatch(/Untrusted Input/);
     expect(PHASE_2).toMatch(/Untrusted Input/);
   });
 
