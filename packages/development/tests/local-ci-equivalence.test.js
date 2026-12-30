@@ -223,3 +223,86 @@ describe('a seeded generator: anything that is not one plain `npm ci` is refused
     expect(PLAIN.test('true\nnpm ci')).toBe(false);
   });
 });
+
+/**
+ * Issue #828, round 3 (PR #823 head 0695b12b): `equivalenceProblems` returned `[]` when the WORKFLOW step's text could not be
+ * tokenised, so a stricter command behind a quote the parser rejects was accepted with nothing compared. The same defect is
+ * any path that returns "no problems" without having compared: these tests pin each one. The rule: a workflow step is only
+ * "nothing to compare" when it was read to the end and no package-manager command is in it, spelled out or hidden behind a
+ * wrapper or an expansion.
+ */
+describe('a workflow step the check cannot read is a problem, never a pass (issue #828, round 3)', () => {
+  const STRICT = '--engine-strict --legacy-peer-deps=false';
+
+  test('the reproduction from the review: a quote the parser rejects hides --engine-strict', () => {
+    const reasons = reasonsFor(`echo don't; npm ci ${STRICT}`, 'npm ci');
+    expect(reasons).toHaveLength(1);
+    expect(reasons[0]).toMatch(/workflow step cannot be read.*unterminated quote/);
+    // and the neighbour the review names still reports the dropped flag
+    expect(reasonsFor('npm ci --engine-strict', 'npm ci')[0]).toMatch(/drops --engine-strict/);
+  });
+
+  test.each([
+    ['an unterminated single quote', `echo don't; npm ci ${STRICT}`, /unterminated quote/],
+    ['an unterminated double quote', `echo "oops; npm ci ${STRICT}`, /unterminated quote/],
+    ['an unterminated backtick', `echo \`oops; npm ci ${STRICT}`, /unterminated backtick/],
+    ['an unterminated $(', `echo $(oops; npm ci ${STRICT}`, /unterminated \$\(/],
+    ['an unterminated ${', `echo \${oops; npm ci ${STRICT}`, /unterminated \$\{/],
+    ['a trailing backslash', `npm ci ${STRICT} \\`, /trailing backslash/],
+    ['only a LATER line of a multi-line step unparseable', `npm ci\nnpm test\necho "oops\nnpm ci ${STRICT}`, /unterminated quote/],
+    ['an earlier line fine and the last line unterminated', 'echo ok\nnpm ci\necho don\'t', /unterminated quote/],
+  ])('%s is reported', (_name, workflowRun, why) => {
+    const reasons = reasonsFor(workflowRun, 'npm ci');
+    expect(reasons).toHaveLength(1);
+    expect(reasons[0]).toMatch(why);
+  });
+
+  test('the same defect with a configured command that is unreadable too still reports (not swallowed by the other)', () => {
+    expect(reasonsFor(`echo don't; npm ci`, `npm ci "--x`)).toHaveLength(1);
+    expect(reasonsFor('npm ci', `npm ci "--x`)[0]).toMatch(/cannot be read/);
+  });
+
+  // A package-manager command the tokenizer read but the comparison could not see: it was dropped without a word.
+  test.each([
+    ['a shell wrapper', `bash -c 'npm ci ${STRICT}'`],
+    ['sh -c', `sh -c "npm ci ${STRICT}"`],
+    ['sudo', `sudo npm ci ${STRICT}`],
+    ['xargs', 'xargs npm ci --engine-strict'],
+    ['an assignment holding a substitution', `X=$(npm ci ${STRICT})`],
+    ['env with an option', `env -i npm ci ${STRICT}`],
+    ['a substitution as an argument', `echo $(npm ci ${STRICT})`],
+    ['backticks as an argument', `echo \`npm ci ${STRICT}\``],
+    ['a loop over a substitution', 'for f in $(npm ls); do echo $f; done'],
+    ['corepack', `corepack npm ci ${STRICT}`],
+    ['a hidden command on a later line', `npm ci\nbash -c "npm test"`],
+  ])('%s hides a package-manager command and is reported', (_name, workflowRun) => {
+    const reasons = reasonsFor(workflowRun, 'npm ci');
+    expect(reasons).toHaveLength(1);
+    expect(reasons[0]).toMatch(/hides a package-manager command|runs no/);
+  });
+
+  // The decided "safe" cases. Each says why nothing can be required.
+  test.each([
+    ['an empty step: it runs nothing', ''],
+    ['a whitespace-only step: it runs nothing', '  \n\t\n'],
+    ['a comment-only step: it runs nothing', '# npm ci --engine-strict'],
+    ['a comment between plain commands', 'echo hi\n# npm ci --engine-strict\ngit diff --exit-code'],
+    ['git: no package manager', 'git diff --exit-code'],
+    ['echo: it only prints', 'echo hi'],
+    ['echo of the words npm ci: it only prints', 'echo "npm ci --engine-strict"'],
+    ['a plain assignment: it runs nothing', 'FOO=bar'],
+    ['a quote that is closed, with an apostrophe inside double quotes', `echo "don't"`],
+    ['a quote spanning lines, closed', 'echo "a\nb"'],
+    ['a continuation at the end of a line', 'echo hi \\\n  there'],
+    ['a ${{ }} expression', 'echo ${{ github.sha }}'],
+  ])('%s is accepted with nothing to compare', (_name, workflowRun) => {
+    expect(reasonsFor(workflowRun, 'npm ci')).toEqual([]);
+  });
+
+  test('a readable step still compares: stricter workflow flags are reported, an exact match is accepted', () => {
+    expect(accepted('npm ci', 'npm ci')).toBe(true);
+    expect(accepted('echo don\'t', 'npm ci')).toBe(false); // an unreadable step is never accepted, even with nothing else in it
+    expect(refused('npm ci --engine-strict', 'npm ci')).toBe(true);
+    expect(accepted('echo hi\nnpm ci --no-audit', 'npm ci --no-audit')).toBe(true);
+  });
+});

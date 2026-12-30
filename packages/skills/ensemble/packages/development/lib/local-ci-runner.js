@@ -511,7 +511,8 @@ function parseShellCommand(cmd, { strict = false } = {}) {
       cur = (cur || '') + s;
       i = j;
     } else if (c === '\\') {
-      if (text[i + 1] !== '\n') cur = (cur || '') + (text[i + 1] === undefined ? '' : text[i + 1]);
+      if (i + 1 >= text.length) return { error: 'a trailing backslash' };
+      if (text[i + 1] !== '\n') cur = (cur || '') + text[i + 1];
       i += 1;
     } else if (c === '#' && cur === null) {
       while (i < text.length && text[i] !== '\n') i += 1;
@@ -523,8 +524,14 @@ function parseShellCommand(cmd, { strict = false } = {}) {
         if (text[j] === '(') level += 1;
         if (text[j] === ')') { level -= 1; if (level === 0) break; }
       }
+      // Without a closing parenthesis the rest of the text would be swallowed into this one token, hiding every command in it.
+      if (j >= text.length) return { error: 'an unterminated $(' };
       cur = (cur || '') + text.slice(i, j + 1);
       i = j;
+    } else if (c === '$' && text[i + 1] === '{') {
+      // `${{ expr }}` (a GitHub expression) and `${VAR}` both close with a brace; none at all means a parameter expansion that never ends.
+      if (text.indexOf('}', i + 2) < 0) return { error: 'an unterminated ${' };
+      cur = (cur || '') + c;
     } else if (c === '`') {
       const j = text.indexOf('`', i + 1);
       if (j < 0) return { error: 'an unterminated backtick' };
@@ -637,17 +644,54 @@ function commandProblems(workflow, local, workflowEnv) {
 }
 
 /**
+ * Commands that run another command: a package manager after one of these is invoked, but `analyzeCommand` sees only the
+ * wrapper. (A shell reads its `-c` text as one token, so it is searched too.)
+ */
+const WRAPPER_EXECS = new Set([
+  'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'eval', 'xargs', 'sudo', 'doas', 'nohup', 'command', 'exec', 'builtin', 'env',
+  'time', 'nice', 'ionice', 'timeout', 'stdbuf', 'corepack', 'script', 'setsid', 'chroot', 'su', 'runuser'
+]);
+const PM_WORD = new RegExp(`(^|[^A-Za-z0-9_./-])(${[...PM_EXECUTABLES].join('|')})(?![A-Za-z0-9_-])`);
+
+/**
+ * The workflow step's commands the comparison cannot see: a package manager behind a wrapper, an expansion or an `env`
+ * option is dropped from the required set without a word, which is the same as comparing nothing. Reported, not skipped.
+ * What is left is "no package-manager command here": git, echo, a script path, a plain assignment, nothing at all.
+ */
+function hiddenPackageManagerProblems(segments) {
+  const problems = [];
+  for (const tokens of segments) {
+    const command = analyzeCommand(tokens, { skipLeaders: true });
+    if (command && PM_EXECUTABLES.has(command.exec)) continue; // read and compared
+    const rest = command ? tokens.slice(tokens.indexOf(command.exec) + 1) : tokens;
+    const wraps = command ? WRAPPER_EXECS.has(command.exec) : true; // null: assignments only, or `env` with an option
+    const hides = (token) => PM_WORD.test(token);
+    if ((wraps && rest.some(hides)) || rest.concat(command ? [command.exec] : []).some((t) => isExpanded(t) && hides(t))) {
+      problems.push(`the workflow step runs \`${command ? command.exec : tokens.join(' ')}\`, which hides a package-manager command this check cannot read`);
+    }
+  }
+  return [...new Set(problems)];
+}
+
+/**
  * Why `localCmd` is not an acceptable equivalent of the workflow step's `run`; [] when it is. `env` is the step's, job's and
  * workflow's `env:` mappings.
+ *
+ * Every way out of here that says "no problems" has compared the two or has a stated reason there is nothing to compare:
+ * the workflow step was read to the end and holds no package-manager command, spelled out or hidden (an empty or
+ * comment-only step runs nothing; `git`, `echo` and a script path have no package-manager flags to require). A step that
+ * cannot be read is a problem, because a stricter command can sit behind the text the parser rejects.
  */
 function equivalenceProblems(workflowRun, localCmd, env = {}) {
   const wf = parseShellCommand(workflowRun);
+  if (wf.error) return [`the workflow step cannot be read (${wf.error}), so nothing can be compared with it`];
   const local = parseShellCommand(localCmd, { strict: true });
-  const wfCommands = wf.segments ? wf.segments.map((t) => analyzeCommand(t, { skipLeaders: true })).filter((c) => c && PM_EXECUTABLES.has(c.exec)) : [];
-  // Nothing to compare mechanically (git, echo, a shell test): the equivalence is the config author's declaration.
-  if (wf.error || wfCommands.length === 0) return [];
-  if (local.error) return [`the command cannot be read (${local.error})`];
-  const problems = local.unsafe.map((u) => `it contains ${u}, which can hide a failure`);
+  const wfCommands = wf.segments.map((t) => analyzeCommand(t, { skipLeaders: true })).filter((c) => c && PM_EXECUTABLES.has(c.exec));
+  const hidden = hiddenPackageManagerProblems(wf.segments);
+  // Nothing to compare mechanically (git, echo, a shell test, an empty step): the equivalence is the config author's declaration.
+  if (wfCommands.length === 0) return hidden;
+  if (local.error) return [...hidden, `the command cannot be read (${local.error})`];
+  const problems = [...hidden, ...local.unsafe.map((u) => `it contains ${u}, which can hide a failure`)];
   const localCommands = local.segments
     .map((tokens) => { const c = analyzeCommand(tokens); return c && PM_EXECUTABLES.has(c.exec) ? { ...c, expanded: tokens.some(isExpanded) } : null; })
     .filter(Boolean);
