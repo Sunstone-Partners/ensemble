@@ -75,13 +75,20 @@ function refuseGh(shadowDir, { dirs }) {
   fs.copyFileSync(path.join(dirs[1], 'false.exe'), path.join(shadowDir, 'gh.exe'));
 }
 
+/** What PowerShell is asked to print: one `<pid> <ppid> <ticks>` line per process. */
+const LIST_SCRIPT = 'Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.Ticks)" }';
+
+/** Parse what LIST_SCRIPT prints into {pid, ppid, created} (`created` a BigInt). A row of any other shape is skipped, as is an empty listing. */
+function parseProcessList(text) {
+  return [...String(text).matchAll(/^(\d+) (\d+) (\d+)\s*$/gm)].map((m) => ({ pid: Number(m[1]), ppid: Number(m[2]), created: BigInt(m[3]) }));
+}
+
 /** Every process as {pid, ppid, created}, `created` in .NET ticks (a BigInt). Throws when Windows cannot list them. */
 function listProcesses() {
   const powershell = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const script = 'Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.Ticks)" }';
-  const r = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', timeout: 30 * 1000, windowsHide: true });
+  const r = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', LIST_SCRIPT], { encoding: 'utf8', timeout: 30 * 1000, windowsHide: true });
   if (r.error || r.status !== 0) throw new Error(`cannot list the processes (${r.error ? r.error.message : `exit ${r.status}`})`);
-  return [...r.stdout.matchAll(/^(\d+) (\d+) (\d+)\s*$/gm)].map((m) => ({ pid: Number(m[1]), ppid: Number(m[2]), created: BigInt(m[3]) }));
+  return parseProcessList(r.stdout);
 }
 
 /** Add to `found` every process started by one in it, directly or not. A child is younger than its parent; if not, the id was reused. */
@@ -154,7 +161,17 @@ function markedProcesses(name, { list = listProcesses, runScan = scan } = {}) {
   if (marked.length === 0) return [];
   const all = list();
   const children = marked.flatMap(({ pid, tokens }) => addChildren(all.filter((p) => p.pid === pid), all).slice(1).map((p) => ({ pid: p.pid, tokens })));
-  return [...marked, ...children];
+  const seen = new Set();
+  return [...marked, ...children].filter((p) => !seen.has(p.pid) && seen.add(p.pid));
 }
 
-module.exports = { markedProcesses, parseScan, gitBash, stepVariables, nodeOnly, refuseGh, descendants, kill };
+/**
+ * What the Windows branch of the runner's buildStepEnv adds: the variables of stepVariables, and the PATH directories that go
+ * before the maintainer's (the pinned Node's dir, the refusing `gh`'s dir, then Git Bash's tool dirs, which win over Windows
+ * tools of the same name: find, sort, timeout).
+ */
+function windowsStepEnv({ scratch, nodeDir, shadowDir, gitBash: bash }) {
+  return { variables: stepVariables(scratch), dirs: [nodeDir, shadowDir, ...bash.dirs] };
+}
+
+module.exports = { windowsStepEnv, parseProcessList, SCAN, LIST_SCRIPT, markedProcesses, parseScan, gitBash, stepVariables, nodeOnly, refuseGh, descendants, kill };

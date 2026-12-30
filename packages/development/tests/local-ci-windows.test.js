@@ -8,7 +8,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const { runGate, cloneAtSha, defaultDeps } = require('../lib/local-ci-runner');
-const { gitBash, stepVariables, nodeOnly, refuseGh, descendants, kill, parseScan, markedProcesses } = require('../lib/local-ci-windows');
+const { gitBash, stepVariables, nodeOnly, refuseGh, descendants, kill, parseScan, markedProcesses, parseProcessList, windowsStepEnv, LIST_SCRIPT, SCAN } = require('../lib/local-ci-windows');
 
 const made = [];
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'lcw-')); made.push(d); return d; };
@@ -117,6 +117,10 @@ describe('what a step left running', () => {
     const runScan = (nonce) => `\0${nonce} 20\0RUN=x\0\0${nonce} 40\0A=1\0`;
     const list = () => [p(20, 1, 5), p(30, 20, 6), p(31, 30, 7), p(40, 1, 5), p(41, 40, 6)];
     expect(markedProcesses('RUN', { runScan, list })).toEqual([20, 30, 31].map((pid) => ({ pid, tokens: ['RUN=x'] })));
+    // A marked process that is also a child of another marked one is listed once.
+    const both = (nonce) => `\0${nonce} 20\0RUN=x\0\0${nonce} 30\0RUN=x\0`;
+    const found = markedProcesses('RUN', { runScan: both, list });
+    expect(found.map((q) => q.pid)).toEqual([20, 30, 31]);
     // With nothing marked, Windows is not asked for its processes.
     expect(markedProcesses('OTHER', { runScan, list: () => { throw new Error('asked'); } })).toEqual([]);
   });
@@ -131,6 +135,58 @@ describe('what a step left running', () => {
     kill(-10, 'SIGKILL', { list, killOne });
     expect(killed).toEqual([A, B]);
     expect(() => kill(-99, 0, { list, killOne })).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+  });
+});
+
+describe('the Windows output that is parsed, as recorded (runs on every platform)', () => {
+  // Windows PowerShell prints CRLF lines; .NET ticks are 18 digits, past Number's exact range, hence BigInt.
+  const POWERSHELL = '0 0 0\r\n4 0 639000000000000001\r\n9876 4 639000000123456789\r\n12000 9876 639000000987654321\r\n';
+
+  test('the process listing becomes {pid, ppid, created} with exact ticks', () => {
+    expect(parseProcessList(POWERSHELL)).toEqual([
+      { pid: 0, ppid: 0, created: 0n },
+      { pid: 4, ppid: 0, created: 639000000000000001n },
+      { pid: 9876, ppid: 4, created: 639000000123456789n },
+      { pid: 12000, ppid: 9876, created: 639000000987654321n },
+    ]);
+    expect(LIST_SCRIPT).toContain('CreationDate.Ticks');
+  });
+
+  test('an empty listing is no processes', () => {
+    expect(parseProcessList('')).toEqual([]);
+    expect(parseProcessList('\r\n\r\n')).toEqual([]);
+  });
+
+  test('a malformed row is skipped, the rest still parsed', () => {
+    const text = '10 1 500\r\n11 1\r\nabc 1 5\r\n12 1 -5\r\n13 1 6 7\r\nWarning: something\r\n14 10 600\r\n';
+    expect(parseProcessList(text).map((q) => q.pid)).toEqual([10, 14]);
+  });
+
+  test('the Git Bash scan output: records by nonce, an empty scan, a malformed record', () => {
+    const nonce = 'abc123';
+    const git = `\0${nonce} 7001\0PATH=/usr/bin:/mingw64/bin\0ENSEMBLE_RUN=m1\0HOME=/c/Users/x\0\0${nonce} 7002\0A=1\0`;
+    expect(parseScan(git, nonce)).toEqual([
+      { pid: 7001, tokens: ['PATH=/usr/bin:/mingw64/bin', 'ENSEMBLE_RUN=m1', 'HOME=/c/Users/x'] },
+      { pid: 7002, tokens: ['A=1'] },
+    ]);
+    expect(parseScan('', nonce)).toEqual([]);
+    // A pid that is not a number or is 0/1, and text before the first record, are dropped.
+    expect(parseScan(`junk\0${nonce} x\0A=1\0${nonce} 1\0B=2\0${nonce} 7003\0C=3\0`, nonce)).toEqual([{ pid: 7003, tokens: ['C=3'] }]);
+    // An environment entry that looks like a record but has another nonce is not one.
+    expect(parseScan(`\0${nonce} 7001\0evil 99\0`, nonce)).toEqual([{ pid: 7001, tokens: ['evil 99'] }]);
+    expect(SCAN).toContain('/proc/[0-9]*');
+  });
+
+  test('the Windows step environment: its variables and the PATH directories, in order', () => {
+    const bash = { bash: 'C:\\git\\usr\\bin\\bash.exe', dirs: ['C:\\git\\mingw64\\bin', 'C:\\git\\usr\\bin'] };
+    const scratch = { home: 'C:\\Users\\m\\scratch\\home', tmpDir: 'C:\\Users\\m\\scratch\\tmp' };
+    const { variables, dirs } = windowsStepEnv({ scratch, nodeDir: 'C:\\n\\node-1', shadowDir: 'C:\\s\\shadow', gitBash: bash });
+    expect(dirs).toEqual(['C:\\n\\node-1', 'C:\\s\\shadow', 'C:\\git\\mingw64\\bin', 'C:\\git\\usr\\bin']);
+    expect(variables).toEqual(expect.objectContaining({
+      USERPROFILE: scratch.home, HOMEDRIVE: 'C:', HOMEPATH: '\\Users\\m\\scratch\\home', TEMP: scratch.tmpDir, TMP: scratch.tmpDir,
+      APPDATA: `${scratch.home}\\AppData\\Roaming`, LOCALAPPDATA: `${scratch.home}\\AppData\\Local`,
+      GIT_CONFIG_GLOBAL: 'NUL', GIT_CONFIG_SYSTEM: 'NUL', PATHEXT: '.COM;.EXE;.BAT;.CMD',
+    }));
   });
 });
 

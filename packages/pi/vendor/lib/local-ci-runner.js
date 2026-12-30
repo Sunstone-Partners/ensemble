@@ -811,14 +811,12 @@ function buildStepEnv({ env, secrets, binDir, scratch, marker, gitBash }) {
   stepEnv.CI = 'true';
   // binDir (the pinned Node) first, then the dir whose only content is the refusing `gh`, then the maintainer's PATH
   // UNCHANGED: the steps need the maintainer's toolchain, and dropping entries would add no security (an absolute path still works).
-  const dirs = [binDir, scratch.shadowDir];
+  let dirs = [binDir, scratch.shadowDir];
   if (IS_WINDOWS) {
-    const own = windows.stepVariables(scratch);
-    for (const dir of [own.APPDATA, own.LOCALAPPDATA]) fs.mkdirSync(dir, { recursive: true });
-    Object.assign(stepEnv, own);
-    dirs[0] = windows.nodeOnly(binDir, scratch.home);
-    // Git Bash's tools go ahead of the Windows ones of the same name (find, sort, timeout).
-    dirs.push(...gitBash.dirs);
+    const { variables, dirs: winDirs } = windows.windowsStepEnv({ scratch, nodeDir: windows.nodeOnly(binDir, scratch.home), shadowDir: scratch.shadowDir, gitBash });
+    for (const dir of [variables.APPDATA, variables.LOCALAPPDATA]) fs.mkdirSync(dir, { recursive: true });
+    Object.assign(stepEnv, variables);
+    dirs = winDirs;
   }
   stepEnv.PATH = [...dirs, env.PATH || env.Path || ''].join(path.delimiter);
   return stepEnv;
