@@ -477,6 +477,8 @@ function parseShellCommand(cmd, { strict = false } = {}) {
   let tokens = [];
   let cur = null;
   let depth = 0;
+  const pending = []; // here-documents opened on the current line, whose bodies start after its newline
+  const heredocs = []; // { owner: index of the segment that reads it, body }
   const pushToken = () => { if (cur !== null) { tokens.push(cur); cur = null; } };
   const endSegment = (semicolon) => {
     pushToken();
@@ -537,8 +539,30 @@ function parseShellCommand(cmd, { strict = false } = {}) {
       if (j < 0) return { error: 'an unterminated backtick' };
       cur = (cur || '') + text.slice(i, j + 1);
       i = j;
+    } else if (c === '<' && text[i + 1] === '<' && text[i + 2] !== '<') {
+      // A here-document body is data (or a script for a shell): it is not tokenised, so an apostrophe in it is not a quote.
+      const m = /^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|([^\s;&|<>()'"]+))/.exec(text.slice(i));
+      if (!m) return { error: 'a here-document with no delimiter' };
+      pending.push({ word: m[2] ?? m[3] ?? m[4], strip: m[1] === '-', owner: segments.length });
+      cur = (cur || '') + m[0];
+      i += m[0].length - 1;
     } else if (c === '\n') {
       endSegment(false);
+      for (const h of pending.splice(0)) {
+        const body = [];
+        let found = false;
+        for (let start = i + 1; start <= text.length; ) {
+          let end = text.indexOf('\n', start);
+          if (end < 0) end = text.length;
+          const line = text.slice(start, end);
+          if ((h.strip ? line.replace(/^\t+/, '') : line) === h.word) { found = true; i = end; break; }
+          body.push(line);
+          if (end >= text.length) break;
+          start = end + 1;
+        }
+        if (!found) return { error: 'an unterminated here-document' };
+        heredocs.push({ owner: h.owner, body: body.join('\n') });
+      }
     } else if (/\s/.test(c)) {
       pushToken();
     } else if (c === ';') {
@@ -564,10 +588,15 @@ function parseShellCommand(cmd, { strict = false } = {}) {
       cur = (cur || '') + c;
     }
   }
+  if (pending.length > 0) return { error: 'an unterminated here-document' };
   endSegment(false);
   if (strict && segments.length > 1) unsafe.push('more than one command');
-  return { segments, unsafe: [...new Set(unsafe)] };
+  return { segments, unsafe: [...new Set(unsafe)], heredocs };
 }
+
+/** `./node_modules/.bin/npm`, `/usr/bin/npm` and `npm.cmd` are npm: compare and require them under that name. */
+const EXEC_SUFFIX = /\.(cmd|exe|ps1|bat)$/i;
+const execName = (token) => (token.includes('/') || EXEC_SUFFIX.test(token) ? token.replace(/^.*\//, '').replace(EXEC_SUFFIX, '') : token);
 
 /** One command's executable, environment assignments, positional arguments and flags; null for one that cannot be read. */
 function analyzeCommand(tokens, { skipLeaders = false } = {}) {
@@ -584,7 +613,8 @@ function analyzeCommand(tokens, { skipLeaders = false } = {}) {
     if (tokens[i] !== undefined && tokens[i].startsWith('-')) return null;
   }
   if (i >= tokens.length) return null;
-  const exec = tokens[i];
+  const raw = tokens[i];
+  const exec = execName(raw);
   const positionals = [];
   const flags = new Map();
   let terminated = false;
@@ -601,7 +631,7 @@ function analyzeCommand(tokens, { skipLeaders = false } = {}) {
       flags.set(name, [...(flags.get(name) || []), value]);
     }
   }
-  return { exec, env, positionals, flags };
+  return { exec, raw, env, positionals, flags };
 }
 
 /** `--max-warnings` takes a count; a negative one means no limit in eslint (the loosest value), so only non-negative integers compare. */
@@ -651,25 +681,36 @@ const WRAPPER_EXECS = new Set([
   'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'eval', 'xargs', 'sudo', 'doas', 'nohup', 'command', 'exec', 'builtin', 'env',
   'time', 'nice', 'ionice', 'timeout', 'stdbuf', 'corepack', 'script', 'setsid', 'chroot', 'su', 'runuser'
 ]);
+/** Commands whose arguments are data, so a package manager's name among them is not a package manager running. */
+const DATA_COMMANDS = new Set([
+  'echo', 'printf', 'git', 'cat', 'grep', 'which', 'type', 'ls', 'cd', 'mkdir', 'test', '[', 'true', 'false', ':', 'exit', 'export',
+  'set', 'unset', 'read', 'sleep', 'tee', 'head', 'tail', 'wc', 'sort', 'touch', 'cp', 'mv', 'rm', 'chmod', 'diff', 'date', 'pwd'
+]);
 const PM_WORD = new RegExp(`(^|[^A-Za-z0-9_./-])(${[...PM_EXECUTABLES].join('|')})(?![A-Za-z0-9_-])`);
+/** What a token runs when the shell expands it: the text inside `$(...)` and backticks (not `${{ expr }}`, not words around them). */
+const substitutions = (token) => [...token.matchAll(/\$\(([\s\S]*)\)/g), ...token.matchAll(/`([^`]*)`/g)].map((m) => m[1]);
 
 /**
- * The workflow step's commands the comparison cannot see: a package manager behind a wrapper, an expansion or an `env`
- * option is dropped from the required set without a word, which is the same as comparing nothing. Reported, not skipped.
- * What is left is "no package-manager command here": git, echo, a script path, a plain assignment, nothing at all.
+ * The workflow step's package-manager commands the comparison cannot see: one behind a wrapper, an expansion, an operand
+ * position (`docker run x npm ci`, `find -exec npm ci`), a here-document read by a shell, or an `env` option is dropped from
+ * the required set without a word, which is the same as comparing nothing. Reported, not skipped. What is left is "no
+ * package-manager command here": git, echo, a script path, a plain assignment, nothing at all. Not seen, and not claimed: a
+ * name built in a variable (`$P ci`), an alias, a script that runs one.
  */
-function hiddenPackageManagerProblems(segments) {
+function hiddenPackageManagerProblems(segments, heredocs = []) {
   const problems = [];
-  for (const tokens of segments) {
+  segments.forEach((tokens, index) => {
     const command = analyzeCommand(tokens, { skipLeaders: true });
-    if (command && PM_EXECUTABLES.has(command.exec)) continue; // read and compared
-    const rest = command ? tokens.slice(tokens.indexOf(command.exec) + 1) : tokens;
-    const wraps = command ? WRAPPER_EXECS.has(command.exec) : true; // null: assignments only, or `env` with an option
-    const hides = (token) => PM_WORD.test(token);
-    if ((wraps && rest.some(hides)) || rest.concat(command ? [command.exec] : []).some((t) => isExpanded(t) && hides(t))) {
-      problems.push(`the workflow step runs \`${command ? command.exec : tokens.join(' ')}\`, which hides a package-manager command this check cannot read`);
-    }
-  }
+    if (command && PM_EXECUTABLES.has(command.exec)) return; // read and compared
+    const rest = command ? tokens.slice(tokens.indexOf(command.raw) + 1) : tokens; // null: assignments only, or `env` with an option
+    const data = command !== null && DATA_COMMANDS.has(command.exec);
+    const wraps = command === null || WRAPPER_EXECS.has(command.exec);
+    const hidden = (wraps && rest.some((t) => PM_WORD.test(t)))
+      || (!data && rest.some((t) => PM_EXECUTABLES.has(execName(t))))
+      || tokens.some((t) => substitutions(t).some((inner) => PM_WORD.test(inner)))
+      || (!data && heredocs.some((h) => h.owner === index && PM_WORD.test(h.body)));
+    if (hidden) problems.push(`the workflow step runs \`${command ? command.exec : tokens.join(' ')}\`, which hides a package-manager command this check cannot read`);
+  });
   return [...new Set(problems)];
 }
 
@@ -678,16 +719,17 @@ function hiddenPackageManagerProblems(segments) {
  * workflow's `env:` mappings.
  *
  * Every way out of here that says "no problems" has compared the two or has a stated reason there is nothing to compare:
- * the workflow step was read to the end and holds no package-manager command, spelled out or hidden (an empty or
- * comment-only step runs nothing; `git`, `echo` and a script path have no package-manager flags to require). A step that
- * cannot be read is a problem, because a stricter command can sit behind the text the parser rejects.
+ * the workflow step was read to the end and holds no package-manager command that can be seen, spelled out or hidden (an
+ * empty or comment-only step runs nothing; `git`, `echo` and a script path have no package-manager flags to require). A step
+ * that cannot be read is a problem, because a stricter command can sit behind the text the parser rejects. What no text
+ * check can see (a command named by a variable, an alias, what a script runs) stays the config author's declaration.
  */
 function equivalenceProblems(workflowRun, localCmd, env = {}) {
   const wf = parseShellCommand(workflowRun);
   if (wf.error) return [`the workflow step cannot be read (${wf.error}), so nothing can be compared with it`];
   const local = parseShellCommand(localCmd, { strict: true });
   const wfCommands = wf.segments.map((t) => analyzeCommand(t, { skipLeaders: true })).filter((c) => c && PM_EXECUTABLES.has(c.exec));
-  const hidden = hiddenPackageManagerProblems(wf.segments);
+  const hidden = hiddenPackageManagerProblems(wf.segments, wf.heredocs);
   // Nothing to compare mechanically (git, echo, a shell test, an empty step): the equivalence is the config author's declaration.
   if (wfCommands.length === 0) return hidden;
   if (local.error) return [...hidden, `the command cannot be read (${local.error})`];

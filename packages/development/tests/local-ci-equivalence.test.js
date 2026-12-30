@@ -306,3 +306,47 @@ describe('a workflow step the check cannot read is a problem, never a pass (issu
     expect(accepted('echo hi\nnpm ci --no-audit', 'npm ci --no-audit')).toBe(true);
   });
 });
+
+// Review of the round-3 fix: a package manager by path or operand, here-documents, and noise from `${{ }}` and printed words.
+describe('hidden package managers by path or operand, here-documents, and what is not one (issue #828, round 3 review)', () => {
+  const STRICT = '--engine-strict';
+
+  test.each([
+    ['a relative path', `./node_modules/.bin/npm ci ${STRICT}`],
+    ['an absolute path', `/usr/bin/npm ci ${STRICT}`],
+    ['a path after an assignment', 'x=1 ./node_modules/.bin/yarn --frozen-lockfile'],
+    ['a Windows shim', `npm.cmd ci ${STRICT}`],
+    ['an operand of an unknown wrapper', `busybox npm ci ${STRICT}`],
+    ['an operand later in the line', `docker run x npm ci ${STRICT}`],
+    ['find -exec', `find . -exec npm ci ${STRICT} \\;`],
+    ['a shell reading a here-document', `bash <<EOF\nnpm ci ${STRICT}\nEOF`],
+    ['a here-document with a quoted delimiter read by sh', `sh <<'EOF'\nnpm ci ${STRICT}\nEOF`],
+  ])('%s is reported', (_name, workflowRun) => {
+    expect(reasonsFor(workflowRun, 'npm ci')).toHaveLength(1);
+  });
+
+  test('a package manager by path is compared like any other: a dropped flag is reported, a match is accepted', () => {
+    expect(reasonsFor(`./node_modules/.bin/npm ci ${STRICT}`, 'npm ci')[0]).toMatch(/drops --engine-strict/);
+    expect(accepted('/usr/bin/npm ci', 'npm ci')).toBe(true);
+  });
+
+  test.each([
+    ['a heredoc with an apostrophe in its body', "cat <<EOF\nit's here\nEOF"],
+    ['an indented heredoc', "cat <<-EOF\n\tit's\n\tEOF"],
+    ['a quoted heredoc with an inert $(', "cat <<'EOF'\n$(\nEOF\ngit diff"],
+    ['a heredoc naming npm that is only printed', 'cat <<EOF\nrun npm ci --engine-strict\nEOF'],
+    ['arithmetic', 'echo $((1+2))'],
+    ['a parameter default', 'echo ${VAR:-x}'],
+    ['a matrix value printed', 'echo "Using node ${{ matrix.node }}"'],
+    ['a printed word beside a substitution', 'echo "::notice::node $(date)"'],
+    ['a commit message', 'git commit -m "bump npm $VER"'],
+  ])('%s is not a package manager running and is accepted', (_name, workflowRun) => {
+    expect(reasonsFor(workflowRun, 'npm ci')).toEqual([]);
+  });
+
+  test('an unterminated here-document is reported, and a heredoc followed by a stricter command is still compared', () => {
+    expect(reasonsFor('cat <<EOF\nnever closed\nnpm ci --engine-strict', 'npm ci')[0]).toMatch(/unterminated here-document/);
+    expect(reasonsFor('cat <<EOF', 'npm ci')[0]).toMatch(/unterminated here-document/);
+    expect(reasonsFor("cat <<EOF\nit's\nEOF\nnpm ci --engine-strict", 'npm ci')[0]).toMatch(/drops --engine-strict/);
+  });
+});
