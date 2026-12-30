@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `npm run validate` checks that every intra-workspace `peerDependencies` range is satisfied by the sibling package's current version (`scripts/validate-peer-deps.js`; fails on a stale range and on an empty scan), and `test.yml`'s Node 22/24 matrix installs with plain `npm ci`. The other workflows keep `--legacy-peer-deps`, each with a comment, until that install is proven on CI (br-e4f0y).
+
 - OpenCode guards judge a shell call in the directory it runs in: the shell tool's `workdir` (relative to the project folder) is now the guard's cwd, so a `git commit` or `git push` aimed at a protected-branch repository elsewhere is no longer judged against the project folder. The coverage guide, the guards README and the root README now say the OpenCode guard is not verified on OpenCode 2 (porting is #725). `guardEnv` reads the `ENSEMBLE_GUARDS` off switch from the host environment only.
 
 ## [10.6.0] - 2026-12-24
