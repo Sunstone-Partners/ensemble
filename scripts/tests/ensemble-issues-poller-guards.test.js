@@ -88,7 +88,8 @@ describe('permission fragment (modelled matching)', () => {
   const deny = rules(fragment.permissions.deny);
   const allow = rules(fragment.permissions.allow);
   const re = (s) => new RegExp(`^${s.split('*').map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
-  const matches = (rule, cmd) => (rule.endsWith(':*') ? cmd === rule.slice(0, -2) || cmd.startsWith(`${rule.slice(0, -2)} `) : re(rule).test(cmd));
+  // `prefix:*` is the prefix itself or the prefix followed by a space and anything; a `*` inside the prefix is a glob.
+  const matches = (rule, cmd) => (rule.endsWith(':*') ? re(rule.slice(0, -2)).test(cmd) || new RegExp(`^${re(rule.slice(0, -2)).source.slice(1, -1)} .*$`).test(cmd) : re(rule).test(cmd));
   const part = (cmd) => ({ denied: deny.some((r) => matches(r, cmd)), allowed: allow.some((r) => matches(r, cmd)) });
   const verdict = (command) => {
     const parts = command.split(/\s*(?:&&|\|\||;|\|)\s*/).filter(Boolean).map(part);
@@ -117,6 +118,13 @@ describe('permission fragment (modelled matching)', () => {
     'npx jest packages/x --setupFiles ./a.js',
     'npx jest packages/../../x',
     'node packages/development/lib/toolchain-cli.js run workflow.push --arg branch=main',
+    'node packages/development/lib/toolchain-cli.js run workflow.push --arg branch=dev',
+    'node packages/development/lib/toolchain-cli.js run workflow.push --arg branch="main"',
+    'node packages/development/lib/toolchain-cli.js run workflow.push --arg branch=refs/heads/main',
+    'node packages/development/lib/toolchain-cli.js run workflow.push --arg branch=HEAD:main',
+    'node packages/development/lib/toolchain-cli.js run workflow.push --arg branch=fix/x',
+    'node packages/development/lib/toolchain-cli.js run workflow.push',
+    'node "/Users/me/repo/packages/development/lib/toolchain-cli.js" run workflow.push --run-id r1',
     "sh -c 'git push origin main'", 'bash -c "x"', 'env node -e 1', 'xargs git push', 'command git push',
   ])('denied: %s', (c) => expect(verdict(c)).toBe('deny'));
 
@@ -141,6 +149,10 @@ describe('permission fragment (modelled matching)', () => {
     'node rigs/ensemble-issues/bin/pr-handles-issue.js 806',
     'node rigs/ensemble-issues/bin/push-fix-branch.js fix/issue-806',
     'node packages/development/lib/toolchain-cli.js preflight --json',
+    'node /Users/me/repo/packages/development/lib/toolchain-cli.js preflight --require workflow.branch --run-id r1',
+    'node "/Users/me/repo/packages/development/lib/toolchain-cli.js" run workflow.branch --arg name=fix/x --run-id r1',
+    'node "/Users/me/repo/packages/development/lib/issue-run-index-cli.js" find-active',
+    'node /Users/me/repo/packages/development/lib/trd-cli.js status',
     'npm ci --ignore-scripts', 'git remote set-head origin dev', 'npm test', 'npm run validate', 'npm run lint:md', 'npx jest packages/development/tests/x.test.js',
     'git commit -m "fix: push handling"',
   ])('allowed: %s', (c) => expect(verdict(c)).toBe('allow'));
@@ -153,6 +165,19 @@ describe('permission fragment (modelled matching)', () => {
 
   test('no broad code-running prefix is allowed', () => {
     for (const bad of ['node:*', 'npm run:*', 'npx jest:*', 'npx:*', 'git push:*', 'bash:*', 'sh:*', 'python:*']) expect(allow).not.toContain(bad);
-    expect(allow.filter((r) => /^node /.test(r)).every((r) => /^node (rigs\/ensemble-issues\/bin|packages\/development\/lib)\/[\w-]+\.js/.test(r))).toBe(true);
+    // a path-prefix glob is allowed only in front of one of the repository's own CLIs, quoted or not
+    expect(allow.filter((r) => /^node /.test(r)).every((r) => /^node ("?\*\/)?(rigs\/ensemble-issues\/bin|packages\/development\/lib)\/[\w-]+\.js/.test(r))).toBe(true);
+    expect(allow.filter((r) => r.includes('*/')).every((r) => /packages\/development\/lib\/[\w-]+-cli\.js"?:\*$/.test(r))).toBe(true);
+  });
+
+  test('the fix skill may be invoked with arguments, as role.md invokes it', () => {
+    const skills = fragment.permissions.allow.filter((r) => r.startsWith('Skill('));
+    expect(skills).toEqual(expect.arrayContaining(['Skill(ensemble-full:ensemble-fix-issue)', 'Skill(ensemble-full:ensemble-fix-issue *)']));
+    expect(skills.every((r) => r.startsWith('Skill(ensemble-full:ensemble-fix-issue'))).toBe(true);
+  });
+
+  test('no deny rule is a decoy: a branch-name deny on a capability that ignores its argument is not used', () => {
+    expect(deny.filter((r) => /branch=(main|dev)/.test(r))).toEqual([]);
+    expect(deny).toContain('*workflow.push*');
   });
 });

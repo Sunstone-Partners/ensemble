@@ -49,10 +49,11 @@ scripts under `rigs/ensemble-issues/bin/`. There is no `node <anything>`, `node 
 `npm run <anything>`.
 
 You push only with `node rigs/ensemble-issues/bin/push-fix-branch.js fix/<name>`: one
-argument, a plain `fix/` branch name, one refspec. Direct `git push` is denied. The fix
-workflow's own push goes through `toolchain-cli.js run workflow.push`, which the fragment
-cannot restrict to `fix/` names, so the branch you give it must be your `fix/` branch:
-that is a rule.
+argument, a plain `fix/` branch name, one refspec. Direct `git push` is denied, and so is
+every command containing `workflow.push`: that capability pushes `HEAD` whatever branch it is
+given, so it cannot be restricted to `fix/` names. When the fix skill reaches its push step,
+run `push-fix-branch.js` for your `fix/` branch instead and carry on from there; the denial
+message is expected, not a failure to work around.
 
 The fragment also denies merging, approving, releasing, `gh pr edit`, `gh api`, `curl`,
 `wget`, web fetches and shell wrappers. Several limits are rules for you, not something

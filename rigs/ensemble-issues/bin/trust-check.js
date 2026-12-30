@@ -32,7 +32,9 @@ function evaluate({ issue, events, comments, edits, permissions }) {
   const actor = last.actor && last.actor.login;
   if (!can(actor)) return { trusted: false, reason: `label applied by ${actor || 'an unknown actor'}, who lacks write access` };
   const at = Date.parse(last.created_at);
-  const after = (iso) => Date.parse(iso) > at;
+  // `>=`: timestamps have one-second resolution, so a change in the same second as the label cannot be ordered
+  // before it, and the check fails closed (a later-than-label rule with `>` would trust it).
+  const after = (iso) => Date.parse(iso) >= at;
 
   for (const e of events) {
     if (e.event === 'renamed' && after(e.created_at) && !can(e.actor && e.actor.login)) {
@@ -54,11 +56,12 @@ function evaluate({ issue, events, comments, edits, permissions }) {
 }
 
 const gh = (args) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-const ghJson = (args) => JSON.parse(gh(args));
+const defaultGhJson = (args) => JSON.parse(gh(args));
 /** `gh api --paginate --slurp` returns an array of pages; flatten it. */
-const pages = (path) => ghJson(['api', '--paginate', '--slurp', path]).flat();
+const pages = (path, ghJson = defaultGhJson) => ghJson(['api', '--paginate', '--slurp', path]).flat();
 
-function fetchEdits(owner, name, number) {
+/** Every body edit of the issue: follows the GraphQL cursor until `hasNextPage` is false. */
+function fetchEdits(owner, name, number, ghJson = defaultGhJson) {
   const query = 'query($o:String!,$r:String!,$n:Int!,$c:String){repository(owner:$o,name:$r){issue(number:$n){userContentEdits(first:50,after:$c){pageInfo{hasNextPage endCursor} nodes{createdAt editor{login}}}}}}';
   const nodes = [];
   let cursor = null;
@@ -80,18 +83,18 @@ function permissionOf(repo, login) {
   }
 }
 
-function check(number, repo) {
+function check(number, repo, { ghJson = defaultGhJson, permission = (login) => permissionOf(repo, login) } = {}) {
   const [owner, name] = repo.split('/');
   const issue = ghJson(['api', `repos/${repo}/issues/${number}`]);
-  const events = pages(`repos/${repo}/issues/${number}/events`);
-  const comments = pages(`repos/${repo}/issues/${number}/comments`);
-  const edits = fetchEdits(owner, name, number);
+  const events = pages(`repos/${repo}/issues/${number}/events`, ghJson);
+  const comments = pages(`repos/${repo}/issues/${number}/comments`, ghJson);
+  const edits = fetchEdits(owner, name, number, ghJson);
   const logins = new Set();
   for (const e of events) if (e.actor) logins.add(e.actor.login);
   for (const c of comments) if (c.user) logins.add(c.user.login);
   for (const n of edits) if (n.editor) logins.add(n.editor.login);
   const permissions = {};
-  for (const login of logins) permissions[login] = permissionOf(repo, login);
+  for (const login of logins) permissions[login] = permission(login);
   return evaluate({ issue, events, comments, edits, permissions });
 }
 
@@ -109,4 +112,4 @@ if (require.main === module) {
   process.exit(result.trusted ? 0 : 1);
 }
 
-module.exports = { evaluate, TRUSTED };
+module.exports = { evaluate, check, fetchEdits, pages, TRUSTED };

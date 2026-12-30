@@ -1,5 +1,5 @@
 /** The ensemble-issues poller's trust check (PR #800 / #804): fail closed on anything after the label. */
-const { evaluate } = require('../../rigs/ensemble-issues/bin/trust-check');
+const { evaluate, check, fetchEdits, pages } = require('../../rigs/ensemble-issues/bin/trust-check');
 
 const perms = { maint: 'admin', writer: 'write', stranger: 'read', other: 'none' };
 const label = (actor, at, event = 'labeled') => ({ event, label: { name: 'darkship' }, actor: { login: actor }, created_at: at });
@@ -45,5 +45,71 @@ describe('trust-check evaluate', () => {
     expect(run({ comments: [c('stranger', '2026-01-01T00:00:00Z', '2026-01-07T00:00:00Z')] }).trusted).toBe(false);
     expect(run({ comments: [c('stranger', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')] }).trusted).toBe(true);
     expect(run({ comments: [c('writer', '2026-01-06T00:00:00Z', '2026-01-06T00:00:00Z')] }).trusted).toBe(true);
+  });
+});
+
+describe('trust-check fails closed at equal timestamps', () => {
+  const same = '2026-01-02T00:00:00Z';
+  test('a stranger change in the same second as the label is untrusted: rename, body edit, comment', () => {
+    expect(run({ events: [label('maint', same), { event: 'renamed', actor: { login: 'stranger' }, created_at: same }] }).trusted).toBe(false);
+    expect(run({ edits: [{ createdAt: same, editor: { login: 'stranger' } }] }).trusted).toBe(false);
+    expect(run({ comments: [{ user: { login: 'stranger' }, created_at: same, updated_at: same }] }).trusted).toBe(false);
+  });
+  test('a writer change in the same second is still fine', () => {
+    expect(run({ edits: [{ createdAt: same, editor: { login: 'writer' } }] }).trusted).toBe(true);
+  });
+});
+
+describe('trust-check fetch loops (through a fake gh, so pagination is exercised)', () => {
+  /** A fake `gh api` that serves paged GraphQL edits and slurped REST pages, and records every call. */
+  function fakeGh({ editPages, restPages, issue = { state: 'open' } }) {
+    const calls = [];
+    const ghJson = (args) => {
+      calls.push(args);
+      if (args[1] === 'graphql') {
+        const cursor = args.includes('c=') ? null : (args.find((a) => /^c=/.test(a)) || '').slice(2) || null;
+        const index = cursor ? Number(cursor.replace('cursor-', '')) : 0;
+        const nodes = editPages[index];
+        const more = index + 1 < editPages.length;
+        return { data: { repository: { issue: { userContentEdits: { pageInfo: { hasNextPage: more, endCursor: `cursor-${index + 1}` }, nodes } } } } };
+      }
+      if (args.includes('--slurp')) return restPages[args[args.length - 1].split('/').pop()];
+      return issue;
+    };
+    return { ghJson, calls };
+  }
+  const edit = (createdAt, login) => ({ createdAt, editor: { login } });
+
+  test('fetchEdits follows the cursor to the last page, so a stranger edit on page 3 is seen', () => {
+    const early = Array.from({ length: 50 }, () => edit('2025-12-01T00:00:00Z', 'writer'));
+    const { ghJson, calls } = fakeGh({ editPages: [early, early, [edit('2026-01-05T00:00:00Z', 'stranger')]] });
+    const nodes = fetchEdits('o', 'r', 7, ghJson);
+    expect(nodes).toHaveLength(101);
+    expect(calls).toHaveLength(3);
+    expect(nodes[100].editor.login).toBe('stranger');
+  });
+
+  test('pages flattens the slurped array of pages into one list', () => {
+    const { ghJson } = fakeGh({ editPages: [[]], restPages: { events: [[{ id: 1 }, { id: 2 }], [{ id: 3 }]] } });
+    expect(pages('repos/o/r/issues/7/events', ghJson).map((e) => e.id)).toEqual([1, 2, 3]);
+  });
+
+  test('check reads every page of events, comments and edits: a stranger change on a later page makes the issue untrusted', () => {
+    const labelEvent = label('maint', '2026-01-02T00:00:00Z');
+    const mk = (editPages, comments) => fakeGh({
+      editPages,
+      restPages: { events: [[labelEvent], []], comments },
+    });
+    const permission = (login) => perms[login] || 'none';
+    // everything trusted across pages
+    let fake = mk([[edit('2025-12-01T00:00:00Z', 'stranger')], [edit('2026-01-03T00:00:00Z', 'writer')]], [[], []]);
+    expect(check(7, 'o/r', { ghJson: fake.ghJson, permission }).trusted).toBe(true);
+    // a stranger edit only on the second page of edits
+    fake = mk([[edit('2025-12-01T00:00:00Z', 'stranger')], [edit('2026-01-03T00:00:00Z', 'stranger')]], [[], []]);
+    expect(check(7, 'o/r', { ghJson: fake.ghJson, permission }).trusted).toBe(false);
+    // a stranger comment only on the second page of comments
+    const late = { user: { login: 'stranger' }, created_at: '2026-01-06T00:00:00Z', updated_at: '2026-01-06T00:00:00Z' };
+    fake = mk([[]], [[], [late]]);
+    expect(check(7, 'o/r', { ghJson: fake.ghJson, permission }).trusted).toBe(false);
   });
 });
