@@ -88,8 +88,7 @@ capabilities:
       - node
       - "${ADAPTER_DIR}/openrig-scope.js"
       - list
-      - "--filter"
-      - "${filter}"
+    # No filter: the base run, which lists every open task. A filter selects the `*` variant, which adds it.
     variants:
       filter:
         "*": ["node", "${ADAPTER_DIR}/openrig-scope.js", "list", "--filter", "${filter}"]

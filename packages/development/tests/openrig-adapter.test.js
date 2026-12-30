@@ -907,6 +907,36 @@ describe('the fake rig used above answers in the shape the real rig scope does',
   });
 });
 
+describe('tracker.list through the runner', () => {
+  // A `rig` that records its argv and reports no slices: enough to prove the capability runs at all.
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-list-bin-'));
+  const log = path.join(bin, 'argv.log');
+  fs.writeFileSync(path.join(bin, 'rig'), `#!/bin/sh\necho "$@" >> '${log}'\necho '{"ok":true,"count":0,"slices":[]}'\n`, { mode: 0o755 });
+  const call = (args) => {
+    const savedEnv = { ...process.env };
+    process.env.ENSEMBLE_OPENRIG_BIN = path.join(bin, 'rig');
+    process.env.ENSEMBLE_OPENRIG_MISSION = 'trd-a';
+    return runCapability(manifest, 'tracker.list', args, { source: 'test', adapterDir: ADAPTER_DIR, execFileOptions: { cwd: bin } }).finally(() => {
+      process.env = savedEnv;
+    });
+  };
+
+  test('works with no filter (the argv has no --filter) and with one', async () => {
+    const none = await call({});
+    expect(none.ok).toBe(true);
+    expect(none.data.items).toEqual([]);
+    const filtered = await call({ filter: 'label:kind:story' });
+    expect(filtered.ok).toBe(true);
+    const open = await call({ filter: 'open' });
+    expect(open.ok).toBe(true);
+    // the same helper ran each time; the manifest's base run carries no `--filter ${filter}` that an absent filter could not fill
+    const run = manifest.capabilities['tracker.list'].run;
+    expect(run).toEqual(['node', '${ADAPTER_DIR}/openrig-scope.js', 'list']);
+    expect(manifest.capabilities['tracker.list'].variants.filter['*']).toContain('--filter');
+    expect(fs.readFileSync(log, 'utf8').trim().split('\n')).toHaveLength(3);
+  });
+});
+
 // ---- 3. the real rig, through the runner (guarded) ---------------------------------------------
 
 const rigPresent = spawnSync('rig', ['--version'], { encoding: 'utf8' }).status === 0;
