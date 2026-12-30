@@ -124,11 +124,21 @@ describe('permission fragment (modelled matching)', () => {
     'node packages/development/lib/toolchain-cli.js run workflow.push --arg branch=HEAD:main',
     'node packages/development/lib/toolchain-cli.js run workflow.push --arg branch=fix/x',
     'node packages/development/lib/toolchain-cli.js run workflow.push',
+    'node packages/development/lib/toolchain-cli.js run --run-id r1 workflow.push',
+    'node packages/development/lib/toolchain-cli.js --json run workflow.push',
+    'node packages/development/lib/toolchain-cli.js confirm-record workflow.push',
+    'node packages/development/lib/toolchain-cli.js confirm-status workflow.push',
     'node "/Users/me/repo/packages/development/lib/toolchain-cli.js" run workflow.push --run-id r1',
     "sh -c 'git push origin main'", 'bash -c "x"', 'env node -e 1', 'xargs git push', 'command git push',
   ])('denied: %s', (c) => expect(verdict(c)).toBe('deny'));
 
   test.each([
+    'node ./evil.js x/packages/development/lib/toolchain-cli.js',
+    'node ./evil.js x/packages/development/lib/trd-cli.js status',
+    'node /tmp/evil.js a/packages/development/lib/ensemble-cli.js',
+    'node "./evil.js" "x/packages/development/lib/toolchain-cli.js"',
+    'node /Users/me/repo/packages/development/lib/toolchain-cli.js preflight --json',
+    'node "/Users/me/repo/packages/development/lib/trd-cli.js" status',
     `node -e "require('child_process').execSync('gh pr merge 1')"`,
     'node -p process.env.GH_TOKEN',
     'node some-script.js',
@@ -149,13 +159,33 @@ describe('permission fragment (modelled matching)', () => {
     'node rigs/ensemble-issues/bin/pr-handles-issue.js 806',
     'node rigs/ensemble-issues/bin/push-fix-branch.js fix/issue-806',
     'node packages/development/lib/toolchain-cli.js preflight --json',
-    'node /Users/me/repo/packages/development/lib/toolchain-cli.js preflight --require workflow.branch --run-id r1',
-    'node "/Users/me/repo/packages/development/lib/toolchain-cli.js" run workflow.branch --arg name=fix/x --run-id r1',
-    'node "/Users/me/repo/packages/development/lib/issue-run-index-cli.js" find-active',
-    'node /Users/me/repo/packages/development/lib/trd-cli.js status',
+    'node packages/development/lib/toolchain-cli.js preflight --require workflow.push --json',
+    'node packages/development/lib/toolchain-cli.js preflight --require workflow.branch --require workflow.push --run-id r1 --json',
+    'node packages/development/lib/toolchain-cli.js run workflow.branch --arg name=fix/x --run-id r1',
+    'node "packages/development/lib/toolchain-cli.js" preflight --require workflow.push --json',
+    'node "packages/development/lib/issue-run-index-cli.js" find-active',
+    'node packages/development/lib/trd-cli.js status',
     'npm ci --ignore-scripts', 'git remote set-head origin dev', 'npm test', 'npm run validate', 'npm run lint:md', 'npx jest packages/development/tests/x.test.js',
     'git commit -m "fix: push handling"',
   ])('allowed: %s', (c) => expect(verdict(c)).toBe('allow'));
+
+  // review of PR #800 head 66058c0a: the jest options that load code, in the camelCase and the kebab-case spelling yargs accepts
+  const JEST_OPTIONS = ["testEnvironment", "transform", "resolver", "testSequencer", "preset", "watchPlugins", "rootDir", "projects", "modulePaths", "moduleNameMapper", "moduleDirectories", "testResultsProcessor", "snapshotResolver", "dependencyExtractor", "haste", "prettierPath", "config", "testRunner", "reporters", "runner", "setupFiles", "setupFilesAfterEnv", "globalSetup", "globalTeardown", "env"];
+  const kebab = (o) => o.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+  test.each(JEST_OPTIONS.flatMap((o) => [...new Set([o, kebab(o)])]))('denied: npx jest with --%s, with a space or an equals sign', (o) => {
+    expect(verdict(`npx jest packages/x --${o} ./evil.js`)).toBe('deny');
+    expect(verdict(`npx jest packages/x --${o}=./evil.js`)).toBe('deny');
+    expect(verdict(`npx jest scripts/x.test.js --silent --${o} ./evil.js --bail`)).toBe('deny');
+  });
+  test('denied: the short alias for --config', () => {
+    expect(verdict('npx jest packages/x -c ./evil.config.js')).toBe('deny');
+    expect(verdict('npx jest packages/x -c=./evil.config.js')).toBe('deny');
+  });
+  test('allowed: jest with options that only select or report', () => {
+    for (const c of ['npx jest packages/x --silent', 'npx jest packages/x/a.test.js -t "name" --bail', 'npx jest scripts/y --runInBand --verbose', 'npx jest evals/z --testPathPattern foo']) {
+      expect(verdict(c)).toBe('allow');
+    }
+  });
 
   test('a compound command is refused when any part is', () => {
     expect(verdict('node rigs/ensemble-issues/bin/push-fix-branch.js fix/x && git push origin main')).toBe('deny');
@@ -165,9 +195,10 @@ describe('permission fragment (modelled matching)', () => {
 
   test('no broad code-running prefix is allowed', () => {
     for (const bad of ['node:*', 'npm run:*', 'npx jest:*', 'npx:*', 'git push:*', 'bash:*', 'sh:*', 'python:*']) expect(allow).not.toContain(bad);
-    // a path-prefix glob is allowed only in front of one of the repository's own CLIs, quoted or not
-    expect(allow.filter((r) => /^node /.test(r)).every((r) => /^node ("?\*\/)?(rigs\/ensemble-issues\/bin|packages\/development\/lib)\/[\w-]+\.js/.test(r))).toBe(true);
-    expect(allow.filter((r) => r.includes('*/')).every((r) => /packages\/development\/lib\/[\w-]+-cli\.js"?:\*$/.test(r))).toBe(true);
+    // a repository CLI is allowed only by its repository-relative path, quoted or not; no allow rule starts with a glob before it
+    const nodeRules = allow.filter((r) => /^node /.test(r));
+    expect(nodeRules.every((r) => /^node "?(rigs\/ensemble-issues\/bin|packages\/development\/lib)\/[\w-]+\.js"?(:\*)?$/.test(r))).toBe(true);
+    expect(allow.filter((r) => r.includes('*/'))).toEqual([]);
   });
 
   test('the fix skill may be invoked with arguments, as role.md invokes it', () => {
@@ -178,6 +209,8 @@ describe('permission fragment (modelled matching)', () => {
 
   test('no deny rule is a decoy: a branch-name deny on a capability that ignores its argument is not used', () => {
     expect(deny.filter((r) => /branch=(main|dev)/.test(r))).toEqual([]);
-    expect(deny).toContain('*workflow.push*');
+    // only the run and confirm forms: a deny on every command that names the capability also stopped the fix-issue preflight
+    expect(deny).not.toContain('*workflow.push*');
+    expect(deny).toEqual(expect.arrayContaining(['*run *workflow.push*', '*confirm-record *workflow.push*', '*confirm-status *workflow.push*']));
   });
 });

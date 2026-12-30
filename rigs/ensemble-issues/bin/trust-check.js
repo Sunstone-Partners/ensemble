@@ -32,22 +32,29 @@ function evaluate({ issue, events, comments, edits, permissions }) {
   const actor = last.actor && last.actor.login;
   if (!can(actor)) return { trusted: false, reason: `label applied by ${actor || 'an unknown actor'}, who lacks write access` };
   const at = Date.parse(last.created_at);
+  // A timestamp that cannot be read cannot be ordered against the label: `NaN >= at` is false, which would ignore the change.
+  if (!Number.isFinite(at)) return { trusted: false, reason: `${LABEL} label event has no readable timestamp` };
   // `>=`: timestamps have one-second resolution, so a change in the same second as the label cannot be ordered
   // before it, and the check fails closed (a later-than-label rule with `>` would trust it).
   const after = (iso) => Date.parse(iso) >= at;
 
+  const unreadable = (iso) => !Number.isFinite(Date.parse(iso));
   for (const e of events) {
-    if (e.event === 'renamed' && after(e.created_at) && !can(e.actor && e.actor.login)) {
+    if (e.event !== 'renamed') continue;
+    if (unreadable(e.created_at)) return { trusted: false, reason: 'a rename event has no readable timestamp' };
+    if (after(e.created_at) && !can(e.actor && e.actor.login)) {
       return { trusted: false, reason: `title renamed after the label by ${(e.actor && e.actor.login) || 'an unknown actor'}` };
     }
   }
   for (const n of edits) {
+    if (unreadable(n.createdAt)) return { trusted: false, reason: 'a body edit has no readable timestamp' };
     if (after(n.createdAt) && !can(n.editor && n.editor.login)) {
       return { trusted: false, reason: `body edited after the label by ${(n.editor && n.editor.login) || 'an unknown editor'}` };
     }
   }
   for (const c of comments) {
     const who = c.user && c.user.login;
+    if (unreadable(c.created_at) || unreadable(c.updated_at)) return { trusted: false, reason: 'a comment has no readable timestamp' };
     if ((after(c.created_at) || after(c.updated_at)) && !can(who)) {
       return { trusted: false, reason: `comment by ${who || 'an unknown user'} created or edited after the label` };
     }

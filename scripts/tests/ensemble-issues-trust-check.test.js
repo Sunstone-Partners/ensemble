@@ -113,3 +113,26 @@ describe('trust-check fetch loops (through a fake gh, so pagination is exercised
     expect(check(7, 'o/r', { ghJson: fake.ghJson, permission }).trusted).toBe(false);
   });
 });
+
+describe('trust-check evaluate: an unreadable timestamp fails closed (review of PR #800 head 66058c0a)', () => {
+  const rename = (at) => ({ event: 'renamed', actor: { login: 'writer' }, created_at: at });
+  const comment = (created, updated) => ({ user: { login: 'writer' }, created_at: created, updated_at: updated });
+  const bad = [['missing', undefined], ['null', null], ['empty', ''], ['malformed', 'last tuesday'], ['not a date', '2026-13-45T99:00:00Z']];
+
+  test.each(bad)('a %s timestamp on the darkship label event is untrusted', (_n, at) => {
+    expect(run({ events: [label('maint', at)] }).trusted).toBe(false);
+  });
+  test.each(bad)('a %s timestamp on a rename event is untrusted, even when a writer renamed it', (_n, at) => {
+    expect(run({ events: [label('maint', '2026-01-02T00:00:00Z'), rename(at)] }).trusted).toBe(false);
+  });
+  test.each(bad)('a %s timestamp on a body edit is untrusted, even when a writer edited it', (_n, at) => {
+    expect(run({ edits: [{ createdAt: at, editor: { login: 'writer' } }] }).trusted).toBe(false);
+  });
+  test.each(bad)('a %s created_at or updated_at on a comment is untrusted, even when a writer wrote it', (_n, at) => {
+    expect(run({ comments: [comment(at, '2026-01-01T00:00:00Z')] }).trusted).toBe(false);
+    expect(run({ comments: [comment('2026-01-01T00:00:00Z', at)] }).trusted).toBe(false);
+  });
+  test('with every timestamp readable the same writer-made changes are still trusted', () => {
+    expect(run({ events: [label('maint', '2026-01-02T00:00:00Z'), rename('2026-01-03T00:00:00Z')], comments: [comment('2026-01-04T00:00:00Z', '2026-01-04T00:00:00Z')] }).trusted).toBe(true);
+  });
+});
