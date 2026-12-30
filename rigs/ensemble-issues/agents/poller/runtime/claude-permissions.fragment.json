@@ -210,12 +210,12 @@
       "mcp__*",
       "RemoteTrigger",
       "PushNotification",
-      "Edit(rigs/ensemble-issues/**)",
-      "Write(rigs/ensemble-issues/**)",
-      "Edit(.claude/**)",
-      "Write(.claude/**)",
-      "Edit(.git/**)",
-      "Write(.git/**)"
+      "Edit(/rigs/ensemble-issues/**)",
+      "Write(/rigs/ensemble-issues/**)",
+      "Edit(/.claude/**)",
+      "Write(/.claude/**)",
+      "Edit(/.git/**)",
+      "Write(/.git/**)"
     ],
     "allow": [
       "Skill(ensemble-full:ensemble-fix-issue)",

@@ -18,6 +18,10 @@ pods:
         runtime: claude-code
         cwd: "."
         restore_policy: resume_if_possible
+        # Declared on purpose. With no policy, a new Claude team launches in native Auto, where a classifier approves
+        # commands the allowlist does not name. `none` records the floor, so the fragment's defaultMode (dontAsk)
+        # decides (docs/rigs/ensemble-issues.md, "Required permission mode").
+        permission_policy: none
     edges: []
 edges: []
 watchdogs:

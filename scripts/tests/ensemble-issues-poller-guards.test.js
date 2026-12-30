@@ -341,8 +341,15 @@ describe('permission fragment (modelled matching)', () => {
     expect(resources).toContain('claude-permissions');
   });
 
+  test('the seat declares permission_policy none, so a new Claude team is not launched in native Auto', () => {
+    const rig = yaml.load(fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/rig.yaml'), 'utf8'));
+    const members = rig.pods.flatMap((p) => p.members);
+    expect(members.length).toBeGreaterThan(0);
+    for (const m of members) expect(m.permission_policy ?? rig.permission_policy).toBe('none');
+  });
+
   test('the guard directory cannot be edited through the edit tools', () => {
-    for (const t of ['Edit(rigs/ensemble-issues/**)', 'Write(rigs/ensemble-issues/**)', 'Edit(.claude/**)', 'Write(.claude/**)']) expect(fragment.permissions.deny).toContain(t);
+    for (const t of ['Edit(/rigs/ensemble-issues/**)', 'Write(/rigs/ensemble-issues/**)', 'Edit(/.claude/**)', 'Write(/.claude/**)', 'Edit(/.git/**)', 'Write(/.git/**)']) expect(fragment.permissions.deny).toContain(t);
   });
 
   test('the doc names every tool family it relies on', () => {

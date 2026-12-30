@@ -30,7 +30,14 @@ The repository is public, so anyone can open an issue and write its text, and th
 
    MCP: the agent no longer pulls in `shared:claude-default-settings` or `shared:claude-default-mcp` (they enable the exa and context7 servers). That is not enough on its own, because the checkout's `.mcp.json` defines exa, context7 and loom too, so the fragment denies `mcp__*`.
 
-**Required permission mode.** The deny rules refuse a command; everything else relies on "no allow rule matches". The fragment sets `defaultMode: dontAsk`, which turns every prompt into a refusal. A launch flag, a user-level setting or `rig.yaml` could still select `bypassPermissions` or an auto-approving mode, and `rig.yaml` sets no `permission_policy` (the OpenRig built-ins `locked`, `standard`, `open`, `yolo` and `auto` do not express this allowlist), so check the seat's mode when you launch it: it must not be `bypassPermissions` or `auto`.
+**Required permission mode.** The deny rules refuse a command; everything else relies on "no allow rule matches". Two settings make that a refusal:
+
+- `rig.yaml` declares `permission_policy: none` on the seat. Without a policy, OpenRig launches a new Claude team in native Auto (`--permission-mode auto`) unless the seat has native permission rules of its own, and Auto's classifier can approve a command the allowlist does not name. `none` records the floor, so Auto is not selected.
+- The fragment sets `defaultMode: dontAsk`, which turns every prompt into a refusal. OpenRig merges the fragment into `<cwd>/.claude/settings.local.json`.
+
+Check `rig seat status <seat>`: the observed mode must be `dontAsk` or `default`, never `bypassPermissions` or `auto`. A mode chosen with `rig seat set-permissions`, or a launch flag, overrides both settings above. The OpenRig built-in policies (`locked`, `standard`, `open`, `yolo`, `auto`) do not express this allowlist, which is why the seat does not use them. Because the fragment lands in the cwd's `settings.local.json`, launch the seat in a dedicated clone, not the checkout you work in: its `dontAsk` mode, allowlist and `mcp__*` deny would apply to every Claude session in that checkout.
+
+Known limits of the text matching, none of which widen the allowlist: a PR title or body passed with `--arg title=...` that itself contains a denied capability name (for example this issue's own text about `workflow.push`) makes the `run host.change-request-create` command match a deny rule and be refused; the seat then reports the refusal instead of working around it. The allow rules match the repository path, so `node "$TOOLCHAIN_CLI" ...` with the variable unexpanded is not allowed: run the resolved repository-relative path. `issue-run-index-cli.js` reads its JSON on stdin, so a piped `echo` is a separate part of the command and relies on Claude's built-in read-only commands.
 
 ### What is enforced and what is a rule
 
@@ -147,11 +154,11 @@ Review of PR #800 found the same hole three times: a capability the fragment did
 | `curl`, `wget`, `WebFetch`, `WebSearch` | Denied | deny rules |
 | MCP tools, every server (exa, context7, loom, any other) | Denied | `mcp__*`; the two shared resources that enabled them are removed from `agent.yaml` |
 | `Skill` | Allowed for `ensemble-full:ensemble-fix-issue` only | allow rules; any other skill is refused by `dontAsk` |
-| `Edit`, `Write` | Allowed, except under `rigs/ensemble-issues/`, `.claude/`, `.git/` | allow and deny rules |
+| `Edit`, `Write` | Allowed, except under `/rigs/ensemble-issues/`, `/.claude/`, `/.git/` (paths anchored at the project root) | allow and deny rules |
 | `RemoteTrigger`, `PushNotification` | Denied | deny rules |
 | `node`, `sh`, `bash`, `env`, `xargs`, `eval` | Denied or not allowed | only the repository CLIs above by relative path |
 | `npm`, `npx` | Allowed for the named scripts and `npx jest` on a repository path; the code-loading jest options are denied | allow and deny rules |
-| `Agent` / `Task` subagents, `Read`, `Grep`, `Glob` | Allowed by Claude's `default` rules | not a fragment rule; subagents inherit this fragment |
+| `Agent` / `Task` subagents, `Read`, `Grep`, `Glob` | Allowed by Claude's `default` rules | not a fragment rule; the fragment is session-level settings in the cwd, so a subagent in the same session runs under it |
 | Anything else | Not allowed | no allow rule, so `dontAsk` refuses it |
 
 ## How it works
@@ -170,7 +177,7 @@ Review of PR #800 found the same hole three times: a capability the fragment did
 Two things are specific to your machine, so they are not committed:
 
 - The shared starter resources ship inside the OpenRig CLI install. In `rigs/ensemble-issues/agents/poller/agent.yaml`, replace `<OPENRIG_CLI>` in the `imports` entry with your install path, for example the output of `npm root -g` followed by `/@openrig/cli`.
-- The working directory is your clone of the ensemble repository, with `origin/HEAD` set to `dev` (`git remote set-head origin dev`). The spec says `cwd: "."`, so pass the checkout with `--cwd` at launch and do not put a personal path in the spec.
+- The working directory is a dedicated clone of the ensemble repository (not the checkout you work in: the permissions fragment is merged into its `.claude/settings.local.json`), with `origin/HEAD` set to `dev` (`git remote set-head origin dev`). The spec says `cwd: "."`, so pass the checkout with `--cwd` at launch and do not put a personal path in the spec.
 
 ```bash
 rig up rigs/ensemble-issues/rig.yaml --cwd /path/to/your/ensemble/checkout
