@@ -91,10 +91,11 @@ const unquote = (text) => text.trim().replace(/^["']|["']$/g, '');
 /**
  * A slice dot-ID as it may be passed to `rig scope slice set --execution-depends-on <dot-id...>`: no whitespace or YAML
  * punctuation, and no leading dash (rig would read it as an option; the option is variadic, so a `--` separator cannot
- * be used). `PLAIN_ID` is the lenient shape of a parsed list item; `SAFE_ID` is what is allowed on the rig command line.
+ * be used). `PLAIN_ID` is the shape of a parsed list item; `SAFE_ID` is what is passed on the rig command line (rig checks the
+ * dot-ID format itself and writes nothing for an id it refuses), so only what would be read as an option or split is refused here.
  */
 const PLAIN_ID = /^(?!-)[^\s{}[\],:#]+$/;
-const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const SAFE_ID = /^(?!-)\S+$/;
 
 /**
  * `execution.depends_on` from slice.yaml text. Understood: an inline list `[a, "b"]`, or a block list under the key in which
@@ -481,7 +482,8 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
   }
 
   function list(filter, missionName) {
-    const wanted = !filter || filter === 'open' ? ['open', 'in_progress'] : filter === 'all' ? null : [filter];
+    // `show` and the runner's status map report a blocked slice as `in_progress`, so asking for `in_progress` finds it too.
+    const wanted = !filter || filter === 'open' ? ['open', 'in_progress'] : filter === 'all' ? null : filter === 'in_progress' ? ['in_progress', 'blocked'] : [filter];
     let items = allItems(missionName || mission());
     if (wanted && !String(filter || '').startsWith('label:')) items = items.filter((i) => wanted.includes(i.status));
     if (String(filter || '').startsWith('label:')) {
@@ -571,7 +573,7 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
 
   function setDeps(entry, ids) {
     const bad = ids.find((id) => !SAFE_ID.test(id));
-    if (bad !== undefined) throw new ScopeError(`'${bad}' is not a slice dot-ID rig scope can take as an execution dependency`, 'INVALID_ARG');
+    if (bad !== undefined) throw new ScopeError(`'${bad}' is not an id that can be passed to rig scope as an execution dependency (it starts with a dash or holds whitespace)`, 'INVALID_ARG');
     if (ids.length === 0) rig(['slice', 'set', entry.path, '--clear-execution-depends-on']);
     else rig(['slice', 'set', entry.path, '--execution-depends-on', ...ids]);
   }
@@ -638,9 +640,10 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
     if (current === 'closed') {
       throw new ScopeError(`'${id}' is closed and rig scope has no reopen verb`, 'INVALID_ARG');
     }
-    if (current === 'blocked') {
+    if (current === 'blocked' && status === 'in_progress') {
       // The claim is only a marker in tracker.json; the slice would keep reading as blocked, so a success reply would be untrue.
-      throw new ScopeError(`'${id}' is blocked (rig scope's blocked bucket): tracker.set-status cannot claim or release it`, 'INVALID_ARG');
+      // Releasing (`open`) is allowed: it only removes the marker, and a seat that parked its own claimed slice must be able to.
+      throw new ScopeError(`'${id}' is blocked (rig scope's blocked bucket): tracker.set-status cannot claim it`, 'INVALID_ARG');
     }
     if (status !== 'open' && status !== 'in_progress') throw new ScopeError(`unknown status '${status}'`, 'INVALID_ARG');
     updateSidecar(entry.path, (doc) => {

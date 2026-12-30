@@ -27,7 +27,7 @@ work-graph: openrig
 | task | a slice (id = the slice dot-ID, e.g. `OPR.99.0.1.3`; unchanged when the slice closes) |
 | dependency | `execution.depends_on` in the slice's `slice.yaml` |
 | closed | written as `rig scope slice close --in-place` (status `done`; never moved to `closed/`). Read as closed: status `done`, `shipped`, `promoted`, `closed` or any `closed-*` (`closed-wontfix`, `closed-deferred`, `closed-superseded`, `closed-stale`), a `stage` of `retired` or `superseded`, or a slice under `<mission>/closed/` |
-| blocked | read from the `status:` word, never written: `blocked`, `parked-with-evidence`, or any word containing `block` or `park` (rig scope's blocked bucket). It means unavailable work, neither free nor done, at every entry point: `tracker.show` and `tracker.list` report it as `in_progress` (the work-item vocabulary has no `blocked`; the beads adapter does the same for `deferred`), the default `list` omits it (`list blocked` and `list all` show it), `work-graph.ready` never offers it, `plan` and `graph-health` do not schedule it, it never satisfies a dependency, and a slice waiting on it gets a `graph-health` dangling-edge finding. `tracker.set-status` refuses it (`INVALID_ARG`) |
+| blocked | read from the `status:` word, never written: `blocked`, `parked-with-evidence`, or any word containing `block` or `park` (rig scope's blocked bucket). It means unavailable work, neither free nor done, at every entry point: `tracker.show` and `tracker.list` report it as `in_progress` (the work-item vocabulary has no `blocked`; the beads adapter does the same for `deferred`), the default `list` omits it (`list blocked` and `list all` show it), `work-graph.ready` never offers it, `plan` and `graph-health` do not schedule it, it never satisfies a dependency, and a slice waiting on it gets a `graph-health` dangling-edge finding (`unhealthy`, detail "not present in the scanned scope"; `plan` has no findings field, so that slice is just absent from it). `tracker.set-status in_progress` refuses it (`INVALID_ARG`); `open` and `closed` still work |
 | in_progress | `status: in_progress` in `tracker.json`, or the frontmatter word `in-flight`. Not offered by `work-graph.ready`; still planned. The `set-status` claim is an advisory marker, not a lock |
 
 `tracker.*` capabilities must be argv, so they run `node ${ADAPTER_DIR}/openrig-scope.js <verb>`
@@ -46,7 +46,7 @@ work-graph: openrig
 | `tracker.comment` / `comments` | the `## Comments` section of PROGRESS.md (`slice progress --add --section Comments`) |
 | `tracker.dep-add` / `dep-remove` | read-modify-write of `execution.depends_on` via `slice set --execution-depends-on` |
 | `tracker.label` / `label-one` | `labels` in the slice's `tracker.json` (`rig scope` has no label verb). `tracker.label` takes comma-separated `ids` and `labels` and adds every label to every id (an unknown id changes nothing); `label-one` takes one of each |
-| `tracker.set-status` | `closed` closes in place; `in_progress` is `status: in_progress` in `tracker.json`; `open` clears it; a blocked slice is refused |
+| `tracker.set-status` | `closed` closes in place; `in_progress` is `status: in_progress` in `tracker.json`; `open` clears it; claiming a blocked slice is refused |
 | `tracker.sync` | answered natively `{status: synced}` (every write is a file write) |
 | `tracker.stage-export` | answered natively `{text: "", status: unavailable}` |
 | `work-graph.ready` | open slices whose every dependency is closed, in slice order; a slice claimed with `set-status in_progress` is not offered again |

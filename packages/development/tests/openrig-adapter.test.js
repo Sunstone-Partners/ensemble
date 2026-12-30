@@ -1089,10 +1089,27 @@ describe('a blocked or parked slice means the same at show, list, ready, plan an
     expect(SCOPE.isPlanned(b.show(stuck))).toBe(false);
   });
 
-  test.each(['open', 'in_progress'])('tracker.set-status %s refuses a blocked slice instead of replying success for a claim that changes nothing', (status) => {
+  test('tracker.set-status in_progress refuses a blocked slice instead of replying success for a claim that changes nothing', () => {
     const { b, stuck } = blockedGraph('parked-with-evidence');
-    expect(() => b.setStatus(stuck, status)).toThrow(/blocked.*cannot claim or release/);
+    expect(() => b.setStatus(stuck, 'in_progress')).toThrow(/blocked.*cannot claim it/);
     expect(fs.existsSync(path.join(slicePath(b, stuck), 'tracker.json'))).toBe(false);
+  });
+
+  test('a seat that parks its own claimed slice can still release the claim, so it is offered again once unparked (review of 18689f0)', () => {
+    const b = backend();
+    const id = b.create('A').id;
+    b.setStatus(id, 'in_progress');
+    setSpecLine(b, id, 'status', 'parked-with-evidence');
+    expect(b.setStatus(id, 'open')).toEqual({ id, status: 'open' });
+    setSpecLine(b, id, 'status', 'placeholder');
+    expect(b.show(id).status).toBe('open');
+    expect(b.ready().items.map((i) => i.id)).toEqual([id]);
+  });
+
+  test('list in_progress agrees with show: a blocked slice, reported as in_progress, is found by it', () => {
+    const { b, stuck } = blockedGraph('blocked');
+    expect(b.list('in_progress').items.map((i) => i.id)).toEqual([stuck]);
+    expect(b.list('open').items.map((i) => i.id)).not.toContain(stuck);
   });
 });
 
@@ -1213,7 +1230,7 @@ function argvProblems(argv, helpFor = (name) => helpText(name)) {
     if (!opt.takesValue) continue;
     if (opt.variadic) {
       let n = 0;
-      while (i + 1 < args.length && !args[i + 1].startsWith('--')) {
+      while (i + 1 < args.length && !args[i + 1].startsWith('-')) { // rig stops a variadic list at any option-like word, `-x` included
         i++;
         n++;
       }
@@ -1302,6 +1319,11 @@ describe('every rig command the adapter runs exists, with the flags it passes (r
     const sets = calls.filter((a) => commandOf(a) === 'slice set');
     expect(sets.some((a) => a.includes('--execution-depends-on') && idsAfter(a, '--execution-depends-on').length === 2)).toBe(true);
     expect(sets.some((a) => a.includes('--clear-execution-depends-on'))).toBe(true);
+    // The help text does not mark required options or "one of these" rules, so they are pinned here (rig fails a close with
+    // no --reason, a progress with no --add, and a set with neither flag).
+    for (const argv of calls.filter((a) => commandOf(a) === 'slice close')) expect(argv).toContain('--reason');
+    for (const argv of calls.filter((a) => commandOf(a) === 'slice progress')) expect(argv).toContain('--add');
+    for (const argv of sets) expect(argv.includes('--execution-depends-on') !== argv.includes('--clear-execution-depends-on')).toBe(true);
     // the global option goes before the tier, as `rig scope --help` documents
     expect(calls.every((a) => a[1] === '--workspace' && a[2] === '/work/space')).toBe(true);
   });
@@ -1312,6 +1334,7 @@ describe('every rig command the adapter runs exists, with the flags it passes (r
       [['scope', 'slice', 'set', p, '--clear-dependencies', '--json'], /does not list --clear-dependencies/],
       [['scope', 'slice', 'set', p, '--execution-depends-on', '--json'], /needs at least one value/],
       [['scope', 'slice', 'close', p, '--reason'], /--reason needs a value/],
+      [['scope', 'slice', 'set', p, '--execution-depends-on', 'A.1', '-x', '--json'], /takes 1 operand\(s\), got 2/],
       [['scope', 'slice', 'close', '--in-place', '--json'], /takes 1 operand\(s\), got 0/],
       [['scope', 'slice', 'frobnicate', p, '--json'], /has no command 'frobnicate'/],
       [['scope', 'slice', 'progress', p, '--add', 'x', '--sections', 'Comments', '--json'], /does not list --sections/],
@@ -1343,7 +1366,7 @@ describe('a value that rig would read as an option cannot reach it (review of PR
     });
     const a = b.create('A').id;
     b.create('C');
-    expect(() => b.depAdd(a, '-x')).toThrow(/'-x' is not a slice dot-ID/);
+    expect(() => b.depAdd(a, '-x')).toThrow(/'-x' is not an id that can be passed to rig scope/);
     expect(calls.filter((argv) => argv.includes('set'))).toEqual([]);
   });
 
