@@ -123,7 +123,7 @@ function tagsOf(row) {
  * @param {string} docPath
  * @param {{ctx?:object, runId?:string, command?:string}} [options]
  * @returns {Promise<{status:string, [key:string]:*}>} `status` is one of: `no-markers`,
-  `no-transport`, `not-posted` (the gate or adapter refused; `error` says why),
+ *   `no-transport`, `not-posted` (the gate or adapter refused; `error` says why),
  *   `partial` (at least one row was posted and a later one failed: `posted` lists what was announced, `failed` what was
  *   not, `error` says why),
  *   `posted` (every open marker was announced or was already open; `posted` and `skipped` list them).
@@ -216,7 +216,8 @@ async function ask(docPath, options = {}) {
   // The name becomes a queue tag; a comma or space would add tags to the row, so it is limited to the run-id characters.
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(command)) throw new Error(`--command must match [A-Za-z0-9][A-Za-z0-9_-]{0,127}, got '${command}'`);
   const dir = bodyDir(ctx.env);
-  fs.mkdirSync(dir, { recursive: true });
+  // The body files hold the marker text and a document path: private to this user, and removed as soon as the adapter returns.
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 
   const posted = [];
   const skipped = [];
@@ -231,16 +232,24 @@ async function ask(docPath, options = {}) {
     }
     // `runId` was validated above (`isValidRunId`: no separators, no dots), so this stays inside `dir`.
     const bodyFile = path.join(dir, `${runId}-${id}.md`);
-    fs.writeFileSync(bodyFile, bodyFor(docPath, clarification));
-    const result = await run(ctx, ['interaction.ask'], {
-      runId,
-      args: {
-        destination,
-        tags: `clarification,${command},${markerTag}`,
-        summary: summaryFor(docPath, clarification),
-        bodyFile
-      }
-    });
+    // `wx` would refuse a leftover file of an interrupted run; the mode is applied at creation, before any content is written.
+    fs.rmSync(bodyFile, { force: true });
+    fs.writeFileSync(bodyFile, bodyFor(docPath, clarification), { mode: 0o600, flag: 'wx' });
+    let result;
+    try {
+      result = await run(ctx, ['interaction.ask'], {
+        runId,
+        args: {
+          destination,
+          tags: `clarification,${command},${markerTag}`,
+          summary: summaryFor(docPath, clarification),
+          bodyFile
+        }
+      });
+    } finally {
+      // Success, a refused gate and a thrown error all end here: the file never outlives the call.
+      fs.rmSync(bodyFile, { force: true });
+    }
     if (result.ok) {
       posted.push({ ...entry, id: result.data && result.data.id });
       openTags.add(markerTag);
