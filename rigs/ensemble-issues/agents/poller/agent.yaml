@@ -18,7 +18,10 @@ profiles:
       guidance: [role]
       subagents: []
       plugins: [shared:openrig-core]
-      runtime_resources: [shared:claude-default-settings, shared:claude-default-mcp, shared:claude-activity-hooks, claude-permissions]
+      # No shared:claude-default-settings and no shared:claude-default-mcp: they enable the exa and context7 MCP
+      # servers, which reach the web. The permissions fragment also denies every mcp__ tool, because the checkout's own
+      # .mcp.json defines servers too (docs/rigs/ensemble-issues.md, "Capability table").
+      runtime_resources: [shared:claude-activity-hooks, claude-permissions]
 
 resources:
   guidance:

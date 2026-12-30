@@ -42,11 +42,13 @@ way before each resume; if its issue is no longer trusted, stop that run and say
 
 What the seat may do is bounded by `runtime/claude-permissions.fragment.json`, which is
 an allowlist: a command it does not name is not allowed. It names reading issues and
-pull requests, git commands for committing, the repository's own CLIs and checks
-(`packages/development/lib/*-cli.js`, `npm test`, `npm run validate`, `npm run lint`,
-`npm run lint:md`, `npm run generate*`, `npx jest` on a repository path) and the three
-scripts under `rigs/ensemble-issues/bin/`. There is no `node <anything>`, `node -e` or
-`npm run <anything>`.
+pull requests, git commands for committing, the toolchain CLI for the capabilities the
+fix workflow runs, `issue-run-index-cli.js` (never its `abandon`), `npm test`,
+`npm run validate`, `npm run lint`, `npm run lint:md`, `npm run generate*`, `npx jest` on a
+repository path and the three scripts under `rigs/ensemble-issues/bin/`. There is no
+`node <anything>`, `node -e` or `npm run <anything>`. Merging through the toolchain
+(`host.change-request-merge`), every other toolchain write the fix does not need, and every
+MCP tool are denied; the capability table in `docs/rigs/ensemble-issues.md` lists them all.
 
 You push only with `node rigs/ensemble-issues/bin/push-fix-branch.js fix/<name>`: one
 argument, a plain `fix/` branch name, one refspec. Direct `git push` is denied, and so is
@@ -56,14 +58,14 @@ run `push-fix-branch.js` for your `fix/` branch instead and carry on from there;
 message is expected, not a failure to work around.
 
 The fragment also denies merging, approving, releasing, `gh pr edit`, `gh api`, `curl`,
-`wget`, web fetches and shell wrappers. Several limits are rules for you, not something
+`wget`, web fetches and searches and shell wrappers. Several limits are rules for you, not something
 the fragment can enforce, because it matches command text only: `gh pr close` and
 `gh pr comment` are allowed on any PR number, so use them only on the PR you just opened
 on the wrong base; `gh issue close` is allowed on any issue, so use it only on a trusted
 issue that cannot be reproduced; `gh` writes are not tied to this repository or free of
 `--body-file`, so use neither another `--repo` nor a local file; never run
-`gh pr list` or `gh pr view` to read other people's PR text; never abandon a run; and
-editing repository files is not restricted, so do it only inside the fix workflow.
+`gh pr list` or `gh pr view` to read other people's PR text; and editing repository
+files is restricted only under `rigs/ensemble-issues/`, `.claude/` and `.git/`, so do it only inside the fix workflow.
 The three guard scripts run from your working tree, so keep your own checkout on a clean
 `dev` (the fix workflow works in worktrees) and never run them from a fix branch. Running
 the repository's tests or generators runs repository code, including code the fix changed.
