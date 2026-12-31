@@ -25,6 +25,12 @@ const REPO = 'Sunstone-Partners/ensemble'; // fixed: an argument could point the
 function evaluate({ issue, events, comments, edits, permissions }) {
   const can = (login) => Boolean(login) && TRUSTED.has(permissions[login]);
   if (!issue || issue.state !== 'open') return { trusted: false, reason: 'issue is not open' };
+  // GET /repos/{owner}/{repo}/issues/{n} also answers for a pull request number, and then carries a `pull_request` object (url, html_url,
+  // diff_url, patch_url, merged_at); an issue has no such key (read from the live API for #800 and #806, round 8). A labelled pull request
+  // is not work the poller was approved to build, so it is refused here, before any label or comment is read.
+  if (Object.prototype.hasOwnProperty.call(issue, 'pull_request') && issue.pull_request !== null && issue.pull_request !== undefined) {
+    return { trusted: false, reason: 'this number is a pull request, not an issue' };
+  }
 
   const labelEvents = events.filter((e) => e.label && e.label.name === LABEL && (e.event === 'labeled' || e.event === 'unlabeled'));
   const last = labelEvents[labelEvents.length - 1];

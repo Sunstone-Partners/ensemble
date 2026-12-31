@@ -104,7 +104,8 @@ git status --porcelain -- . ':(exclude).claude/settings.local.json'
 The one file excluded is `.claude/settings.local.json`: OpenRig merges the permissions fragment into
 it when the seat starts, it is tracked in this repository, and so it is modified from the first
 launch on. No other path is excluded, and a change anywhere else (or an untracked file) still
-stops you. If the command prints nothing, run `git fetch origin dev` and `git checkout -B dev origin/dev`
+stops you. The fix workflow's run index writes its records under `.ensemble/fix-issue/`, which
+`.gitignore` covers, so a finished run leaves nothing for this command to print. If the command prints nothing, run `git fetch origin dev` and `git checkout -B dev origin/dev`
 (a modified `settings.local.json` comes across with the checkout; if git refuses because `dev` changed
 that file, stop and say so). If it prints something, say what, and do not discard it. To resume a run
 that is parked on a fix branch, run the trust check from `dev` first (`git checkout dev`, which carries

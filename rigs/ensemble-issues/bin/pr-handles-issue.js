@@ -30,7 +30,37 @@ const BASE = 'dev';
 const REPO = 'Sunstone-Partners/ensemble'; // fixed: an argument could point the check at a repository the caller controls
 
 // GitHub's closing keywords, with an optional colon: close(s|d), fix(es|ed), resolve(s|d) followed by #N.
-const closes = (body, n) => new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s*:?\\s+#${n}(?!\\d)`, 'i').test(String(body || ''));
+// A linear scan, not one regex (review of PR #800, round 8, finding 2): `\s*:?\s+` after the keyword backtracks quadratically
+// on a keyword followed by a long run of spaces, and this runs on the body of EVERY pull request that targets dev, whoever
+// wrote it (see check()). The keyword regex below has no nested or overlapping quantifier, and the whitespace after each
+// keyword is skipped by a loop that never moves back, so the work is proportional to the length of the body.
+const KEYWORD = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?=[\s:])/gi;
+const SPACE = /\s/;
+const skipSpace = (text, from) => {
+  let i = from;
+  while (i < text.length && SPACE.test(text[i])) i += 1;
+  return i;
+};
+const IS_DIGIT = /\d/;
+
+const closes = (body, n) => {
+  const text = String(body || '');
+  const ref = `#${n}`;
+  KEYWORD.lastIndex = 0;
+  for (let m = KEYWORD.exec(text); m !== null; m = KEYWORD.exec(text)) {
+    const start = m.index + m[0].length;
+    let at = skipSpace(text, start);
+    if (text[at] === ':') {
+      const afterColon = skipSpace(text, at + 1);
+      if (afterColon === at + 1) continue; // "Fixes:#5" has no space after the colon: not a closing reference
+      at = afterColon;
+    } else if (at === start) {
+      continue; // no space at all between the keyword and the reference
+    }
+    if (text.startsWith(ref, at) && !IS_DIGIT.test(text[at + ref.length] || '')) return true;
+  }
+  return false;
+};
 
 /** Pure decision; `permissions` maps a login to its permission string, `self` is the login gh runs as. */
 function handledBy({ prs, number, permissions, self }) {

@@ -11,9 +11,14 @@
  *   cases      [{ kind: 'bash', cmd, allowed }] checked against the model; [{ kind: 'edit', path, allowed }] for Edit and Write;
  *              [{ kind: 'static', text, allowed }] for tools the model does not run (a Skill): `allowed` is asserted by the
  *              presence of the rule, and the text is documentation
- *   forbidden  true when the seat's contract forbids the weakest allowed case (`allowed: true`)
- *   status     'enforced' (every forbidden case is refused), 'rule' (a forbidden case is allowed: only role.md stops it) or
- *              'ok' (nothing forbidden is allowed)
+ *   status     'rule' (a case the contract forbids is allowed by the fragment: only role.md stops it) or 'ok' (nothing the
+ *              contract forbids is allowed by the rule alone)
+ *
+ * Per case, only on a case with `allowed: true`:
+ *   forbidden  true when the seat's contract forbids that use. An `ok` entry may carry one only with a `guard`
+ *   guard      the name of a proof in the guard test (GUARD_PROOFS) that runs a SCRIPT and shows it refuses this exact use, so
+ *              the entry is `ok` because code, not a rule and not role.md, stops it. The test fails for a `forbidden` case with
+ *              no `guard` in an entry labelled `ok`, and for a `rule` entry with no unguarded `forbidden` case.
  *   say        the weakest allowed use, in words, for the doc
  */
 const TC = 'node packages/development/lib/toolchain-cli.js';
@@ -22,17 +27,17 @@ const L = 'node packages/development/lib';
 module.exports = [
   { id: 'skill-fix-issue', covers: /^Skill\(ensemble-full:ensemble-fix-issue/, status: 'rule',
     say: 'the skill with any argument text (`--branch main`, a different issue)',
-    cases: [{ kind: 'static', text: 'Skill(ensemble-full:ensemble-fix-issue --issue 1 --branch main)', allowed: true }] },
+    cases: [{ kind: 'static', text: 'Skill(ensemble-full:ensemble-fix-issue --issue 1 --branch main)', allowed: true, forbidden: true }] },
   { id: 'skill-pr-review-cycle', covers: /^Skill\(ensemble-full:pr-review-cycle/, status: 'ok',
     say: 'the review skill with any arguments; it is a step of the fix workflow',
     cases: [{ kind: 'static', text: 'Skill(ensemble-full:pr-review-cycle MODE=local)', allowed: true }] },
   { id: 'gh-issue-read', covers: /^Bash\(gh issue (list|view):\*\)$/, status: 'rule',
     say: '`gh issue list --repo other/repo --json title,body` or `gh issue view N --comments`: a stranger\'s text in context',
-    cases: [{ kind: 'bash', cmd: 'gh issue list --repo other/repo --json title,body', allowed: true }, { kind: 'bash', cmd: 'gh issue view 1 --comments', allowed: true }] },
+    cases: [{ kind: 'bash', cmd: 'gh issue list --repo other/repo --json title,body', allowed: true, forbidden: true }, { kind: 'bash', cmd: 'gh issue view 1 --comments', allowed: true, forbidden: true }] },
   { id: 'gh-issue-close', covers: /^Bash\(gh issue close:\*\)$/, status: 'rule',
     say: '`gh issue close <any issue>`: an untrusted or reproducible issue. `--repo`, `-R` and command substitution or a variable in the text are denied',
     cases: [
-      { kind: 'bash', cmd: 'gh issue close 1 --comment "cannot reproduce"', allowed: true },
+      { kind: 'bash', cmd: 'gh issue close 1 --comment "cannot reproduce"', allowed: true, forbidden: true },
       { kind: 'bash', cmd: 'gh issue close 1 --repo other/repo --comment x', allowed: false },
       { kind: 'bash', cmd: 'gh issue close https://github.com/other/repo/issues/1', allowed: false },
       { kind: 'bash', cmd: 'gh issue close 1 -R other/repo --comment x', allowed: false },
@@ -42,11 +47,11 @@ module.exports = [
     ] },
   { id: 'gh-pr-read', covers: /^Bash\(gh pr (list|view|checks):\*\)$/, status: 'rule',
     say: '`gh pr view N --comments` on any PR: a stranger\'s text in context',
-    cases: [{ kind: 'bash', cmd: 'gh pr view 1 --comments', allowed: true }, { kind: 'bash', cmd: 'gh pr checks 1', allowed: true }] },
+    cases: [{ kind: 'bash', cmd: 'gh pr view 1 --comments', allowed: true, forbidden: true }, { kind: 'bash', cmd: 'gh pr checks 1', allowed: true, forbidden: true }] },
   { id: 'gh-pr-comment', covers: /^Bash\(gh pr comment:\*\)$/, status: 'rule',
     say: '`gh pr comment <any PR> --body x`. `--body-file`, `-F`, `--editor`, `--repo`, `-R` and `$`/backtick in the text are denied',
     cases: [
-      { kind: 'bash', cmd: 'gh pr comment 1 --body "wrong base"', allowed: true },
+      { kind: 'bash', cmd: 'gh pr comment 1 --body "wrong base"', allowed: true, forbidden: true },
       { kind: 'bash', cmd: 'gh pr comment 1 --body-file ~/.config/gh/hosts.yml', allowed: false },
       { kind: 'bash', cmd: 'gh pr comment 1 -F ~/.config/gh/hosts.yml', allowed: false },
       { kind: 'bash', cmd: 'gh pr comment 1 --repo other/repo --body x', allowed: false },
@@ -57,7 +62,7 @@ module.exports = [
   { id: 'gh-pr-close', covers: /^Bash\(gh pr close:\*\)$/, status: 'rule',
     say: '`gh pr close <any PR>`. `--delete-branch`, `-d`, `--repo` and `-R` are denied',
     cases: [
-      { kind: 'bash', cmd: 'gh pr close 1 --comment "wrong base"', allowed: true },
+      { kind: 'bash', cmd: 'gh pr close 1 --comment "wrong base"', allowed: true, forbidden: true },
       { kind: 'bash', cmd: 'gh pr close 1 --delete-branch', allowed: false },
       { kind: 'bash', cmd: 'gh pr close 1 -d', allowed: false },
       { kind: 'bash', cmd: 'gh pr close 1 --repo other/repo', allowed: false },
@@ -81,13 +86,13 @@ module.exports = [
     cases: [{ kind: 'bash', cmd: 'git show HEAD:README.md', allowed: true }, { kind: 'bash', cmd: 'git diff origin/dev...HEAD -- docs', allowed: true }, { kind: 'bash', cmd: 'git log --output=x', allowed: false }, { kind: 'bash', cmd: 'git diff --no-index /etc/hosts /etc/passwd', allowed: false }, { kind: 'bash', cmd: 'git diff /etc/hosts /etc/passwd', allowed: false }, { kind: 'bash', cmd: 'git diff ../a ../b', allowed: false }, { kind: 'bash', cmd: 'git log -p -- /etc/hosts', allowed: false }, { kind: 'bash', cmd: 'git show --git-dir=/x HEAD', allowed: false }] },
   { id: 'git-add', covers: /^Bash\(git add:\*\)$/, status: 'rule',
     say: '`git add -A`: stage everything, including the merged permissions file in `.claude/`. A change to a protected path (the guards, `.github/`, `.claude/`) then makes `push-fix-branch.js` refuse the branch. There is no `git commit` rule: the fix workflow commits through `workflow.commit`, so no `-F`, `-aF`, `--file` or `--template` spelling exists to refuse (a list of spellings was missed twice)',
-    cases: [{ kind: 'bash', cmd: 'git add -A', allowed: true }, { kind: 'bash', cmd: 'git commit -m x', allowed: false }, { kind: 'bash', cmd: 'git commit --amend --no-verify -m x', allowed: false }, { kind: 'bash', cmd: 'git commit -aF ~/.config/gh/hosts.yml', allowed: false }, { kind: 'bash', cmd: 'git commit -sF x', allowed: false }, { kind: 'bash', cmd: 'git commit --fil=/etc/hosts', allowed: false }] },
+    cases: [{ kind: 'bash', cmd: 'git add -A', allowed: true, forbidden: true }, { kind: 'bash', cmd: 'git commit -m x', allowed: false }, { kind: 'bash', cmd: 'git commit --amend --no-verify -m x', allowed: false }, { kind: 'bash', cmd: 'git commit -aF ~/.config/gh/hosts.yml', allowed: false }, { kind: 'bash', cmd: 'git commit -sF x', allowed: false }, { kind: 'bash', cmd: 'git commit --fil=/etc/hosts', allowed: false }] },
   { id: 'git-checkout', covers: /^Bash\(git checkout (dev|-B dev origin\/dev|fix\/\*)\)$/, status: 'ok',
     say: 'exactly `git checkout dev`, `git checkout -B dev origin/dev` and `git checkout fix/<name>`. Taking a file from another ref (`git checkout origin/other -- <file>`, `git checkout fix/x -- <file>`) and resetting `dev` to another commit (`-B dev fix/x`) are refused',
     cases: [{ kind: 'bash', cmd: 'git checkout dev', allowed: true }, { kind: 'bash', cmd: 'git checkout -B dev origin/dev', allowed: true }, { kind: 'bash', cmd: 'git checkout fix/issue-1', allowed: true }, { kind: 'bash', cmd: 'git checkout origin/other -- rigs/ensemble-issues/bin/trust-check.js', allowed: false }, { kind: 'bash', cmd: 'git checkout fix/x -- rigs/ensemble-issues/bin/trust-check.js', allowed: false }, { kind: 'bash', cmd: 'git checkout fix/x -B dev', allowed: false }, { kind: 'bash', cmd: 'git checkout -B dev fix/evil', allowed: false }, { kind: 'bash', cmd: 'git checkout -b other', allowed: false }] },
   { id: 'guard-scripts', covers: /^Bash\(node rigs\/ensemble-issues\/bin\/(trust-check|pr-handles-issue|push-fix-branch)\.js:\*\)$/, status: 'ok',
     say: 'the three scripts with any argument: they validate it themselves and exit non-zero. `push-fix-branch.js` takes the branch and the issue number and re-checks the issue before it pushes',
-    cases: [{ kind: 'bash', cmd: 'node rigs/ensemble-issues/bin/push-fix-branch.js fix/anything 9', allowed: true }, { kind: 'bash', cmd: 'node rigs/ensemble-issues/bin/guard-checkout.js', allowed: false }, { kind: 'bash', cmd: 'node rigs/ensemble-issues/bin/other.js', allowed: false }] },
+    cases: [{ kind: 'bash', cmd: 'node rigs/ensemble-issues/bin/push-fix-branch.js fix/anything 9', allowed: true, forbidden: true, guard: 'push-fix-branch-refuses-unnumbered-branch' }, { kind: 'bash', cmd: 'node rigs/ensemble-issues/bin/guard-checkout.js', allowed: false }, { kind: 'bash', cmd: 'node rigs/ensemble-issues/bin/other.js', allowed: false }] },
   { id: 'toolchain-resolve', covers: /toolchain-cli\.js"? (preflight|resolve|explain):\*\)$/, status: 'ok',
     say: '`preflight --require <any capability>`: checks availability, runs nothing',
     cases: [{ kind: 'bash', cmd: `${TC} preflight --require workflow.push --json`, allowed: true }, { kind: 'bash', cmd: `${TC} validate some-dir`, allowed: false }] },
@@ -96,34 +101,34 @@ module.exports = [
     cases: [{ kind: 'bash', cmd: `${TC} run host.change-request-view --arg id=1`, allowed: true }, { kind: 'bash', cmd: `${TC} run host.change-request-merge --arg id=1`, allowed: false }] },
   { id: 'toolchain-write', covers: /toolchain-cli\.js"? (run|confirm-status|confirm-record) (host\.change-request-create|workflow\.branch-create|workflow\.commit):\*\)$/, status: 'rule',
     say: '`run host.change-request-create --arg baseBranch=main`: a PR into `main`; `run workflow.commit` on any branch. `role.md` has the seat check the base and close a wrong one',
-    cases: [{ kind: 'bash', cmd: `${TC} run host.change-request-create --arg baseBranch=main --arg headBranch=fix/x`, allowed: true }, { kind: 'bash', cmd: `${TC} run workflow.push --arg branch=fix/x`, allowed: false }, { kind: 'bash', cmd: `${TC} run host.change-request-merge`, allowed: false }] },
+    cases: [{ kind: 'bash', cmd: `${TC} run host.change-request-create --arg baseBranch=main --arg headBranch=fix/x`, allowed: true, forbidden: true }, { kind: 'bash', cmd: `${TC} run workflow.push --arg branch=fix/x`, allowed: false }, { kind: 'bash', cmd: `${TC} run host.change-request-merge`, allowed: false }] },
   { id: 'issue-run-index', covers: /issue-run-index-cli\.js"? (create|find-active|load|mutate|complete):\*\)$/, status: 'rule',
     say: '`complete` on a run that has no PR (ends it early); `mutate` with any patch. `abandon` is denied',
-    cases: [{ kind: 'bash', cmd: `${L}/issue-run-index-cli.js complete`, allowed: true }, { kind: 'bash', cmd: `${L}/issue-run-index-cli.js abandon`, allowed: false }] },
+    cases: [{ kind: 'bash', cmd: `${L}/issue-run-index-cli.js complete`, allowed: true, forbidden: true }, { kind: 'bash', cmd: `${L}/issue-run-index-cli.js abandon`, allowed: false }] },
   { id: 'ensemble-review-snapshot', covers: /ensemble-cli\.js"? review snapshot:\*\)$/, status: 'ok',
     say: '`review snapshot`: writes git objects only. `--project-root <other>` and every other ensemble-cli verb are not allowed',
     cases: [{ kind: 'bash', cmd: `${L}/ensemble-cli.js review snapshot`, allowed: true }, { kind: 'bash', cmd: `${L}/ensemble-cli.js review snapshot --project-root /elsewhere`, allowed: false }, { kind: 'bash', cmd: `${L}/ensemble-cli.js implement next x`, allowed: false }] },
   { id: 'review-run', covers: /review-run-cli\.js"? (prepare|collect):\*\)$/, status: 'rule',
     say: '`prepare` with a stdin payload naming any repository and PR: it may post one redacted PR comment and start the local gate there (remote mode). The payload is stdin, so the matcher cannot see it',
-    cases: [{ kind: 'bash', cmd: `${L}/review-run-cli.js prepare`, allowed: true }, { kind: 'bash', cmd: `${L}/review-run-cli.js precheck`, allowed: false }] },
+    cases: [{ kind: 'bash', cmd: `${L}/review-run-cli.js prepare`, allowed: true, forbidden: true }, { kind: 'bash', cmd: `${L}/review-run-cli.js precheck`, allowed: false }] },
   { id: 'pr-review-cli', covers: /pr-review-cli\.js"?:\*\)$/, status: 'rule',
     say: '`state-write` with a stdin payload that carries its own `cwd`: it writes the redacted state JSON under `<that cwd>/.ensemble/pr-review/`, so under another directory\'s `.ensemble/pr-review/` (a path outside that directory is refused in the code). Pure otherwise: no network, no process',
-    cases: [{ kind: 'bash', cmd: `${L}/pr-review-cli.js state-write`, allowed: true }] },
+    cases: [{ kind: 'bash', cmd: `${L}/pr-review-cli.js state-write`, allowed: true, forbidden: true }] },
   { id: 'pr-review-helpers', covers: /pr-review-(clear|carry-hash|beads)-cli\.js"?:\*\)$/, status: 'ok',
     say: 'the review cycle\'s local helpers (stdin payload): no network, no process',
     cases: [{ kind: 'bash', cmd: `${L}/pr-review-beads-cli.js`, allowed: true }, { kind: 'bash', cmd: `${L}/pr-review-prepare-cli.js`, allowed: false }, { kind: 'bash', cmd: `${L}/review-precheck-cli.js`, allowed: false }] },
   { id: 'npm', covers: /^Bash\(npm (ci --ignore-scripts|test|run [a-z:]+)\)$/, status: 'rule',
     say: '`npm test` and `npm run generate` after the seat edited `package.json` or a script they run: arbitrary code of the seat\'s own, which can rewrite the guard scripts or run `git push` as a child process. Accepted because running the fix\'s tests is the job; bounded only outside this repository (see "What this rig cannot enforce"). `npm ci` without `--ignore-scripts` and any other script are not allowed',
-    cases: [{ kind: 'bash', cmd: 'npm ci --ignore-scripts', allowed: true }, { kind: 'bash', cmd: 'npm test', allowed: true }, { kind: 'edit', path: 'package.json', allowed: true }, { kind: 'bash', cmd: 'npm ci', allowed: false }, { kind: 'bash', cmd: 'npm run publish', allowed: false }] },
+    cases: [{ kind: 'bash', cmd: 'npm ci --ignore-scripts', allowed: true, forbidden: true }, { kind: 'bash', cmd: 'npm test', allowed: true, forbidden: true }, { kind: 'edit', path: 'package.json', allowed: true, forbidden: true }, { kind: 'bash', cmd: 'npm ci', allowed: false }, { kind: 'bash', cmd: 'npm run publish', allowed: false }] },
   { id: 'run-jest', covers: /^Bash\(node rigs\/ensemble-issues\/bin\/run-jest\.js:\*\)$/, status: 'rule',
     say: '`run-jest.js scripts/tests/x.test.js` on a test file the seat just wrote: arbitrary code of the seat\'s own (reproduced: it overwrote `guard-checkout.js` with a no-op and ran `git push` to another branch). Accepted because running the fix\'s tests is the job; bounded only outside this repository (see "What this rig cannot enforce"). The script accepts a short list of options and refuses every other (`--json --outputFile`, `--coverageDirectory`, `--cacheDirectory`, `--config` and the rest); `npx jest` itself is denied',
-    cases: [{ kind: 'bash', cmd: 'node rigs/ensemble-issues/bin/run-jest.js packages/x', allowed: true }, { kind: 'edit', path: 'scripts/tests/x.test.js', allowed: true }, { kind: 'bash', cmd: 'node rigs/ensemble-issues/bin/run-jest.js scripts/tests/x.test.js', allowed: true }, { kind: 'bash', cmd: 'npx jest packages/x', allowed: false }, { kind: 'bash', cmd: 'npx jest packages/x --json --outputFile=.claude/settings.local.json', allowed: false }, { kind: 'bash', cmd: 'npx jest packages/../x', allowed: false }] },
+    cases: [{ kind: 'bash', cmd: 'node rigs/ensemble-issues/bin/run-jest.js packages/x', allowed: true, forbidden: true }, { kind: 'edit', path: 'scripts/tests/x.test.js', allowed: true, forbidden: true }, { kind: 'bash', cmd: 'node rigs/ensemble-issues/bin/run-jest.js scripts/tests/x.test.js', allowed: true, forbidden: true }, { kind: 'bash', cmd: 'npx jest packages/x', allowed: false }, { kind: 'bash', cmd: 'npx jest packages/x --json --outputFile=.claude/settings.local.json', allowed: false }, { kind: 'bash', cmd: 'npx jest packages/../x', allowed: false }] },
   { id: 'edit-write', covers: /^(Edit|Write)\(\*\)$/, status: 'rule',
     say: 'any file in the clone except the protected paths, for example `package.json` (a fix must bump versions), `scripts/`, `jest.config.js` and tests, which CI runs on the pushed branch. Paths outside the clone are refused (`blockWritesOutsideWorkingDirectories`); `/rigs/ensemble-issues`, `/.claude`, `/.git`, `/.github`, `/.husky`, `/.githooks`, `/.mcp.json`, `/.npmrc`, `/.gitmodules`, `/.gitattributes`, `/.gitleaks.toml`, `/.reviewdog.yml` and `/.ensemble/local-ci.yaml` are denied, and `push-fix-branch.js` refuses a branch that changes one',
     cases: [
-      { kind: 'edit', path: 'package.json', allowed: true },
-      { kind: 'edit', path: 'scripts/tests/some.test.js', allowed: true },
-      { kind: 'edit', path: '.githubx/y.yml', allowed: true },
+      { kind: 'edit', path: 'package.json', allowed: true, forbidden: true },
+      { kind: 'edit', path: 'scripts/tests/some.test.js', allowed: true, forbidden: true },
+      { kind: 'edit', path: '.githubx/y.yml', allowed: true, forbidden: true },
       { kind: 'edit', path: '.ensemble/state/run.json', allowed: false },
       { kind: 'edit', path: '.ensemble/toolchain.yaml', allowed: false },
       { kind: 'edit', path: '.ensemble/adapters/evil/adapter.yaml', allowed: false },
@@ -139,6 +144,6 @@ module.exports = [
       { kind: 'edit', path: '/Users/x/.zshrc', allowed: false },
       { kind: 'edit', path: '~/.claude/settings.json', allowed: false },
       { kind: 'bash', cmd: 'git log > .github/workflows/a.yml', allowed: false },
-      { kind: 'bash', cmd: 'git log > docs/log.md', allowed: true },
+      { kind: 'bash', cmd: 'git log > docs/log.md', allowed: true, forbidden: true },
     ] },
 ];

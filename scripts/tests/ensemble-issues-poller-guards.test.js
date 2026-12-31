@@ -16,6 +16,10 @@ const { jestArgv, plan, FLAGS, VALUES } = require('../../rigs/ensemble-issues/bi
 const { handledBy, closes } = require('../../rigs/ensemble-issues/bin/pr-handles-issue');
 
 const ROOT = path.join(__dirname, '..', '..');
+// No inherited GIT_DIR / GIT_INDEX_FILE / GIT_WORK_TREE (jest started from a git hook sets them): they override `git -C <dir>` and a
+// child's cwd, so a fixture's init, commit and push would land in the real checkout. Same line as package-changes.test.js and
+// validate-release-bump.test.js (review of PR #800, round 8, finding 3); every child process below gets `env: CLEAN_ENV`.
+const CLEAN_ENV = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')));
 const PUSH = path.join(ROOT, 'rigs/ensemble-issues/bin/push-fix-branch.js');
 const fragment = JSON.parse(fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/agents/poller/runtime/claude-permissions.fragment.json'), 'utf8'));
 
@@ -38,7 +42,7 @@ describe('push-fix-branch', () => {
     expect(() => pushArgs(b, SHA)).toThrow(/not a fix\/<name> branch/);
   });
 
-  const run = (...args) => spawnSync('node', [PUSH, ...args], { encoding: 'utf8', cwd: ROOT });
+  const run = (...args) => spawnSync('node', [PUSH, ...args], { encoding: 'utf8', cwd: ROOT, env: CLEAN_ENV });
   test('as a command: the two bypass strings, a name with a space and a colon, and extra arguments exit 2 before git runs', () => {
     for (const args of [['fix/x', ':release/1.0'], ['fix/x:gh-pages'], ['fix/x :release/1.0'], ['fix/a b:c'], ['--delete', 'fix/x'], ['fix/x', 'fix/y'], [],
       ['fix/x'], ['fix/x', '0'], ['fix/x', '-1'], ['fix/x', '9', 'extra'], ['fix/x', '9;id'], ['fix/x', '09'], ['fix/x', '1e3'], ['fix/x', `${'9'.repeat(12)}`]]) {
@@ -75,6 +79,38 @@ describe('pr-handles-issue', () => {
     expect(['Fixes #9', 'closes #9', 'RESOLVES #9.', 'Fixes #9, fixes #10'].every((b) => closes(b, 9))).toBe(true);
     expect(['Fixed #9', 'close #9', 'Resolved: #9', 'fix #9'].every((b) => closes(b, 9))).toBe(true);
     expect(['Fixes #91', 'Fixes #19', 'Unfixes #9', 'fixes #', null].some((b) => closes(b, 9))).toBe(false);
+  });
+
+  // review of PR #800 head cd1a07ae, round 8, finding 2: `\s*:?\s+` after the keyword backtracked quadratically
+  describe('the closing-reference match is linear in the body (round 8, finding 2)', () => {
+    const SPACES = 65000; // GitHub caps a body at 65,536 characters
+    const timed = (fn) => {
+      const t = process.hrtime.bigint();
+      const value = fn();
+      return { value, ms: Number(process.hrtime.bigint() - t) / 1e6 };
+    };
+    test.each([
+      ['a keyword, 65000 spaces, then text', `Fixes${' '.repeat(SPACES)}x`],
+      ['a keyword, a colon, 65000 spaces, then text', `Fixes:${' '.repeat(SPACES)}x`],
+      ['a keyword, 65000 spaces, a colon, 65000 spaces', `closes${' '.repeat(32000)}:${' '.repeat(32000)}x`],
+      ['65000 characters of keyword and space repeated', 'fix '.repeat(16000)],
+      ['65000 tabs and newlines after a keyword', `Resolved${'\t\n'.repeat(32000)}#8`],
+    ])('%s: answered in well under a second (the regex of cd1a07ae took 1.6 s on the first)', (_n, body) => {
+      const { value, ms } = timed(() => closes(body, 9));
+      expect(value).toBe(false);
+      expect(ms).toBeLessThan(250);
+    });
+    test('a reference after a very long run of spaces is still found, and is found fast', () => {
+      const { value, ms } = timed(() => closes(`Fixes${' '.repeat(SPACES)}#9`, 9));
+      expect(value).toBe(true);
+      expect(ms).toBeLessThan(250);
+    });
+    test.each(['Fixes #9', 'fixes  #9', 'FIXED\t#9', 'Closes: #9', 'resolves : #9', 'Resolve:\n#9', 'see this.\nFixes #9.', 'Fixes #9, fixes #10', 'close #9)', 'x Fixes #1 and Fixes #9', 'Fixes #9a1'])('accepted: %j', (b) => {
+      expect(closes(b, 9)).toBe(true);
+    });
+    test.each(['Fixes:#9', 'Fixes#9', 'Fixes #90', 'Fixes #09', 'Prefixes #9', 'Unfixes #9', 'closing #9', 'Fixes x #9', 'Fixes ##9', 'Fixes # 9', 'fix', 'Fixes: ', 'Fixes #', '', null, undefined, 9])('refused: %j', (b) => {
+      expect(closes(b, 9)).toBe(false);
+    });
   });
 
   test('the script never prints PR text', () => {
@@ -159,8 +195,13 @@ describe('the doc and the role say what the code does (review of PR #800 head e5
     expect(doc).not.toMatch(/except `\/rigs\/ensemble-issues\/`, `\/\.claude\/` and `\/\.git\/`/);
     for (const line of doc.split('\n').filter((l) => /for example `\.github\//.test(l))) expect(line).toMatch(/refused|denied/);
   });
+  test('the doc and the role give the two round 8 behaviours: a pull request number is refused, and the run index path is ignored', () => {
+    expect(doc).toMatch(/not a pull request \(the issues API also answers for a pull request number, with a `pull_request` object/);
+    expect(roleText).toMatch(/`\.ensemble\/fix-issue\/`, which\s+`\.gitignore` covers/);
+  });
   test('role.md lists the same protected paths as the fragment denies', () => {
-    for (const x of paths) expect(roleText).toContain(`\`${x}`);
+    // the path, closed by a backtick or a slash: `.github` must not be satisfied by `.githubx` (a bare prefix match, round 8 nit)
+    for (const x of paths) expect(roleText).toMatch(new RegExp(`\`${x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\`|/)`));
   });
 
   // finding 4: one source of truth for the push command
@@ -229,7 +270,7 @@ describe('what a write under .git does to the allowed git commands (documented l
   const repo = () => {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ei-gitcfg-'));
     dirs.push(d);
-    const g = (...a) => spawnSync('git', ['-C', d, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', ...a], { encoding: 'utf8' });
+    const g = (...a) => spawnSync('git', ['-C', d, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', ...a], { encoding: 'utf8', env: CLEAN_ENV });
     g('init', '-q', '-b', 'dev');
     fs.writeFileSync(path.join(d, 'a'), 'a\n');
     g('add', 'a');
@@ -276,9 +317,9 @@ describe('the check scripts ignore a repository argument', () => {
 describe('the role returns the seat to dev although .claude/settings.local.json is modified (review of PR #800 head 7500ab79, finding 1)', () => {
   jest.setTimeout(60000);
   const role = fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/agents/poller/guidance/role.md'), 'utf8');
-  const sh = (cwd, cmd) => spawnSync('sh', ['-c', cmd], { cwd, encoding: 'utf8' });
+  const sh = (cwd, cmd) => spawnSync('sh', ['-c', cmd], { cwd, encoding: 'utf8', env: CLEAN_ENV });
   const g = (cwd, ...args) => {
-    const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: CLEAN_ENV });
     if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
     return r.stdout.trim();
   };
@@ -323,6 +364,25 @@ describe('the role returns the seat to dev although .claude/settings.local.json 
     g(dir, 'checkout', '-q', '-B', 'dev', 'origin/dev');
     expect(g(dir, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('dev');
     expect(fs.readFileSync(path.join(dir, '.claude/settings.local.json'), 'utf8')).toMatch(/dontAsk/); // carried across, not discarded
+  });
+  // review of PR #800 head cd1a07ae, round 8, finding 1: the fix-issue run index writes under .ensemble/fix-issue/, which .gitignore did not cover,
+  // so after the first run the status command printed `?? .ensemble/fix-issue/` and the seat never went back to dev
+  test('after a REAL run-index write the status command still prints nothing, with this repository\'s own .gitignore', () => {
+    const dir = seat();
+    fs.copyFileSync(path.join(ROOT, '.gitignore'), path.join(dir, '.gitignore'));
+    g(dir, 'add', '.gitignore');
+    g(dir, 'commit', '-q', '-m', 'the repository .gitignore');
+    expect(sh(dir, statusCommand).stdout).toBe('');
+    const cli = spawnSync(process.execPath, [path.join(ROOT, 'packages/development/lib/issue-run-index-cli.js'), 'create'], {
+      cwd: dir, encoding: 'utf8', env: CLEAN_ENV, input: JSON.stringify({ issueDescription: 'poller run' }),
+    });
+    expect([cli.status, JSON.parse(cli.stdout).ok]).toEqual([0, true]);
+    const written = fs.readdirSync(path.join(dir, '.ensemble/fix-issue')); // it really wrote a record
+    expect(written.length).toBeGreaterThan(0);
+    expect(sh(dir, statusCommand).stdout).toBe('');
+    g(dir, 'fetch', '-q', 'origin', 'dev');
+    g(dir, 'checkout', '-q', '-B', 'dev', 'origin/dev');
+    expect(g(dir, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('dev');
   });
   test.each([
     ['another tracked file is modified', (d) => fs.appendFileSync(path.join(d, 'a.js'), 'x\n'), /a\.js/],
@@ -525,7 +585,7 @@ describe('permission fragment (modelled matching)', () => {
   // run-jest.js, which accepts a short list of options. A denylist of options that load code missed the ones that only
   // WRITE (`--json --outputFile=<path>`, `--coverageDirectory`, `--cacheDirectory`), so the list is now the allowed side,
   // and the test derives the other side from the installed jest's own `--help`, not from a list someone typed.
-  const jestHelp = spawnSync(process.execPath, [require.resolve('jest/bin/jest', { paths: [ROOT] }), '--help'], { encoding: 'utf8', cwd: ROOT }).stdout;
+  const jestHelp = spawnSync(process.execPath, [require.resolve('jest/bin/jest', { paths: [ROOT] }), '--help'], { encoding: 'utf8', cwd: ROOT, env: CLEAN_ENV }).stdout;
   const helpOptions = [...jestHelp.matchAll(/^\s+(?:-([A-Za-z]),\s+)?--([A-Za-z][A-Za-z0-9-]*)/gm)].flatMap((m) => [`--${m[2]}`, ...(m[1] ? [`-${m[1]}`] : [])]);
   const ALLOWED_JEST = new Set([...FLAGS, ...Object.keys(VALUES)]); // one list: the wrapper's own
   test('the wrapper\'s allowed list is the short one the doc names, and none of it writes or loads code', () => {
@@ -569,7 +629,7 @@ describe('permission fragment (modelled matching)', () => {
     ['scripts/x', '--config', 'evil.js'], ['scripts/x', '--rootDir', '/'], ['--config=evil.js', 'scripts/x'], [`scripts/${'a'.repeat(300)}`],
   ])('run-jest.js refuses %j', (...args) => expect(() => jestArgv(args)).toThrow());
   test('run-jest.js as a command exits 2 before jest starts, and runs jest for an allowed list', () => {
-    const run = (...a) => spawnSync(process.execPath, [path.join(ROOT, 'rigs/ensemble-issues/bin/run-jest.js'), ...a], { encoding: 'utf8', cwd: ROOT });
+    const run = (...a) => spawnSync(process.execPath, [path.join(ROOT, 'rigs/ensemble-issues/bin/run-jest.js'), ...a], { encoding: 'utf8', cwd: ROOT, env: CLEAN_ENV });
     for (const a of [[], ['--silent'], ['scripts/x', '--outputFile=x'], ['scripts/x', '--json']]) {
       const r = run(...a);
       expect([a, r.status, r.stdout]).toEqual([a, 2, '']);
@@ -796,9 +856,64 @@ describe('permission fragment (modelled matching)', () => {
         else expect(allRules.some((r) => e.covers.test(r))).toBe(c.allowed);
       }
     });
-    test('status is consistent: "rule" has an allowed case the contract forbids, "enforced" and "ok" do not claim one', () => {
-      for (const e of adversarial) expect(['ok', 'rule']).toContain(e.status);
-      for (const e of adversarial.filter((x) => x.status === 'rule')) expect(e.cases.some((c) => c.allowed)).toBe(true);
+    // Review of PR #800, round 8, finding 4: the test that stood here only checked that a status was `ok` or `rule` and that a `rule` entry
+    // had an allowed case, so nothing could fail an entry wrongly labelled `ok`. Now a case the contract forbids and the rule allows
+    // (`forbidden: true`, `allowed: true`) makes its entry `rule`, unless the case names a `guard`: a proof below that RUNS a script and
+    // shows it refuses that exact use. What stays a human judgement is which cases carry `forbidden`; the checker cannot derive that.
+    const GUARD_PROOFS = {
+      // the allowed text is `node <script> <args>`; run exactly that, from the checkout, and require a refusal before anything is pushed
+      'push-fix-branch-refuses-unnumbered-branch': (c) => {
+        const argv = c.cmd.split(' ').slice(1);
+        const r = spawnSync(process.execPath, argv, { encoding: 'utf8', cwd: ROOT, env: CLEAN_ENV });
+        return { refused: r.status === 2 && r.stdout === '' && /push-fix-branch: /.test(r.stderr), detail: [r.status, r.stdout, r.stderr] };
+      },
+    };
+    const statusProblems = (entries, proofs) => {
+      const problems = [];
+      for (const e of entries) {
+        if (!['ok', 'rule'].includes(e.status)) { problems.push(`${e.id}: status ${JSON.stringify(e.status)} is neither ok nor rule`); continue; }
+        for (const c of e.cases) if ((c.forbidden || c.guard) && !c.allowed) problems.push(`${e.id}: only a case the rule allows can be forbidden or guarded`);
+        const forbidden = e.cases.filter((c) => c.allowed && c.forbidden);
+        for (const c of forbidden.filter((x) => x.guard)) {
+          const proof = proofs[c.guard];
+          if (!proof) problems.push(`${e.id}: guard ${c.guard} has no proof`);
+          else if (!proof(c).refused) problems.push(`${e.id}: guard ${c.guard} does not refuse ${c.cmd || c.path || c.text}`);
+        }
+        const ruleOnly = forbidden.filter((c) => !c.guard);
+        if (e.status === 'ok' && ruleOnly.length > 0) problems.push(`${e.id}: labelled ok, but the rule alone allows what the contract forbids (${ruleOnly.map((c) => c.cmd || c.path || c.text).join('; ')}) and no guard proof refuses it`);
+        if (e.status === 'rule' && ruleOnly.length === 0) problems.push(`${e.id}: labelled rule, but no case the contract forbids is allowed by the rule alone`);
+      }
+      return problems;
+    };
+    const mutate = (id, change) => adversarial.map((e) => (e.id === id ? change(JSON.parse(JSON.stringify(e)), e) : e));
+    test('status is consistent: "rule" has a forbidden case the rule alone allows, "ok" has none, and every guard proof refuses', () => {
+      expect(statusProblems(adversarial, GUARD_PROOFS)).toEqual([]);
+      expect(adversarial.filter((e) => e.status === 'ok' && e.cases.some((c) => c.guard)).map((e) => e.id)).toEqual(['guard-scripts']); // the proof really ran for it
+    });
+    describe('the status check can fail (mutated copies of the table)', () => {
+      test('an ok entry that is really rule-only is reported: a forbidden use the rule allows, no guard', () => {
+        const mutated = mutate('git-fetch', (e) => ({ ...e, cases: [...e.cases, { kind: 'bash', cmd: 'git fetch origin dev --update-head-ok', allowed: true, forbidden: true }] }));
+        const problems = statusProblems(mutated, GUARD_PROOFS);
+        expect(problems).toHaveLength(1);
+        expect(problems[0]).toMatch(/^git-fetch: labelled ok, but the rule alone allows what the contract forbids/);
+      });
+      test('an ok entry whose guard proof is removed, or whose guard does not refuse, is reported', () => {
+        const noGuard = mutate('guard-scripts', (e) => ({ ...e, cases: e.cases.map((c) => { const { guard: _guard, ...rest } = c; return rest; }) }));
+        expect(statusProblems(noGuard, GUARD_PROOFS).join('\n')).toMatch(/guard-scripts: labelled ok, but the rule alone allows/);
+        const noProof = statusProblems(adversarial, {});
+        expect(noProof).toEqual(['guard-scripts: guard push-fix-branch-refuses-unnumbered-branch has no proof']);
+        const weak = statusProblems(adversarial, { 'push-fix-branch-refuses-unnumbered-branch': () => ({ refused: false }) });
+        expect(weak).toHaveLength(1);
+        expect(weak[0]).toMatch(/^guard-scripts: guard push-fix-branch-refuses-unnumbered-branch does not refuse/);
+      });
+      test('a rule entry with no forbidden case, and an entry with another status, are reported', () => {
+        expect(statusProblems(mutate('skill-fix-issue', (e) => ({ ...e, cases: e.cases.map((c) => ({ ...c, forbidden: false })) })), GUARD_PROOFS).join('\n')).toMatch(/skill-fix-issue: labelled rule, but no case/);
+        expect(statusProblems(mutate('gh-label-list', (e) => ({ ...e, status: 'enforced' })), GUARD_PROOFS).join('\n')).toMatch(/gh-label-list: status "enforced"/);
+      });
+      test('flipping the status of a real entry is reported both ways', () => {
+        expect(statusProblems(mutate('npm', (e) => ({ ...e, status: 'ok' })), GUARD_PROOFS).join('\n')).toMatch(/^npm: labelled ok, but the rule alone allows/);
+        expect(statusProblems(mutate('git-checkout', (e) => ({ ...e, status: 'rule' })), GUARD_PROOFS).join('\n')).toMatch(/^git-checkout: labelled rule, but no case/);
+      });
     });
     test('the doc carries a row for every entry, with the same status', () => {
       for (const e of adversarial) {
@@ -823,7 +938,7 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
   // each case starts a git repository and two or three processes; under the gate's load the default 5 s is too tight
   jest.setTimeout(60000);
   const BIN = path.join(ROOT, 'rigs/ensemble-issues/bin');
-  const sh = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const sh = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8', env: CLEAN_ENV });
   const made = [];
   afterAll(() => { for (const d of made) fs.rmSync(d, { recursive: true, force: true }); });
 
@@ -892,7 +1007,7 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
     const file = path.join(fx.dir, 'scenario.json');
     fs.writeFileSync(file, JSON.stringify(scenario));
     return spawnSync('node', [path.join(fx.bin, script), ...args], {
-      cwd: fx.dir, encoding: 'utf8', env: { ...process.env, GH_SCENARIO: file, PATH: pathEnv === undefined ? `${fx.stub}${path.delimiter}${process.env.PATH}` : pathEnv, ...extraEnv },
+      cwd: fx.dir, encoding: 'utf8', env: { ...CLEAN_ENV, GH_SCENARIO: file, PATH: pathEnv === undefined ? `${fx.stub}${path.delimiter}${process.env.PATH}` : pathEnv, ...extraEnv },
     });
   };
   // a PATH that holds `node` and `git` and nothing else, so a real gh on the machine can never answer
@@ -901,7 +1016,7 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
     const d = path.join(fx.dir, 'nogh');
     fs.mkdirSync(d);
     fs.symlinkSync(process.execPath, path.join(d, 'node'));
-    fs.symlinkSync(spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim(), path.join(d, 'git'));
+    fs.symlinkSync(spawnSync('which', ['git'], { encoding: 'utf8', env: CLEAN_ENV }).stdout.trim(), path.join(d, 'git'));
     return d;
   };
   // the stub's answer to the paginated pull request listing; `prs` are written in the short form the tests use
@@ -956,6 +1071,20 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
       const r = run(fixture(), 'pr-handles-issue.js', ['9'], ok([pr]));
       expect(r.status).toBe(0);
       expect(oneJsonLine(r)).toEqual({ issue: 9, handled: true, pr: 5 });
+    });
+    // round 8, finding 2: check() reads the body of EVERY pull request that targets dev, before any permission lookup, so a stranger's or a
+    // fork's body reaches the closing-reference match (call graph: check -> closes for each PR; handledBy's own order only short-cuts its second pass)
+    test('stranger and fork PRs with 65000-space bodies are read in well under a second: the match is linear, whoever wrote the body', () => {
+      const huge = `Fixes${' '.repeat(65000)}x`;
+      const prs = Array.from({ length: 5 }, (_v, i) => ({ ...pr, number: 100 + i, author: { login: 'stranger' }, isCrossRepository: i % 2 === 1, body: huge }));
+      const log = path.join(os.tmpdir(), `ei-ghlog-${process.pid}-${Date.now()}`);
+      const t = process.hrtime.bigint();
+      const r = run(fixture(), 'pr-handles-issue.js', ['9'], ok(prs, 'read'), { env: { GH_LOG: log } });
+      const ms = Number(process.hrtime.bigint() - t) / 1e6;
+      fs.rmSync(log, { force: true });
+      expect(r.status).toBe(1);
+      expect(oneJsonLine(r)).toEqual({ issue: 9, handled: false, pr: null });
+      expect(ms).toBeLessThan(2500); // five such bodies cost about 8 s on the regex of cd1a07ae, plus the scratch repository's own start-up here
     });
     test.each([
       ['no PR closes it', [{ ...pr, body: 'see #9' }], 'maintain'],
@@ -1068,6 +1197,7 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
     const stranger = { login: 'stranger' };
     test.each([
       ['the issue is closed', { issue: { state: 'closed' } }, /issue is not open/],
+      ['the number is a pull request (the issues endpoint answers for one, with a pull_request object), labelled darkship by a maintainer', { issue: { state: 'open', pull_request: { url: 'https://api.github.com/repos/Sunstone-Partners/ensemble/pulls/9', html_url: 'https://github.com/Sunstone-Partners/ensemble/pull/9', diff_url: 'x', patch_url: 'y', merged_at: null } } }, /this number is a pull request, not an issue/],
       ['there is no darkship label event', { events: [] }, /no darkship label event/],
       ['the label was applied by someone without write access', { perm: 'read' }, /label applied by maint, who lacks write access/],
       ['the label was removed', { events: [label, { ...label, event: 'unlabeled', created_at: '2026-01-01T01:00:00Z' }] }, /darkship was removed/],
@@ -1081,6 +1211,18 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
       const out = oneJsonLine(r);
       expect(out.trusted).toBe(false);
       expect(out.reason).toMatch(reason);
+    });
+    test.each([['admin', true], ['maintain', true], ['write', true], ['triage', false], ['read', false], ['none', false]])(
+      'the label actor with %s permission: trusted %s (the table the poller relies on, every row)', (perm, trusted) => {
+        const r = run(fixture(), 'trust-check.js', ['9'], scenario({ perm }));
+        expect(r.status).toBe(trusted ? 0 : 1);
+        expect(oneJsonLine(r).trusted).toBe(trusted);
+      });
+    test('an issue document with no pull_request key, or a null one, is an issue and stays trusted', () => {
+      for (const issue of [{ state: 'open' }, { state: 'open', pull_request: null }]) {
+        const r = run(fixture(), 'trust-check.js', ['9'], scenario({ issue }));
+        expect([r.status, oneJsonLine(r).trusted]).toEqual([0, true]);
+      }
     });
     test('a maintainer commenting after the label is still trusted (the stranger rows fail on the commenter, not on the comment)', () => {
       const r = run(fixture(), 'trust-check.js', ['9'], scenario({ comments: [{ user: { login: 'maint' }, created_at: later, updated_at: later }] }));
@@ -1640,7 +1782,7 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
     });
 
     // review of PR #800 head e5640bfc (round 5), finding 5: the issue is re-checked right before the push
-    const onRemote = (fx, ref) => spawnSync('git', ['-C', fx.origin, 'rev-parse', '--verify', '-q', ref], { encoding: 'utf8' }).status === 0;
+    const onRemote = (fx, ref) => spawnSync('git', ['-C', fx.origin, 'rev-parse', '--verify', '-q', ref], { encoding: 'utf8', env: CLEAN_ENV }).status === 0;
     const STRANGER_LATER = { user: { login: 'stranger' }, created_at: '2026-06-01T00:00:00Z', updated_at: '2026-06-01T00:00:00Z' };
 
     test('an edit made after the first trust check stops the push: trust-check passes, a stranger comments, the push refuses and pushes nothing', () => {
@@ -1688,8 +1830,11 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
 describe('run-jest.js starts jest under the config of the package the test is in (round 7, finding 1)', () => {
   // a stand-in repository: its own copy of run-jest.js, a stub `jest` package that records the working directory and the arguments
   // it was started with, and the same layout as the real one (a package with its own config, a package with none, scripts/)
+  const stubDirs = [];
+  afterAll(() => { for (const d of stubDirs) fs.rmSync(d, { recursive: true, force: true }); });
   function stubRepo() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ei-jest-'));
+    stubDirs.push(dir);
     const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
     put('rigs/ensemble-issues/bin/run-jest.js', fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/bin/run-jest.js'), 'utf8'));
     put('node_modules/jest/package.json', JSON.stringify({ name: 'jest', version: '0.0.0', exports: { './bin/jest': './bin/jest.js' } }));
@@ -1701,7 +1846,7 @@ describe('run-jest.js starts jest under the config of the package the test is in
     return {
       dir,
       run: (...a) => {
-        const r = spawnSync(process.execPath, [path.join(dir, 'rigs/ensemble-issues/bin/run-jest.js'), ...a], { encoding: 'utf8', cwd: dir });
+        const r = spawnSync(process.execPath, [path.join(dir, 'rigs/ensemble-issues/bin/run-jest.js'), ...a], { encoding: 'utf8', cwd: dir, env: CLEAN_ENV });
         const rec = fs.existsSync(path.join(dir, 'record.json')) ? JSON.parse(fs.readFileSync(path.join(dir, 'record.json'), 'utf8')) : null;
         fs.rmSync(path.join(dir, 'record.json'), { force: true });
         return { ...r, rec };
@@ -1767,7 +1912,7 @@ describe('run-jest.js starts jest under the config of the package the test is in
     fs.writeFileSync(path.join(r.dir, 'packages/development/tests/slow.test.js'), spec);
     fs.writeFileSync(path.join(r.dir, 'scripts/tests/slow.test.js'), spec);
     const bin = path.join(r.dir, 'rigs/ensemble-issues/bin/run-jest.js');
-    const go = (p) => spawnSync(process.execPath, [bin, p, '--ci', '--runInBand'], { encoding: 'utf8', cwd: r.dir });
+    const go = (p) => spawnSync(process.execPath, [bin, p, '--ci', '--runInBand'], { encoding: 'utf8', cwd: r.dir, env: CLEAN_ENV });
     const pkg = go('packages/development/tests/slow.test.js');
     expect([pkg.status, /Exceeded timeout/.test(pkg.stderr + pkg.stdout)]).toEqual([0, false]);
     const root = go('scripts/tests/slow.test.js');
@@ -1807,7 +1952,7 @@ describe('push-fix-branch.js ties the issue number to the branch (round 7, findi
   });
   test('as a command, the wrong number or a numberless branch exits 2 and pushes nothing', () => {
     for (const a of [['fix/issue-806-x', '807'], ['fix/foo', '9'], ['fix/issue-8061-x', '806']]) {
-      const r = spawnSync(process.execPath, [PUSH, ...a], { encoding: 'utf8', cwd: ROOT });
+      const r = spawnSync(process.execPath, [PUSH, ...a], { encoding: 'utf8', cwd: ROOT, env: CLEAN_ENV });
       expect([a, r.status, r.stdout]).toEqual([a, 2, '']);
       expect(r.stderr).toMatch(/push-fix-branch: /);
     }
@@ -1868,7 +2013,7 @@ describe('the Edit and Write denies carry the case spellings a case-folding file
     expect(doc).toMatch(/one-minute check/);
     expect(doc).toContain('.cLaUdE/probe.txt');
   });
-  test('this volume folds case, the premise of the finding (skipped where the file system keeps case)', () => {
+  test('on a case-folding volume the two spellings are one directory (nothing is asserted on a volume that keeps case)', () => {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ei-case-'));
     fs.mkdirSync(path.join(d, '.github'));
     fs.writeFileSync(path.join(d, '.github', 'x.yml'), 'a');
@@ -1949,6 +2094,63 @@ describe('the role stops after three identical failures of a stage and reports (
   test('the op it names exists in the run index CLI, with the kind and detail it gives', () => {
     const cli = fs.readFileSync(path.join(ROOT, 'packages/development/lib/issue-run-index-cli.js'), 'utf8');
     expect(cli).toMatch(/setStageOutcome", kind\?, detail\?/);
-    expect(cli).toMatch(/failure/);
+    expect(cli).toMatch(/kind: success \| decline \| failure \| approval_wait/); // the kind list, not the bare word
+  });
+});
+
+// ---- round 8 (review of PR #800 head cd1a07ae) --------------------------------------------------------------------------------
+
+describe('an inherited GIT_DIR and GIT_INDEX_FILE (jest started from a git hook) never reach the suite\'s scratch repositories (round 8, finding 3)', () => {
+  jest.setTimeout(240000);
+  // The fixtures run `git -C <tmpdir> init`, `add`, `commit`, `push`, `switch` and `fetch`. With GIT_DIR and GIT_INDEX_FILE inherited, git ignores
+  // `-C` and the cwd and works on the repository they name. This runs a sample of the suite's own tests, one for each kind of helper that starts
+  // git (the fixture() helper and its run() of the guard scripts, the seat() clone, the .git-config repo(), the real run-index write), as a CHILD
+  // jest whose environment names a DECOY repository, then checks that the decoy is byte-for-byte what it was.
+  const SAMPLE = [
+    'a modified guard script refuses to push, before git runs',
+    'an edit made after the first trust check stops the push',
+    'with only settings.local.json modified the command prints nothing',
+    'core.fsmonitor in .git/config runs under the allowed',
+    'after a REAL run-index write',
+    'a checkout on a fix branch is refused with a fixed message',
+  ];
+  const decoyGit = (dir, ...args) => {
+    const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8', env: CLEAN_ENV });
+    if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+    return r.stdout;
+  };
+  const fingerprint = (dir) => JSON.stringify({
+    head: decoyGit(dir, 'rev-parse', 'HEAD').trim(),
+    refs: decoyGit(dir, 'for-each-ref'),
+    reflog: decoyGit(dir, 'reflog', '--all'),
+    objects: decoyGit(dir, 'count-objects', '-v'),
+    index: fs.readFileSync(path.join(dir, '.git/index')).toString('hex'),
+    config: fs.readFileSync(path.join(dir, '.git/config'), 'utf8'),
+    status: decoyGit(dir, 'status', '--porcelain'),
+  });
+
+  test('the sampled fixtures pass and leave a decoy repository, named by GIT_DIR and GIT_INDEX_FILE, exactly as it was', () => {
+    const decoy = fs.mkdtempSync(path.join(os.tmpdir(), 'ei-decoy-'));
+    try {
+      decoyGit(decoy, 'init', '-q', '-b', 'decoy');
+      fs.writeFileSync(path.join(decoy, 'keep.txt'), 'decoy\n');
+      decoyGit(decoy, 'add', 'keep.txt');
+      decoyGit(decoy, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'decoy');
+      const before = fingerprint(decoy);
+      const child = spawnSync(process.execPath, [
+        require.resolve('jest/bin/jest', { paths: [ROOT] }), __filename, '--runInBand', '--silent',
+        '-t', SAMPLE.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'),
+      ], {
+        cwd: ROOT, encoding: 'utf8',
+        env: { ...CLEAN_ENV, GIT_DIR: path.join(decoy, '.git'), GIT_INDEX_FILE: path.join(decoy, '.git/index') },
+      });
+      const ran = `${child.stdout}${child.stderr}`.match(/Tests:\s+(.*)/);
+      // the property first: what the child did to the decoy; then that the sample really ran and passed (a child that crashed would leave it untouched too)
+      const after = fingerprint(decoy);
+      expect({ decoyChanged: after !== before, before: after !== before ? before : undefined, after: after !== before ? after : undefined }).toEqual({ decoyChanged: false });
+      expect([child.status, ran && ran[1]]).toEqual([0, expect.stringMatching(/^\d+ skipped, [6-9] passed|^\d+ skipped, \d\d+ passed/)]);
+    } finally {
+      fs.rmSync(decoy, { recursive: true, force: true });
+    }
   });
 });

@@ -67,7 +67,7 @@ describe('trust-check fetch loops (through a fake gh, so pagination is exercised
     const ghJson = (args) => {
       calls.push(args);
       if (args[1] === 'graphql') {
-        const cursor = args.includes('c=') ? null : (args.find((a) => /^c=/.test(a)) || '').slice(2) || null;
+        const cursor = (args.find((a) => /^c=/.test(a)) || '').slice(2) || null;
         const index = cursor ? Number(cursor.replace('cursor-', '')) : 0;
         const nodes = editPages[index];
         const more = index + 1 < editPages.length;
