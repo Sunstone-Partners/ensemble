@@ -684,10 +684,23 @@ const WRAPPER_EXECS = new Set([
   'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'eval', 'xargs', 'sudo', 'doas', 'nohup', 'command', 'exec', 'builtin', 'env',
   'time', 'nice', 'ionice', 'timeout', 'stdbuf', 'corepack', 'script', 'setsid', 'chroot', 'su', 'runuser'
 ]);
-/** Commands whose arguments are data, so a package manager's name among them is not a package manager running. */
+/**
+ * Commands whose arguments are data, so a package manager's name among them is not a package manager running. This is a
+ * PROOF list, not a list of "commands that usually do not run things" (issue #828 round 5: it held `git`, and
+ * `git rebase -x "npm test"`, `git bisect run`, `git submodule foreach`, `git -c alias.x='!npm test' x` run their argument
+ * text). An entry stays only if it cannot execute text taken from its arguments under ANY option, on any common
+ * implementation, and cannot store the text where a later line would run it. Everything else, named or not, "may execute its
+ * arguments": a package-manager name inside it is a problem unless the configured command accounts for it.
+ *
+ * Removed in round 5, with the reason (the audit table is in the PR and in packages/development/tests/local-ci-data-commands.test.js):
+ *   git (rebase -x, bisect run, submodule foreach, filter-branch, -c alias.x='!cmd', -c core.sshCommand, hooks), sort
+ *   (--compress-program runs a program), grep (ugrep's --filter and --pre run commands, and `grep` is ugrep on some systems),
+ *   tee (writes its input to a file a later line can run), export, set, unset and read (carry a name in a variable or in
+ *   `set -- npm ci; "$@"` to a later line), and cp, mv, rm, chmod, touch, diff, date (data, but nothing here needs them to be
+ *   data and each is one more claim to defend).
+ */
 const DATA_COMMANDS = new Set([
-  'echo', 'printf', 'git', 'cat', 'grep', 'which', 'type', 'ls', 'cd', 'mkdir', 'test', '[', 'true', 'false', ':', 'exit', 'export',
-  'set', 'unset', 'read', 'sleep', 'tee', 'head', 'tail', 'wc', 'sort', 'touch', 'cp', 'mv', 'rm', 'chmod', 'diff', 'date', 'pwd'
+  'echo', 'printf', 'cat', 'which', 'type', 'ls', 'cd', 'mkdir', 'test', '[', 'true', 'false', ':', 'exit', 'sleep', 'head', 'tail', 'wc', 'pwd'
 ]);
 /**
  * A package manager's name anywhere in a piece of text: whole word only (`npm-run-all`, `setup-node`, `node_modules`, `npmrc`

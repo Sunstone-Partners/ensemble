@@ -339,7 +339,6 @@ describe('hidden package managers by path or operand, here-documents, and what i
     ['a parameter default', 'echo ${VAR:-x}'],
     ['a matrix value printed', 'echo "Using node ${{ matrix.node }}"'],
     ['a printed word beside a substitution', 'echo "::notice::node $(date)"'],
-    ['a commit message', 'git commit -m "bump npm $VER"'],
   ])('%s is not a package manager running and is accepted', (_name, workflowRun) => {
     expect(reasonsFor(workflowRun, 'npm ci')).toEqual([]);
   });
