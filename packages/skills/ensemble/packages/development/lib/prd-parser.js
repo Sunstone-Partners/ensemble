@@ -47,7 +47,7 @@
 function makeFenceTracker() {
   let open = null;
   let inList = false;
-  return (raw) => {
+  const track = (raw) => {
     const indent = raw.match(/^[ \t]*/)[0].replace(/\t/g, '    ').length;
     if (raw.trim() !== '' && indent === 0) inList = LIST_MARKER_RE.test(raw);
     const quoted = BLOCKQUOTE_RE.test(raw);
@@ -71,6 +71,8 @@ function makeFenceTracker() {
     }
     return false;
   };
+  track.isOpen = () => open !== null;
+  return track;
 }
 
 const BLOCKQUOTE_RE = /^ {0,3}>\s?/;
@@ -153,10 +155,15 @@ function scanPrd(prdMarkdown) {
   const text = String(prdMarkdown || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const sections = new Map();
   const inFence = makeFenceTracker();
+  let unclosedFenceLine = null; // 1-based line of a fence that opens and never closes: it hides every later line
   let current = null;
   let priorityScope = null;
-  for (const line of text.split('\n')) {
+  const allLines = text.split('\n');
+  for (let n = 0; n < allLines.length; n++) {
+    const line = allLines[n];
+    const wasOpen = inFence.isOpen();
     const fenced = inFence(line);
+    if (!wasOpen && fenced) unclosedFenceLine = n + 1; // overwritten by the next opener; kept only if the last one never closes
     const reqMatch = fenced ? null : line.match(REQ_RE);
     if (reqMatch) {
       const id = reqMatch[1].toUpperCase();
@@ -181,17 +188,24 @@ function scanPrd(prdMarkdown) {
       }
       current = section;
     } else if (!fenced && REQ_PRIORITY_SCOPE_END_RE.test(line)) {
-      // Any other heading ends the first heading's priority scope, and a heading at the section's own level or above ends the
-      // section: lines under "## Out of scope" never become acceptance criteria of the REQ before it. A deeper heading stays inside.
+      // Any other heading ends the first heading's priority scope, and a heading ABOVE the section's level ends the
+      // section: lines under "## Out of scope" never become acceptance criteria of the REQ before it. A heading at the same level
+      // ("### Acceptance Criteria" after "### REQ-001") or deeper stays inside, as it did before.
       priorityScope = null;
-      if (current && line.match(/^#+/)[0].length <= current.level) current = null;
+      if (current && line.match(/^#+/)[0].length < current.level) current = null;
     } else if (!fenced && priorityScope && !priorityScope.priority && !BLOCKQUOTE_RE.test(line)) {
       const priorityMatch = line.match(REQ_PRIORITY_LINE_RE);
       if (priorityMatch) priorityScope.priority = normalizeMoscowTag(priorityMatch[1]);
     }
     if (current) current.lines.push({ text: line, fenced });
   }
+  sections.unclosedFenceLine = inFence.isOpen() ? unclosedFenceLine : null;
   return sections;
+}
+
+/** Facts about how the PRD scan read the text that a caller must surface rather than guess: today, a fence that never closes. */
+function scanDiagnostics(prdMarkdown) {
+  return { unclosedFenceLine: scanPrd(prdMarkdown).unclosedFenceLine };
 }
 
 /**
@@ -314,4 +328,4 @@ function extractPrdContext(prdMarkdown) {
   return { requirements, acs };
 }
 
-module.exports = { extractPrdContext, extractReqPriorities };
+module.exports = { extractPrdContext, extractReqPriorities, scanDiagnostics };

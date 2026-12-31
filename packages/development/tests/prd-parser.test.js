@@ -542,13 +542,13 @@ describe('review round 4 (PR #815): the definition heading, and where a section 
     expect(ctx.requirements['REQ-003'].title).toMatch(/Export/);
     expect(ctx.requirements['REQ-003'].acIds).toEqual(['AC-003-1']);
   });
-  it('a later non-REQ heading at the same or a higher level ends the section; a deeper one stays inside', () => {
+  it('a later non-REQ heading ABOVE the section level ends it; a deeper one stays inside', () => {
     const prd = '### REQ-001: A (Must)\n\n- **AC-001-1**: one\n\n#### Notes\n\n- **AC-001-2**: two\n\n## Out of scope\n\n- **AC-009-9**: not a criterion of REQ-001\n';
     const r = extractPrdContext(prd).requirements['REQ-001'];
     expect(r.acIds).toEqual(['AC-001-1', 'AC-001-2']);
   });
-  it('a same-level non-REQ heading also ends it', () => {
-    const prd = '### REQ-001: A (Must)\n\n- **AC-001-1**: one\n\n### Appendix\n\n- **AC-001-7**: stray\n';
-    expect(extractPrdContext(prd).requirements['REQ-001'].acIds).toEqual(['AC-001-1']);
+  it('a same-level non-REQ heading keeps the criteria under it ("### Acceptance Criteria" after "### REQ-001")', () => {
+    const prd = '### REQ-001: A (Must)\n\n### Acceptance Criteria\n\n- **AC-001-1**: one\n- **AC-001-2**: two\n';
+    expect(extractPrdContext(prd).requirements['REQ-001'].acIds).toEqual(['AC-001-1', 'AC-001-2']);
   });
 });

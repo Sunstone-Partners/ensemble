@@ -36,8 +36,13 @@ describe('planAcCheck', () => {
     const noTasks = planAcCheck({ prdMarkdown, trd: { tasksById: {} } });
     expect(noTasks.reqs[0]).toMatchObject({ req: 'REQ-001', files: [], noFiles: true });
     // fail closed: the completion gate gets a gap, not a skip
-    expect(noTasks.gaps).toHaveLength(1);
-    expect(noTasks.gaps[0]).toMatch(/^GAP: class=AC-UNMET, req=REQ-001, ac=AC-001-1, evidence=none/);
+    expect(noTasks.gaps).toEqual([{ req: 'REQ-001', ac: 'AC-001-1', evidence: 'none', reason: expect.stringMatching(/no implementing files/) }]);
+    // and validate returns it first, in the shape the section and the count read, with no findings at all
+    const { validateFindings, renderSection, applyToGapSummary } = require('../lib/ac-unmet');
+    const v = validateFindings(noTasks, []);
+    expect(v.gaps).toHaveLength(1);
+    expect(renderSection(v.gaps)).toMatch(/### AC-UNMET \(1\)\n- REQ-001 AC-001-1: no implementing files/);
+    expect(applyToGapSummary('', 0, v.gaps)).toMatchObject({ gapCount: 1, gapSummary: expect.stringMatching(/AC-UNMET \(1\)/) });
   });
   it('the skip flag yields an empty plan', () => {
     expect(planAcCheck({ prdMarkdown, trd, skip: true })).toEqual({ skipped: true, reqs: [], notes: [], gaps: [] });
@@ -78,6 +83,7 @@ describe('planAcCheck heading shapes (issue #822 f3)', () => {
       jest.doMock('../lib/prd-parser', () => ({
         extractPrdContext: () => ({ requirements: {}, acs: {} }),
         extractReqPriorities: () => [{ id: 'REQ-007', title: 'x', priority: 'Must' }],
+        scanDiagnostics: () => ({ unclosedFenceLine: null }),
       }));
       const { planAcCheck: isolated } = require('../lib/ac-unmet');
       const p = isolated({ prdMarkdown: '### REQ-007 (Must)\n', trd: { tasksById: {} } });
@@ -333,7 +339,7 @@ describe('SKILL.md wiring', () => {
     expect(SKILL).not.toMatch(/--skip-ac-check/);
     expect(SKILL).toMatch(/noFiles: true/);
     expect(SKILL).toMatch(/never skipped/);
-    expect(SKILL).toMatch(/gaps\[\]/);
+    expect(SKILL).toMatch(/returns it first among the gaps/);
     expect(SKILL).toMatch(/### AC-UNMET \(<count>\)/);
     expect(SKILL).toMatch(/ac-unmet\.js/);
     expect(SKILL).toMatch(/read-only/i);
@@ -415,5 +421,17 @@ describe('evidence must cite a file the plan listed for that REQ (issue #827 f3)
   });
   it('a plan entry without acs and files arrays is an error, not a pass', () => {
     expect(() => validateFindings({ skipped: false, reqs: [{ req: 'REQ-001', acs: [{ id: 'AC-001-1' }] }] }, [], { root })).toThrow(/files/);
+  });
+});
+
+describe('an unclosed code fence in the PRD is surfaced, not silently swallowed (PR #815 review round 5)', () => {
+  it('names the line of a fence that never closes, so a Must REQ hidden after it is noted', () => {
+    const prd = '### REQ-001: A (Must)\n\n- **AC-001-1**: one\n\n```\n\n### REQ-002: B (Must)\n\n- **AC-002-1**: two\n';
+    const plan = planAcCheck({ prdMarkdown: prd, trd: { tasksById: {} } });
+    expect(plan.notes.join('\n')).toMatch(/code fence at line 5 that is never closed/);
+  });
+  it('a closed fence produces no such note', () => {
+    const prd = '### REQ-001: A (Must)\n\n- **AC-001-1**: one\n\n```\ncode\n```\n';
+    expect(planAcCheck({ prdMarkdown: prd, trd: { tasksById: {} } }).notes.join('\n')).not.toMatch(/never closed/);
   });
 });

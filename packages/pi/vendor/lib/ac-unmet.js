@@ -15,7 +15,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { extractPrdContext, extractReqPriorities } = require('./prd-parser');
+const { extractPrdContext, extractReqPriorities, scanDiagnostics } = require('./prd-parser');
 
 const EVIDENCE_RE = /^([^:]+?):([1-9]\d*)(?:-([1-9]\d*))?$/;
 
@@ -35,6 +35,8 @@ function planAcCheck(o) {
   const reqs = [];
   const notes = [];
   const gaps = [];
+  const { unclosedFenceLine } = scanDiagnostics(o.prdMarkdown);
+  if (unclosedFenceLine !== null) notes.push(`NOTE: the PRD opens a code fence at line ${unclosedFenceLine} that is never closed; every REQ heading after it was not read, so a Must REQ there is not checked`);
   for (const id of [...must].sort()) {
     const r = prd.requirements[id];
     // A Must REQ the priority scan found but the section parser did not is never dropped silently.
@@ -52,7 +54,8 @@ function planAcCheck(o) {
       for (const f of t.targetFiles || []) files.add(f);
     }
     // A Must REQ whose TRD names no implementing file is not "verified by absence": it fails closed as a gap on its first criterion.
-    if (files.size === 0) gaps.push(`GAP: class=AC-UNMET, req=${id}, ac=${r.acIds[0]}, evidence=none, reason=no implementing files named in the TRD; the criteria were not checked`);
+    // The same object shape `validateFindings` returns, so the Gap Summary, its count and the verdict all see it without anyone retyping it.
+    if (files.size === 0) gaps.push({ req: id, ac: r.acIds[0], evidence: 'none', reason: 'no implementing files named in the TRD; the criteria were not checked' });
     reqs.push({
       req: id,
       title: r.title,
@@ -145,6 +148,9 @@ function validateFindings(plan, findings, opts) {
     if (!Array.isArray(r.acs) || !Array.isArray(r.files)) throw new Error(`validate: the plan entry for ${r && r.req} has no acs and files arrays`);
     for (const a of r.acs) known.set(`${r.req}/${a.id}`, r);
   }
+  // The plan's own gaps (a Must REQ with no implementing files) come first, in the same shape, so the section, the count and the
+  // verdict include them with no step left to the executing model.
+  if (Array.isArray(plan.gaps)) for (const g of plan.gaps) if (g && typeof g === 'object') gaps.push({ req: g.req, ac: g.ac, evidence: g.evidence, reason: g.reason });
   const seen = new Set();
   for (const f of findings) {
     const reject = (why) => rejected.push({ finding: f, why });
