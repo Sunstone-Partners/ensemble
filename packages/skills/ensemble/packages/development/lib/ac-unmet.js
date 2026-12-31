@@ -36,7 +36,7 @@ function planAcCheck(o) {
   const notes = [];
   const gaps = [];
   const { unclosedFenceLine } = scanDiagnostics(o.prdMarkdown);
-  if (unclosedFenceLine !== null) notes.push(`NOTE: the PRD opens a code fence at line ${unclosedFenceLine} that is never closed; every REQ heading after it was not read, so a Must REQ there is not checked`);
+  if (unclosedFenceLine !== null) notes.push(`NOTE: the PRD opens a code fence at line ${unclosedFenceLine} that is never closed; it was read as plain text so later REQ headings still count, but check that the PRD really meant to leave it open`);
   for (const id of [...must].sort()) {
     const r = prd.requirements[id];
     // A Must REQ the priority scan found but the section parser did not is never dropped silently.
