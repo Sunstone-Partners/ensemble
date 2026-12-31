@@ -72,8 +72,12 @@ function projectRootOf(docPath, explicit) {
 
 /** A stable id for one marker: the project-relative document path and the question it asks. */
 function markerId(docPath, clarification, projectRoot) {
-  const root = projectRootOf(docPath, projectRoot);
-  const absolute = path.resolve(docPath);
+  // Both sides are real paths: `git rev-parse --show-toplevel` returns one, and path.resolve does not follow symlinks, so the
+  // same document named through a symlinked directory (macOS /tmp and /var, a symlinked checkout) would get another id.
+  const real = (p) => { try { return fs.realpathSync(p); } catch (error) { return p; } };
+  const rootRaw = projectRootOf(docPath, projectRoot);
+  const root = rootRaw ? real(rootRaw) : null;
+  const absolute = real(path.resolve(docPath));
   const where = root ? path.relative(root, absolute) : absolute;
   const basis = `${where.split(path.sep).join('/')}\n${clarification.question || clarification.text}`;
   return crypto.createHash('sha256').update(basis).digest('hex').slice(0, 12);

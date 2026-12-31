@@ -429,6 +429,24 @@ posix('scope and working directory', () => {
   });
 });
 
+posix('a symlinked directory', () => {
+  test('the same document named through a symlink and through its real path gets one marker id, so no duplicate is posted', () => {
+    expect(spawnSync('git', ['init', '-q'], { cwd: projectDir }).status).toBe(0);
+    fs.mkdirSync(path.join(projectDir, 'docs'));
+    const real = path.join(projectDir, 'docs', 'PRD.md');
+    fs.writeFileSync(real, PRD);
+    const link = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ask-link-')), 'linked-docs');
+    fs.symlinkSync(path.join(projectDir, 'docs'), link);
+    const askFrom = (docArg) => JSON.parse(spawnSync(process.execPath, [CLI, 'ask-clarifications', docArg, '--command', 'create-prd'], { cwd: projectDir, env: env(), encoding: 'utf8', timeout: 60000 }).stdout);
+    const first = askFrom(real);
+    expect(first.posted).toHaveLength(2);
+    const second = askFrom(path.join(link, 'PRD.md'));
+    expect(second.posted).toHaveLength(0);
+    expect(second.skipped).toHaveLength(2);
+    expect(creates()).toHaveLength(2);
+  });
+});
+
 posix('outside a git checkout', () => {
   test('the same document gets the same marker id from two working directories, so no duplicate is posted', () => {
     // projectDir is under the system temp directory, not a git worktree.
