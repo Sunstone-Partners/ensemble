@@ -52,7 +52,7 @@
  * the count and reported in `ignored[]` -- never silently treated as approval.
  */
 
-const { HUMANS_REQUIRED, TIERS } = require('./pr-review-tier');
+const { HUMANS_REQUIRED, TIERS, humansFloor } = require('./pr-review-tier');
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isText = (value) => typeof value === 'string' && value.trim() !== '';
@@ -158,7 +158,7 @@ function evaluateApprovals(input) {
   // raises the requirement, one below it (or a missing one) cannot. The
   // solo-maintainer discount below is the one exception, and it is decided
   // from the reviews, never from the tier record's say-so.
-  const floor = HUMANS_REQUIRED[effective];
+  const floor = humansFloor(effective, isObject(input.policy) ? input.policy : null, tierResult);
   const humansRequired = Number.isInteger(tierResult.humansRequired)
     ? Math.max(tierResult.humansRequired, floor)
     : floor;
