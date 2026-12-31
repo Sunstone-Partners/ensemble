@@ -479,6 +479,7 @@ function parseShellCommand(cmd, { strict = false } = {}) {
   let depth = 0;
   const pending = []; // here-documents opened on the current line, whose bodies start after its newline
   const heredocs = []; // { owner: index of the segment that reads it, body }
+  const comments = []; // text the shell never runs: `# ...` to the end of the line
   const pushToken = () => { if (cur !== null) { tokens.push(cur); cur = null; } };
   const endSegment = (semicolon) => {
     pushToken();
@@ -517,7 +518,9 @@ function parseShellCommand(cmd, { strict = false } = {}) {
       if (text[i + 1] !== '\n') cur = (cur || '') + text[i + 1];
       i += 1;
     } else if (c === '#' && cur === null) {
+      const from = i;
       while (i < text.length && text[i] !== '\n') i += 1;
+      comments.push(text.slice(from, i));
       i -= 1;
     } else if (c === '$' && text[i + 1] === '(') {
       let level = 0;
@@ -591,7 +594,7 @@ function parseShellCommand(cmd, { strict = false } = {}) {
   if (pending.length > 0) return { error: 'an unterminated here-document' };
   endSegment(false);
   if (strict && segments.length > 1) unsafe.push('more than one command');
-  return { segments, unsafe: [...new Set(unsafe)], heredocs };
+  return { segments, unsafe: [...new Set(unsafe)], heredocs, comments };
 }
 
 /** `./node_modules/.bin/npm`, `/usr/bin/npm` and `npm.cmd` are npm: compare and require them under that name. */
@@ -686,51 +689,104 @@ const DATA_COMMANDS = new Set([
   'echo', 'printf', 'git', 'cat', 'grep', 'which', 'type', 'ls', 'cd', 'mkdir', 'test', '[', 'true', 'false', ':', 'exit', 'export',
   'set', 'unset', 'read', 'sleep', 'tee', 'head', 'tail', 'wc', 'sort', 'touch', 'cp', 'mv', 'rm', 'chmod', 'diff', 'date', 'pwd'
 ]);
-const PM_WORD = new RegExp(`(^|[^A-Za-z0-9_./-])(${[...PM_EXECUTABLES].join('|')})(?![A-Za-z0-9_-])`);
+/**
+ * A package manager's name anywhere in a piece of text: whole word only (`npm-run-all`, `setup-node`, `node_modules`, `npmrc`
+ * are not it), any case, whatever precedes it that is not a word character (a path separator, `=`, `$`, a quote, a paren). A
+ * superset of what `analyzeCommand` calls a package-manager command, on purpose: this is the conservative test the workflow
+ * step is judged by, so nothing the lenient parser failed to understand can fall out of the comparison unseen.
+ */
+const PM_MENTION = new RegExp(`(?<![A-Za-z0-9_-])(?:${[...PM_EXECUTABLES].join('|')})(?![A-Za-z0-9_-])`, 'i');
+const PM_MENTION_ALL = new RegExp(PM_MENTION.source, 'gi');
+const mentionsPm = (text) => PM_MENTION.test(text);
+const countMentions = (text) => (text.match(PM_MENTION_ALL) || []).length;
+/** Quotes and backslashes only join or split words, so the raw step is searched with them removed AND as written. */
+const unquoted = (text) => text.replace(/['"\\]/g, '');
+/** Commands that run text they are given: a name printed by `echo` and piped to one of these is a command, not a word. */
+const SINK_EXECS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'eval', 'source', '.', 'xargs', 'parallel']);
 /** What a token runs when the shell expands it: the text inside `$(...)` and backticks (not `${{ expr }}`, not words around them). */
 const substitutions = (token) => [...token.matchAll(/\$\(([\s\S]*)\)/g), ...token.matchAll(/`([^`]*)`/g)].map((m) => m[1]);
 
 /**
- * The workflow step's package-manager commands the comparison cannot see: one behind a wrapper, an expansion, an operand
- * position (`docker run x npm ci`, `find -exec npm ci`), a here-document read by a shell, or an `env` option is dropped from
- * the required set without a word, which is the same as comparing nothing. Reported, not skipped. What is left is "no
- * package-manager command here": git, echo, a script path, a plain assignment, nothing at all. Not seen, and not claimed: a
- * name built in a variable (`$P ci`), an alias, a script that runs one.
+ * Whether a command redirects its output into a file other than the runner's own (`/dev/*`, `$GITHUB_*`, `&1`): text written
+ * to a file can be run by a later line, so what `echo` or `cat <<EOF` writes there is not just a printed word.
  */
-function hiddenPackageManagerProblems(segments, heredocs = []) {
-  const problems = [];
-  segments.forEach((tokens, index) => {
-    const command = analyzeCommand(tokens, { skipLeaders: true });
-    if (command && PM_EXECUTABLES.has(command.exec)) return; // read and compared
-    const rest = command ? tokens.slice(tokens.indexOf(command.raw) + 1) : tokens; // null: assignments only, or `env` with an option
-    const data = command !== null && DATA_COMMANDS.has(command.exec);
-    const wraps = command === null || WRAPPER_EXECS.has(command.exec);
-    const hidden = (wraps && rest.some((t) => PM_WORD.test(t)))
-      || (!data && rest.some((t) => PM_EXECUTABLES.has(execName(t))))
-      || tokens.some((t) => substitutions(t).some((inner) => PM_WORD.test(inner)))
-      || (!data && heredocs.some((h) => h.owner === index && PM_WORD.test(h.body)));
-    if (hidden) problems.push(`the workflow step runs \`${command ? command.exec : tokens.join(' ')}\`, which hides a package-manager command this check cannot read`);
+function writesFile(tokens) {
+  return tokens.some((t, i) => {
+    const m = /^\d*>>?(.*)$/.exec(t);
+    if (!m) return false;
+    const target = m[1] || tokens[i + 1] || '';
+    return !/^(&|\/dev\/|\$\{?GITHUB_)/.test(target);
   });
-  return [...new Set(problems)];
+}
+
+/**
+ * Reads the WORKFLOW step the way the configured command is read: every package-manager name in its raw text must be
+ * accounted for, or it is a problem. There is no "the parser did not understand it, so skip it" here, because four rounds of
+ * #828 were that one defect (a quote, a wrapper, a `$(`, a subshell). A name is accounted for in exactly three ways:
+ *
+ *   1. it is the executable of a command `analyzeCommand` read in full (`npm ci`, `time npm ci`, `{ npm ci; }`, `A=b npm ci`,
+ *      `./node_modules/.bin/npm ci`): returned in `commands` to be compared with the configured step;
+ *   2. it is DATA: an argument of a command that only prints, tests or moves it (`echo`, `git commit -m`, `cd`, `cat <<EOF`) or
+ *      text after a `#`, and nothing in the step can run text (no pipe, no shell, eval, source or xargs, no output written to a
+ *      file): `echo "npm ci" | sh` is a command, `echo npm` is a word;
+ *   3. it was reported.
+ *
+ * Anything else that names a package manager (a subshell `(npm ci)`, `$(npm ci)`, backticks, `bash -c '...'`, `xargs npm ci`,
+ * `sudo`, an operand, a here-document a shell reads, a name the parser dropped) is a problem. Last, the names counted in the
+ * raw text must equal the names found in the commands, here-documents and comments read from it: a name that fell out of the
+ * tokenisation, wherever it went, is reported. What no text check can see (a name built in a variable, an alias, a script that
+ * runs one) stays the config author's declaration and is not claimed.
+ */
+function readWorkflowStep(wf, raw) {
+  const problems = [];
+  const commands = [];
+  const sink = wf.unsafe.includes('a pipe') || wf.segments.some((t) => {
+    const c = analyzeCommand(t, { skipLeaders: true });
+    return c !== null && SINK_EXECS.has(c.exec);
+  });
+  wf.segments.forEach((tokens, index) => {
+    const command = analyzeCommand(tokens, { skipLeaders: true });
+    const owned = wf.heredocs.filter((h) => h.owner === index);
+    // a name inside `$(...)`, backticks or a process substitution `<(...)` / `>(...)` is run, wherever the token sits
+    const expands = tokens.some((t) => substitutions(t).some(mentionsPm) || (/[<>]\(/.test(t) && mentionsPm(t)));
+    const fed = owned.some((h) => mentionsPm(h.body)); // a name in the here-document this command reads
+    if (command && PM_EXECUTABLES.has(command.exec) && !expands && !fed) { commands.push(command); return; } // read in full
+    if (!expands && !fed && !tokens.some(mentionsPm)) return; // this command names no package manager
+    const isData = command !== null && DATA_COMMANDS.has(command.exec) && !WRAPPER_EXECS.has(command.exec);
+    if (isData && !expands && !sink && !writesFile(tokens)) return; // printed, tested or moved (or read as a here-document by `cat`), and nothing here executes text
+    const shown = command ? command.exec : tokens.join(' ');
+    const why = isData && sink ? ' (the step also pipes to or runs a shell, so printed text may be executed)' : isData && writesFile(tokens) ? ' (it writes the text to a file, which a later line may run)' : '';
+    problems.push(`the workflow step runs \`${shown}\`, which hides a package-manager command this check cannot read${why}`);
+  });
+  if (wf.heredocs.some((h) => h.owner >= wf.segments.length && mentionsPm(h.body))) {
+    problems.push('the workflow step has a here-document naming a package manager that no command reads');
+  }
+  const seen = countMentions(wf.segments.map((t) => t.join(' ')).join('\n'))
+    + wf.heredocs.reduce((n, h) => n + countMentions(h.body), 0)
+    + wf.comments.reduce((n, c) => n + countMentions(c), 0);
+  const written = Math.max(countMentions(raw), countMentions(unquoted(raw)));
+  if (written > seen) problems.push(`the workflow step names a package manager ${written - seen} more time(s) than any command read from it, so one was lost in reading it`);
+  return { commands, problems: [...new Set(problems)] };
 }
 
 /**
  * Why `localCmd` is not an acceptable equivalent of the workflow step's `run`; [] when it is. `env` is the step's, job's and
  * workflow's `env:` mappings.
  *
- * Every way out of here that says "no problems" has compared the two or has a stated reason there is nothing to compare:
- * the workflow step was read to the end and holds no package-manager command that can be seen, spelled out or hidden (an
- * empty or comment-only step runs nothing; `git`, `echo` and a script path have no package-manager flags to require). A step
- * that cannot be read is a problem, because a stricter command can sit behind the text the parser rejects. What no text
- * check can see (a command named by a variable, an alias, what a script runs) stays the config author's declaration.
+ * The answer is a problem unless the two were compared and match, or the step is PROVEN irrelevant. The one early return that
+ * says "no problems" is the second, and it proves exactly this: `readWorkflowStep` accounted for every package-manager name in
+ * the step's raw text (none at all, or only as data: a printed word, a comment) and found no command to compare. A step that
+ * cannot be tokenised, or that names a package manager anywhere this check could not read as a command, is a problem, because
+ * a stricter command can sit behind exactly that text.
  */
 function equivalenceProblems(workflowRun, localCmd, env = {}) {
   const wf = parseShellCommand(workflowRun);
   if (wf.error) return [`the workflow step cannot be read (${wf.error}), so nothing can be compared with it`];
   const local = parseShellCommand(localCmd, { strict: true });
-  const wfCommands = wf.segments.map((t) => analyzeCommand(t, { skipLeaders: true })).filter((c) => c && PM_EXECUTABLES.has(c.exec));
-  const hidden = hiddenPackageManagerProblems(wf.segments, wf.heredocs);
-  // Nothing to compare mechanically (git, echo, a shell test, an empty step): the equivalence is the config author's declaration.
+  const { commands: wfCommands, problems: hidden } = readWorkflowStep(wf, String(workflowRun));
+  // PROVEN IRRELEVANT: every package-manager name in the step is accounted for as data or absent, and no command is left to compare.
+  if (wfCommands.length === 0 && hidden.length === 0) return [];
+  // A name that could not be read as a command: reported, and there is no command to hold the configured one to.
   if (wfCommands.length === 0) return hidden;
   if (local.error) return [...hidden, `the command cannot be read (${local.error})`];
   const problems = [...hidden, ...local.unsafe.map((u) => `it contains ${u}, which can hide a failure`)];
