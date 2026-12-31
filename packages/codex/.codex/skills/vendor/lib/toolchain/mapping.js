@@ -73,11 +73,15 @@
  * ## `map` field specs (TRD-2026-6995dc96 TRD-007)
  *
  * A `map` value may be an object instead of a bare path, for sources whose raw value is not
- * already in the normalized shape. `{path, default?, optional?, asString?}`:
+ * already in the normalized shape. `{path, default?, optional?, asString?, asBoolean?}`:
  * - `path` (required, dotted path) is resolved like a bare-path entry. When it does NOT resolve
  *   (a missing property, or a `null` value) and `default` is supplied, the default is used;
  *   when it does not resolve and `optional: true` is set, `outKey` is OMITTED from the result;
  *   with neither, the usual `BAD_OUTPUT` fail-closed error applies.
+ * - `asBoolean: true` turns a resolved value into a boolean for an output the contract declares
+ *   boolean but the tool reports as data (a row's answers object, an id): `false`, `''`, `[]` and
+ *   `{}` become `false`, any other resolved value `true`. Combine with `default: false` so a path
+ *   that resolves to `null` or is missing reports `false` instead of `BAD_OUTPUT`.
  * - `asString: true` stringifies a resolved number (the normalized `priority` is a string while
  *   kata reports an integer). Any other resolved type is `BAD_OUTPUT`, never silently coerced.
  * A bare-path entry behaves exactly as before.
@@ -543,6 +547,17 @@ function resolveFieldSpec(baseValue, outKey, spec) {
       );
     }
     value = String(value);
+  }
+  if (spec.asBoolean === true) {
+    // A raw value the contract declares boolean (`answered`, `delivered`): false for false, an empty
+    // string, an empty array and an empty object, true for any other resolved value. A path that did
+    // not resolve never reaches here; it takes `default`/`optional` or fails closed, above.
+    value = !(
+      value === false ||
+      value === '' ||
+      (Array.isArray(value) && value.length === 0) ||
+      (typeof value === 'object' && value !== null && Object.keys(value).length === 0)
+    );
   }
   return { present: true, value };
 }

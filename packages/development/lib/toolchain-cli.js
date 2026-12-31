@@ -7,7 +7,7 @@
  * REQ-011).
  *
  * Subcommands:
- *   resolve [--json]   Resolve every one of the 15 tool categories to its selected adapter
+ *   resolve [--json]   Resolve every one of the 16 tool categories to its selected adapter
  *                      and the precedence tier (`project`|`user`|`env-compat`|`detection`|
  *                      `default`) that selected it, via `resolveCategory()` in
  *                      `./toolchain/config.js`. A `project`/`user`-tier selection naming an
@@ -245,7 +245,7 @@ const {
   resolveWorkGraphAdapter,
   dispatchWorkGraphCapability
 } = require('./toolchain/work-graph-resolve');
-const { assertKnownAdapter } = require('./toolchain/resolve-guard');
+const { assertKnownAdapter, assertAdapterSelected } = require('./toolchain/resolve-guard');
 const runTrace = require('./run-trace');
 
 const CATEGORIES = [
@@ -263,7 +263,8 @@ const CATEGORIES = [
   'iac',
   'platform-cloud',
   'package-runner',
-  'docs-site'
+  'docs-site',
+  'interaction'
 ];
 
 /**
@@ -499,6 +500,8 @@ async function run(ctx = {}, positionals = [], parsed = {}) {
       assertKnownAdapter(category, resolvedCategory, ctx);
       adapterId = resolvedCategory.value;
       source = resolvedCategory.source;
+      // No transport selected (a category the default leaves unset): NO_TRANSPORT, not a null to loadAdapter.
+      assertAdapterSelected(category, resolvedCategory);
     } catch (error) {
       return { ok: false, error: { code: error.code || 'RESOLVE_FAILED', message: error.message } };
     }
@@ -773,6 +776,8 @@ function confirmStatus(ctx = {}, positionals = [], parsed = {}) {
       assertKnownAdapter(category, resolvedCategory, ctx);
       adapterId = resolvedCategory.value;
       source = resolvedCategory.source;
+      // No transport selected (a category the default leaves unset): NO_TRANSPORT, not a null to loadAdapter.
+      assertAdapterSelected(category, resolvedCategory);
     } catch (error) {
       return { ok: false, error: { code: error.code || 'RESOLVE_FAILED', message: error.message } };
     }
@@ -854,6 +859,8 @@ function confirmRecord(ctx = {}, positionals = [], parsed = {}) {
       assertKnownAdapter(category, resolvedCategory, ctx);
       adapterId = resolvedCategory.value;
       source = resolvedCategory.source;
+      // No transport selected (a category the default leaves unset): NO_TRANSPORT, not a null to loadAdapter.
+      assertAdapterSelected(category, resolvedCategory);
     } catch (error) {
       return { ok: false, error: { code: error.code || 'RESOLVE_FAILED', message: error.message } };
     }
@@ -897,11 +904,16 @@ const HANDLERS = {
  * @param {Record<string, {adapter: string, source: string}>} data
  * @returns {string}
  */
+/** What the text table prints for a category with no adapter selected. */
+const NO_ADAPTER_LABEL = '(none selected)';
+
 function renderTable(data) {
   const header = ['category', 'adapter', 'source'];
   const rows = CATEGORIES.filter((category) => data[category]).map((category) => [
     category,
-    data[category].adapter,
+    // A category the shipped default leaves unset (`interaction`) resolves to a null adapter: say so
+    // in words rather than printing the text "null". `--json` keeps the null.
+    data[category].adapter == null ? NO_ADAPTER_LABEL : data[category].adapter,
     data[category].source
   ]);
   const widths = header.map((heading, i) =>

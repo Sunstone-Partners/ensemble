@@ -1398,7 +1398,7 @@ describe('remote_url_matches: per-process memoization (PR 4 review round 2, Find
     expect(__getRemoteUrlMatchCacheMissesForTests()).toBe(1);
   });
 
-  test('production wiring: toolchain-cli explain --json across all 15 categories with the SAME catastrophic-pattern candidate declared everywhere resolves every category to the good adapter and reports the excluded one exactly once', () => {
+  test('production wiring: toolchain-cli explain --json across all 16 categories with the SAME catastrophic-pattern candidate declared everywhere resolves every category to the good adapter and reports the excluded one exactly once', () => {
     const allCategories = [
       'host', 'workflow', 'worktree', 'tracker', 'work-graph', 'ci-local', 'review', 'lint',
       'test-runner', 'e2e-quality', 'container-deploy', 'iac', 'platform-cloud', 'package-runner',

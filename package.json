@@ -1,6 +1,6 @@
 {
   "name": "ensemble-plugins",
-  "version": "10.9.0",
+  "version": "10.9.3",
   "private": true,
   "description": "Ensemble Plugin Ecosystem - Modular Claude Code plugins for development workflows",
   "workspaces": [
@@ -45,7 +45,8 @@
     "evals": "node evals/run.js",
     "evals:coverage": "node evals/coverage.js",
     "evals:compare": "node evals/compare.js",
-    "ci:local": "node scripts/ci-local.js"
+    "ci:local": "node scripts/ci-local.js",
+    "pre-push": "node scripts/pre-push.js"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

@@ -94,6 +94,10 @@ package-runner:
 # The shipped docs-site adapter runs `node` (package-runner, above); no distinct binary.
 docs-site: []
 
+# The OpenRig CLI the interaction adapter drives to post a decision to the operator's queue.
+interaction:
+  - rig
+
 # Generic shell words that belong to no category: never a lint violation and never an
 # UNMAPPED_TOOL. `cat` is also in the beads adapter's binaries[] but is a plain file reader.
 # `bash`/`sh` only launch scripts and are generic.
