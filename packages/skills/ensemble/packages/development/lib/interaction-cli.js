@@ -116,11 +116,23 @@ function bodyDir(env) {
 
 /**
  * One lock per document (a directory: `mkdir` is atomic), so concurrent `ask-clarifications` runs for the same document take
- * turns. A holder that died leaves a stale directory; one older than LOCK_STALE_MS is taken over. A run that cannot get the lock
- * within LOCK_WAIT_MS posts nothing and says so, since posting without the lock could duplicate rows.
+ * turns. The directory holds an `owner` file with this run's random token:
+ *   - the holder calls `renew()` before each post (it refreshes the directory's mtime and checks the token is still its own), so a
+ *     long document or a slow adapter keeps its lock alive: each post is bounded by the adapter timeout, far below LOCK_STALE_MS;
+ *   - a lock whose mtime is older than LOCK_STALE_MS is a dead holder's and is taken over by one atomic rename, so two waiters
+ *     cannot both take it;
+ *   - `release()` removes the directory only while the token is still this run's, so a run that lost its lock never deletes the new
+ *     holder's.
+ * A run that cannot get the lock within LOCK_WAIT_MS posts nothing and says so, since posting without the lock could duplicate rows.
+ * ENSEMBLE_ASK_LOCK_WAIT_MS and ENSEMBLE_ASK_LOCK_STALE_MS override the two limits (the tests use them).
  */
-const LOCK_STALE_MS = 2 * 60 * 1000;
+const LOCK_STALE_MS = 5 * 60 * 1000;
 const LOCK_WAIT_MS = 30 * 1000;
+
+function lockLimit(env, name, fallback) {
+  const n = Number.parseInt(String((env && env[name]) || process.env[name] || ''), 10);
+  return Number.isInteger(n) && n >= 0 ? n : fallback;
+}
 
 async function acquireDocLock(env, docPath) {
   let real = path.resolve(docPath);
@@ -128,16 +140,30 @@ async function acquireDocLock(env, docPath) {
   const dir = path.join(path.dirname(bodyDir(env)), 'ensemble-interaction-locks'); // beside the body dir, never inside it
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const lockDir = path.join(dir, crypto.createHash('sha256').update(real).digest('hex').slice(0, 16));
-  const deadline = Date.now() + LOCK_WAIT_MS;
+  const ownerFile = path.join(lockDir, 'owner');
+  const token = crypto.randomBytes(8).toString('hex');
+  const staleMs = lockLimit(env, 'ENSEMBLE_ASK_LOCK_STALE_MS', LOCK_STALE_MS);
+  const deadline = Date.now() + lockLimit(env, 'ENSEMBLE_ASK_LOCK_WAIT_MS', LOCK_WAIT_MS);
+  const owns = () => { try { return fs.readFileSync(ownerFile, 'utf8') === token; } catch (error) { return false; } };
   for (;;) {
     try {
       fs.mkdirSync(lockDir, { mode: 0o700 });
-      return { ok: true, release: () => fs.rmSync(lockDir, { recursive: true, force: true }) };
+      fs.writeFileSync(ownerFile, token, { mode: 0o600 });
+      return {
+        ok: true,
+        renew: () => { if (!owns()) return false; const now = new Date(); fs.utimesSync(lockDir, now, now); return true; },
+        release: () => { if (owns()) fs.rmSync(lockDir, { recursive: true, force: true }); }
+      };
     } catch (error) {
       if (error.code !== 'EEXIST') return { ok: false, error: { code: 'LOCK_FAILED', message: String(error.message) } };
     }
     try {
-      if (Date.now() - fs.statSync(lockDir).mtimeMs > LOCK_STALE_MS) { fs.rmSync(lockDir, { recursive: true, force: true }); continue; }
+      if (Date.now() - fs.statSync(lockDir).mtimeMs > staleMs) {
+        // One rename wins; the loser's rename finds nothing and simply loops.
+        const tomb = `${lockDir}.stale-${token}`;
+        try { fs.renameSync(lockDir, tomb); fs.rmSync(tomb, { recursive: true, force: true }); } catch (error) { /* another waiter took it */ }
+        continue;
+      }
     } catch (error) { continue; } // released between the mkdir and the stat
     if (Date.now() > deadline) return { ok: false, error: { code: 'LOCKED', message: `another ask-clarifications run holds the lock for ${docPath}; nothing was posted` } };
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -269,6 +295,11 @@ async function ask(docPath, options = {}) {
         skipped.push({ ...entry, reason: 'already-open' });
         continue;
       }
+      // Still the holder? A lock taken over after a stall means another run may be posting these markers: stop, post no more.
+      if (!lock.renew()) {
+        failed.push({ ...entry, error: { code: 'LOCK_LOST', message: 'this run no longer holds the document lock; the remaining markers were not posted' } });
+        break;
+      }
       // `runId` was validated above (`isValidRunId`: no separators, no dots), so this stays inside `dir`.
       // A random suffix makes the name this call's own: two invocations sharing a `--run-id` never write, read or remove each
       // other's file, so nothing is deleted before the create. `wx` refuses an existing file; the mode is applied at creation.
@@ -346,7 +377,7 @@ async function main(argv) {
   }
 }
 
-module.exports = { askClarifications, markerId, projectRootOf, main, DESTINATION_ENV, DEFAULT_DESTINATION, LIST_LIMIT };
+module.exports = { askClarifications, acquireDocLock, markerId, projectRootOf, main, DESTINATION_ENV, DEFAULT_DESTINATION, LIST_LIMIT };
 
 if (require.main === module) {
   Promise.resolve(main(process.argv.slice(2))).then((code) => {

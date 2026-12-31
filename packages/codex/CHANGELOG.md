@@ -2,7 +2,7 @@
 
 ## 6.0.40
 
-- Regenerated output for the interaction-cli duplicate-check and path-resolution fixes (development 7.12.8, product 7.2.2).
+- Regenerated output for the interaction-cli duplicate-check and path-resolution fixes (development 7.12.10, product 7.2.2).
 
 ## 6.0.39
 
