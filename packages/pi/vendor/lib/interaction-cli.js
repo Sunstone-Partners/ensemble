@@ -114,6 +114,36 @@ function bodyDir(env) {
   return path.join(home, '.omp', 'ensemble-interaction');
 }
 
+/**
+ * One lock per document (a directory: `mkdir` is atomic), so concurrent `ask-clarifications` runs for the same document take
+ * turns. A holder that died leaves a stale directory; one older than LOCK_STALE_MS is taken over. A run that cannot get the lock
+ * within LOCK_WAIT_MS posts nothing and says so, since posting without the lock could duplicate rows.
+ */
+const LOCK_STALE_MS = 2 * 60 * 1000;
+const LOCK_WAIT_MS = 30 * 1000;
+
+async function acquireDocLock(env, docPath) {
+  let real = path.resolve(docPath);
+  try { real = fs.realpathSync(real); } catch (error) { /* keep the resolved path */ }
+  const dir = path.join(path.dirname(bodyDir(env)), 'ensemble-interaction-locks'); // beside the body dir, never inside it
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const lockDir = path.join(dir, crypto.createHash('sha256').update(real).digest('hex').slice(0, 16));
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (;;) {
+    try {
+      fs.mkdirSync(lockDir, { mode: 0o700 });
+      return { ok: true, release: () => fs.rmSync(lockDir, { recursive: true, force: true }) };
+    } catch (error) {
+      if (error.code !== 'EEXIST') return { ok: false, error: { code: 'LOCK_FAILED', message: String(error.message) } };
+    }
+    try {
+      if (Date.now() - fs.statSync(lockDir).mtimeMs > LOCK_STALE_MS) { fs.rmSync(lockDir, { recursive: true, force: true }); continue; }
+    } catch (error) { continue; } // released between the mkdir and the stat
+    if (Date.now() > deadline) return { ok: false, error: { code: 'LOCKED', message: `another ask-clarifications run holds the lock for ${docPath}; nothing was posted` } };
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
 function tagsOf(row) {
   if (!row) return [];
   if (Array.isArray(row.tags)) return row.tags.map(String);
@@ -199,78 +229,86 @@ async function ask(docPath, options = {}) {
     return { status: 'not-posted', markers: clarifications.length, error: gate.error };
   }
 
-  // Which markers already have an open row? Asking again would post a duplicate.
-  const listed = await run(ctx, ['interaction.list-open'], { runId, args: { filter: OPEN_STATES } });
-  if (!listed.ok) {
-    return { status: 'not-posted', markers: clarifications.length, error: listed.error };
-  }
-  const openTags = new Set();
-  const rows = listed.data && Array.isArray(listed.data.items) ? listed.data.items : [];
-  if (rows.length >= LIST_LIMIT) {
-    // Possibly cut short: a duplicate cannot be ruled out, so post nothing.
-    return {
-      status: 'not-posted',
-      markers: clarifications.length,
-      error: { code: 'LIST_TRUNCATED', message: `${rows.length} open rows came back (limit ${LIST_LIMIT}); not posting without knowing which markers are already open` }
-    };
-  }
-  for (const row of rows) for (const tag of tagsOf(row)) openTags.add(tag);
-
-  const command = options.command || 'planning';
-  // The name becomes a queue tag; a comma or space would add tags to the row, so it is limited to the run-id characters.
-  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(command)) throw new Error(`--command must match [A-Za-z0-9][A-Za-z0-9_-]{0,127}, got '${command}'`);
-  const dir = bodyDir(ctx.env);
-  // The body files hold the marker text and a document path: private to this user, and removed as soon as the adapter returns.
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-
-  const posted = [];
-  const skipped = [];
-  const failed = [];
-  for (const clarification of clarifications) {
-    const id = markerId(docPath, clarification, documentRoot);
-    const markerTag = `marker:${id}`;
-    const entry = { marker: id, line: clarification.line };
-    if (openTags.has(markerTag)) {
-      skipped.push({ ...entry, reason: 'already-open' });
-      continue;
+  // List-then-post is not atomic: two concurrent runs for the same document would both see no open row and both post. The
+  // check and the posts run under one lock per document, so the second run waits, then sees the first run's rows.
+  const lock = await acquireDocLock(ctx.env, docPath);
+  if (!lock.ok) return { status: 'not-posted', markers: clarifications.length, error: lock.error };
+  try {
+    // Which markers already have an open row? Asking again would post a duplicate.
+    const listed = await run(ctx, ['interaction.list-open'], { runId, args: { filter: OPEN_STATES } });
+    if (!listed.ok) {
+      return { status: 'not-posted', markers: clarifications.length, error: listed.error };
     }
-    // `runId` was validated above (`isValidRunId`: no separators, no dots), so this stays inside `dir`.
-    // A random suffix makes the name this call's own: two invocations sharing a `--run-id` never write, read or remove each
-    // other's file, so nothing is deleted before the create. `wx` refuses an existing file; the mode is applied at creation.
-    const bodyFile = path.join(dir, `${runId}-${id}-${crypto.randomBytes(4).toString('hex')}.md`);
-    fs.writeFileSync(bodyFile, bodyFor(docPath, clarification), { mode: 0o600, flag: 'wx' });
-    let result;
-    try {
-      result = await run(ctx, ['interaction.ask'], {
-        runId,
-        args: {
-          destination,
-          tags: `clarification,${command},${markerTag}`,
-          summary: summaryFor(docPath, clarification),
-          bodyFile
-        }
-      });
-    } finally {
-      // Success, a refused gate and a thrown error all end here: the file never outlives the call.
-      fs.rmSync(bodyFile, { force: true });
+    const openTags = new Set();
+    const rows = listed.data && Array.isArray(listed.data.items) ? listed.data.items : [];
+    if (rows.length >= LIST_LIMIT) {
+      // Possibly cut short: a duplicate cannot be ruled out, so post nothing.
+      return {
+        status: 'not-posted',
+        markers: clarifications.length,
+        error: { code: 'LIST_TRUNCATED', message: `${rows.length} open rows came back (limit ${LIST_LIMIT}); not posting without knowing which markers are already open` }
+      };
     }
-    if (result.ok) {
-      posted.push({ ...entry, id: result.data && result.data.id });
-      openTags.add(markerTag);
-    } else {
-      failed.push({ ...entry, error: result.error });
-      // The gate said no (unconfirmed, missing env); the rest would be refused the same way.
-      break;
-    }
-  }
+    for (const row of rows) for (const tag of tagsOf(row)) openTags.add(tag);
 
-  if (posted.length === 0 && failed.length > 0) {
-    return { status: 'not-posted', markers: clarifications.length, failed, skipped, error: failed[0].error };
+    const command = options.command || 'planning';
+    // The name becomes a queue tag; a comma or space would add tags to the row, so it is limited to the run-id characters.
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(command)) throw new Error(`--command must match [A-Za-z0-9][A-Za-z0-9_-]{0,127}, got '${command}'`);
+    const dir = bodyDir(ctx.env);
+    // The body files hold the marker text and a document path: private to this user, and removed as soon as the adapter returns.
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+
+    const posted = [];
+    const skipped = [];
+    const failed = [];
+    for (const clarification of clarifications) {
+      const id = markerId(docPath, clarification, documentRoot);
+      const markerTag = `marker:${id}`;
+      const entry = { marker: id, line: clarification.line };
+      if (openTags.has(markerTag)) {
+        skipped.push({ ...entry, reason: 'already-open' });
+        continue;
+      }
+      // `runId` was validated above (`isValidRunId`: no separators, no dots), so this stays inside `dir`.
+      // A random suffix makes the name this call's own: two invocations sharing a `--run-id` never write, read or remove each
+      // other's file, so nothing is deleted before the create. `wx` refuses an existing file; the mode is applied at creation.
+      const bodyFile = path.join(dir, `${runId}-${id}-${crypto.randomBytes(4).toString('hex')}.md`);
+      fs.writeFileSync(bodyFile, bodyFor(docPath, clarification), { mode: 0o600, flag: 'wx' });
+      let result;
+      try {
+        result = await run(ctx, ['interaction.ask'], {
+          runId,
+          args: {
+            destination,
+            tags: `clarification,${command},${markerTag}`,
+            summary: summaryFor(docPath, clarification),
+            bodyFile
+          }
+        });
+      } finally {
+        // Success, a refused gate and a thrown error all end here: the file never outlives the call.
+        fs.rmSync(bodyFile, { force: true });
+      }
+      if (result.ok) {
+        posted.push({ ...entry, id: result.data && result.data.id });
+        openTags.add(markerTag);
+      } else {
+        failed.push({ ...entry, error: result.error });
+        // The gate said no (unconfirmed, missing env); the rest would be refused the same way.
+        break;
+      }
+    }
+
+    if (posted.length === 0 && failed.length > 0) {
+      return { status: 'not-posted', markers: clarifications.length, failed, skipped, error: failed[0].error };
+    }
+    // A failure after an earlier post is a partial result, not a success: some markers were announced and some were not.
+    return failed.length > 0
+      ? { status: 'partial', markers: clarifications.length, posted, skipped, failed, error: failed[0].error }
+      : { status: 'posted', markers: clarifications.length, posted, skipped, failed };
+  } finally {
+    lock.release();
   }
-  // A failure after an earlier post is a partial result, not a success: some markers were announced and some were not.
-  return failed.length > 0
-    ? { status: 'partial', markers: clarifications.length, posted, skipped, failed, error: failed[0].error }
-    : { status: 'posted', markers: clarifications.length, posted, skipped, failed };
 }
 
 function parseArgs(argv) {
