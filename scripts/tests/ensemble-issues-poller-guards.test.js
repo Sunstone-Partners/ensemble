@@ -11,8 +11,8 @@ const { spawnSync } = require('child_process');
 const yaml = require('js-yaml');
 const os = require('os');
 const adversarial = require('./fixtures/ensemble-issues-adversarial');
-const { validBranch, pushArgs, prepare } = require('../../rigs/ensemble-issues/bin/push-fix-branch');
-const { jestArgv, FLAGS, VALUES } = require('../../rigs/ensemble-issues/bin/run-jest');
+const { validBranch, branchIssue, pushArgs, prepare } = require('../../rigs/ensemble-issues/bin/push-fix-branch');
+const { jestArgv, plan, FLAGS, VALUES } = require('../../rigs/ensemble-issues/bin/run-jest');
 const { handledBy, closes } = require('../../rigs/ensemble-issues/bin/pr-handles-issue');
 
 const ROOT = path.join(__dirname, '..', '..');
@@ -97,18 +97,23 @@ describe('the protected paths (review of PR #800 head 7500ab79, finding 4)', () 
     'rigs/ensemble-issues-x/y', 'rigs/other/x', '.mcp.json.bak', '.npmrcx', 'docs/ensemble-issues.md', '.claudex/x', '',
   ])('%s is not protected', (f) => expect(isProtected(f)).toBe(false));
 
-  test('the fragment denies Edit and Write on exactly the protected paths (and .git, which a tree cannot hold)', () => {
+  test('the fragment denies Edit and Write on exactly the protected paths (and .git, which a tree cannot hold), in every case spelling caseVariants() gives', () => {
+    const { protectedDenyPaths } = require('../../rigs/ensemble-issues/bin/guard-checkout');
     const denied = (tool) => fragment.permissions.deny.filter((r) => r.startsWith(`${tool}(/`)).map((r) => r.slice(tool.length + 2, -1)).sort();
-    const expected = [...PROTECTED.dirs.map((d) => `${d}/**`), ...PROTECTED.files, '.git/**'].sort();
+    const expected = protectedDenyPaths();
     expect(denied('Edit')).toEqual(expected);
     expect(denied('Write')).toEqual(expected);
+    // the lower-case spellings alone are still exactly the list in PROTECTED
+    const lower = [...PROTECTED.dirs.map((d) => `${d}/**`), ...PROTECTED.files, '.git/**'].sort();
+    expect(denied('Edit').filter((r) => r === r.toLowerCase())).toEqual(lower);
   });
 });
 
 describe('the doc and the role say what the code does (review of PR #800 head e5640bfc, round 5, findings 1, 4 and 7)', () => {
   const doc = fs.readFileSync(path.join(ROOT, 'docs/rigs/ensemble-issues.md'), 'utf8');
   const roleText = fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/agents/poller/guidance/role.md'), 'utf8');
-  const deniedEdits = fragment.permissions.deny.filter((r) => /^Edit\(\//.test(r)).map((r) => r.slice(5, -1)); // "/.github/**", "/.mcp.json", ...
+  // the protected paths as the doc and the role spell them: the lower-case rules (the case variants are checked in their own describe, round 7)
+  const deniedEdits = fragment.permissions.deny.filter((r) => /^Edit\(\//.test(r)).map((r) => r.slice(5, -1)).filter((r) => r === r.toLowerCase()); // "/.github/**", "/.mcp.json", ...
   const named = (r) => r.replace(/\/\*\*$/, '').replace(/^\//, ''); // ".github", ".mcp.json", "rigs/ensemble-issues"
   const paths = deniedEdits.map(named);
 
@@ -170,7 +175,7 @@ describe('the doc and the role say what the code does (review of PR #800 head e5
   });
   test('the push wrapper takes two arguments, and the doc and the role say so', () => {
     expect(doc).toMatch(/push-fix-branch\.js`, which accepts exactly two arguments/);
-    expect(roleText).toContain('push-fix-branch.js fix/<name> <issue-number>');
+    expect(roleText).toContain('push-fix-branch.js fix/issue-<number>-<slug> <number>');
     expect(doc).not.toMatch(/accepts exactly one argument/);
   });
 
@@ -581,6 +586,19 @@ describe('permission fragment (modelled matching)', () => {
       expect(r.stdout.split('\n').filter((l) => l.endsWith('.test.js'))).toHaveLength(1);
     }
   }, 90000); // starts a real jest, which scans the repository: slow under the gate's load
+  test('the stdin forms the role tells the seat to use are allowed by the modelled rules, and the echo pipe it must not use is not', () => {
+    const cases = {
+      "node packages/development/lib/issue-run-index-cli.js find-active <<< '{}'": 'allow',
+      "node packages/development/lib/issue-run-index-cli.js mutate <<< '{\"runId\":\"r\"}'": 'allow',
+      'node packages/development/lib/issue-run-index-cli.js mutate < .ensemble/state/payload.json': 'allow',
+      "echo '{}' | node packages/development/lib/issue-run-index-cli.js mutate": 'not-allowed',
+    };
+    for (const [cmd, want] of Object.entries(cases)) expect([cmd, verdict(cmd)]).toEqual([cmd, want]);
+    const role = fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/agents/poller/guidance/role.md'), 'utf8');
+    expect(role).toMatch(/find-active <<< '\{\}'/);
+    expect(role).toMatch(/mutate <<< '<json>'/);
+    expect(role).toMatch(/allow no `echo`, `printf` or `cat`/);
+  });
   test('the fragment allows run-jest.js and no other way to run jest', () => {
     expect(allow).toContain('node rigs/ensemble-issues/bin/run-jest.js:*');
     expect(allow.filter((r) => /jest/.test(r))).toEqual(['node rigs/ensemble-issues/bin/run-jest.js:*']);
@@ -1303,19 +1321,19 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
 
     test('a change outside the protected paths is pushed: the remote branch is the checked commit, and the upstream is set', () => {
       const fx = fixture();
-      branchWith(fx, 'fix/issue-1', edit('docs/readme.md'));
-      const tip = git(fx.dir, 'rev-parse', 'refs/heads/fix/issue-1');
-      const r = run(fx, 'push-fix-branch.js', ['fix/issue-1', '9'], TRUSTED_9);
+      branchWith(fx, 'fix/issue-9-n1', edit('docs/readme.md'));
+      const tip = git(fx.dir, 'rev-parse', 'refs/heads/fix/issue-9-n1');
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-9-n1', '9'], TRUSTED_9);
       expect(r.status).toBe(0);
-      expect(git(fx.origin, 'rev-parse', 'refs/heads/fix/issue-1')).toBe(tip);
-      expect(git(fx.dir, 'rev-parse', '--abbrev-ref', 'fix/issue-1@{upstream}')).toBe('origin/fix/issue-1');
+      expect(git(fx.origin, 'rev-parse', 'refs/heads/fix/issue-9-n1')).toBe(tip);
+      expect(git(fx.dir, 'rev-parse', '--abbrev-ref', 'fix/issue-9-n1@{upstream}')).toBe('origin/fix/issue-9-n1');
     });
 
     test('package.json (a version bump) and a test are not protected: they are pushed', () => {
       const fx = fixture();
-      branchWith(fx, 'fix/issue-2', (d) => { edit('package.json')(d); add('scripts/tests/x.test.js')(d); });
-      expect(run(fx, 'push-fix-branch.js', ['fix/issue-2', '9'], TRUSTED_9).status).toBe(0);
-      expect(exists(fx, 'refs/heads/fix/issue-2')).toBe(true);
+      branchWith(fx, 'fix/issue-9-n2', (d) => { edit('package.json')(d); add('scripts/tests/x.test.js')(d); });
+      expect(run(fx, 'push-fix-branch.js', ['fix/issue-9-n2', '9'], TRUSTED_9).status).toBe(0);
+      expect(exists(fx, 'refs/heads/fix/issue-9-n2')).toBe(true);
     });
 
     test.each([
@@ -1340,24 +1358,24 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
       ['replaces a protected directory by a symlink', (d) => { fs.rmSync(path.join(d, '.github'), { recursive: true }); fs.symlinkSync('docs', path.join(d, '.github')); }],
     ])('refuses a branch that %s, though the guards on disk are clean, and pushes nothing', (_n, change) => {
       const fx = fixture();
-      branchWith(fx, 'fix/issue-3', change);
-      const r = run(fx, 'push-fix-branch.js', ['fix/issue-3', '9'], TRUSTED_9);
+      branchWith(fx, 'fix/issue-9-n3', change);
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-9-n3', '9'], TRUSTED_9);
       expect(r.status).toBe(2);
       expect(r.stderr).toMatch(/changes a protected path/);
-      expect(exists(fx, 'refs/heads/fix/issue-3')).toBe(false);
+      expect(exists(fx, 'refs/heads/fix/issue-9-n3')).toBe(false);
     });
 
     test('the branch pushed is the one named, not the one checked out (a clean checkout cannot vouch for another branch)', () => {
-      const fx = fixture({ branch: 'fix/clean' });
-      branchWith(fx, 'fix/dirty', add('.github/workflows/new.yml'));
-      git(fx.dir, 'switch', '-q', 'fix/clean');
-      expect(run(fx, 'push-fix-branch.js', ['fix/dirty', '9'], TRUSTED_9).status).toBe(2);
-      expect(exists(fx, 'refs/heads/fix/dirty')).toBe(false);
+      const fx = fixture({ branch: 'fix/issue-9-clean' });
+      branchWith(fx, 'fix/issue-9-dirty', add('.github/workflows/new.yml'));
+      git(fx.dir, 'switch', '-q', 'fix/issue-9-clean');
+      expect(run(fx, 'push-fix-branch.js', ['fix/issue-9-dirty', '9'], TRUSTED_9).status).toBe(2);
+      expect(exists(fx, 'refs/heads/fix/issue-9-dirty')).toBe(false);
     });
 
     test('a protected path that changed on dev AFTER the branch was cut is not counted against the branch', () => {
       const fx = fixture();
-      branchWith(fx, 'fix/issue-4', edit('docs/readme.md'));
+      branchWith(fx, 'fix/issue-9-n4', edit('docs/readme.md'));
       const other = fs.mkdtempSync(path.join(os.tmpdir(), 'ei-other-'));
       made.push(other);
       git(other, 'clone', '-q', fx.origin, 'c');
@@ -1367,40 +1385,40 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
       edit('.github/workflows/test.yml')(c);
       git(c, 'commit', '-qam', 'upstream workflow change');
       git(c, 'push', '-q', 'origin', 'dev');
-      expect(run(fx, 'push-fix-branch.js', ['fix/issue-4', '9'], TRUSTED_9).status).toBe(0);
+      expect(run(fx, 'push-fix-branch.js', ['fix/issue-9-n4', '9'], TRUSTED_9).status).toBe(0);
     });
 
     test('a branch with no history in common with dev, and a branch that does not exist, are refused', () => {
       const fx = fixture();
-      git(fx.dir, 'switch', '-q', '--orphan', 'fix/orphan');
+      git(fx.dir, 'switch', '-q', '--orphan', 'fix/issue-9-orphan');
       fs.writeFileSync(path.join(fx.dir, 'x.md'), 'x\n');
       git(fx.dir, 'add', '-f', 'x.md');
       git(fx.dir, 'commit', '-q', '-m', 'orphan');
       git(fx.dir, 'switch', '-q', 'dev');
-      const orphan = run(fx, 'push-fix-branch.js', ['fix/orphan', '9'], TRUSTED_9);
+      const orphan = run(fx, 'push-fix-branch.js', ['fix/issue-9-orphan', '9'], TRUSTED_9);
       expect(orphan.status).toBe(2);
       expect(orphan.stderr).toMatch(/shares no history/);
-      expect(run(fx, 'push-fix-branch.js', ['fix/nope', '9'], TRUSTED_9).status).toBe(2);
-      expect(exists(fx, 'refs/heads/fix/orphan')).toBe(false);
+      expect(run(fx, 'push-fix-branch.js', ['fix/issue-9-nope', '9'], TRUSTED_9).status).toBe(2);
+      expect(exists(fx, 'refs/heads/fix/issue-9-orphan')).toBe(false);
     });
 
     test('a tag with the branch name does not take the branch\'s place', () => {
       const fx = fixture();
-      git(fx.dir, 'tag', 'fix/issue-5');
-      branchWith(fx, 'fix/issue-5', edit('docs/readme.md'));
-      const tip = git(fx.dir, 'rev-parse', 'refs/heads/fix/issue-5');
-      expect(run(fx, 'push-fix-branch.js', ['fix/issue-5', '9'], TRUSTED_9).status).toBe(0);
-      expect(git(fx.origin, 'rev-parse', 'refs/heads/fix/issue-5')).toBe(tip);
+      git(fx.dir, 'tag', 'fix/issue-9-n5');
+      branchWith(fx, 'fix/issue-9-n5', edit('docs/readme.md'));
+      const tip = git(fx.dir, 'rev-parse', 'refs/heads/fix/issue-9-n5');
+      expect(run(fx, 'push-fix-branch.js', ['fix/issue-9-n5', '9'], TRUSTED_9).status).toBe(0);
+      expect(git(fx.origin, 'rev-parse', 'refs/heads/fix/issue-9-n5')).toBe(tip);
     });
 
     test('a modified guard on disk refuses even a harmless branch', () => {
       const fx = fixture();
-      branchWith(fx, 'fix/issue-6', edit('docs/readme.md'));
+      branchWith(fx, 'fix/issue-9-n6', edit('docs/readme.md'));
       fs.appendFileSync(path.join(fx.bin, 'trust-check.js'), '\n// tampered\n');
-      const r = run(fx, 'push-fix-branch.js', ['fix/issue-6', '9'], TRUSTED_9);
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-9-n6', '9'], TRUSTED_9);
       expect(r.status).toBe(2);
       expect(r.stderr).toMatch(NOT_THE_CODE);
-      expect(exists(fx, 'refs/heads/fix/issue-6')).toBe(false);
+      expect(exists(fx, 'refs/heads/fix/issue-9-n6')).toBe(false);
     });
   });
 
@@ -1520,14 +1538,14 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
     });
     test('push-fix-branch.js refuses a local-path origin and pushes nothing', () => {
       const fx = fixture({ keepRemoteCheck: true });
-      git(fx.dir, 'switch', '-q', '-c', 'fix/issue-1');
+      git(fx.dir, 'switch', '-q', '-c', 'fix/issue-9-n1');
       fs.appendFileSync(path.join(fx.dir, 'docs/readme.md'), '\nx\n');
       git(fx.dir, 'add', '-A');
       git(fx.dir, 'commit', '-q', '-m', 'x');
-      const r = run(fx, 'push-fix-branch.js', ['fix/issue-1', '9'], TRUSTED_9);
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-9-n1', '9'], TRUSTED_9);
       expect(r.status).toBe(2);
       expect(r.stderr).toMatch(/is not exactly Sunstone-Partners\/ensemble/);
-      expect(sh(fx.origin, 'rev-parse', '--verify', '--quiet', 'refs/heads/fix/issue-1').status).not.toBe(0);
+      expect(sh(fx.origin, 'rev-parse', '--verify', '--quiet', 'refs/heads/fix/issue-9-n1').status).not.toBe(0);
     });
   });
 
@@ -1553,70 +1571,70 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
 
     test('baseline: a branch cut from the current dev is pushed', () => {
       const fx = fixture();
-      git(fx.dir, 'switch', '-q', '-c', 'fix/issue-1');
+      git(fx.dir, 'switch', '-q', '-c', 'fix/issue-9-n1');
       commitOn(fx, append('docs/readme.md'));
-      const r = run(fx, 'push-fix-branch.js', ['fix/issue-1', '9'], TRUSTED_9);
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-9-n1', '9'], TRUSTED_9);
       expect(r.status).toBe(0);
-      expect(exists(fx, 'refs/heads/fix/issue-1')).toBe(true);
+      expect(exists(fx, 'refs/heads/fix/issue-9-n1')).toBe(true);
     });
     test('a branch cut BEFORE dev changed a guard file is still pushed: it is stale, not modified', () => {
       const fx = fixture();
-      staleBranch(fx, 'fix/issue-2', append('docs/readme.md'));
+      staleBranch(fx, 'fix/issue-9-n2', append('docs/readme.md'));
       // the checkout on disk is the old code, the remote dev has a newer role.md: the old check refused this on every push
-      expect(git(fx.dir, 'show', 'dev:' + ROLE)).not.toBe(git(fx.dir, 'show', 'fix/issue-2:' + ROLE));
-      const r = run(fx, 'push-fix-branch.js', ['fix/issue-2', '9'], TRUSTED_9);
+      expect(git(fx.dir, 'show', 'dev:' + ROLE)).not.toBe(git(fx.dir, 'show', 'fix/issue-9-n2:' + ROLE));
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-9-n2', '9'], TRUSTED_9);
       expect(r.status).toBe(0);
-      expect(git(fx.origin, 'rev-parse', 'refs/heads/fix/issue-2')).toBe(git(fx.dir, 'rev-parse', 'fix/issue-2'));
+      expect(git(fx.origin, 'rev-parse', 'refs/heads/fix/issue-9-n2')).toBe(git(fx.dir, 'rev-parse', 'fix/issue-9-n2'));
     });
     test('a branch that edits a guard file is refused, whether or not dev has moved', () => {
       const fresh = fixture();
-      git(fresh.dir, 'switch', '-q', '-c', 'fix/issue-3');
+      git(fresh.dir, 'switch', '-q', '-c', 'fix/issue-9-n3');
       commitOn(fresh, append(AGENT));
-      const r1 = run(fresh, 'push-fix-branch.js', ['fix/issue-3', '9'], TRUSTED_9);
+      const r1 = run(fresh, 'push-fix-branch.js', ['fix/issue-9-n3', '9'], TRUSTED_9);
       expect(r1.status).toBe(2);
-      expect(exists(fresh, 'refs/heads/fix/issue-3')).toBe(false);
+      expect(exists(fresh, 'refs/heads/fix/issue-9-n3')).toBe(false);
     });
     test('a branch whose base is stale AND that edits a guard file is refused, and nothing is pushed', () => {
       const fx = fixture();
-      staleBranch(fx, 'fix/issue-4', append(AGENT));
-      const r = run(fx, 'push-fix-branch.js', ['fix/issue-4', '9'], TRUSTED_9);
+      staleBranch(fx, 'fix/issue-9-n4', append(AGENT));
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-9-n4', '9'], TRUSTED_9);
       expect(r.status).toBe(2);
-      expect(r.stderr).toMatch(/not the code fix\/issue-4 was cut from|changes a protected path/);
-      expect(exists(fx, 'refs/heads/fix/issue-4')).toBe(false);
+      expect(r.stderr).toMatch(/not the code fix\/issue-9-n4 was cut from|changes a protected path/);
+      expect(exists(fx, 'refs/heads/fix/issue-9-n4')).toBe(false);
     });
     test('a stale branch with an uncommitted edit to a guard on disk is refused, and the message says what to do', () => {
       const fx = fixture();
-      staleBranch(fx, 'fix/issue-5', append('docs/readme.md'));
+      staleBranch(fx, 'fix/issue-9-n5', append('docs/readme.md'));
       fs.appendFileSync(path.join(fx.dir, AGENT), '\n# tampered on disk\n');
-      const r = run(fx, 'push-fix-branch.js', ['fix/issue-5', '9'], TRUSTED_9);
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-9-n5', '9'], TRUSTED_9);
       expect(r.status).toBe(2);
-      expect(r.stderr).toMatch(/is not the code fix\/issue-5 was cut from/);
+      expect(r.stderr).toMatch(/is not the code fix\/issue-9-n5 was cut from/);
       expect(r.stderr).toMatch(/restart this fix from a fresh branch cut from the current dev/);
-      expect(exists(fx, 'refs/heads/fix/issue-5')).toBe(false);
+      expect(exists(fx, 'refs/heads/fix/issue-9-n5')).toBe(false);
     });
     test('a stale branch whose guards on disk differ from its own base (not from dev) is refused: the base, not the branch tip, is the reference', () => {
       const fx = fixture();
-      staleBranch(fx, 'fix/issue-6', append('docs/readme.md'));
+      staleBranch(fx, 'fix/issue-9-n6', append('docs/readme.md'));
       // replace the old role.md on disk with the NEW one from dev: it is reviewed code, but it is not what this branch was cut from
       fs.writeFileSync(path.join(fx.dir, ROLE), git(fx.dir, 'show', 'dev:' + ROLE) + '\n');
       expect(sh(fx.dir, 'diff', '--quiet', '--', ROLE).status).toBe(1);
-      const r = run(fx, 'push-fix-branch.js', ['fix/issue-6', '9'], TRUSTED_9);
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-9-n6', '9'], TRUSTED_9);
       expect(r.status).toBe(2);
-      expect(exists(fx, 'refs/heads/fix/issue-6')).toBe(false);
+      expect(exists(fx, 'refs/heads/fix/issue-9-n6')).toBe(false);
     });
   });
 
   describe('push-fix-branch.js', () => {
     test('a modified guard script refuses to push, before git runs', () => {
-      const fx = fixture({ branch: 'fix/issue-1' });
+      const fx = fixture({ branch: 'fix/issue-9-n1' });
       fs.appendFileSync(path.join(fx.bin, 'push-fix-branch.js'), '\n// tampered\n');
-      const r = run(fx, 'push-fix-branch.js', ['fix/issue-1', '9'], TRUSTED_9);
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-9-n1', '9'], TRUSTED_9);
       expect(r.status).toBe(2);
       expect(r.stderr).toMatch(NOT_THE_CODE);
     });
     test('from a fix branch with clean guards and no protected change it pushes (the remote is a local bare repository here)', () => {
-      const fx = fixture({ branch: 'fix/issue-1' });
-      const r = run(fx, 'push-fix-branch.js', ['fix/issue-1', '9'], TRUSTED_9);
+      const fx = fixture({ branch: 'fix/issue-9-n1' });
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-9-n1', '9'], TRUSTED_9);
       expect(r.status).toBe(0);
       expect(r.stderr).not.toMatch(NOT_THE_CODE);
     });
@@ -1628,39 +1646,309 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
     test('an edit made after the first trust check stops the push: trust-check passes, a stranger comments, the push refuses and pushes nothing', () => {
       const fx = fixture();
       expect(run(fx, 'trust-check.js', ['9'], trustedScenario9()).status).toBe(0);
-      git(fx.dir, 'switch', '-q', '-c', 'fix/issue-9');
-      const r = run(fx, 'push-fix-branch.js', ['fix/issue-9', '9'], trustedScenario9({ comments: [STRANGER_LATER] }));
+      git(fx.dir, 'switch', '-q', '-c', 'fix/issue-9-x');
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-9-x', '9'], trustedScenario9({ comments: [STRANGER_LATER] }));
       expect(r.status).toBe(2);
       expect(r.stderr).toMatch(/issue #9 is no longer trusted: comment by stranger/);
-      expect(onRemote(fx, 'refs/heads/fix/issue-9')).toBe(false);
+      expect(onRemote(fx, 'refs/heads/fix/issue-9-x')).toBe(false);
     });
     test('the same push goes through when the later comment is by a maintainer', () => {
-      const fx = fixture({ branch: 'fix/issue-9' });
-      const r = run(fx, 'push-fix-branch.js', ['fix/issue-9', '9'], trustedScenario9({ comments: [{ ...STRANGER_LATER, user: { login: 'maint' } }] }));
+      const fx = fixture({ branch: 'fix/issue-9-x' });
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-9-x', '9'], trustedScenario9({ comments: [{ ...STRANGER_LATER, user: { login: 'maint' } }] }));
       expect(r.status).toBe(0);
-      expect(onRemote(fx, 'refs/heads/fix/issue-9')).toBe(true);
+      expect(onRemote(fx, 'refs/heads/fix/issue-9-x')).toBe(true);
     });
     test('an issue that was closed, or whose check fails, is not pushed for', () => {
-      const closed = fixture({ branch: 'fix/issue-9' });
-      expect(run(closed, 'push-fix-branch.js', ['fix/issue-9', '9'], trustedScenario9({ state: 'closed' })).status).toBe(2);
-      expect(onRemote(closed, 'refs/heads/fix/issue-9')).toBe(false);
-      const broken = fixture({ branch: 'fix/issue-9' });
-      const r = run(broken, 'push-fix-branch.js', ['fix/issue-9', '9'], []); // the stub answers nothing: gh fails
+      const closed = fixture({ branch: 'fix/issue-9-x' });
+      expect(run(closed, 'push-fix-branch.js', ['fix/issue-9-x', '9'], trustedScenario9({ state: 'closed' })).status).toBe(2);
+      expect(onRemote(closed, 'refs/heads/fix/issue-9-x')).toBe(false);
+      const broken = fixture({ branch: 'fix/issue-9-x' });
+      const r = run(broken, 'push-fix-branch.js', ['fix/issue-9-x', '9'], []); // the stub answers nothing: gh fails
       expect(r.status).toBe(2);
       expect(r.stderr).toMatch(/could not be re-checked/);
-      expect(onRemote(broken, 'refs/heads/fix/issue-9')).toBe(false);
+      expect(onRemote(broken, 'refs/heads/fix/issue-9-x')).toBe(false);
     });
     test('the guard check comes first and the trust check last: a tampered guard never reaches gh', () => {
       const calls = [];
       const deps = { assertPushable: () => { calls.push('guards'); return 'a'.repeat(40); }, check: () => { calls.push('trust'); return { trusted: true }; } };
-      expect(prepare(['fix/x', '9'], deps)).toEqual(pushArgs('fix/x', 'a'.repeat(40)));
+      expect(prepare(['fix/issue-9-x', '9'], deps)).toEqual(pushArgs('fix/issue-9-x', 'a'.repeat(40)));
       expect(calls).toEqual(['guards', 'trust']);
       calls.length = 0;
-      expect(() => prepare(['fix/x', '9'], { ...deps, assertPushable: () => { throw new Error('not the code on dev'); } })).toThrow(/not the code/);
+      expect(() => prepare(['fix/issue-9-x', '9'], { ...deps, assertPushable: () => { throw new Error('not the code on dev'); } })).toThrow(/not the code/);
       expect(calls).toEqual([]);
-      expect(() => prepare(['fix/x', '9'], { ...deps, check: () => ({ trusted: false, reason: 'x' }) })).toThrow(/no longer trusted/);
-      expect(() => prepare(['fix/x', '9'], { ...deps, check: () => undefined })).toThrow(/no longer trusted/);
-      expect(() => prepare(['fix/x', '9'], { ...deps, check: () => ({ trusted: 'yes' }) })).toThrow(/no longer trusted/);
+      expect(() => prepare(['fix/issue-9-x', '9'], { ...deps, check: () => ({ trusted: false, reason: 'x' }) })).toThrow(/no longer trusted/);
+      expect(() => prepare(['fix/issue-9-x', '9'], { ...deps, check: () => undefined })).toThrow(/no longer trusted/);
+      expect(() => prepare(['fix/issue-9-x', '9'], { ...deps, check: () => ({ trusted: 'yes' }) })).toThrow(/no longer trusted/);
     });
+  });
+});
+
+// ---- round 7 (review of PR #800 head 82d3e89e) --------------------------------------------------------------------------------
+
+describe('run-jest.js starts jest under the config of the package the test is in (round 7, finding 1)', () => {
+  // a stand-in repository: its own copy of run-jest.js, a stub `jest` package that records the working directory and the arguments
+  // it was started with, and the same layout as the real one (a package with its own config, a package with none, scripts/)
+  function stubRepo() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ei-jest-'));
+    const put = (rel, text) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
+    put('rigs/ensemble-issues/bin/run-jest.js', fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/bin/run-jest.js'), 'utf8'));
+    put('node_modules/jest/package.json', JSON.stringify({ name: 'jest', version: '0.0.0', exports: { './bin/jest': './bin/jest.js' } }));
+    put('node_modules/jest/bin/jest.js', `require('fs').writeFileSync(${JSON.stringify(path.join(dir, 'record.json'))}, JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(2) }));`);
+    put('jest.config.js', 'module.exports = {};');
+    put('packages/development/jest.config.js', 'module.exports = { testTimeout: 60000 };');
+    put('packages/pi/jest.config.js', 'module.exports = {};');
+    put('packages/core/tests/a.test.js', '');
+    return {
+      dir,
+      run: (...a) => {
+        const r = spawnSync(process.execPath, [path.join(dir, 'rigs/ensemble-issues/bin/run-jest.js'), ...a], { encoding: 'utf8', cwd: dir });
+        const rec = fs.existsSync(path.join(dir, 'record.json')) ? JSON.parse(fs.readFileSync(path.join(dir, 'record.json'), 'utf8')) : null;
+        fs.rmSync(path.join(dir, 'record.json'), { force: true });
+        return { ...r, rec };
+      },
+    };
+  }
+  const real = (p) => fs.realpathSync(p);
+
+  test('a path in a package with its own jest.config.js starts jest in that package with --config and --rootDir (what its npm test does)', () => {
+    const r = stubRepo();
+    const out = r.run('packages/development/tests/x.test.js', '--silent');
+    expect(out.status).toBe(0);
+    const pkg = path.join(real(r.dir), 'packages/development');
+    expect(real(out.rec.cwd)).toBe(real(pkg));
+    expect(out.rec.argv).toEqual(['packages/development/tests/x.test.js', '--silent', `--config=${pkg}/jest.config.js`, `--rootDir=${pkg}`]);
+  });
+  test('a path in scripts/, evals/ or a package with no config of its own runs under the root config, from the root, with no --config', () => {
+    const r = stubRepo();
+    for (const p of ['scripts/tests/x.test.js', 'evals/skills/x', 'packages/core/tests/a.test.js']) {
+      const out = r.run(p);
+      expect([p, out.status]).toEqual([p, 0]);
+      expect(real(out.rec.cwd)).toBe(real(r.dir));
+      expect(out.rec.argv).toEqual([p]);
+    }
+  });
+  test('two paths in the same package are one command; paths that need two configs exit 2 and start no jest', () => {
+    const r = stubRepo();
+    expect(r.run('packages/development/tests/a.test.js', 'packages/development/lib/b.test.js').rec.argv).toEqual(
+      expect.arrayContaining(['packages/development/tests/a.test.js', 'packages/development/lib/b.test.js']));
+    for (const mix of [['packages/development/tests/a', 'packages/pi/tests/b'], ['packages/development/tests/a', 'scripts/tests/b'], ['packages/development/tests/a', 'packages/core/tests/a.test.js'], ['scripts/x', 'packages/pi/y']]) {
+      const out = r.run(...mix);
+      expect([mix, out.status, out.rec]).toEqual([mix, 2, null]);
+      expect(out.stderr).toMatch(/two jest configs/);
+    }
+    const bare = r.run('packages');
+    expect([bare.status, bare.rec]).toEqual([2, null]);
+  });
+  test('the seat cannot name the config: --config, --rootDir and a config path are refused, and plan() is the only thing that adds them', () => {
+    for (const a of [['packages/development/x', '--config=evil.js'], ['packages/development/x', '--config', 'evil.js'], ['packages/development/x', '--rootDir=/'], ['packages/development/jest.config.js']]) {
+      const r = (() => { try { return plan(a, ROOT); } catch (e) { return { error: e.message }; } })();
+      // a jest.config.js path is a path under packages/ and so an allowed positional (it is a pattern, not a config): it must not be passed as --config
+      if (r.argv) expect(r.argv.filter((x) => x.startsWith('--config='))).toEqual([`--config=${path.join(ROOT, 'packages/development/jest.config.js')}`]);
+      else expect(r.error).toBeDefined();
+    }
+  });
+  test('the real packages: development has its own config with testTimeout 60000, and the root config sets none (the premise of the fix)', () => {
+    expect(require('../../packages/development/jest.config.js').testTimeout).toBe(60000);
+    expect(require('../../jest.config.js').testTimeout).toBeUndefined();
+    const real = plan(['packages/development/tests/x.test.js'], ROOT);
+    expect(real.cwd).toBe(path.join(ROOT, 'packages/development'));
+    expect(real.argv).toContain(`--config=${path.join(ROOT, 'packages/development/jest.config.js')}`);
+    expect(plan(['scripts/tests/x.test.js'], ROOT).cwd).toBe(ROOT);
+  });
+  test('a real jest: a 6 s spec passes through run-jest.js under a package config of 60 s, and the same spec in scripts/ times out at the root config\'s 5 s default', () => {
+    // a stand-in repository with the real jest (the checkout's node_modules, linked) and the same two configs as the real one:
+    // the root config sets no testTimeout, packages/development sets 60000. Nothing is written into the checkout.
+    const r = stubRepo();
+    fs.rmSync(path.join(r.dir, 'node_modules'), { recursive: true, force: true });
+    fs.symlinkSync(path.join(ROOT, 'node_modules'), path.join(r.dir, 'node_modules'));
+    const spec = "test('takes 6 s like a suite that spawns a CLI under load', async () => { await new Promise((res) => setTimeout(res, 6000)); });\n";
+    fs.mkdirSync(path.join(r.dir, 'packages/development/tests'), { recursive: true });
+    fs.mkdirSync(path.join(r.dir, 'scripts/tests'), { recursive: true });
+    fs.writeFileSync(path.join(r.dir, 'packages/development/tests/slow.test.js'), spec);
+    fs.writeFileSync(path.join(r.dir, 'scripts/tests/slow.test.js'), spec);
+    const bin = path.join(r.dir, 'rigs/ensemble-issues/bin/run-jest.js');
+    const go = (p) => spawnSync(process.execPath, [bin, p, '--ci', '--runInBand'], { encoding: 'utf8', cwd: r.dir });
+    const pkg = go('packages/development/tests/slow.test.js');
+    expect([pkg.status, /Exceeded timeout/.test(pkg.stderr + pkg.stdout)]).toEqual([0, false]);
+    const root = go('scripts/tests/slow.test.js');
+    expect(root.status).not.toBe(0); // the check can fail: this is what the package path did before the fix
+    expect(root.stderr + root.stdout).toMatch(/Exceeded timeout of 5000 ms/);
+    fs.rmSync(r.dir, { recursive: true, force: true });
+  }, 180000);
+});
+
+describe('push-fix-branch.js ties the issue number to the branch (round 7, finding 2)', () => {
+  const ok = { assertPushable: () => 'a'.repeat(40), check: () => ({ trusted: true }) };
+  test.each([['fix/issue-806-fix-the-thing', '806'], ['fix/issue-806-x-2', '806'], ['fix/issue-9-x', '9'], ['fix/issue-12-a.b_c', '12']])('%s with %s is accepted', (b, n) => {
+    expect(prepare([b, n], ok)).toEqual(pushArgs(b, 'a'.repeat(40)));
+  });
+  test("another trusted issue's number does not satisfy the re-check for this branch", () => {
+    const seen = [];
+    const deps = { ...ok, check: (n) => { seen.push(n); return { trusted: true }; } };
+    expect(() => prepare(['fix/issue-806-x', '807'], deps)).toThrow(/is for issue #806, not #807/);
+    expect(seen).toEqual([]); // refused before any trust lookup
+    expect(prepare(['fix/issue-806-x', '806'], deps)).toBeDefined();
+    expect(seen).toEqual([806]);
+  });
+  test.each([
+    ['fix/issue-8061-x', '806'], ['fix/issue-806-x', '80'], ['fix/issue-806-x', '8060'], ['fix/issue-80-6x', '806'],
+  ])('%s with %s: a number that is a substring or prefix of the other is refused', (b, n) => {
+    expect(() => prepare([b, n], ok)).toThrow(/is for issue #|must be fix\/issue-/);
+  });
+  test.each(['fix/foo', 'fix/x', 'fix/issue-806', 'fix/issue-806-', 'fix/issue-', 'fix/issue-x-806', 'fix/806-x', 'fix/issue-0806-x', 'fix/issue--806-x', 'fix/Issue-806-x', 'fix/issue-806x'])(
+    '%s carries no issue number and is refused', (b) => {
+      expect(() => prepare([b, '806'], ok)).toThrow(/must be fix\/issue-<number>-<slug>/);
+    });
+  test('branchIssue reads the number between fix/issue- and the next dash, as text', () => {
+    expect(branchIssue('fix/issue-806-x')).toBe('806');
+    expect(branchIssue('fix/issue-8061-x')).toBe('8061');
+    expect(branchIssue('fix/issue-806')).toBeNull();
+    expect(branchIssue(undefined)).toBeNull();
+  });
+  test('as a command, the wrong number or a numberless branch exits 2 and pushes nothing', () => {
+    for (const a of [['fix/issue-806-x', '807'], ['fix/foo', '9'], ['fix/issue-8061-x', '806']]) {
+      const r = spawnSync(process.execPath, [PUSH, ...a], { encoding: 'utf8', cwd: ROOT });
+      expect([a, r.status, r.stdout]).toEqual([a, 2, '']);
+      expect(r.stderr).toMatch(/push-fix-branch: /);
+    }
+  });
+  test('the doc and the role give the branch form the fix workflow cuts, and the doc says the branch name is the only tie', () => {
+    const doc = fs.readFileSync(path.join(ROOT, 'docs/rigs/ensemble-issues.md'), 'utf8');
+    const role = fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/agents/poller/guidance/role.md'), 'utf8');
+    expect(role).toContain('push-fix-branch.js fix/issue-<number>-<slug> <number>');
+    expect(doc).toContain('fix/issue-<N>-<slug>');
+    expect(doc).toMatch(/branch name is the only tie/);
+    // the skill really cuts that name for --issue <N>
+    const skill = fs.readFileSync(path.join(ROOT, 'packages/development/skills/ensemble-fix-issue/references/phase-3-execution.md'), 'utf8');
+    expect(skill).toContain('fix/issue-{number}-{slugified-description}');
+  });
+});
+
+describe('the Edit and Write denies carry the case spellings a case-folding file system maps onto each protected path (round 7, finding 3)', () => {
+  const g = require('../../rigs/ensemble-issues/bin/guard-checkout');
+  const specs = [...g.PROTECTED.dirs.map((d) => `${d}/**`), ...g.PROTECTED.files, '.git/**'];
+  const denies = new Set(fragment.permissions.deny);
+
+  test('every protected path has its all-lower, ALL-UPPER, Capitalised and .GitHub-style spellings denied for both Edit and Write', () => {
+    expect(specs).toHaveLength(13);
+    for (const spec of specs) {
+      const variants = g.caseVariants(spec);
+      expect(variants).toContain(spec);
+      expect(variants).toContain(spec.toUpperCase());
+      expect(variants.length).toBeGreaterThanOrEqual(3);
+      for (const v of variants) for (const tool of ['Edit', 'Write']) expect([`${tool}(/${v})`, denies.has(`${tool}(/${v})`)]).toEqual([`${tool}(/${v})`, true]);
+    }
+  });
+  test.each([
+    ['.GitHub/**'], ['.GITHUB/**'], ['.Github/**'], ['.CLAUDE/**'], ['.Claude/**'], ['.GIT/**'], ['.Git/**'], ['RIGS/ENSEMBLE-ISSUES/**'], ['Rigs/Ensemble-Issues/**'],
+    ['.ENSEMBLE/**'], ['.Husky/**'], ['.MCP.JSON'], ['.Mcp.Json'], ['.NPMRC'], ['.Npmrc'], ['.GITLEAKS.TOML'],
+  ])('%s is spelled out in the fragment', (v) => {
+    expect(denies.has(`Edit(/${v})`)).toBe(true);
+    expect(denies.has(`Write(/${v})`)).toBe(true);
+  });
+  test('the variants come from one list: the fragment holds exactly protectedDenyPaths() and nothing else for Edit and Write', () => {
+    const fromFragment = (tool) => fragment.permissions.deny.filter((r) => r.startsWith(`${tool}(/`)).map((r) => r.slice(tool.length + 2, -1)).sort();
+    expect(fromFragment('Edit')).toEqual(g.protectedDenyPaths());
+    expect(fromFragment('Write')).toEqual(g.protectedDenyPaths());
+    expect(g.protectedDenyPaths().length).toBeGreaterThan(specs.length * 3);
+  });
+  test('isProtected and the branch check refuse every spelling the fragment denies, so the push guard is no weaker than the rules', () => {
+    for (const v of g.protectedDenyPaths().filter((x) => x.toLowerCase() !== '.git/**')) { // .git is not in PROTECTED: no tree holds it
+      const file = v.endsWith('/**') ? `${v.slice(0, -2)}x/y.txt` : v;
+      expect([file, g.isProtected(file)]).toEqual([file, true]);
+    }
+  });
+  test('the one case the list cannot name: a spelling outside it (.gItHuB) is not denied by any rule, and the doc says so', () => {
+    expect(denies.has('Edit(/.gItHuB/**)')).toBe(false);
+    expect(g.isProtected('.gItHuB/workflows/x.yml')).toBe(true); // the push guard still refuses the branch
+    const doc = fs.readFileSync(path.join(ROOT, 'docs/rigs/ensemble-issues.md'), 'utf8');
+    expect(doc).toContain('### Path case (round 7, finding 3: open until a launched seat is checked)');
+    expect(doc).toMatch(/not documented/);
+    expect(doc).toMatch(/does not close it/);
+    expect(doc).toMatch(/one-minute check/);
+    expect(doc).toContain('.cLaUdE/probe.txt');
+  });
+  test('this volume folds case, the premise of the finding (skipped where the file system keeps case)', () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'ei-case-'));
+    fs.mkdirSync(path.join(d, '.github'));
+    fs.writeFileSync(path.join(d, '.github', 'x.yml'), 'a');
+    const folds = fs.existsSync(path.join(d, '.GitHub', 'x.yml'));
+    if (folds) expect(fs.statSync(path.join(d, '.GitHub')).ino).toBe(fs.statSync(path.join(d, '.github')).ino);
+    fs.rmSync(d, { recursive: true, force: true });
+    expect(typeof folds).toBe('boolean');
+  });
+});
+
+describe('the shipped rig does not run unattended while its own doc says it must not (round 7, finding 4)', () => {
+  const rigText = fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/rig.yaml'), 'utf8');
+  const rig = yaml.load(rigText);
+  const doc = fs.readFileSync(path.join(ROOT, 'docs/rigs/ensemble-issues.md'), 'utf8');
+  const role = fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/agents/poller/guidance/role.md'), 'utf8');
+  const warns = (t) => /not a containment boundary/i.test(t.split('\n').slice(0, 14).join('\n'));
+
+  test('rig.yaml declares no active watchdog while the doc or the role carries the not-a-containment-boundary warning', () => {
+    const active = Array.isArray(rig.watchdogs) ? rig.watchdogs : [];
+    if (warns(doc) || warns(role)) expect(active).toEqual([]);
+    expect(warns(doc)).toBe(true); // so the line above runs: removing the warning has to be a deliberate act that this test names
+  });
+  test('the watchdogs key is kept (an empty list), and the commented block can be pasted back and is a valid declaration', () => {
+    expect(Object.prototype.hasOwnProperty.call(rig, 'watchdogs')).toBe(true);
+    const block = rigText.split('\n').filter((l) => /^# {3}/.test(l)).map((l) => l.slice(4)).join('\n');
+    const back = yaml.load(block);
+    expect(back.watchdogs).toEqual([{ id: 'poll-github-bugs', policy: 'periodic-reminder', target: 'poll.poller', interval_seconds: 300, message: 'poll-github-bugs' }]);
+    expect(back.watchdogs[0].target).toBe(`${rig.pods[0].id}.${rig.pods[0].members[0].id}`);
+  });
+  test('rig.yaml says why it is off, how to turn it on, and that it waits for an outside boundary', () => {
+    expect(rigText).toMatch(/OFF in this file/);
+    expect(rigText).toMatch(/only after an outside boundary exists/i);
+    expect(rigText).toMatch(/has no `enabled:` switch/);
+    expect(rigText).toMatch(/replace `watchdogs: \[\]` with this block/);
+  });
+  test('the doc says the same, and no longer says the rig declares a running watchdog', () => {
+    expect(doc).toContain('### Turning the watchdog on');
+    expect(doc).toMatch(/shipped off/i);
+    expect(doc).toMatch(/outside this repository/);
+    expect(doc).not.toMatch(/rig\.yaml` declares a `periodic-reminder` watchdog that wakes/);
+    expect(doc).not.toMatch(/should show a single `periodic-reminder` job with `intervalSeconds: 300`\.\n\nThe dark-factory/);
+    expect(role).not.toMatch(/A watchdog wakes you every 5 minutes/);
+  });
+  test('the active-watchdog check can fail: a rig.yaml with the block uncommented has one entry', () => {
+    const on = yaml.load(rigText.replace(/^watchdogs: \[\]$/m, '').concat('\nwatchdogs:\n  - id: poll-github-bugs\n    policy: periodic-reminder\n    target: poll.poller\n    interval_seconds: 300\n    message: poll-github-bugs\n'));
+    expect(on.watchdogs).toHaveLength(1);
+  });
+});
+
+describe('the role stops after three identical failures of a stage and reports (round 7, finding 1b)', () => {
+  const role = fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/agents/poller/guidance/role.md'), 'utf8');
+  test('no instruction says to retry forever or that retrying is always the answer', () => {
+    expect(role).not.toMatch(/retrying is always the answer/i);
+    expect(role).not.toMatch(/retry again[^.]*Do not stop/i);
+    expect(role).not.toMatch(/gets retried, not dropped/);
+  });
+  test('it says three attempts, what to record, what never to do, and what to report', () => {
+    expect(role).toMatch(/up to \*\*3 attempts at that stage\*\*/);
+    expect(role).toMatch(/After the third failure of the same stage with the same failure, stop retrying/);
+    expect(role).toContain('setStageOutcome');
+    expect(role).toContain('seat stopped: 3 identical failures of <stage>');
+    expect(role).toMatch(/Never `abandon` it/);
+    expect(role).toMatch(/waiting for a person/);
+    expect(role).toMatch(/do not resume that run in later cycles/);
+  });
+  test('the recording command it names is one the fragment allows, and abandon stays denied', () => {
+    const allow = fragment.permissions.allow;
+    expect(allow).toContain('Bash(node packages/development/lib/issue-run-index-cli.js mutate:*)');
+    expect(allow).toContain('Bash(node packages/development/lib/issue-run-index-cli.js find-active:*)');
+    expect(fragment.permissions.deny).toContain('Bash(node packages/development/lib/issue-run-index-cli.js abandon*)');
+  });
+  test('the seat-stopped check comes before the resume instruction in step 1', () => {
+    const at = (re) => role.search(re);
+    expect(at(/stageOutcome`?\.detail`? starts with `seat stopped:`/)).toBeGreaterThan(-1);
+    expect(at(/starts with `seat stopped:`/)).toBeLessThan(at(/Otherwise resume it/));
+    expect(at(/Otherwise resume it/)).toBeLessThan(at(/Resume picks up from the recorded checkpoint/));
+  });
+  test('the op it names exists in the run index CLI, with the kind and detail it gives', () => {
+    const cli = fs.readFileSync(path.join(ROOT, 'packages/development/lib/issue-run-index-cli.js'), 'utf8');
+    expect(cli).toMatch(/setStageOutcome", kind\?, detail\?/);
+    expect(cli).toMatch(/failure/);
   });
 });

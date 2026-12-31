@@ -70,6 +70,43 @@ const PROTECTED = {
   files: ['.mcp.json', '.npmrc', '.gitmodules', '.gitattributes', '.gitleaks.toml', '.reviewdog.yml'],
 };
 
+/**
+ * Spellings a case-folding file system maps onto a protected path that no rule of the generic shapes below produces:
+ * `.GitHub` is how GitHub itself spells the directory. A finite list can never be complete (`.gItHuB` is the same
+ * directory), which is why the Edit/Write case rules are a mitigation and not a closed hole (docs/rigs/ensemble-issues.md,
+ * "Path case").
+ */
+const EXTRA_SPELLINGS = { '.github': ['.GitHub'] };
+
+/**
+ * Every spelling of a protected deny path (`rigs/ensemble-issues/**`, `.mcp.json`) that the permissions fragment denies,
+ * the path itself included: all lower case, ALL UPPER CASE, the first letter capitalised (`.Github/**`), the first letter of
+ * every path segment capitalised (`Rigs/Ensemble-issues/**`), the first letter of every word capitalised
+ * (`Rigs/Ensemble-Issues/**`) and the EXTRA_SPELLINGS. The fragment's Edit and Write rules and the test that checks them
+ * both come from this one function and PROTECTED, so they cannot drift (review of PR #800, round 7, finding 3).
+ */
+function caseVariants(spec) {
+  const glob = spec.endsWith('/**') ? '/**' : '';
+  const base = glob ? spec.slice(0, -3) : spec;
+  const up1 = (t) => t.replace(/[a-z]/, (c) => c.toUpperCase());
+  const out = new Set([
+    base.toLowerCase(),
+    base.toUpperCase(),
+    up1(base),
+    base.split('/').map(up1).join('/'),
+    base.replace(/[a-z]+/g, (w) => w[0].toUpperCase() + w.slice(1)),
+    ...(EXTRA_SPELLINGS[base.toLowerCase()] || []),
+    base,
+  ]);
+  return [...out].map((v) => v + glob);
+}
+
+/** Every Edit and Write deny path the fragment carries for the protected list (`.git`, which a tree cannot hold, included), in every case spelling. */
+function protectedDenyPaths() {
+  const specs = [...PROTECTED.dirs.map((d) => `${d}/**`), ...PROTECTED.files, '.git/**'];
+  return [...new Set(specs.flatMap(caseVariants))].sort();
+}
+
 /** True when `file` (a repository-relative path as git prints it) is, or is under, a protected path. */
 function isProtected(file) {
   const p = String(file).replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '').toLowerCase();
@@ -224,4 +261,4 @@ function assertPushable(branch) {
   return tip;
 }
 
-module.exports = { assertGuardCheckout, assertPushable, assertExpectedRemote, urlIsExpected, isProtected, gitEnv, PROTECTED, ROOT, DIR, TRUSTED_REF, EXPECTED_REPO };
+module.exports = { caseVariants, protectedDenyPaths, EXTRA_SPELLINGS, assertGuardCheckout, assertPushable, assertExpectedRemote, urlIsExpected, isProtected, gitEnv, PROTECTED, ROOT, DIR, TRUSTED_REF, EXPECTED_REPO };

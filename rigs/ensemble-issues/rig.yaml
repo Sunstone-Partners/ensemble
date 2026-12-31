@@ -1,7 +1,8 @@
 version: "0.2"
 name: ensemble-issues
 summary: >
-  Polls the Ensemble GitHub repository every five minutes and drives issues that a
+  Polls the Ensemble GitHub repository (on demand: the five-minute watchdog is shipped off, see the comment at the end
+  of this file) and drives issues that a
   trusted person labelled `darkship` to a pull request with ensemble-fix-issue.
   One seat, no human watching. It acts only on issues a maintainer approved (see
   agents/poller/guidance/role.md, "Trust boundary") and its Claude permissions are
@@ -24,9 +25,21 @@ pods:
         permission_policy: none
     edges: []
 edges: []
-watchdogs:
-  - id: poll-github-bugs
-    policy: periodic-reminder
-    target: poll.poller
-    interval_seconds: 300
-    message: poll-github-bugs
+# The poll trigger is OFF in this file. The rig's own documentation says the seat is not a containment boundary and
+# must not run unattended until a boundary exists outside this repository (docs/rigs/ensemble-issues.md, first screen),
+# and a 300-second trigger is exactly the unattended run. A rig spec has no `enabled:` switch (OpenRig 0.8.5 rejects any
+# key but id, policy, target, interval_seconds and message), so "off" is an empty list, and the declaration is kept
+# here to put back. Poll by hand until then: send the seat `poll-github-bugs` yourself (`rig send poll-poller@ensemble-issues
+# poll-github-bugs`) while you watch it.
+#
+# To turn it on, ONLY after an outside boundary exists (a container or VM with no push credential, a token that can push
+# `fix/*` only, or a human gate before every push): replace `watchdogs: []` with this block, and relaunch with `rig up`.
+# That is also the way to revert the change that turned it off.
+#
+#   watchdogs:
+#     - id: poll-github-bugs
+#       policy: periodic-reminder
+#       target: poll.poller
+#       interval_seconds: 300
+#       message: poll-github-bugs
+watchdogs: []

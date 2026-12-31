@@ -16,11 +16,19 @@
  * exit 2 before jest starts). It starts jest with no shell, and never passes a pattern as a separate argument, so a
  * pattern cannot be read as an option.
  *
+ * Which jest config (review of PR #800, round 7, finding 1): a path under a package that keeps its own `jest.config.js`
+ * runs under THAT config, started the way the package's own `npm test` starts it (cwd and `--rootDir` the package, `--config`
+ * its file). Started from the repository root with no `--config`, jest takes the root `jest.config.js`, which sets no
+ * `testTimeout`, so a suite that spawns a real CLI and passes in `packages/development` (60000 ms, issue #528) fails at jest's
+ * 5000 ms default. Paths that would need two configs (`packages/development/...` with `packages/pi/...` or `scripts/...`) exit 2:
+ * run them separately. The config is only ever `jest.config.js` directly inside `packages/<name>/`, never a file the seat names.
+ *
  * What this does NOT do: it narrows what the seat can ask jest to write. It does not contain the tests. A test file the
  * seat wrote runs as the seat, and can write any file the account can write, or run `git push`: see "What this rig
  * cannot enforce" in docs/rigs/ensemble-issues.md.
  */
 const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..', '..', '..');
@@ -38,6 +46,33 @@ const TEST_PATH = /^(?:packages|scripts|evals)\/[A-Za-z0-9._@+/-]*$/;
 
 function validPath(p) {
   return typeof p === 'string' && p.length <= 200 && TEST_PATH.test(p) && !p.split('/').includes('..') && !p.includes('//');
+}
+
+/**
+ * The config a test path runs under: `{ dir: null }` for the root config, or `{ dir: 'packages/<name>' }` when that package
+ * keeps its own `jest.config.js`. `packages/<name>/...` is the only place a package config is looked for (jest itself walks up
+ * and would find the root config for a package with none, which is what `dir: null` means). `exists` is for tests.
+ */
+function configFor(p, root = ROOT, exists = (f) => fs.existsSync(f)) {
+  const parts = p.split('/').filter(Boolean);
+  if (parts[0] !== 'packages') return { dir: null };
+  if (parts.length < 2) throw new Error(`name a package under packages/, not packages/ itself: ${JSON.stringify(p)}`);
+  const dir = `packages/${parts[1]}`;
+  return { dir: exists(path.join(root, dir, 'jest.config.js')) ? dir : null };
+}
+
+/** One config for every path, or a thrown error naming the two that differ. */
+function singleConfig(paths, root = ROOT, exists) {
+  const seen = new Map();
+  for (const p of paths) {
+    const { dir } = configFor(p, root, exists);
+    if (!seen.has(dir)) seen.set(dir, p);
+  }
+  if (seen.size > 1) {
+    const [a, b] = [...seen.entries()].map(([d, p]) => `${d || 'the root jest.config.js'} (${p})`);
+    throw new Error(`these paths need two jest configs, run them in two commands: ${a} and ${b}`);
+  }
+  return [...seen.keys()][0];
 }
 
 /** The jest argv for the seat's arguments; throws on anything outside the allowlist. */
@@ -67,11 +102,24 @@ function jestArgv(args) {
   return [...paths, ...out];
 }
 
+/**
+ * Where to start jest and with what: the root config from the root (no `--config`, as before), or a package's own config
+ * from the package directory with `--config` and `--rootDir` set, as `npm test` in that package does.
+ */
+function plan(args, root = ROOT, exists) {
+  const argv = jestArgv(args);
+  const dir = singleConfig(argv.filter((a) => !a.startsWith('-')), root, exists);
+  if (dir === null) return { cwd: root, argv };
+  const pkg = path.join(root, dir);
+  return { cwd: pkg, argv: [...argv, `--config=${path.join(pkg, 'jest.config.js')}`, `--rootDir=${pkg}`] };
+}
+
 if (require.main === module) {
   let argv;
+  let cwd;
   let bin;
   try {
-    argv = jestArgv(process.argv.slice(2));
+    ({ argv, cwd } = plan(process.argv.slice(2)));
     bin = require.resolve('jest/bin/jest', { paths: [ROOT] });
   } catch (err) {
     process.stderr.write(`run-jest: ${String(err.message).split('\n')[0]}\n`);
@@ -79,8 +127,8 @@ if (require.main === module) {
   }
   const env = { ...process.env };
   delete env.NODE_OPTIONS;
-  const r = spawnSync(process.execPath, [bin, ...argv], { cwd: ROOT, stdio: 'inherit', env });
+  const r = spawnSync(process.execPath, [bin, ...argv], { cwd, stdio: 'inherit', env });
   process.exit(r.status === null ? 1 : r.status);
 }
 
-module.exports = { jestArgv, validPath, FLAGS, VALUES };
+module.exports = { jestArgv, plan, configFor, singleConfig, validPath, FLAGS, VALUES };
