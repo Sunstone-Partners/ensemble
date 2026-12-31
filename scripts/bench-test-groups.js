@@ -9,7 +9,8 @@
  * Times `npm run test --workspace=<w>` once per workspace (serially, so workspaces do not disturb each other), then reports:
  *   - serial total  = the sum of every workspace: what the single `npm test` job costs today (test step only);
  *   - per group     = the sum of its workspaces in scripts/test-groups.json;
- *   - critical path = the slowest group: the lower bound on the wall-clock of the parallel jobs (test step only).
+ *   - critical path = the slowest concurrent job: a group's work divided by its shard count, an even-split approximation of the wall-clock of the parallel jobs (test step only).
+ *   - shards      = how many concurrent CI jobs each group is split into (a sharded group's jobs each run a slice of its workspace's jest run).
  * `--suggest <n>` prints a balanced n-way split (longest-processing-time greedy) of the measured durations.
  *
  * What it is NOT: a hosted-CI measurement. It excludes checkout, `npm ci` (paid once per group job in parallel mode),
@@ -21,7 +22,7 @@
 const fs = require('fs');
 const os = require('os');
 const { spawnSync } = require('child_process');
-const { ROOT, loadGroups, testWorkspaces } = require('./lib/test-groups');
+const { ROOT, loadGroups, loadGroupSpecs, groupShards, testWorkspaces } = require('./lib/test-groups');
 
 const arg = (n) => { const i = process.argv.indexOf(n); return i > -1 ? process.argv[i + 1] : undefined; };
 const only = arg('--only') ? arg('--only').split(',') : null;
@@ -42,13 +43,23 @@ const load1 = os.loadavg()[0].toFixed(1);
 
 const sum = (list) => list.reduce((a, w) => a + ((results[w] || {}).seconds || 0), 0);
 const { groups } = loadGroups();
+const specs = loadGroupSpecs();
 const perGroup = Object.fromEntries(Object.entries(groups).map(([g, list]) => [g, Math.round(sum(list.filter((w) => results[w])) * 10) / 10]));
 const serial = Math.round(sum(workspaces) * 10) / 10;
-const critical = Math.max(...Object.values(perGroup));
+// A group that runs as several concurrent CI jobs has its own work divided across them, so its contribution to the
+// wall clock is its total divided by its shard count. This is an even-split approximation: jest shards by a hash of
+// the test path, so real shards are not exactly equal (a heavy file can land in one shard and dominate it). The
+// per-shard wall clock is also floored by the longest single file in the shard, which no shard count can beat.
+const perJob = Object.fromEntries(
+  Object.entries(perGroup).map(([g, sec]) => [g, Math.round((sec / (groupShards(specs[g]) || 1)) * 10) / 10]),
+);
+const critical = Math.max(...Object.values(perJob));
 const summary = {
   node: process.version, cpus: os.cpus().length, loadavgBefore: load0, loadavgAfter: load1, tiering: 'ENSEMBLE_CI_TIERING=1 (event unset => full)',
   workspaces: results, groups: perGroup, serialSeconds: serial, criticalPathSeconds: critical,
-  criticalGroup: Object.keys(perGroup).find((g) => perGroup[g] === critical),
+  shards: Object.fromEntries(Object.entries(specs).map(([g, spec]) => [g, groupShards(spec)])),
+  perJobSeconds: perJob,
+  criticalGroup: Object.keys(perJob).find((g) => perJob[g] === critical),
   idealSpeedup: Math.round((serial / critical) * 100) / 100,
 };
 if (suggest > 0) {

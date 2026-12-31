@@ -608,7 +608,7 @@
     "ensemble/packages/git/skills/changelog-generator/SKILL.md": "9dbd6fbda1e5bfe413a50a65733740374424be9968047c074cb77f4436f38945",
     "ensemble/packages/git/skills/changelog-generator/scripts/generate-changelog.js": "509168e3ec8977e225d52999a1b1a1ae54d3c6faa730ed05ca3b8287d5c4533c",
     "ensemble/packages/git/skills/changelog-generator/templates/changelog-config.yaml": "c7fd6888824a2aa6b127e90681c5920b9053cc0f255d61938bdd700167f5c07d",
-    "ensemble/packages/git/skills/ensemble-pr-merge/SKILL.md": "15f745aa43bf5fcfb725d23ffd20b2d2f2b1c345ac26613e07c435a8773debeb",
+    "ensemble/packages/git/skills/ensemble-pr-merge/SKILL.md": "87b2c5261ebad55940a3364a7b01e034f530d07516997938e0db83e95de2b445",
     "ensemble/packages/git/skills/ensemble-release/SKILL.md": "c292e354b9a8844d44d61821780c2451e9a5a55d852044e470f3ba02ace5f2ce",
     "ensemble/packages/git/skills/ensemble-release/references/phase-1-release-initialization.md": "38648edb42d406faf8138dec76d0d7542cd503d00a73b11446629f70064019d4",
     "ensemble/packages/git/skills/ensemble-release/references/phase-2-quality-gates.md": "b42afa51ecd8969a90ad41b1421f20f38c9ebfb376b20190932643eb479101fd",
