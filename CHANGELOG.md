@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- REVIEW.md `highPaths` now names the code that enforces or answers a permission decision (guard and permitter hooks and libs, the other blocking hooks, the Codex guard, the OpenCode bridge, every `hooks.json`, and the tracked `.claude/settings*.json`), and its prose says that a lowered prompt-budget entry also grades High in the in-repo grader (#830). `review-md-high-paths.test.js` derives its checks from those categories instead of a hand-kept list.
+
 ### Added
 
 - Codex guard hook: `ensemble-codex` installs a `PreToolUse` hook that runs the guards on Codex shell calls (`node packages/codex/bin/install.js --codex-hooks` merges it into `~/.codex/hooks.json` beside other tools' hooks; `--uninstall-codex-hooks` removes only Ensemble's entry). It needs the guard engine (`packages/guards`); without it only a command that mentions `git push` is blocked.

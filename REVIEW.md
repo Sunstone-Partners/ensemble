@@ -140,6 +140,16 @@ logins).
   ],
   "highPaths": [
     "packages/guards/lib/**",
+    "packages/guards/hooks/**",
+    "packages/permitter/hooks/**",
+    "packages/permitter/lib/**",
+    "packages/full/hooks/old-guards-check.js",
+    "packages/development/hooks/pre-bash.js",
+    "packages/codex/bin/ensemble-codex-guard.js",
+    "packages/opencode/src/hooks/bridge.js",
+    "packages/*/hooks/hooks.json",
+    ".claude/settings.json",
+    ".claude/settings.local.json",
     "packages/development/lib/trust-cli.js",
     "packages/development/lib/trust-runtime/**",
     "packages/development/lib/old-guards.js",
@@ -165,11 +175,21 @@ targets `dev`. `highPaths` therefore lists only the places where those three liv
   splitter they rely on and the trust runtime) and the copies the generator makes of it under `packages/development/lib`
   (`trust-cli.js`, `trust-runtime/**`) plus `old-guards.js`; the review gate and approval code is already under
   `sensitivePaths`;
+- the code that enforces or answers a permission decision: the guard hooks (`packages/guards/hooks/**`), the
+  PermissionRequest hook and its allowlist code (`packages/permitter/hooks/**`, `packages/permitter/lib/**`), the other
+  hooks that block or deny (`packages/full/hooks/old-guards-check.js`, `packages/development/hooks/pre-bash.js`, the Codex
+  guard and the OpenCode hook bridge), and the tracked `.claude/settings*.json` that hold hooks and permissions. The
+  `packages/full/hooks` entry points are symlinks to these files, so a change reaches the grader under the target's path;
+- every `packages/*/hooks/hooks.json`, because which hooks are registered, and on which events, is both public surface and
+  where fail-open versus fail-closed is decided. A hook script that only records or restores state (telemetry, handoff,
+  post-edit) is not on the list;
 - the published `agent-core` and `pi-extension` packages, whose exports are the public surface;
 - `scripts/prompt-budget-baseline.json`, the one place the repository records what Ensemble's prompts cost a model
   (the word count of each skill, agent and command, ratcheted by `npm run validate`). A prompt cannot grow past its
   entry without a change to this file, so a change to it is the deterministic signal for a token-usage increase.
-  The dark-factory classifier is stricter: it reads the file and asks for a person only when an entry rose or was added.
+  The grader here sees paths only, so any change to this file, including lowering or removing an entry, grades High and
+  needs a person. The dark-factory classifier is narrower: it reads the file and asks for a person only when an entry
+  rose or was added.
 
 | Key | Meaning |
 |---|---|
