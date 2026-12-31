@@ -365,6 +365,59 @@ describe('plugin sync', () => {
     expect(r).toMatchObject({ status: 'SYNCED', actions: ['/reload-plugins'] });
   });
 
+test('a package that upstream adds is recognised in check mode, before the checkout moves', () => {
+    const fx = fixture();
+    synced(fx);
+    push(fx, (up) => {
+      write(up, 'packages/newpkg/.claude-plugin/plugin.json', '{"name":"newpkg"}\n');
+      write(up, 'packages/newpkg/agents/a.md', 'agent\n');
+    });
+    const r = syncPlugin({ root: fx.live, check: true });
+    expect(r.status).toBe('BEHIND');
+    expect(r.actions).toContain('/reload-plugins');
+    expect(r.categories.other).toBeUndefined();
+  });
+
+  test('a skill that git sees as deleted plus added (moved and rewritten) asks for a restart', () => {
+    const fx = fixture();
+    synced(fx);
+    push(fx, (up) => {
+      git(up, 'rm', '-q', 'packages/dev/skills/alpha/SKILL.md');
+      write(up, 'packages/dev/skills/omega/SKILL.md', '---\nname: omega\ndescription: something else entirely, rewritten\n---\nnew body text\n');
+    });
+    const r = syncPlugin({ root: fx.live });
+    expect(r.actions).toEqual(['/reload-plugins', '/reload-skills']);
+    expect(r.restartClaude).toBe(true);
+    expect(r.reasons.join(' ')).toMatch(/removed and another added/);
+  });
+
+  test('a renamed skill is one file in the totals, not two', () => {
+    const fx = fixture();
+    synced(fx);
+    push(fx, (up) => {
+      fs.mkdirSync(path.join(up, 'packages/dev/skills/beta'), { recursive: true });
+      git(up, 'mv', 'packages/dev/skills/alpha/SKILL.md', 'packages/dev/skills/beta/SKILL.md');
+    });
+    const r = syncPlugin({ root: fx.live });
+    expect(r.files).toBe(1);
+    expect(r.categories).toEqual({ skills: 1 });
+    expect(r.restartClaude).toBe(true);
+  });
+
+  test('a checkout that is ahead of upstream reports what its own commits changed and moves nothing', () => {
+    const fx = fixture();
+    synced(fx);
+    write(fx.live, 'packages/dev/agents/local.md', 'local agent\n');
+    git(fx.live, 'add', '-A');
+    git(fx.live, 'commit', '--quiet', '-m', 'local');
+    const head = git(fx.live, 'rev-parse', 'HEAD');
+    const r = syncPlugin({ root: fx.live });
+    expect(r).toMatchObject({ status: 'SYNCED', actions: ['/reload-plugins'] });
+    expect(r.note).toMatch(/^Reported/);
+    expect(git(fx.live, 'rev-parse', 'HEAD')).toBe(head);
+    expect(syncPlugin({ root: fx.live }).status).toBe('UNCHANGED');
+  });
+
   test('through the entry point a refusal exits 1 and an unreachable branch exits 5, each carrying the report', () => {
     const fx = fixture();
     synced(fx);

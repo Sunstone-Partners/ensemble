@@ -128,16 +128,18 @@ function dependenciesAt(root, rev, file) {
 }
 
 /**
- * A package is a Claude Code plugin when its manifest exists in the checkout or existed at the
- * commit the sync started from; the second case is a package the sync has just deleted.
+ * A package is a Claude Code plugin when its manifest exists in the checkout, existed at the commit
+ * the sync started from (a package the sync has just deleted) or exists at the commit the diff ends
+ * at (a package a check-mode run has not yet moved the checkout to).
  */
-function makePluginTest(top, base) {
+function makePluginTest(top, base, end) {
   const cache = new Map();
   return (pkg) => {
     if (NOT_A_CLAUDE_PLUGIN.has(pkg)) return false;
     if (!cache.has(pkg)) {
       const rel = `packages/${pkg}/.claude-plugin/plugin.json`;
-      cache.set(pkg, fs.existsSync(path.join(top, rel)) || git(top, ['cat-file', '-e', `${base}:${rel}`], { allowFailure: true }) !== null);
+      cache.set(pkg, fs.existsSync(path.join(top, rel))
+        || [base, end].some((rev) => git(top, ['cat-file', '-e', `${rev}:${rel}`], { allowFailure: true }) !== null));
     }
     return cache.get(pkg);
   };
@@ -155,10 +157,14 @@ function classify(top, base, current, entries) {
   let restartClaude = false;
   let restartCodex = false;
   let installDependencies = false;
-  const isPlugin = makePluginTest(top, base);
+  const isPlugin = makePluginTest(top, base, current);
+  // The old side of a rename is visited for its actions only: one entry is one file in the totals.
+  let counting = true;
   const count = (kind) => {
-    categories[kind] = (categories[kind] || 0) + 1;
+    if (counting) categories[kind] = (categories[kind] || 0) + 1;
   };
+  const skillsRemoved = new Set();
+  const skillsAdded = new Set();
 
   /** One path on one side of a change. `status` is the change as seen from that path. */
   const visit = (file, status) => {
@@ -195,6 +201,8 @@ function classify(top, base, current, entries) {
       count('skills');
       actions.add(RELOAD_PLUGINS);
       if (status === 'A' || status === 'D' || status === 'R') actions.add(RELOAD_SKILLS);
+      if (counting && status === 'A') skillsAdded.add(pkg);
+      if (counting && status === 'D') skillsRemoved.add(pkg);
       if (status === 'R') {
         restartClaude = true;
         reasons.push(`skill ${skill[1]} was renamed`);
@@ -221,7 +229,19 @@ function classify(top, base, current, entries) {
   for (const e of entries) {
     visit(e.path, e.status);
     // A rename also removes the old path, which can sit in another package or category.
-    if (e.status === 'R' && e.from && e.from !== e.path) visit(e.from, 'D');
+    if (e.status === 'R' && e.from && e.from !== e.path) {
+      counting = false;
+      visit(e.from, 'D');
+      counting = true;
+    }
+  }
+  // git reports a moved skill whose SKILL.md was also rewritten as a delete plus an add, not a rename;
+  // a package that lost one skill and gained another may have renamed it, so be safe and restart.
+  for (const pkg of skillsRemoved) {
+    if (skillsAdded.has(pkg)) {
+      restartClaude = true;
+      reasons.push(`a skill in ${pkg} was removed and another added, which may be a rename`);
+    }
   }
   return { categories, actions: [...actions], restartClaude, restartCodex, installDependencies, reasons };
 }
