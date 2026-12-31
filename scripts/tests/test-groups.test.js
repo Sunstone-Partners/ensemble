@@ -96,7 +96,8 @@ describe('.github/workflows/test.yml', () => {
       const checkout = j.steps.find((s) => String(s.uses).startsWith('actions/checkout@'));
       expect(checkout.uses).toMatch(/^actions\/checkout@[0-9a-f]{40}$/);
       expect(checkout.with['fetch-depth']).toBe(0);
-      expect(steps(j)).toContain('npm ci --legacy-peer-deps');
+      // the first group job proves plain `npm ci` (the peer-range check); the others keep --legacy-peer-deps until it is proven
+      expect(steps(j).some((c) => /^npm ci( --legacy-peer-deps)?$/.test(c))).toBe(true);
       for (const s of j.steps) if (s.uses) expect(s.uses).toMatch(/@[0-9a-f]{40}$/);
     }
   });
