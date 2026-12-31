@@ -45,7 +45,8 @@
     "evals": "node evals/run.js",
     "evals:coverage": "node evals/coverage.js",
     "evals:compare": "node evals/compare.js",
-    "ci:local": "node scripts/ci-local.js"
+    "ci:local": "node scripts/ci-local.js",
+    "pre-push": "node scripts/pre-push.js"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
