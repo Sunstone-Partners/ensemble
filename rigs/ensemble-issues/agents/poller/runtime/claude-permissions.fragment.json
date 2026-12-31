@@ -244,8 +244,8 @@
       "Write(/.gitleaks.toml)",
       "Edit(/.reviewdog.yml)",
       "Write(/.reviewdog.yml)",
-      "Edit(/.ensemble/local-ci.yaml)",
-      "Write(/.ensemble/local-ci.yaml)"
+      "Edit(/.ensemble/**)",
+      "Write(/.ensemble/**)"
     ],
     "allow": [
       "Skill(ensemble-full:ensemble-fix-issue)",

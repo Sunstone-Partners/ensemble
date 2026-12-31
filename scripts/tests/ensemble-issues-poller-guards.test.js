@@ -89,9 +89,11 @@ describe('the protected paths (review of PR #800 head 7500ab79, finding 4)', () 
     '.github', '.github/workflows/test.yml', '.GITHUB/workflows/x.yml', './.github/CODEOWNERS', '.claude/settings.local.json', '.claude',
     'rigs/ensemble-issues', 'rigs/ensemble-issues/bin/guard-checkout.js', 'Rigs/Ensemble-Issues/x', '.husky/pre-commit', '.githooks/x',
     '.mcp.json', '.MCP.JSON', '.npmrc', '.gitmodules', '.gitattributes', '.gitleaks.toml', '.reviewdog.yml', '.ensemble/local-ci.yaml',
+    // round 6, finding 3: the whole directory, not one file in it
+    '.ensemble', '.ensemble/toolchain.yaml', '.ensemble/adapters/evil/adapter.yaml', '.ENSEMBLE/Adapters/x', '.ensemble/state/run.json', '.ensemble/new-feature/x',
   ])('%s is protected', (f) => expect(isProtected(f)).toBe(true));
   test.each([
-    '.githubx/y', 'docs/.github/x', '.ensemble/state/run.json', '.ensemble/new-feature/x', 'package.json', 'jest.config.js', 'scripts/tests/a.test.js',
+    '.githubx/y', 'docs/.github/x', '.ensemblex/y', 'docs/.ensemble/x', 'package.json', 'jest.config.js', 'scripts/tests/a.test.js',
     'rigs/ensemble-issues-x/y', 'rigs/other/x', '.mcp.json.bak', '.npmrcx', 'docs/ensemble-issues.md', '.claudex/x', '',
   ])('%s is not protected', (f) => expect(isProtected(f)).toBe(false));
 
@@ -109,6 +111,28 @@ describe('the doc and the role say what the code does (review of PR #800 head e5
   const deniedEdits = fragment.permissions.deny.filter((r) => /^Edit\(\//.test(r)).map((r) => r.slice(5, -1)); // "/.github/**", "/.mcp.json", ...
   const named = (r) => r.replace(/\/\*\*$/, '').replace(/^\//, ''); // ".github", ".mcp.json", "rigs/ensemble-issues"
   const paths = deniedEdits.map(named);
+
+  // round 6, finding 4: the doc said "there is no npm run <anything>" while the fragment allowed ten npm forms. The doc's list is derived
+  // from the fragment here, so it cannot drift again, and a wildcard npm rule (not derivable) fails the test until the doc is revisited.
+  test('the doc lists exactly the npm forms the fragment allows', () => {
+    const allowed = fragment.permissions.allow.map((r) => /^Bash\((npm(?: [^)]*)?)\)$/.exec(r)).filter(Boolean).map((m) => m[1]);
+    expect(allowed.length).toBeGreaterThan(0);
+    for (const form of allowed) expect(form).not.toMatch(/\*/);
+    const sentence = doc.split('\n').map((l) => /The only `npm` forms are (.*?)\. /.exec(l)).filter(Boolean)[0];
+    expect(sentence).toBeDefined();
+    const listed = [...sentence[1].matchAll(/`(npm [^`]+)`/g)].map((m) => m[1]);
+    expect(listed.sort()).toEqual([...allowed].sort());
+    expect(doc).not.toMatch(/no `node <anything>`, `node -e` or `npm run <anything>`/);
+  });
+  test('the first screen of the doc and the top of role.md still say the rules are not a containment boundary', () => {
+    expect(doc.split('\n').slice(0, 12).join('\n')).toMatch(/not a containment boundary\. Do not run it unattended until one exists outside it/);
+    expect(roleText.split('\n').slice(0, 5).join('\n')).toMatch(/not a containment boundary/);
+    expect(roleText.split('\n').slice(0, 5).join('\n')).toMatch(/must not run unattended without a boundary outside this repository/);
+  });
+  test('role.md says could-not-tell means stop and retry next cycle, never open a run', () => {
+    expect(roleText).toMatch(/Exit 3 \(could not tell\) means STOP this cycle for that issue and try again next cycle: never open a run on it/);
+    expect(roleText).toMatch(/Only exit 1 means "start it"/);
+  });
 
   // finding 1: the doc gave `.github/workflows/test.yml` as an allowed example and listed three denied paths; the fragment denies thirteen
   test('the doc row for Edit and Write names every path the fragment denies, as the fragment spells it', () => {
@@ -813,7 +837,7 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
     }
   };
 
-  function fixture({ branch = 'dev' } = {}) {
+  function fixture({ branch = 'dev', keepRemoteCheck = false } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ei-guards-'));
     const origin = fs.mkdtempSync(path.join(os.tmpdir(), 'ei-origin-'));
     made.push(dir, origin);
@@ -824,6 +848,14 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
     const bin = path.join(dir, 'rigs/ensemble-issues/bin');
     fs.mkdirSync(bin, { recursive: true });
     for (const f of fs.readdirSync(BIN)) fs.copyFileSync(path.join(BIN, f), path.join(bin, f));
+    if (!keepRemoteCheck) {
+      // the scratch repository's origin is a local path, which the real check refuses (that is what these tests are about);
+      // only the COPY is changed, and it is committed as this repository's own dev
+      const g = path.join(bin, 'guard-checkout.js');
+      const src = fs.readFileSync(g, 'utf8');
+      if (!src.includes('const CHECK_REMOTE_URL = true;')) throw new Error('guard-checkout.js lost its CHECK_REMOTE_URL constant');
+      fs.writeFileSync(g, src.replace('const CHECK_REMOTE_URL = true;', 'const CHECK_REMOTE_URL = false;'));
+    }
     writeTree(dir, BASE_TREE);
     git(dir, 'add', '-Af');
     git(dir, 'commit', '-q', '-m', 'guards');
@@ -834,7 +866,7 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
     // and the real `gh` answers (found when push-fix-branch.js began to call gh)
     const stub = fs.mkdtempSync(path.join(os.tmpdir(), 'ei-stub-'));
     made.push(stub);
-    fs.writeFileSync(path.join(stub, 'gh'), `#!/usr/bin/env node\nconst fs = require('fs');\nconst scenario = JSON.parse(fs.readFileSync(process.env.GH_SCENARIO, 'utf8'));\nconst line = process.argv.slice(2).join(' ');\nconst hit = scenario.find((s) => new RegExp(s.match).test(line));\nif (!hit || hit.fail) { process.stderr.write('stub gh: ' + (hit ? 'failing' : 'no scenario for ' + line) + '\\n'); process.exit(1); }\nprocess.stdout.write(typeof hit.out === 'string' ? hit.out : JSON.stringify(hit.out));\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(stub, 'gh'), `#!/usr/bin/env node\nconst fs = require('fs');\nconst scenario = JSON.parse(fs.readFileSync(process.env.GH_SCENARIO, 'utf8'));\nconst line = process.argv.slice(2).join(' ');\nif (process.env.GH_LOG) fs.appendFileSync(process.env.GH_LOG, line + '\\n');\nconst hit = scenario.find((s) => new RegExp(s.match).test(line));\nif (!hit || hit.fail) { process.stderr.write('stub gh: ' + (hit ? (hit.err || 'failing') : 'no scenario for ' + line) + '\\n'); process.exit(1); }\nprocess.stdout.write(typeof hit.out === 'string' ? hit.out : JSON.stringify(hit.out));\n`, { mode: 0o755 });
     return { dir, origin, stub, bin };
   }
 
@@ -846,13 +878,29 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
     });
   };
   // a PATH that holds `node` and `git` and nothing else, so a real gh on the machine can never answer
-  const NOT_THE_CODE = /is not the code on origin\/dev/;
+  const NOT_THE_CODE = /is not (?:the code on origin\/dev|the code \S+ was cut from)/;
   const noGh = (fx) => {
     const d = path.join(fx.dir, 'nogh');
     fs.mkdirSync(d);
     fs.symlinkSync(process.execPath, path.join(d, 'node'));
     fs.symlinkSync(spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim(), path.join(d, 'git'));
     return d;
+  };
+  // the stub's answer to the paginated pull request listing; `prs` are written in the short form the tests use
+  const rest = (p) => ({
+    number: p.number,
+    state: p.state === 'MERGED' ? 'closed' : p.state.toLowerCase(),
+    merged_at: p.state === 'MERGED' ? '2026-01-01T00:00:00Z' : null,
+    head: { repo: p.isCrossRepository ? { full_name: 'someone/ensemble' } : { full_name: 'Sunstone-Partners/ensemble' } },
+    base: { ref: p.baseRefName },
+    user: p.author ? { login: p.author.login } : null,
+    body: p.body,
+  });
+  const PULLS = '^api --paginate --slurp repos/Sunstone-Partners/ensemble/pulls\\?state=all&base=dev&per_page=100$';
+  const pulls = (prs, perPage = 100) => {
+    const pages = [];
+    for (let i = 0; i < prs.length || i === 0; i += perPage) pages.push(prs.slice(i, i + perPage).map(rest));
+    return { match: PULLS, out: pages };
   };
   const oneJsonLine = (r) => {
     const lines = r.stdout.split('\n').filter(Boolean);
@@ -875,10 +923,17 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
   describe('pr-handles-issue.js', () => {
     const pr = { number: 5, state: 'OPEN', isCrossRepository: false, baseRefName: 'dev', author: { login: 'maint' }, body: 'Fixes #9' };
     const ok = (prs, perm = 'maintain') => [
-      { match: '^pr list', out: prs },
+      pulls(prs),
       { match: '^api user', out: 'seat\n' },
       { match: '^api repos/Sunstone-Partners/ensemble/collaborators/[^/]+/permission', out: `${perm}\n` },
     ];
+    // exit 3: the answer is "could not tell", with a fixed sentence and never a number
+    const couldNotTell = (r) => {
+      expect(r.status).toBe(3);
+      const out = oneJsonLine(r);
+      expect(out).toEqual({ issue: 9, handled: null, pr: null, error: expect.any(String) });
+      return out;
+    };
     test('handled: one JSON line, exit 0, only numbers', () => {
       const r = run(fixture(), 'pr-handles-issue.js', ['9'], ok([pr]));
       expect(r.status).toBe(0);
@@ -890,46 +945,83 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
       ['the PR is from a fork', [{ ...pr, isCrossRepository: true }], 'maintain'],
       ['the PR targets main', [{ ...pr, baseRefName: 'main' }], 'maintain'],
       ['the PR is closed unmerged', [{ ...pr, state: 'CLOSED' }], 'maintain'],
-    ])('not handled when %s: exit 1', (_n, prs, perm) => {
+      ['there are no PRs at all', [], 'maintain'],
+    ])('not handled when %s: exit 1, handled false (every PR was read)', (_n, prs, perm) => {
       const r = run(fixture(), 'pr-handles-issue.js', ['9'], ok(prs, perm));
       expect(r.status).toBe(1);
       expect(oneJsonLine(r)).toEqual({ issue: 9, handled: false, pr: null });
     });
+    test('a merged PR counts, and a PR whose head repository was deleted is treated as a fork', () => {
+      expect(oneJsonLine(run(fixture(), 'pr-handles-issue.js', ['9'], ok([{ ...pr, state: 'MERGED' }])))).toEqual({ issue: 9, handled: true, pr: 5 });
+      const gone = rest(pr);
+      gone.head = { repo: null };
+      const r = run(fixture(), 'pr-handles-issue.js', ['9'], [{ match: PULLS, out: [[gone]] }, { match: '^api user', out: 'seat' }, { match: 'permission', out: 'maintain' }]);
+      expect(r.status).toBe(1);
+    });
+    test('an account with no standing (404 on the permission lookup) is "none", an answer: not handled, exit 1', () => {
+      const r = run(fixture(), 'pr-handles-issue.js', ['9'], [pulls([pr]), { match: '^api user', out: 'seat' }, { match: 'permission', fail: true, err: 'gh: Not Found (HTTP 404)' }]);
+      expect(r.status).toBe(1);
+      expect(oneJsonLine(r)).toEqual({ issue: 9, handled: false, pr: null });
+    });
+    // round 6, finding 1: each of these used to print handled:false and exit 1, the same as a real "no PR", so the seat opened a duplicate run
+    const LIMIT = 'gh: API rate limit exceeded for user ID 1234 (HTTP 403)';
     test.each([
-      ['gh fails', [{ match: '.', fail: true }]],
-      ['gh prints text that is not JSON', [{ match: '^pr list', out: 'not json' }]],
-      ['gh prints JSON of the wrong shape', [{ match: '^pr list', out: { nope: 1 } }, { match: '^api user', out: 'seat' }]],
-      ['the permission lookup fails for the author', [{ match: '^pr list', out: [pr] }, { match: '^api user', out: 'seat' }, { match: 'permission', fail: true }]],
-    ])('fails closed when %s: exit 1, handled false', (_n, scenario) => {
+      ['rate limit on the PR listing', [{ match: '.', fail: true, err: LIMIT }]],
+      ['a 502 from GitHub', [{ match: '.', fail: true, err: 'gh: Bad Gateway (HTTP 502)' }]],
+      ['a network failure', [{ match: '.', fail: true, err: 'error connecting to api.github.com' }]],
+      ['gh fails with no message', [{ match: '.', fail: true }]],
+      ['gh prints text that is not JSON', [{ match: PULLS, out: 'not json' }]],
+      ['gh prints JSON of the wrong shape', [{ match: PULLS, out: { nope: 1 } }, { match: '^api user', out: 'seat' }]],
+      ['a pull request of the wrong shape', [{ match: PULLS, out: [[{ number: 'x' }]] }, { match: '^api user', out: 'seat' }]],
+      ['the account lookup fails', [pulls([pr]), { match: '^api user', fail: true, err: LIMIT }]],
+      ['the permission lookup is rate limited', [pulls([pr]), { match: '^api user', out: 'seat' }, { match: 'permission', fail: true, err: LIMIT }]],
+      ['the permission lookup gets a 500', [pulls([pr]), { match: '^api user', out: 'seat' }, { match: 'permission', fail: true, err: 'gh: Server Error (HTTP 500)' }]],
+    ])('could not tell when %s: exit 3, handled null, a fixed sentence, none of GitHub\'s text', (_n, scenario) => {
       const r = run(fixture(), 'pr-handles-issue.js', ['9'], scenario);
-      expect(r.status).toBe(1);
-      expect(oneJsonLine(r).handled).toBe(false);
+      const out = couldNotTell(r);
+      expect(JSON.stringify(out)).not.toMatch(/1234|api\.github\.com|Bad Gateway|Server Error|stub gh/);
+      expect(r.stderr).toBe('');
     });
-    test('gh not installed: exit 1, handled false', () => {
+    test('gh not installed: exit 3, handled null', () => {
       const fx = fixture();
-      const r = run(fx, 'pr-handles-issue.js', ['9'], [], { path: noGh(fx) });
-      expect(r.status).toBe(1);
-      expect(oneJsonLine(r).handled).toBe(false);
+      couldNotTell(run(fx, 'pr-handles-issue.js', ['9'], [], { path: noGh(fx) }));
     });
-    test.each([[[]], [['x']], [['0']], [['-1']], [['1.5']]])('bad arguments %j: exit 1, handled false', (args) => {
+    test.each([[[]], [['x']], [['0']], [['-1']], [['1.5']]])('bad arguments %j: exit 3, handled null', (args) => {
       const r = run(fixture(), 'pr-handles-issue.js', args, ok([pr]));
-      expect(r.status).toBe(1);
-      expect(oneJsonLine(r).handled).toBe(false);
+      expect(r.status).toBe(3);
+      const out = JSON.parse(r.stdout.trim());
+      expect(out.handled).toBeNull();
+      expect(out.pr).toBeNull();
     });
-    test('a checkout on a fix branch is refused with a fixed message, and no PR text is printed', () => {
+    // round 6, finding 1 (f6): `--limit 1000` hid an older handling PR. Every page is read, however many PRs there are.
+    test('with 1,150 pull requests the handling PR is found when it is the oldest (the last page)', () => {
+      const newer = Array.from({ length: 1149 }, (_v, i) => ({ ...pr, number: 2000 - i, body: 'unrelated', author: { login: 'maint' } }));
+      const oldest = { ...pr, number: 3 };
+      const log = path.join(os.tmpdir(), `ei-ghlog-${process.pid}-${Date.now()}`);
+      made.push(log);
+      const r = run(fixture(), 'pr-handles-issue.js', ['9'], ok([...newer, oldest]), { env: { GH_LOG: log } });
+      expect(r.status).toBe(0);
+      expect(oneJsonLine(r)).toEqual({ issue: 9, handled: true, pr: 3 });
+      const calls = fs.readFileSync(log, 'utf8').split('\n').filter((l) => /\bpulls\b/.test(l));
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatch(/--paginate/);
+      expect(calls[0]).not.toMatch(/--limit/);
+    });
+    test('the source reads every page and has no cap', () => {
+      const src = fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/bin/pr-handles-issue.js'), 'utf8');
+      expect(src).toMatch(/'--paginate', '--slurp'/);
+      expect(src).not.toMatch(/--limit/);
+    });
+    test('a checkout on a fix branch is refused with a fixed message (could not tell), and no PR text is printed', () => {
       const r = run(fixture({ branch: 'fix/issue-1' }), 'pr-handles-issue.js', ['9'], ok([pr]));
-      expect(r.status).toBe(1);
-      const out = oneJsonLine(r);
-      expect(out.handled).toBe(false);
+      const out = couldNotTell(r);
       expect(out.error).toMatch(/not dev/);
       expect(JSON.stringify(out)).not.toMatch(/Fixes #9/);
     });
-    test('an uncommitted change to a guard script is refused', () => {
+    test('an uncommitted change to a guard script is refused: could not tell', () => {
       const fx = fixture();
       fs.appendFileSync(path.join(fx.bin, 'pr-handles-issue.js'), '\n// tampered\n');
-      const r = run(fx, 'pr-handles-issue.js', ['9'], ok([pr]));
-      expect(r.status).toBe(1);
-      expect(oneJsonLine(r).error).toMatch(NOT_THE_CODE);
+      expect(couldNotTell(run(fx, 'pr-handles-issue.js', ['9'], ok([pr]))).error).toMatch(NOT_THE_CODE);
     });
   });
 
@@ -1019,15 +1111,15 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
   describe('guard-checkout.js: the guards run only as the code on the remote dev (review of PR #800 head 7500ab79, finding 5)', () => {
     const pr = { number: 5, state: 'OPEN', isCrossRepository: false, baseRefName: 'dev', author: { login: 'maint' }, body: 'Fixes #9' };
     const handled = [
-      { match: '^pr list', out: [pr] },
+      pulls([pr]),
       { match: '^api user', out: 'seat\n' },
       { match: 'collaborators/[^/]+/permission', out: 'maintain\n' },
     ];
     const poll = (fx) => run(fx, 'pr-handles-issue.js', ['9'], handled);
     const refused = (r, re = NOT_THE_CODE) => {
-      expect(r.status).toBe(1);
+      expect(r.status).toBe(3); // could not tell: the seat stops the cycle instead of starting a run
       const out = oneJsonLine(r);
-      expect(out.handled).toBe(false);
+      expect(out.handled).toBeNull();
       expect(out.error).toMatch(re);
     };
     const ROLE = 'rigs/ensemble-issues/agents/poller/guidance/role.md';
@@ -1149,7 +1241,7 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
       fs.appendFileSync(path.join(fx.dir, ROLE), '\n// altered\n'); // the checkout is altered, the real dev is not
       const d = decoy(fx);
       const r = run(fx, 'pr-handles-issue.js', ['9'], handled, { env: envFor(d) });
-      expect(r.status).toBe(1);
+      expect(r.status).toBe(3);
       expect(oneJsonLine(r).error).toMatch(NOT_THE_CODE);
     });
 
@@ -1308,6 +1400,208 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
       const r = run(fx, 'push-fix-branch.js', ['fix/issue-6', '9'], TRUSTED_9);
       expect(r.status).toBe(2);
       expect(r.stderr).toMatch(NOT_THE_CODE);
+      expect(exists(fx, 'refs/heads/fix/issue-6')).toBe(false);
+    });
+  });
+
+  describe('guard-checkout.js: origin must be the real repository (review of PR #800 head 411555b9, round 6, finding 5)', () => {
+    const { assertExpectedRemote, urlIsExpected, EXPECTED_REPO } = require('../../rigs/ensemble-issues/bin/guard-checkout');
+    const GOOD = [
+      'https://github.com/Sunstone-Partners/ensemble', 'https://github.com/Sunstone-Partners/ensemble.git', 'https://github.com/Sunstone-Partners/ensemble/',
+      'git@github.com:Sunstone-Partners/ensemble.git', 'git@github.com:Sunstone-Partners/ensemble', 'ssh://git@github.com/Sunstone-Partners/ensemble.git',
+    ];
+    const BAD = [
+      ['a fork', 'https://github.com/someone/ensemble.git'],
+      ['a similarly named repository', 'https://github.com/Sunstone-Partners/ensemble-fork.git'],
+      ['a similarly named owner', 'https://github.com/Sunstone-Partners-evil/ensemble.git'],
+      ['a lookalike host', 'https://github.com.evil.example/Sunstone-Partners/ensemble.git'],
+      ['the right path on another host', 'https://gitlab.com/Sunstone-Partners/ensemble.git'],
+      ['a trailing path', 'https://github.com/Sunstone-Partners/ensemble.git/../x'],
+      ['a URL that carries credentials', 'https://user:token@github.com/Sunstone-Partners/ensemble.git'],
+      ['another case', 'https://github.com/sunstone-partners/ensemble.git'],
+      ['plain http', 'http://github.com/Sunstone-Partners/ensemble.git'],
+      ['a local path', '/var/repos/ensemble.git'],
+      ['a file URL', 'file:///var/repos/ensemble.git'],
+      ['the empty string', ''],
+    ];
+    test.each(GOOD)('%s is the expected repository', (u) => expect(urlIsExpected(u)).toBe(true));
+    test.each(BAD)('%s is refused: %s', (_n, u) => expect(urlIsExpected(u)).toBe(false));
+    test('the expected repository is a constant of the script, not read from argv, the environment or git config', () => {
+      expect(EXPECTED_REPO).toBe('Sunstone-Partners/ensemble');
+      const src = fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/bin/guard-checkout.js'), 'utf8');
+      expect(src).toMatch(/const EXPECTED_REPO = 'Sunstone-Partners\/ensemble';/);
+      const body = src.slice(src.indexOf('function urlIsExpected'), src.indexOf('/** Fetches the remote'));
+      expect(body).not.toMatch(/process\.env|process\.argv/);
+    });
+
+    const withOrigin = (url, setup = () => {}) => {
+      const fx = fixture({ keepRemoteCheck: true });
+      git(fx.dir, 'remote', 'set-url', 'origin', url);
+      setup(fx);
+      return fx;
+    };
+    const pushFetch = (fx) => ({ fetch: sh(fx.dir, 'remote', 'get-url', '--all', 'origin').stdout, push: sh(fx.dir, 'remote', 'get-url', '--push', '--all', 'origin').stdout });
+
+    test.each(GOOD)('assertExpectedRemote accepts origin = %s', (u) => {
+      const fx = withOrigin(u);
+      expect(() => assertExpectedRemote(fx.dir)).not.toThrow();
+    });
+    test('...and an insteadOf that only swaps the https spelling for the ssh one is the same repository, so it passes', () => {
+      const fx = withOrigin('https://github.com/Sunstone-Partners/ensemble.git', (f) => git(f.dir, 'config', 'url.git@github.com:.insteadOf', 'https://github.com/'));
+      expect(pushFetch(fx).fetch.trim()).toBe('git@github.com:Sunstone-Partners/ensemble.git');
+      expect(() => assertExpectedRemote(fx.dir)).not.toThrow();
+    });
+    test.each(BAD.slice(0, -1))('assertExpectedRemote refuses origin = %s', (_n, u) => {
+      const fx = withOrigin(u);
+      expect(() => assertExpectedRemote(fx.dir)).toThrow(/is not exactly Sunstone-Partners\/ensemble on github\.com/);
+    });
+    test('refuses a second push URL (the fetch URL is right, a push also goes to a fork)', () => {
+      const fx = withOrigin('https://github.com/Sunstone-Partners/ensemble.git', (f) => {
+        git(f.dir, 'remote', 'set-url', '--add', '--push', 'origin', 'https://github.com/Sunstone-Partners/ensemble.git');
+        git(f.dir, 'remote', 'set-url', '--add', '--push', 'origin', 'https://github.com/someone/ensemble.git');
+      });
+      expect(pushFetch(fx).push.trim().split('\n')).toHaveLength(2);
+      expect(() => assertExpectedRemote(fx.dir)).toThrow(/is not exactly/);
+    });
+    test('refuses a push URL that differs from the fetch URL (a fork to push to)', () => {
+      const fx = withOrigin('https://github.com/Sunstone-Partners/ensemble.git', (f) => git(f.dir, 'remote', 'set-url', '--push', 'origin', 'https://github.com/someone/ensemble.git'));
+      expect(() => assertExpectedRemote(fx.dir)).toThrow(/is not exactly/);
+    });
+    test('refuses a second fetch URL', () => {
+      const fx = withOrigin('https://github.com/Sunstone-Partners/ensemble.git', (f) => git(f.dir, 'remote', 'set-url', '--add', 'origin', 'https://github.com/someone/ensemble.git'));
+      expect(() => assertExpectedRemote(fx.dir)).toThrow(/is not exactly/);
+    });
+    test.each([
+      ['insteadOf', 'url.https://github.com/someone/.insteadOf'],
+      ['pushInsteadOf', 'url.https://github.com/someone/.pushInsteadOf'],
+    ])('refuses an %s rewrite that leads away from the repository', (kind, key) => {
+      const fx = withOrigin('https://github.com/Sunstone-Partners/ensemble.git', (f) => git(f.dir, 'config', key, 'https://github.com/Sunstone-Partners/'));
+      // the rewrite turns .../Sunstone-Partners/ensemble.git into .../someone/ensemble.git
+      expect(pushFetch(fx)[kind === 'insteadOf' ? 'fetch' : 'push']).toMatch(/someone/);
+      expect(() => assertExpectedRemote(fx.dir)).toThrow(/is not exactly/);
+    });
+    test('refuses an insteadOf that points the right URL at a local bare repository', () => {
+      const fx = withOrigin('https://github.com/Sunstone-Partners/ensemble.git', (f) => git(f.dir, 'config', `url.${f.origin}/.insteadOf`, 'https://github.com/Sunstone-Partners/ensemble.git'));
+      expect(() => assertExpectedRemote(fx.dir)).toThrow(/is not exactly/);
+    });
+    test('refuses a configured URL that is not the repository even when a rewrite makes the resolved one look right', () => {
+      const fx = withOrigin('https://github.com/someone/ensemble.git', (f) => git(f.dir, 'config', 'url.https://github.com/Sunstone-Partners/ensemble.git.insteadOf', 'https://github.com/someone/ensemble.git'));
+      expect(pushFetch(fx).fetch.trim()).toBe('https://github.com/Sunstone-Partners/ensemble.git');
+      expect(() => assertExpectedRemote(fx.dir)).toThrow(/is not exactly/);
+    });
+    test('a remote with no URL, or no origin at all, is refused', () => {
+      const fx = fixture({ keepRemoteCheck: true });
+      git(fx.dir, 'remote', 'remove', 'origin');
+      expect(() => assertExpectedRemote(fx.dir)).toThrow();
+    });
+    test('the error names the offending URL with credentials masked, and says to report, not to work around', () => {
+      const fx = withOrigin('https://user:secret@github.com/someone/ensemble.git');
+      let message = '';
+      try { assertExpectedRemote(fx.dir); } catch (err) { message = err.message; }
+      expect(message).toMatch(/report it instead of working around it/);
+      expect(message).not.toMatch(/secret/);
+    });
+
+    // the whole path, as the seat runs it: the unmodified script, a checkout whose origin is a local bare repository that
+    // holds a matching (here: identical) rigs/ensemble-issues tree on its dev. Before this check every command accepted it.
+    describe.each([['pr-handles-issue.js', ['9']], ['trust-check.js', ['9']]])('%s with the unmodified guard', (script, args) => {
+      test('refuses a local-path origin (could not tell, nothing is fetched)', () => {
+        const fx = fixture({ keepRemoteCheck: true });
+        const r = run(fx, script, args, TRUSTED_9);
+        expect(r.status).not.toBe(0);
+        const out = oneJsonLine(r);
+        expect(JSON.stringify(out)).toMatch(/is not exactly Sunstone-Partners\/ensemble/);
+        expect(sh(fx.dir, 'rev-parse', '--verify', '--quiet', 'refs/ensemble-issues/trusted-dev').status).not.toBe(0); // no fetch happened
+      });
+      test('refuses a fork URL', () => {
+        const fx = withOrigin('https://github.com/someone/ensemble.git');
+        expect(JSON.stringify(oneJsonLine(run(fx, script, args, TRUSTED_9)))).toMatch(/is not exactly/);
+      });
+    });
+    test('push-fix-branch.js refuses a local-path origin and pushes nothing', () => {
+      const fx = fixture({ keepRemoteCheck: true });
+      git(fx.dir, 'switch', '-q', '-c', 'fix/issue-1');
+      fs.appendFileSync(path.join(fx.dir, 'docs/readme.md'), '\nx\n');
+      git(fx.dir, 'add', '-A');
+      git(fx.dir, 'commit', '-q', '-m', 'x');
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-1', '9'], TRUSTED_9);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toMatch(/is not exactly Sunstone-Partners\/ensemble/);
+      expect(sh(fx.origin, 'rev-parse', '--verify', '--quiet', 'refs/heads/fix/issue-1').status).not.toBe(0);
+    });
+  });
+
+  describe('push-fix-branch.js: a branch older than dev (review of PR #800 head 411555b9, round 6, finding 2)', () => {
+    const ROLE = 'rigs/ensemble-issues/agents/poller/guidance/role.md';
+    const AGENT = 'rigs/ensemble-issues/agents/poller/agent.yaml';
+    const exists = (fx, ref) => sh(fx.origin, 'rev-parse', '--verify', '--quiet', ref).status === 0;
+    const commitOn = (fx, change) => {
+      change(fx.dir);
+      git(fx.dir, 'add', '-Af');
+      git(fx.dir, 'commit', '-q', '-m', 'change');
+    };
+    const append = (rel, text = '\n# changed\n') => (dir) => fs.appendFileSync(path.join(dir, rel), text);
+    // a fix branch cut from dev with one change, then dev moves on: a later change to a guard file lands on dev and on the remote
+    const staleBranch = (fx, name, branchChange) => {
+      git(fx.dir, 'switch', '-q', '-c', name);
+      commitOn(fx, branchChange);
+      git(fx.dir, 'switch', '-q', 'dev');
+      commitOn(fx, append(ROLE, '\n# a later reviewed change to the role, merged to dev while the fix was running\n'));
+      git(fx.dir, 'push', '-q', 'origin', 'dev');
+      git(fx.dir, 'switch', '-q', name);
+    };
+
+    test('baseline: a branch cut from the current dev is pushed', () => {
+      const fx = fixture();
+      git(fx.dir, 'switch', '-q', '-c', 'fix/issue-1');
+      commitOn(fx, append('docs/readme.md'));
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-1', '9'], TRUSTED_9);
+      expect(r.status).toBe(0);
+      expect(exists(fx, 'refs/heads/fix/issue-1')).toBe(true);
+    });
+    test('a branch cut BEFORE dev changed a guard file is still pushed: it is stale, not modified', () => {
+      const fx = fixture();
+      staleBranch(fx, 'fix/issue-2', append('docs/readme.md'));
+      // the checkout on disk is the old code, the remote dev has a newer role.md: the old check refused this on every push
+      expect(git(fx.dir, 'show', 'dev:' + ROLE)).not.toBe(git(fx.dir, 'show', 'fix/issue-2:' + ROLE));
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-2', '9'], TRUSTED_9);
+      expect(r.status).toBe(0);
+      expect(git(fx.origin, 'rev-parse', 'refs/heads/fix/issue-2')).toBe(git(fx.dir, 'rev-parse', 'fix/issue-2'));
+    });
+    test('a branch that edits a guard file is refused, whether or not dev has moved', () => {
+      const fresh = fixture();
+      git(fresh.dir, 'switch', '-q', '-c', 'fix/issue-3');
+      commitOn(fresh, append(AGENT));
+      const r1 = run(fresh, 'push-fix-branch.js', ['fix/issue-3', '9'], TRUSTED_9);
+      expect(r1.status).toBe(2);
+      expect(exists(fresh, 'refs/heads/fix/issue-3')).toBe(false);
+    });
+    test('a branch whose base is stale AND that edits a guard file is refused, and nothing is pushed', () => {
+      const fx = fixture();
+      staleBranch(fx, 'fix/issue-4', append(AGENT));
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-4', '9'], TRUSTED_9);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toMatch(/not the code fix\/issue-4 was cut from|changes a protected path/);
+      expect(exists(fx, 'refs/heads/fix/issue-4')).toBe(false);
+    });
+    test('a stale branch with an uncommitted edit to a guard on disk is refused, and the message says what to do', () => {
+      const fx = fixture();
+      staleBranch(fx, 'fix/issue-5', append('docs/readme.md'));
+      fs.appendFileSync(path.join(fx.dir, AGENT), '\n# tampered on disk\n');
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-5', '9'], TRUSTED_9);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toMatch(/is not the code fix\/issue-5 was cut from/);
+      expect(r.stderr).toMatch(/restart this fix from a fresh branch cut from the current dev/);
+      expect(exists(fx, 'refs/heads/fix/issue-5')).toBe(false);
+    });
+    test('a stale branch whose guards on disk differ from its own base (not from dev) is refused: the base, not the branch tip, is the reference', () => {
+      const fx = fixture();
+      staleBranch(fx, 'fix/issue-6', append('docs/readme.md'));
+      // replace the old role.md on disk with the NEW one from dev: it is reviewed code, but it is not what this branch was cut from
+      fs.writeFileSync(path.join(fx.dir, ROLE), git(fx.dir, 'show', 'dev:' + ROLE) + '\n');
+      expect(sh(fx.dir, 'diff', '--quiet', '--', ROLE).status).toBe(1);
+      const r = run(fx, 'push-fix-branch.js', ['fix/issue-6', '9'], TRUSTED_9);
+      expect(r.status).toBe(2);
       expect(exists(fx, 'refs/heads/fix/issue-6')).toBe(false);
     });
   });

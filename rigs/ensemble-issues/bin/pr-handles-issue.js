@@ -5,12 +5,22 @@
  *
  *   node rigs/ensemble-issues/bin/pr-handles-issue.js <issue-number>
  *
- * Prints one JSON line {issue, handled, pr} and exits 0 when handled, 1 when not or on any error (fail closed: an
- * error means "not handled", so the issue is retried rather than skipped). A PR counts only if all of these hold:
- * it is open or merged; it is not from a fork (isCrossRepository false); its base is `dev`; its author has admin,
- * maintain or write permission, or is the account `gh` runs as; and its body has a closing reference to this exact
- * issue (a GitHub closing keyword such as Fixes, Closes or Resolves, then #N). The closing-reference match runs here, in code. PR titles and bodies are
- * written by anyone, so they are never printed: the seat sees only the numbers this script chooses to print.
+ * Prints one JSON line and has THREE outcomes, because "no PR" and "could not find out" are different facts and the
+ * caller must act differently on each (review of PR #800, round 6, finding 1):
+ *
+ *   exit 0  handled      {issue, handled: true,  pr: <number>}
+ *   exit 1  not handled  {issue, handled: false, pr: null}        every PR was read and none counts
+ *   exit 3  could not tell {issue, handled: null, pr: null, error: "<fixed text>"}   rate limit, network, a 5xx, an
+ *           answer of the wrong shape, a refused guard check or a bad argument. The caller STOPS this cycle and tries
+ *           again next cycle; it never opens a run on exit 3. (An earlier version printed handled:false for an error, so a
+ *           GitHub outage looked like "nobody has a PR" and a second fix run was opened for an issue that had one.)
+ *
+ * A PR counts only if all of these hold: it is open or merged; it is not from a fork (the head repository is this
+ * repository); its base is `dev`; its author has admin, maintain or write permission, or is the account `gh` runs as; and
+ * its body has a closing reference to this exact issue (a GitHub closing keyword such as Fixes, Closes or Resolves, then
+ * #N). The closing-reference match runs here, in code. PR titles and bodies are written by anyone, so they are never
+ * printed, and neither is any text GitHub sends back: the seat sees only the numbers and the fixed sentences in this file.
+ * Every pull request that targets `dev` is read, page by page, so an old handling PR is found however many newer ones exist.
  */
 const { execFileSync } = require('node:child_process');
 const { assertGuardCheckout } = require('./guard-checkout');
@@ -33,19 +43,63 @@ function handledBy({ prs, number, permissions, self }) {
   return hit ? hit.number : null;
 }
 
-const gh = (args) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+/** The one error this script raises for "I could not find out"; its message is fixed text, never GitHub's. */
+class CouldNotTell extends Error {}
 
+/** `gh` failed. Only a 404 from the permission lookup is an answer (see permissionOf); everything else is "could not tell". */
+const gh = (args) => {
+  try {
+    return execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (err) {
+    const notFound = /HTTP 404/.test(String(err && err.stderr));
+    throw Object.assign(new CouldNotTell('GitHub could not be reached or refused the request (rate limit, network or server error); try again next cycle'), { notFound });
+  }
+};
+
+const parse = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new CouldNotTell('GitHub sent an answer this check cannot read; try again next cycle');
+  }
+};
+
+/** The permission of `login`. A 404 means the account has no standing (a deleted user, no access): that is "none". Any other failure is not an answer. */
 function permissionOf(repo, login) {
   try {
-    return gh(['api', `repos/${repo}/collaborators/${login}/permission`, '--jq', '.permission']).trim();
-  } catch {
-    return 'none';
+    return gh(['api', `repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`, '--jq', '.permission']).trim();
+  } catch (err) {
+    if (err.notFound) return 'none';
+    throw err;
   }
 }
 
+/** A REST pull request as handledBy reads it; throws CouldNotTell for anything that is not one. */
+function shape(p, repo) {
+  if (!p || typeof p !== 'object' || !Number.isInteger(p.number) || typeof p.state !== 'string' || !p.base || typeof p.base.ref !== 'string') {
+    throw new CouldNotTell('GitHub sent a pull request list of an unexpected shape; try again next cycle');
+  }
+  const head = p.head && p.head.repo && typeof p.head.repo.full_name === 'string' ? p.head.repo.full_name : null;
+  return {
+    number: p.number,
+    state: p.merged_at ? 'MERGED' : p.state.toUpperCase(),
+    isCrossRepository: head === null || head.toLowerCase() !== repo.toLowerCase(), // a deleted fork has no head repository: not this repository
+    baseRefName: p.base.ref,
+    author: p.user && typeof p.user.login === 'string' ? { login: p.user.login } : null,
+    body: typeof p.body === 'string' ? p.body : '',
+  };
+}
+
+/** Every pull request that targets BASE, all pages (no cap on the count: a cap hides the oldest PR, which is the one most likely to be the handling one). */
+function listPulls(repo) {
+  const pages = parse(gh(['api', '--paginate', '--slurp', `repos/${repo}/pulls?state=all&base=${BASE}&per_page=100`]));
+  if (!Array.isArray(pages)) throw new CouldNotTell('GitHub sent a pull request list of an unexpected shape; try again next cycle');
+  return pages.flat().map((p) => shape(p, repo));
+}
+
+/** The PR number that handles the issue, or null when every PR was read and none does. Throws CouldNotTell when it could not read them. */
 function check(number, repo) {
-  const prs = JSON.parse(gh(['pr', 'list', '--repo', repo, '--state', 'all', '--base', BASE, '--limit', '1000',
-    '--json', 'number,state,isCrossRepository,baseRefName,author,body']));
+  const prs = listPulls(repo);
   const self = gh(['api', 'user', '--jq', '.login']).trim();
   const permissions = {};
   // Only look up authors of PRs that could count, so a stranger's PRs cost no API call.
@@ -56,25 +110,29 @@ function check(number, repo) {
   return handledBy({ prs, number, permissions, self });
 }
 
+const EXIT = { handled: 0, notHandled: 1, couldNotTell: 3 };
+
 if (require.main === module) {
   const number = Number(process.argv[2]);
   const repo = REPO;
-  let pr;
-  let guard = null; // only this script's own fixed text is ever printed, never text from GitHub
+  const say = (obj, code) => {
+    console.log(JSON.stringify({ issue: number, ...obj }));
+    process.exit(code);
+  };
   try {
-    if (!Number.isInteger(number) || number < 1 || !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('usage: pr-handles-issue.js <issue-number>');
+    if (!Number.isInteger(number) || number < 1) throw new CouldNotTell('usage: pr-handles-issue.js <issue-number>');
     try {
       assertGuardCheckout({ requireDev: true });
     } catch (err) {
-      guard = String(err.message).split('\n')[0];
-      throw err;
+      // the guard's own sentence (this repository's text, never GitHub's); the seat reports it instead of working around it
+      throw new CouldNotTell(String(err.message).split('\n')[0]);
     }
-    pr = check(number, repo);
-  } catch {
-    pr = null;
+    const pr = check(number, repo);
+    if (pr === null) say({ handled: false, pr: null }, EXIT.notHandled);
+    say({ handled: true, pr }, EXIT.handled);
+  } catch (err) {
+    say({ handled: null, pr: null, error: err instanceof CouldNotTell ? err.message : 'the check failed; try again next cycle' }, EXIT.couldNotTell);
   }
-  console.log(JSON.stringify({ issue: number, handled: pr !== null, pr, ...(guard ? { error: guard } : {}) }));
-  process.exit(pr !== null ? 0 : 1);
 }
 
-module.exports = { handledBy, closes };
+module.exports = { handledBy, closes, shape, check, CouldNotTell, EXIT };

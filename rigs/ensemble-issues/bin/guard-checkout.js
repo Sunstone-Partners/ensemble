@@ -26,6 +26,18 @@
  * What bounds the rest is outside this repository and is the operator's decision: see "What this rig cannot enforce" in
  * docs/rigs/ensemble-issues.md.
  *
+ * The anchor is only an anchor if `origin` is the real repository. Review of PR #800 head 411555b9 (round 6, finding 5): a
+ * checkout whose `origin` is a fork, or a local bare repository, supplies its own `dev` with a matching, altered
+ * rigs/ensemble-issues tree, and every check here then accepts it. So before anything is fetched, assertExpectedRemote()
+ * requires that every URL `origin` fetches from and pushes to is exactly Sunstone-Partners/ensemble on github.com (https,
+ * or ssh as git@github.com), read with `git config` and `git remote get-url --all` so an `insteadOf` rewrite is seen. The
+ * expected repository is a constant in this file: not an argument, not an environment variable, not configuration.
+ *
+ * A fix branch may be older than `dev`. assertPushable() therefore compares the guard code on disk with the code at the
+ * commit the branch was cut from (its merge base with the trusted `dev`, which is reviewed code on `dev`'s own history), not with
+ * the tip of `dev`: a later change to the guards on `dev` no longer makes every push from an older branch fail (round 6, finding 2).
+ * A branch that changes a guard file is still refused, because its changes since that base must touch no protected path.
+ *
  * The repository checked is the one this file is in, never the working directory's: git runs with `-C <repository>`, with
  * `--no-replace-objects`, and without any GIT_* variable that names a repository, an index, a work tree or configuration
  * (GIT_DIR, GIT_CONFIG_COUNT and the like would point every call below at another repository, whose `dev` could be made
@@ -40,6 +52,11 @@ const DIR = 'rigs/ensemble-issues';
 const REMOTE = 'origin';
 const TRUSTED_BRANCH = 'dev';
 const TRUSTED_REF = 'refs/ensemble-issues/trusted-dev';
+// The one repository `origin` may be. A constant on purpose: nothing the seat can set (argv, environment, git config) changes it.
+const EXPECTED_REPO = 'Sunstone-Partners/ensemble';
+// Tests copy this file into a scratch repository whose `origin` is a local path and set this to false in the COPY. The
+// copy is then compared with that scratch repository's own `dev`, so nothing here lets the real file skip the check.
+const CHECK_REMOTE_URL = true;
 
 /**
  * Paths a fix branch must never change, because a change there changes what runs with the repository's credentials or
@@ -49,8 +66,8 @@ const TRUSTED_REF = 'refs/ensemble-issues/trusted-dev';
  * tests are NOT here: a fix needs them (every changed package needs a version bump), and CI runs them on the branch.
  */
 const PROTECTED = {
-  dirs: ['rigs/ensemble-issues', '.github', '.claude', '.husky', '.githooks'],
-  files: ['.mcp.json', '.npmrc', '.gitmodules', '.gitattributes', '.gitleaks.toml', '.reviewdog.yml', '.ensemble/local-ci.yaml'],
+  dirs: ['rigs/ensemble-issues', '.github', '.claude', '.husky', '.githooks', '.ensemble'],
+  files: ['.mcp.json', '.npmrc', '.gitmodules', '.gitattributes', '.gitleaks.toml', '.reviewdog.yml'],
 };
 
 /** True when `file` (a repository-relative path as git prints it) is, or is under, a protected path. */
@@ -67,8 +84,46 @@ const git = (args, input) => execFileSync('git', ['--no-replace-objects', '-C', 
   encoding: 'utf8', input, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'], env: gitEnv(),
 });
 
+/** The https and ssh spellings of EXPECTED_REPO; nothing else (no user or token in the URL, no other host, no path, no other name). */
+function urlIsExpected(url) {
+  const repo = EXPECTED_REPO.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`^(?:https://github\\.com/${repo}|git@github\\.com:${repo}|ssh://git@github\\.com/${repo})(?:\\.git)?/?$`).test(String(url));
+}
+
+/**
+ * Throws unless `origin` fetches from, and pushes to, exactly one URL each, and every one of them is EXPECTED_REPO. Four
+ * lists are read: the URLs as configured (`remote.origin.url`, `remote.origin.pushurl`) and the URLs git will use after
+ * `url.<base>.insteadOf` and `pushInsteadOf` rewrites (`git remote get-url --all`, with and without `--push`). The
+ * configured and the resolved URLs must each be the expected repository, so a rewrite can neither lead away from it nor
+ * be what makes a wrong URL look right. (A rewrite from the https spelling to the ssh spelling is the same repository and passes.)
+ */
+function assertExpectedRemote(root = ROOT) {
+  if (!CHECK_REMOTE_URL) return;
+  const lines = (args, allowEmpty = false) => {
+    let out;
+    try {
+      out = execFileSync('git', ['--no-replace-objects', '-C', root, ...args], { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'], env: gitEnv() });
+    } catch (err) {
+      if (allowEmpty && err.status === 1) return []; // `git config --get-all` exits 1 for "no such key"
+      throw new Error(`cannot read the URLs of ${REMOTE}: ${String(err.message).split('\n')[0]}`, { cause: err });
+    }
+    return out.split('\n').filter(Boolean);
+  };
+  const configured = lines(['config', '--get-all', `remote.${REMOTE}.url`], true);
+  const configuredPush = lines(['config', '--get-all', `remote.${REMOTE}.pushurl`], true);
+  const fetchUrls = lines(['remote', 'get-url', '--all', REMOTE]);
+  const pushUrls = lines(['remote', 'get-url', '--push', '--all', REMOTE]);
+  const all = [...configured, ...configuredPush, ...fetchUrls, ...pushUrls];
+  const bad = all.filter((u) => !urlIsExpected(u));
+  if (configured.length !== 1 || fetchUrls.length !== 1 || pushUrls.length !== 1 || configuredPush.length > 1 || bad.length) {
+    const shown = (bad.length ? bad : all).slice(0, 3).map((u) => JSON.stringify(u.replace(/\/\/[^/@]*@/, '//***@').slice(0, 120))).join(', ');
+    throw new Error(`${REMOTE} is not exactly ${EXPECTED_REPO} on github.com (${shown || 'no URL'}); the guard scripts trust the \`dev\` they fetch from it, so they do not run against any other remote: report it instead of working around it`);
+  }
+}
+
 /** Fetches the remote `dev` into the private ref and returns its commit id. */
 function trustedCommit() {
+  assertExpectedRemote();
   git(['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--no-write-fetch-head', REMOTE, `+refs/heads/${TRUSTED_BRANCH}:${TRUSTED_REF}`]);
   return git(['rev-parse', '--verify', '--quiet', `${TRUSTED_REF}^{commit}`]).trim();
 }
@@ -104,7 +159,7 @@ function diskFiles() {
 }
 
 /** Throws unless the code under DIR on disk is exactly the code in the trusted tree. */
-function assertSameAsTrusted(commit) {
+function assertSameAsTrusted(commit, what = `the code on ${REMOTE}/${TRUSTED_BRANCH}`, advice = 'the guard scripts do not run from a modified or out-of-date checkout, so report it instead of working around it') {
   const trusted = trustedFiles(commit);
   const onDisk = diskFiles();
   const oids = onDisk.length ? git(['hash-object', '--no-filters', '--stdin-paths'], `${onDisk.map((f) => path.join(ROOT, f)).join('\n')}\n`).trim().split('\n') : [];
@@ -114,7 +169,7 @@ function assertSameAsTrusted(commit) {
   for (const f of actual.keys()) if (!trusted.has(f)) differs.push(f);
   if (differs.length) {
     const shown = differs.slice(0, 5).join(', ') + (differs.length > 5 ? `, and ${differs.length - 5} more` : '');
-    throw new Error(`${DIR} is not the code on ${REMOTE}/${TRUSTED_BRANCH} (${shown}); the guard scripts do not run from a modified or out-of-date checkout, so report it instead of working around it`);
+    throw new Error(`${DIR} is not ${what} (${shown}); ${advice}`);
   }
 }
 
@@ -140,11 +195,17 @@ function assertGuardCheckout({ requireDev = false } = {}) {
 }
 
 /**
- * For push-fix-branch.js. Throws unless the guard code is the trusted code and the branch changes no protected path;
- * returns the commit id of the branch that was checked, which is the one to push.
+ * For push-fix-branch.js. Throws unless the guard code on disk is the code this branch was cut from and the branch changes
+ * no protected path; returns the commit id of the branch that was checked, which is the one to push.
+ *
+ * "Cut from" is the merge base of the branch tip and the trusted `dev`: a commit on `dev`'s own history, so the code in it
+ * was reviewed and merged. If `dev` has not touched the guards since, that code is the same as the tip of `dev`'s, which is
+ * what an up-to-date branch compared with before. If `dev` HAS changed them since, the branch is stale, not tampered with,
+ * and it is allowed. A branch that edits a guard file fails the protected-path test below whatever its base is, and so does a
+ * disk copy that was edited (it no longer equals the base's copy), so a stale base cannot launder a modified guard.
  */
 function assertPushable(branch) {
-  const trusted = assertGuardCheckout();
+  const trusted = trustedCommit();
   const tip = git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`]).trim();
   let base;
   try {
@@ -152,6 +213,8 @@ function assertPushable(branch) {
   } catch {
     throw new Error(`${branch} shares no history with ${REMOTE}/${TRUSTED_BRANCH}`);
   }
+  assertSameAsTrusted(base, `the code ${branch} was cut from (${base.slice(0, 12)}, on ${REMOTE}/${TRUSTED_BRANCH})`,
+    'the guard scripts do not run from a modified checkout; restart this fix from a fresh branch cut from the current dev (git checkout -B dev origin/dev, then start the fix again), or report it');
   const names = git(['diff-tree', '-r', '--name-only', '-z', '--no-renames', '--no-ext-diff', base, tip]).split('\0').filter(Boolean);
   const touched = names.filter(isProtected);
   if (touched.length) {
@@ -161,4 +224,4 @@ function assertPushable(branch) {
   return tip;
 }
 
-module.exports = { assertGuardCheckout, assertPushable, isProtected, gitEnv, PROTECTED, ROOT, DIR, TRUSTED_REF };
+module.exports = { assertGuardCheckout, assertPushable, assertExpectedRemote, urlIsExpected, isProtected, gitEnv, PROTECTED, ROOT, DIR, TRUSTED_REF, EXPECTED_REPO };
