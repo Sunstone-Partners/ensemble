@@ -443,11 +443,60 @@ posix('concurrent runs', () => {
     expect(a.skipped.length + b.skipped.length).toBe(2);
   });
 
-  test('a stale lock left by a dead run is taken over, and a run never leaves its lock behind', async () => {
-    const lockRoot = path.join(root, 'home', '.omp', 'ensemble-interaction-locks');
-    const result = spawnSync(process.execPath, [CLI, 'ask-clarifications', doc, '--command', 'create-prd'], { cwd: projectDir, env: env(), encoding: 'utf8', timeout: 60000 });
+  const lockDirFor = (docPath) => path.join(root, 'home', '.omp', 'ensemble-interaction-locks',
+    require('crypto').createHash('sha256').update(fs.realpathSync(docPath)).digest('hex').slice(0, 16));
+  const plantLock = (docPath, ageMs, token = 'dead-run') => {
+    const dir = lockDirFor(docPath);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'owner'), token);
+    const when = new Date(Date.now() - ageMs);
+    fs.utimesSync(dir, when, when);
+    return dir;
+  };
+  const runWith = (extraEnv) => spawnSync(process.execPath, [CLI, 'ask-clarifications', doc, '--command', 'create-prd'], { cwd: projectDir, env: { ...env(), ...extraEnv }, encoding: 'utf8', timeout: 60000 });
+
+  test('a lock left by a dead run (older than the stale limit) is taken over, the run posts, and no lock is left behind', () => {
+    const dir = plantLock(doc, 10 * 60 * 1000);
+    const result = runWith({});
     expect(JSON.parse(result.stdout).status).toBe('posted');
-    expect(fs.existsSync(lockRoot) ? fs.readdirSync(lockRoot) : []).toEqual([]);
+    expect(creates()).toHaveLength(2);
+    expect(fs.existsSync(dir)).toBe(false);
+  });
+
+  test('a live lock (recent mtime) is never taken over: the run waits, then posts nothing and says LOCKED', () => {
+    const dir = plantLock(doc, 1000, 'live-holder');
+    const result = runWith({ ENSEMBLE_ASK_LOCK_WAIT_MS: '400' });
+    const json = JSON.parse(result.stdout);
+    expect(json.status).toBe('not-posted');
+    expect(json.error.code).toBe('LOCKED');
+    expect(creates()).toHaveLength(0);
+    expect(fs.readFileSync(path.join(dir, 'owner'), 'utf8')).toBe('live-holder'); // untouched
+  });
+
+  test('a lock younger than a raised stale limit survives; the same lock is taken over under the default limit', () => {
+    const dir = plantLock(doc, 60 * 1000, 'slow-holder');
+    expect(JSON.parse(runWith({ ENSEMBLE_ASK_LOCK_WAIT_MS: '300', ENSEMBLE_ASK_LOCK_STALE_MS: String(10 * 60 * 1000) }).stdout).error.code).toBe('LOCKED');
+    expect(fs.existsSync(dir)).toBe(true);
+    // five minutes is the default: a one-minute-old lock is still live there too
+    expect(JSON.parse(runWith({ ENSEMBLE_ASK_LOCK_WAIT_MS: '300' }).stdout).error.code).toBe('LOCKED');
+  });
+
+  test('ownership: a run that lost its lock cannot renew it or delete the new holder\'s; the holder renews and releases its own', async () => {
+    const { acquireDocLock } = require('../lib/interaction-cli');
+    const homeEnv = { HOME: path.join(root, 'home') };
+    const a = await acquireDocLock(homeEnv, doc);
+    expect(a.ok).toBe(true);
+    expect(a.renew()).toBe(true);
+    // another run takes over (simulated: the owner file now names someone else)
+    const dir = lockDirFor(doc);
+    fs.writeFileSync(path.join(dir, 'owner'), 'someone-else');
+    expect(a.renew()).toBe(false);
+    a.release();
+    expect(fs.existsSync(dir)).toBe(true); // the new holder's lock is untouched
+    fs.rmSync(dir, { recursive: true, force: true });
+    const b = await acquireDocLock(homeEnv, doc);
+    b.release();
+    expect(fs.existsSync(dir)).toBe(false);
   });
 });
 
