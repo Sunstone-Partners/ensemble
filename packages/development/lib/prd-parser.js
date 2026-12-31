@@ -75,6 +75,9 @@ function makeFenceTracker() {
   return track;
 }
 
+/** A heading that opens a part of the PRD that is not requirements; it ends the REQ section before it (see scanOnce). */
+const NON_REQ_SECTION_RE = /^#{1,6}\s+(?:\d+(?:\.\d+)*[.)]?\s+)?(?:out[ -]of[ -]scope|non[- ]?goals?|not in scope|appendix|appendices|glossary|references?|open questions?|risks?|assumptions?|dependenc(?:y|ies)|timeline|milestones?|release plan|change ?log|revision history|stakeholders?)\b/i;
+
 const BLOCKQUOTE_RE = /^ {0,3}>\s?/;
 const LIST_MARKER_RE = /^\s*(?:[-*+]|\d{1,9}[.)])\s+/;
 
@@ -151,8 +154,7 @@ function normalizeMoscowTag(raw) {
  * @param {string} prdMarkdown
  * @returns {Map<string, {id: string, title: string, level: number, priority: string|null, lines: Array<{text: string, fenced: boolean}>}>}
  */
-function scanPrd(prdMarkdown) {
-  const text = String(prdMarkdown || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+function scanOnce(text, ignored) {
   const sections = new Map();
   const inFence = makeFenceTracker();
   let unclosedFenceLine = null; // 1-based line of a fence that opens and never closes: it hides every later line
@@ -162,7 +164,8 @@ function scanPrd(prdMarkdown) {
   for (let n = 0; n < allLines.length; n++) {
     const line = allLines[n];
     const wasOpen = inFence.isOpen();
-    const fenced = inFence(line);
+    // A fence opener this scan was told is stray is plain text: it neither opens a fence nor hides what follows.
+    const fenced = ignored.has(n + 1) ? false : inFence(line);
     if (!wasOpen && fenced) unclosedFenceLine = n + 1; // overwritten by the next opener; kept only if the last one never closes
     const reqMatch = fenced ? null : line.match(REQ_RE);
     if (reqMatch) {
@@ -188,11 +191,13 @@ function scanPrd(prdMarkdown) {
       }
       current = section;
     } else if (!fenced && REQ_PRIORITY_SCOPE_END_RE.test(line)) {
-      // Any other heading ends the first heading's priority scope, and a heading ABOVE the section's level ends the
-      // section: lines under "## Out of scope" never become acceptance criteria of the REQ before it. A heading at the same level
-      // ("### Acceptance Criteria" after "### REQ-001") or deeper stays inside, as it did before.
+      // Any other heading ends the first heading's priority scope. It ends the SECTION only when it opens a part of the document that
+      // is not requirements (Out of scope, Appendix, Glossary, ...) at the section's level or above: lines under "## Out of scope"
+      // never become acceptance criteria of the REQ before it. Any other heading, deeper or not ("## Acceptance Criteria" after
+      // "### REQ-001"), stays inside the section, as before this change: reading too little silently skips the AC check, reading too
+      // much only adds a visible gap.
       priorityScope = null;
-      if (current && line.match(/^#+/)[0].length < current.level) current = null;
+      if (current && line.match(/^#+/)[0].length <= current.level && NON_REQ_SECTION_RE.test(line)) current = null;
     } else if (!fenced && priorityScope && !priorityScope.priority && !BLOCKQUOTE_RE.test(line)) {
       const priorityMatch = line.match(REQ_PRIORITY_LINE_RE);
       if (priorityMatch) priorityScope.priority = normalizeMoscowTag(priorityMatch[1]);
@@ -201,6 +206,27 @@ function scanPrd(prdMarkdown) {
   }
   sections.unclosedFenceLine = inFence.isOpen() ? unclosedFenceLine : null;
   return sections;
+}
+
+/**
+ * The one pass both public functions read. A fence that opens and never closes would hide every later REQ heading, so the gate
+ * would not see a later Must REQ at all: it is read as plain text instead (fail closed: at worst an example line is read as a
+ * REQ, which shows up as a gap; the alternative silently drops requirements) and its line is reported on `unclosedFenceLine`.
+ */
+function scanPrd(prdMarkdown) {
+  const text = String(prdMarkdown || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const ignored = new Set();
+  let first = null;
+  for (let pass = 0; pass < 20; pass++) {
+    const sections = scanOnce(text, ignored);
+    const stray = sections.unclosedFenceLine;
+    if (stray === null) { sections.unclosedFenceLine = first; return sections; }
+    if (first === null) first = stray;
+    ignored.add(stray);
+  }
+  const last = scanOnce(text, ignored);
+  last.unclosedFenceLine = first;
+  return last;
 }
 
 /** Facts about how the PRD scan read the text that a caller must surface rather than guess: today, a fence that never closes. */

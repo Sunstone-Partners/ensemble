@@ -81,7 +81,6 @@ function genDoc(seed) {
   let owner = null; // id whose section the next line belongs to
   let afterOther = false; // a non-REQ heading came since the last REQ heading: add no real criteria here
   let acCounter = 0;
-  let unclosed = false;
   let phantom = 0;
   const phantomIds = [];
   const preambleIds = [];
@@ -137,6 +136,7 @@ function genDoc(seed) {
     } else if (roll < 0.55) {
       const [open, close, prefix] = pick(FENCES);
       phantom += 1;
+      const startLen = lines.length; // where the fence opens, in case it is left unclosed
       lines.push(open);
       for (let j = 0; j < 1 + Math.floor(r() * 4); j++) {
         const body = pick(FENCED_BODY)(phantom);
@@ -144,7 +144,7 @@ function genDoc(seed) {
         if (m) phantomIds.push(m[0]);
         lines.push(`${prefix}${body}`);
       }
-      if (r() < 0.9) lines.push(close); else { unclosed = !prefix.trim().startsWith('>'); break; } // a quoted fence ends with the quote (the trailing blank line), so it hides nothing // an unclosed fence hides the rest of the text
+      if (r() < 0.9) lines.push(close); else { lines.length = startLen; break; } // never end inside a fence: an unclosed fence is read as plain text (its own tests below), not hidden // an unclosed fence hides the rest of the text
     } else if (roll < 0.62) {
       phantom += 1;
       const q = pick([`> - AC-7${phantom}-1: quoted`, `> **AC-7${phantom}-2**: quoted`, `| AC-7${phantom}-3 | in a table |`]);
@@ -172,7 +172,7 @@ function genDoc(seed) {
       heading(Number(owner.slice(-1))); // a repeated heading of the current id, or of an earlier one
     }
   }
-  return { md: `${lines.join('\n')}\n`, model, phantomIds, preambleIds, unclosed };
+  return { md: `${lines.join('\n')}\n`, model, phantomIds, preambleIds };
 }
 
 describe('PRD readers over generated documents (issue #827)', () => {
@@ -183,7 +183,7 @@ describe('PRD readers over generated documents (issue #827)', () => {
     let withRepeat = 0;
     let mustCount = 0;
     for (let seed = 1; seed <= DOCS; seed++) {
-      const { md, model, phantomIds, preambleIds, unclosed } = genDoc(seed);
+      const { md, model, phantomIds, preambleIds } = genDoc(seed);
       const fail = (msg) => { throw new Error(`seed ${seed}: ${msg}\n--- document ---\n${md}--- end ---`); };
       const ctx = extractPrdContext(md);
       const pr = extractReqPriorities(md);
@@ -219,8 +219,7 @@ describe('PRD readers over generated documents (issue #827)', () => {
         if (JSON.stringify(entry.acs.map((a) => a.id)) !== JSON.stringify(model.get(entry.req).acIds)) fail(`plan ${entry.req} acs ${entry.acs.map((a) => a.id)}`);
       }
       const noAc = mustIds.filter((id) => model.get(id).acIds.length === 0);
-      // One extra note when the document ends inside a fence that never closed (it says so instead of silently hiding the rest).
-      const expectedNotes = noAc.length + (unclosed ? 1 : 0);
+      const expectedNotes = noAc.length;
       if (plan.notes.length !== expectedNotes) fail(`plan notes ${plan.notes.length} != ${expectedNotes}`);
 
       // Line endings do not matter.

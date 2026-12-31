@@ -450,10 +450,17 @@ describe('fenced and quoted lines never name a criterion, a heading or a priorit
     expect(extractReqPriorities(md).map((r) => r.id)).toEqual(['REQ-001', 'REQ-002']);
   });
 
-  test('a fence never closed hides everything to the end of the text', () => {
-    const md = `${HEAD}\`\`\`\n- AC-001-9: example\n### REQ-009 (Must)\n- AC-009-1: example\n`;
-    expect(acs(md)).toEqual(['AC-001-1']);
-    expect(Object.keys(extractPrdContext(md).requirements)).toEqual(['REQ-001']);
+  test('a fence never closed is read as plain text, so it cannot hide a later Must REQ (PR #815 review round 6)', () => {
+    const md = '### REQ-001: A (Must)\n\n- **AC-001-1**: one\n\n```\n\n### REQ-002: B (Must)\n\n- **AC-002-1**: two\n\n### REQ-003: C (Must)\n\n- **AC-003-1**: three\n';
+    expect(extractReqPriorities(md)).toEqual([{ id: 'REQ-001', priority: 'Must' }, { id: 'REQ-002', priority: 'Must' }, { id: 'REQ-003', priority: 'Must' }]);
+    expect(Object.keys(extractPrdContext(md).requirements)).toEqual(['REQ-001', 'REQ-002', 'REQ-003']);
+    expect(require('../lib/prd-parser').scanDiagnostics(md).unclosedFenceLine).toBe(5);
+  });
+
+  test('a properly closed fence still hides what is inside it, and a stray opener after it is the one reported', () => {
+    const md = '### REQ-001: A (Must)\n\n```\n### REQ-009 (Must)\n```\n\n- **AC-001-1**: one\n\n```\n\n### REQ-002: B (Must)\n';
+    expect(extractReqPriorities(md).map((r) => r.id)).toEqual(['REQ-001', 'REQ-002']);
+    expect(require('../lib/prd-parser').scanDiagnostics(md).unclosedFenceLine).toBe(9);
   });
 
   test('a fence opened in a blockquote ends when the quote does', () => {
@@ -546,6 +553,16 @@ describe('review round 4 (PR #815): the definition heading, and where a section 
     const prd = '### REQ-001: A (Must)\n\n- **AC-001-1**: one\n\n#### Notes\n\n- **AC-001-2**: two\n\n## Out of scope\n\n- **AC-009-9**: not a criterion of REQ-001\n';
     const r = extractPrdContext(prd).requirements['REQ-001'];
     expect(r.acIds).toEqual(['AC-001-1', 'AC-001-2']);
+  });
+  it('a SHALLOWER heading that is not a non-requirement section keeps the criteria: "## Acceptance Criteria" after "### REQ-001" (round 6)', () => {
+    const prd = '### REQ-001: A (Must)\n\n## Acceptance Criteria\n\n- **AC-001-1**: one\n\n## Out of scope\n\n- **AC-009-9**: not a criterion of REQ-001\n';
+    expect(extractPrdContext(prd).requirements['REQ-001'].acIds).toEqual(['AC-001-1']);
+  });
+  it('the non-requirement headings that end a section are a closed list, at the same level or above', () => {
+    for (const h of ['## Out of scope', '### Non-goals', '## Appendix A', '## 7. Glossary', '### Open questions', '## Risks']) {
+      const prd = `### REQ-001: A (Must)\n\n- **AC-001-1**: one\n\n${h}\n\n- **AC-001-2**: stray\n`;
+      expect(extractPrdContext(prd).requirements['REQ-001'].acIds).toEqual(['AC-001-1']);
+    }
   });
   it('a same-level non-REQ heading keeps the criteria under it ("### Acceptance Criteria" after "### REQ-001")', () => {
     const prd = '### REQ-001: A (Must)\n\n### Acceptance Criteria\n\n- **AC-001-1**: one\n- **AC-001-2**: two\n';
