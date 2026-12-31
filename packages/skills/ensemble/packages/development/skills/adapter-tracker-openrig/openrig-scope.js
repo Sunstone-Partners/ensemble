@@ -684,6 +684,22 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
     else rig(['slice', 'set', entry.path, '--execution-depends-on', ...ids]);
   }
 
+  // dep-add and dep-remove read the dependency list and write the replacement, so two at once could each keep only their own
+  // edge. They run under a lock of their own (`slice-deps.lock`, taken like the sidecar's; `updateSidecar` keeps its own lock file).
+  function withDepsLock(entry, fn) {
+    const lock = path.join(entry.path, 'slice-deps.lock');
+    const mine = acquireLock(lock);
+    try {
+      return fn();
+    } finally {
+      try {
+        if (fs.statSync(lock).ino === mine) fs.rmSync(lock, { force: true });
+      } catch {
+        /* already gone */
+      }
+    }
+  }
+
   function depAdd(id, dependsOnId) {
     need(id, 'an id is required');
     need(dependsOnId, 'a dependency id is required');
@@ -697,8 +713,10 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
       );
     }
     // dependency edges live in slice.yaml: a corrupt tracker.json must not block them
-    const deps = readItem(entry, { strict: true, withSidecar: false }).item.dependencies.map((d) => d.id);
-    if (!deps.includes(dependsOnId)) setDeps(entry, [...deps, dependsOnId]);
+    withDepsLock(entry, () => {
+      const deps = readItem(entry, { strict: true, withSidecar: false }).item.dependencies.map((d) => d.id);
+      if (!deps.includes(dependsOnId)) setDeps(entry, [...deps, dependsOnId]);
+    });
     return { id };
   }
 
@@ -707,8 +725,10 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
     need(dependsOnId, 'a dependency id is required');
     const entry = findSlice(id);
     // dependency edges live in slice.yaml: a corrupt tracker.json must not block them
-    const deps = readItem(entry, { strict: true, withSidecar: false }).item.dependencies.map((d) => d.id);
-    if (deps.includes(dependsOnId)) setDeps(entry, deps.filter((d) => d !== dependsOnId));
+    withDepsLock(entry, () => {
+      const deps = readItem(entry, { strict: true, withSidecar: false }).item.dependencies.map((d) => d.id);
+      if (deps.includes(dependsOnId)) setDeps(entry, deps.filter((d) => d !== dependsOnId));
+    });
     return { id };
   }
 

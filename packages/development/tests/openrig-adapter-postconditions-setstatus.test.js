@@ -95,8 +95,13 @@ const { spawnSync } = require('child_process');
 const os = require('os');
 const rigPresent = spawnSync('rig', ['--version'], { encoding: 'utf8' }).status === 0;
 if (!rigPresent) console.warn('openrig postconditions real-rig suite SKIPPED: `rig` is not on PATH (set ENSEMBLE_REQUIRE_REAL_RIG=1 to fail instead)');
-test('the real-rig set-status suite runs where ENSEMBLE_REQUIRE_REAL_RIG=1 says it must', () => {
-  if (process.env.ENSEMBLE_REQUIRE_REAL_RIG === '1') expect(rigPresent).toBe(true);
+// The suite must run wherever a `rig` can be installed: set ENSEMBLE_REQUIRE_REAL_RIG=1, or run under a CI that is not GitHub-hosted
+// (`CI` set, `GITHUB_ACTIONS` not: the local gate and other runners), and a missing rig fails here instead of skipping. Only the
+// GitHub-hosted runners, which do not install rig, may skip; there the recorded status table and help fixture are the check.
+const hostedRunner = Boolean(process.env.GITHUB_ACTIONS);
+const mustHaveRig = process.env.ENSEMBLE_REQUIRE_REAL_RIG === '1' || (Boolean(process.env.CI) && !hostedRunner);
+test('the real-rig set-status suite runs where it must (ENSEMBLE_REQUIRE_REAL_RIG=1, or a CI that is not GitHub-hosted)', () => {
+  if (mustHaveRig) expect(rigPresent).toBe(true);
 });
 (rigPresent ? describe : describe.skip)('tracker.set-status against the installed rig: a frontmatter-held slice is refused, never reported as released', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-post-real-'));

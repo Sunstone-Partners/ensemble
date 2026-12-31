@@ -230,6 +230,18 @@ describe('SKILL.md: each verb that "fails with" a code does, at the CLI entry (e
     expect(r.status).toBe(EXIT.LOCKED);
     expect(r.stderr).toMatch(/lock/i);
   }, 60000);
+
+  test.each(['dep-add', 'dep-remove'])('%s reads and rewrites the dependency list under the slice lock: a live holder makes it LOCKED and nothing is written', (verb) => {
+    const t = w.create('D');
+    const lock = path.join(w.sliceDir(t), 'slice-deps.lock');
+    const before = fs.readFileSync(path.join(w.sliceDir(t), 'slice.yaml'), 'utf8');
+    fs.writeFileSync(lock, String(process.pid)); // a live owner, as acquireLock writes it
+    const r = w.cli(verb, { id: t, 'depends-on': b });
+    fs.rmSync(lock, { force: true });
+    expect(r.status).toBe(EXIT.LOCKED);
+    expect(r.stderr).toMatch(/lock/i);
+    expect(fs.readFileSync(path.join(w.sliceDir(t), 'slice.yaml'), 'utf8')).toBe(before);
+  }, 60000);
 });
 
 describe('an error from rig itself, and output that is not JSON', () => {
