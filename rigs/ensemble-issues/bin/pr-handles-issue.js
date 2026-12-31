@@ -41,8 +41,8 @@ const skipSpace = (text, from) => {
   while (i < text.length && SPACE.test(text[i])) i += 1;
   return i;
 };
-// round 9: GitHub's documentation of closing keywords does not say how `#9a1` or `#09` is parsed, so neither counts (see the test)
-const IS_DIGIT = /\w/;
+// round 9: how GitHub parses `#9a1` or `#09` was not settled, so neither counts (see the test): any word character after the number refuses it
+const IS_WORD = /\w/;
 
 const closes = (body, n) => {
   const text = String(body || '');
@@ -58,7 +58,7 @@ const closes = (body, n) => {
     } else if (at === start) {
       continue; // no space at all between the keyword and the reference
     }
-    if (text.startsWith(ref, at) && !IS_DIGIT.test(text[at + ref.length] || '')) return true;
+    if (text.startsWith(ref, at) && !IS_WORD.test(text[at + ref.length] || '')) return true;
   }
   return false;
 };

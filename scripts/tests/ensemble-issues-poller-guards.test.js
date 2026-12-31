@@ -119,9 +119,9 @@ describe('pr-handles-issue', () => {
       expect(closes(`Fixes${' '.repeat(SPACES)}#9`, 9)).toBe(true);
       expectLinear((k) => `Fixes${' '.repeat(SPACES * k)}#9`);
     });
-    // round 9: whether GitHub links `Fixes #9a1` or `Fixes #09` as a closing reference is not stated in its documentation ("Linking a pull request to an
-  // issue" lists the keywords and the `#<number>` form only), and nothing in this repository settles it. It is left unsettled, and the safer side is
-  // taken for both: neither counts, so the poller does not skip an issue because of a reference GitHub may not honour.
+    // round 9: how GitHub parses `Fixes #9a1` or `Fixes #09` is not settled here: nothing in this repository says, and GitHub's own page on
+  // closing keywords was not checked for these two cases. The safer side is taken for both: neither counts, so the poller does not skip an
+  // issue because of a reference GitHub may not honour (the cost is a possible duplicate attempt, which the PR check then sees).
   test('a letter, digit or underscore straight after the number, and a leading zero, are both refused (unsettled; the safer side)', () => {
     for (const b of ['Fixes #9a1', 'Fixes #09', 'Fixes #9x', 'Fixes #9_']) expect(closes(b, 9)).toBe(false);
     expect(closes('Fixes #9a1', 91)).toBe(false);
@@ -631,11 +631,11 @@ describe('permission fragment (modelled matching)', () => {
   describe('git diff and git add are allowlists (round 9)', () => {
     const anyAllow = (cmd) => allow.some((r) => matches(r, cmd));
     const diffRules = allow.filter((r) => /^git diff( |$)/.test(r));
-    const OPTIONS = new Set(['--stat', '--name-only', '--name-status', '--cached']);
+    const OPTIONS = new Set(['--stat', '--name-only', '--name-status', '--cached', '--numstat', '-z', '--no-renames']);
     const REVISIONS = new Set(['HEAD', 'origin/dev...HEAD', 'origin/dev..HEAD']);
 
     test('every git diff allow is an exact form of fixed options and fixed revisions: no glob, no `--`, no free argument', () => {
-      expect(diffRules.length).toBeGreaterThanOrEqual(10);
+      expect(diffRules.length).toBe(23);
       for (const r of diffRules) {
         expect(r).not.toMatch(/[*]|:\*$/);
         const tokens = r.split(' ').slice(2);
@@ -648,6 +648,7 @@ describe('permission fragment (modelled matching)', () => {
     test.each([
       'git diff', 'git diff --stat', 'git diff --name-only', 'git diff --cached', 'git diff --cached --stat', 'git diff HEAD', 'git diff --stat HEAD',
       'git diff origin/dev...HEAD', 'git diff --name-only origin/dev...HEAD', 'git diff --name-status origin/dev..HEAD',
+      'git diff --name-only -z --no-renames origin/dev...HEAD', 'git diff --numstat -z --no-renames origin/dev..HEAD',
     ])('allowed: %s', (c) => {
       expect(anyAllow(c)).toBe(true);
       expect(verdict(c)).toBe('allow');
@@ -697,6 +698,9 @@ describe('permission fragment (modelled matching)', () => {
       ['options in the other order', 'git diff HEAD --stat'],
       ['a second revision', 'git diff HEAD origin/dev...HEAD'],
       ['a sha', 'git diff 0123456789abcdef0123456789abcdef01234567'],
+      ['two shas with the review step\'s flags (a free argument: a glob would also take a path or -p)', 'git diff --name-only -z --no-renames 0123456789abcdef0123456789abcdef01234567 89abcdef0123456789abcdef0123456789abcdef'],
+      ['the review flags with an outside path', 'git diff --name-only -z --no-renames /etc/hosts /etc/shells'],
+      ['the review flags with -p turned back on', 'git diff --name-only -z --no-renames -p /etc/hosts /etc/shells'],
       ['trailing path', 'git diff --stat /etc/hosts'],
       ['a newline-separated second command', 'git diff\ngit diff /etc/hosts /etc/shells'],
     ];
