@@ -27,13 +27,14 @@ const EVIDENCE_RE = /^([^:]+?):([1-9]\d*)(?:-([1-9]\d*))?$/;
  * @returns {{skipped: boolean, reqs: Array<{req: string, title: string, acs: Array<{id: string, text: string}>, files: string[], noFiles: boolean}>, notes: string[]}}
  */
 function planAcCheck(o) {
-  if (o.skip) return { skipped: true, reqs: [], notes: [] };
+  if (o.skip) return { skipped: true, reqs: [], notes: [], gaps: [] };
   if (typeof o.prdMarkdown !== 'string') throw new Error('plan: the PRD text is not a string, so no Must REQ could be read');
   const prd = extractPrdContext(o.prdMarkdown);
   const must = new Set(extractReqPriorities(o.prdMarkdown).filter((r) => r.priority === 'Must').map((r) => r.id));
   const tasks = Object.values((o.trd && o.trd.tasksById) || {});
   const reqs = [];
   const notes = [];
+  const gaps = [];
   for (const id of [...must].sort()) {
     const r = prd.requirements[id];
     // A Must REQ the priority scan found but the section parser did not is never dropped silently.
@@ -50,6 +51,8 @@ function planAcCheck(o) {
       if (t.isTest || !(t.satisfies || []).includes(id)) continue;
       for (const f of t.targetFiles || []) files.add(f);
     }
+    // A Must REQ whose TRD names no implementing file is not "verified by absence": it fails closed as a gap on its first criterion.
+    if (files.size === 0) gaps.push(`GAP: class=AC-UNMET, req=${id}, ac=${r.acIds[0]}, evidence=none, reason=no implementing files named in the TRD; the criteria were not checked`);
     reqs.push({
       req: id,
       title: r.title,
@@ -58,7 +61,7 @@ function planAcCheck(o) {
       noFiles: files.size === 0,
     });
   }
-  return { skipped: false, reqs, notes };
+  return { skipped: false, reqs, notes, gaps };
 }
 
 function evidenceOk(evidence, root) {

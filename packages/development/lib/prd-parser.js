@@ -140,7 +140,7 @@ function normalizeMoscowTag(raw) {
  * counts, or where a section runs. Fenced lines are kept in a section's `lines` (flagged) and are never read as a heading,
  * a criterion or a priority.
  *
- * The FIRST heading of an id (any of H1-H4, REQ_RE) defines it: its title, its level, its section and its priority. A later
+ * The FIRST heading of an id (any of H1-H4, REQ_RE; an H1/H2 mention yields to the first H3-H4 heading) defines it: its title, its level, its section and its priority. A later
  * heading for the same id never changes any of them; the lines under it join the first section. Priority comes from a
  * bracketed tag at the end of that first heading or, when it has none, a "**Priority:**" line before the next heading of any
  * kind; only a first heading at H3-H4 is a priority heading (a legacy "# REQ-NNN — Title" is not), and a blockquote line is
@@ -162,6 +162,13 @@ function scanPrd(prdMarkdown) {
       const id = reqMatch[1].toUpperCase();
       let section = sections.get(id);
       priorityScope = null;
+      const level0 = line.match(/^#+/)[0].length;
+      // A summary or index mention at H1/H2 ("## REQ-003 summary") is not the definition: the first heading at a priority level
+      // (H3-H4) replaces it, so the requirement keeps its title, section and priority.
+      if (section && section.level < REQ_PRIORITY_MIN_LEVEL && level0 >= REQ_PRIORITY_MIN_LEVEL) {
+        sections.delete(id);
+        section = undefined;
+      }
       if (!section) {
         const level = line.match(/^#+/)[0].length;
         section = { id, title: reqMatch[2].trim(), level, priority: null, lines: [] };
@@ -174,8 +181,10 @@ function scanPrd(prdMarkdown) {
       }
       current = section;
     } else if (!fenced && REQ_PRIORITY_SCOPE_END_RE.test(line)) {
-      // Any other heading ends the first heading's priority scope.
+      // Any other heading ends the first heading's priority scope, and a heading at the section's own level or above ends the
+      // section: lines under "## Out of scope" never become acceptance criteria of the REQ before it. A deeper heading stays inside.
       priorityScope = null;
+      if (current && line.match(/^#+/)[0].length <= current.level) current = null;
     } else if (!fenced && priorityScope && !priorityScope.priority && !BLOCKQUOTE_RE.test(line)) {
       const priorityMatch = line.match(REQ_PRIORITY_LINE_RE);
       if (priorityMatch) priorityScope.priority = normalizeMoscowTag(priorityMatch[1]);

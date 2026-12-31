@@ -7,7 +7,7 @@
  * document is checked against invariants rather than against a second parser:
  *   - every Must REQ is in the plan exactly once, with only its own real criteria;
  *   - no criterion id from a fenced, quoted or pre-heading block appears anywhere;
- *   - the first heading of an id gives its title, priority and section; a repeated heading changes none of them;
+ *   - the first heading of an id gives its title, priority and section (an H1/H2 mention yields to the first H3-H4 heading); a repeated heading changes none of them;
  *   - extractReqPriorities and extractPrdContext agree on the set of ids (a first heading at H3-H4 is in both, at H1-H2 only
  *     in the section reader);
  *   - the answer is the same for LF and CRLF line endings.
@@ -103,7 +103,10 @@ function genDoc(seed) {
     lines.push(`${'#'.repeat(level)} ${id}${sep}${rest}${trail}`);
     // Any REQ heading closes every open priority scope; only a first H3-H4 heading without a tag opens its own.
     for (const m of model.values()) m.scope = false;
-    if (!seen) {
+    // An H1/H2 mention yields to the first H3-H4 heading of the id: that heading defines it, from a clean section (and the id
+    // moves to the end of the first-heading order, as the reader re-inserts it).
+    if (seen && seen.level < 3 && level >= 3) model.delete(id);
+    if (!seen || (seen.level < 3 && level >= 3)) {
       // The expected title is whatever follows the id and its separator, trimmed.
       model.set(id, { n, level, title: rest.trim(), priority: level >= 3 ? inline : null, acIds: [], scope: level >= 3 && inline === null });
     }

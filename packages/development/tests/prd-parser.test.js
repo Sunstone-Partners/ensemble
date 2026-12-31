@@ -525,9 +525,30 @@ describe('the first heading of an id defines its priority and its section, for b
     expect(planAcCheck({ prdMarkdown: must, trd: { tasksById: {} } }).reqs.map((r) => r.req)).toEqual(['REQ-001']);
   });
 
-  test('the two readers agree on which ids exist: every H3-H4 first heading is in both, an H1-H2 one only in the section reader', () => {
+  test('the two readers agree on which ids exist: every H3-H4 defining heading is in both, an H1-H2-only id is only in the section reader', () => {
     const md = '## REQ-001: Legacy (Must)\n\n- AC-001-1: a\n\n### REQ-001: Again (Must)\n\n### REQ-002: Two (Must)\n\n#### REQ-003: Three\n\n- AC-003-1: c\n';
     expect(Object.keys(extractPrdContext(md).requirements)).toEqual(['REQ-001', 'REQ-002', 'REQ-003']);
-    expect(extractReqPriorities(md).map((r) => r.id)).toEqual(['REQ-002', 'REQ-003']);
+    // REQ-001's first heading is H2 (a mention); its first H3 heading defines it, so it is a priority heading too
+    expect(extractReqPriorities(md).map((r) => r.id).sort()).toEqual(['REQ-001', 'REQ-002', 'REQ-003']);
+  });
+});
+
+describe('review round 4 (PR #815): the definition heading, and where a section ends', () => {
+  const { extractReqPriorities, extractPrdContext } = require('../lib/prd-parser');
+  it('an H1/H2 mention before the definition does not drop the priority', () => {
+    const prd = '## REQ-003 summary\n\nsee below\n\n### REQ-003: Export (Must)\n\n- **AC-003-1**: exports a file\n';
+    expect(extractReqPriorities(prd)).toEqual([{ id: 'REQ-003', priority: 'Must' }]);
+    const ctx = extractPrdContext(prd);
+    expect(ctx.requirements['REQ-003'].title).toMatch(/Export/);
+    expect(ctx.requirements['REQ-003'].acIds).toEqual(['AC-003-1']);
+  });
+  it('a later non-REQ heading at the same or a higher level ends the section; a deeper one stays inside', () => {
+    const prd = '### REQ-001: A (Must)\n\n- **AC-001-1**: one\n\n#### Notes\n\n- **AC-001-2**: two\n\n## Out of scope\n\n- **AC-009-9**: not a criterion of REQ-001\n';
+    const r = extractPrdContext(prd).requirements['REQ-001'];
+    expect(r.acIds).toEqual(['AC-001-1', 'AC-001-2']);
+  });
+  it('a same-level non-REQ heading also ends it', () => {
+    const prd = '### REQ-001: A (Must)\n\n- **AC-001-1**: one\n\n### Appendix\n\n- **AC-001-7**: stray\n';
+    expect(extractPrdContext(prd).requirements['REQ-001'].acIds).toEqual(['AC-001-1']);
   });
 });

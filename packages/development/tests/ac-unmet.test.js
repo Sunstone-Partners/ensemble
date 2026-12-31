@@ -26,6 +26,7 @@ describe('planAcCheck', () => {
   const plan = planAcCheck({ prdMarkdown, trd });
   it('covers only the Must REQ, with its 3 ACs and the implementing files the TRD tasks name', () => {
     expect(plan.skipped).toBe(false);
+    expect(plan.gaps).toEqual([]);
     expect(plan.reqs.map((r) => r.req)).toEqual(['REQ-001']);
     expect(plan.reqs[0].acs.map((a) => a.id)).toEqual(['AC-001-1', 'AC-001-2', 'AC-001-3']);
     expect(plan.reqs[0].files).toEqual(['src/report.js']);
@@ -34,9 +35,12 @@ describe('planAcCheck', () => {
   it('flags a Must REQ whose TRD tasks name no implementing files', () => {
     const noTasks = planAcCheck({ prdMarkdown, trd: { tasksById: {} } });
     expect(noTasks.reqs[0]).toMatchObject({ req: 'REQ-001', files: [], noFiles: true });
+    // fail closed: the completion gate gets a gap, not a skip
+    expect(noTasks.gaps).toHaveLength(1);
+    expect(noTasks.gaps[0]).toMatch(/^GAP: class=AC-UNMET, req=REQ-001, ac=AC-001-1, evidence=none/);
   });
   it('the skip flag yields an empty plan', () => {
-    expect(planAcCheck({ prdMarkdown, trd, skip: true })).toEqual({ skipped: true, reqs: [], notes: [] });
+    expect(planAcCheck({ prdMarkdown, trd, skip: true })).toEqual({ skipped: true, reqs: [], notes: [], gaps: [] });
   });
 });
 
@@ -240,7 +244,7 @@ describe('CLI the skill calls', () => {
   it('plan prints the plan, and --skip prints an empty skipped plan', () => {
     const p = JSON.parse(cli('plan', path.join(FX, 'prd.md'), path.join(FX, 'trd.md')).stdout);
     expect(p.reqs.map((r) => r.req)).toEqual(['REQ-001']);
-    expect(JSON.parse(cli('plan', path.join(FX, 'prd.md'), path.join(FX, 'trd.md'), '--skip').stdout)).toEqual({ skipped: true, reqs: [], notes: [] });
+    expect(JSON.parse(cli('plan', path.join(FX, 'prd.md'), path.join(FX, 'trd.md'), '--skip').stdout)).toEqual({ skipped: true, reqs: [], notes: [], gaps: [] });
   });
   it('validate keeps the cited gap and drops the one without file:line', () => {
     const dir = mkScratch();
@@ -328,6 +332,8 @@ describe('SKILL.md wiring', () => {
     expect(SKILL).toMatch(/SKIP_AC_CHECK/);
     expect(SKILL).not.toMatch(/--skip-ac-check/);
     expect(SKILL).toMatch(/noFiles: true/);
+    expect(SKILL).toMatch(/never skipped/);
+    expect(SKILL).toMatch(/gaps\[\]/);
     expect(SKILL).toMatch(/### AC-UNMET \(<count>\)/);
     expect(SKILL).toMatch(/ac-unmet\.js/);
     expect(SKILL).toMatch(/read-only/i);
