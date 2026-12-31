@@ -207,7 +207,7 @@
     "ensemble/packages/development/lib/parse-sub-state.js": "3db301d723edc0713db412e4fb82766dc915533f2e91c78e7ac2755d6d976982",
     "ensemble/packages/development/lib/phase-tracker.js": "483149b4f1aa26c3e3191e227b8e64cd223d66a2a152bd13072a082e792833a8",
     "ensemble/packages/development/lib/plan-coverage.js": "83c2622afd768a90037c9298d7b7fa621f84a5ad0355a488507f14b21b128602",
-    "ensemble/packages/development/lib/plugin-sync.js": "00fc13f8b8692947f374bf0da43483c5a90935a6699cefba6d9f307f26c8655a",
+    "ensemble/packages/development/lib/plugin-sync.js": "f42bafbb91fed6166a7c6f1a7ff53462a538a27f55b6743fed902211f99c33df",
     "ensemble/packages/development/lib/post-edit.js": "78bb0ecb9b5ff956485091ac609d27992e50b6a5ee50cb4a6593d081ed2eef8a",
     "ensemble/packages/development/lib/pr-review-approvals.js": "f03edb01be1cdbd51e66923bb0664f8a268baccd3641209df3d2548ad9e18009",
     "ensemble/packages/development/lib/pr-review-beads-cli.js": "666d23ae1821d1fa1bf889a86a066fc34b5a52ff0058302071f2e0bd84e4fdfc",

@@ -23,7 +23,7 @@ const RELOAD_PLUGINS = '/reload-plugins';
 const RELOAD_SKILLS = '/reload-skills';
 
 /** Statuses a caller must treat as a failure (the verb turns them into REFUSED or UNAVAILABLE). */
-const REFUSED_STATUSES = ['DIRTY', 'DIVERGED', 'INVALID_REF', 'MERGE_FAILED', 'NOT_A_CHECKOUT'];
+const REFUSED_STATUSES = ['DIRTY', 'DIVERGED', 'INVALID_REF', 'INVALID_USAGE', 'MERGE_FAILED', 'NOT_A_CHECKOUT'];
 const UNAVAILABLE_STATUSES = ['FETCH_FAILED'];
 
 /** Packages that are not Claude Code plugins even though they sit beside the ones that are. */
@@ -34,6 +34,13 @@ const RELOADED_DIRS = ['agents', 'commands', 'hooks', 'output-styles', '.claude-
 const RELOADED_FILES = new Set(['.mcp.json', '.lsp.json']);
 const DEPENDENCY_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependencies'];
 
+/** The caller's environment minus the variables that would retarget git at another repository (a hook sets them). */
+function gitEnv() {
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+  for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY']) delete env[key];
+  return env;
+}
+
 /** A stalled remote must end as FETCH_FAILED, not hang the caller. */
 const GIT_TIMEOUT_MS = 120000;
 
@@ -42,7 +49,7 @@ function git(root, args, { allowFailure = false } = {}) {
     return execFileSync('git', ['-C', root, ...args], {
       timeout: GIT_TIMEOUT_MS,
       encoding: 'utf8',
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      env: gitEnv(),
       maxBuffer: 64 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();
@@ -68,8 +75,12 @@ function readState(root) {
   }
 }
 
+/** Written to a temp file and renamed, so a crash or a second run never leaves a truncated record. */
 function writeState(root, sha) {
-  fs.writeFileSync(statePath(root), `${JSON.stringify({ sha, at: new Date().toISOString() })}\n`);
+  const file = statePath(root);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify({ sha, at: new Date().toISOString() })}\n`);
+  fs.renameSync(tmp, file);
 }
 
 /**
@@ -86,7 +97,8 @@ function refRefusal(root, remote, branch) {
   if (typeof branch !== 'string' || branch.startsWith('-') || branch.length === 0) {
     return `The branch '${branch}' is not a valid branch name.`;
   }
-  if (git(root, ['check-ref-format', '--branch', branch], { allowFailure: true }) === null) {
+  // `check-ref-format --branch` expands `@{-1}` to the previous branch; a branch name here is literal.
+  if (branch.includes('@{') || git(root, ['check-ref-format', '--branch', branch], { allowFailure: true }) === null) {
     return `The branch '${branch}' is not a valid branch name.`;
   }
   return null;
@@ -284,7 +296,7 @@ function syncPlugin({ root, remote = 'origin', branch = 'dev', check = false, ho
     return done('NOT_A_CHECKOUT', `${root} is not a git work tree.`);
   }
   if (ack) {
-    if (check || hold) return done('INVALID_REF', '--ack cannot be combined with --check or --hold.');
+    if (check || hold) return done('INVALID_USAGE', '--ack cannot be combined with --check or --hold.');
     const at = git(root, ['rev-parse', 'HEAD']);
     report.previous = readState(root);
     report.current = at;
@@ -318,6 +330,10 @@ function syncPlugin({ root, remote = 'origin', branch = 'dev', check = false, ho
   if (move === 'forward' && git(root, ['status', '--porcelain', '--untracked-files=no'])) {
     return done('DIRTY', 'The checkout has uncommitted tracked changes, so it was not moved.');
   }
+  const recordedUsable = Boolean(recorded) && git(top, ['cat-file', '-e', `${recorded}^{commit}`], { allowFailure: true }) !== null;
+  // Holding the first move of a checkout with no usable record: keep the commit it started at as the
+  // base, so every run until the ack reports the same change instead of calling it a baseline.
+  if (move === 'forward' && !check && hold && !recordedUsable) writeState(root, head);
   if (move === 'forward' && !check) {
     try {
       git(root, ['merge', '--ff-only', '--quiet', target]);
@@ -330,15 +346,15 @@ function syncPlugin({ root, remote = 'origin', branch = 'dev', check = false, ho
   // The commit the diff ends at: the target in check mode (the move has not happened), HEAD otherwise.
   const pending = check && move === 'forward';
   const end = pending ? target : report.current;
-  const recordedUsable = recorded && git(top, ['cat-file', '-e', `${recorded}^{commit}`], { allowFailure: true }) !== null;
   // With nothing recorded, the commit the sync started from is the base, so a first move is reported too.
   const base = recordedUsable ? recorded : head !== end ? head : null;
 
   if (!base) {
     if (!check && !hold) writeState(root, end);
-    return done('BASELINE', check
-      ? 'No earlier sync is recorded for this checkout; nothing was recorded (check mode).'
-      : 'No earlier sync is recorded for this checkout; recorded the current commit as the baseline.');
+    if (check || hold) {
+      return done('BASELINE', `No earlier sync is recorded for this checkout; nothing was recorded (${check ? 'check mode' : '--hold'}).`);
+    }
+    return done('BASELINE', 'No earlier sync is recorded for this checkout; recorded the current commit as the baseline.');
   }
   if (base === end) {
     return done('UNCHANGED', 'Nothing changed since the last sync.');

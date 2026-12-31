@@ -451,11 +451,48 @@ describe('plugin sync', () => {
     expect(syncPlugin({ root: fx.live }).status).toBe('UNCHANGED');
   });
 
+  test('--hold on the first move of an unrecorded checkout reports it again on every run until the ack', () => {
+    const fx = fixture();
+    push(fx, (up) => write(up, 'packages/dev/agents/a.md', 'agent first hold\n'));
+    const first = syncPlugin({ root: fx.live, hold: true });
+    expect(first).toMatchObject({ status: 'SYNCED', actions: ['/reload-plugins'] });
+    const second = syncPlugin({ root: fx.live, hold: true });
+    expect(second).toMatchObject({ status: 'SYNCED', actions: ['/reload-plugins'] });
+    expect(syncPlugin({ root: fx.live, ack: true }).status).toBe('ACKED');
+    expect(syncPlugin({ root: fx.live }).status).toBe('UNCHANGED');
+  });
+
+  test('a branch written as @{-1} is refused, not expanded', () => {
+    const fx = fixture();
+    expect(syncPlugin({ root: fx.live, branch: '@{-1}' }).status).toBe('INVALID_REF');
+  });
+
+  test('the record is replaced by rename, leaving no temp file behind', () => {
+    const fx = fixture();
+    synced(fx);
+    const leftovers = fs.readdirSync(path.join(fx.live, '.git')).filter((n) => n.startsWith(STATE_FILE) && n !== STATE_FILE);
+    expect(leftovers).toEqual([]);
+  });
+
+  test('a GIT_DIR inherited from a hook does not retarget the sync', () => {
+    const fx = fixture();
+    synced(fx);
+    push(fx, (up) => write(up, 'packages/dev/agents/a.md', 'agent env\n'));
+    const saved = process.env.GIT_DIR;
+    process.env.GIT_DIR = path.join(fx.up, '.git');
+    try {
+      expect(syncPlugin({ root: fx.live })).toMatchObject({ status: 'SYNCED', actions: ['/reload-plugins'] });
+    } finally {
+      if (saved === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = saved;
+    }
+  });
+
   test('--ack cannot be combined with --check or --hold', () => {
     const fx = fixture();
     synced(fx);
-    expect(syncPlugin({ root: fx.live, ack: true, check: true }).status).toBe('INVALID_REF');
-    expect(syncPlugin({ root: fx.live, ack: true, hold: true }).status).toBe('INVALID_REF');
+    expect(syncPlugin({ root: fx.live, ack: true, check: true }).status).toBe('INVALID_USAGE');
+    expect(syncPlugin({ root: fx.live, ack: true, hold: true }).status).toBe('INVALID_USAGE');
   });
 
   test('through the entry point a refusal exits 1 and an unreachable branch exits 5, each carrying the report', () => {

@@ -35,13 +35,13 @@ diverged from upstream. It sends nothing to any session.
 | `ACKED` | `--ack` only: the checkout's current commit was recorded as synced. Fetches and moves nothing. |
 | `PENDING` | `--check` only: the checkout is current, but the last recorded sync is older, so a plain run would report changes. |
 
-A plain run records the new commit as soon as it moves, so a second run reports `UNCHANGED`. A caller that must not lose a report if it crashes before acting (an orchestrator sending `/reload-plugins`) runs `--hold` instead, acts on the report, and then runs `--ack`; until it acks, every run reports the same change again. `--ack` cannot be combined with `--check` or `--hold`.
+A plain run records the new commit as soon as it moves, so a second run reports `UNCHANGED`. A caller that must not lose a report if it crashes before acting (an orchestrator sending `/reload-plugins`) runs `--hold` instead, acts on the report, and then runs `--ack`; until it acks, every run reports the same change again. `--ack` cannot be combined with `--check` or `--hold`. It records the commit the checkout is at when it runs, so run it right after acting on the report, before anything else moves the checkout.
 
 A run that could not do its job exits non-zero, with the full report in `error.details`, so a cron job or an orchestrator can tell it from a sync:
 
 | Exit | `status` | Statuses (`error.code`) |
 |---|---|---|
-| 1 | `REFUSED` | `DIRTY`, `DIVERGED` (not moved; a person decides), `INVALID_REF` (a remote the checkout lacks, or a branch name git refuses), `MERGE_FAILED`, `NOT_A_CHECKOUT` |
+| 1 | `REFUSED` | `DIRTY`, `DIVERGED` (not moved; a person decides), `INVALID_REF` (a remote the checkout lacks, or a branch name git refuses), `INVALID_USAGE` (`--ack` with `--check` or `--hold`), `MERGE_FAILED`, `NOT_A_CHECKOUT` |
 | 5 | `UNAVAILABLE` | `FETCH_FAILED` (the remote could not be reached, a branch it lacks, or git did not answer within two minutes) |
 
 `--check` reports `DIRTY` and `DIVERGED` exactly as a real run would. `--remote` must name a remote the checkout already has, and `--branch` must be a valid branch name; neither may start with `-`.
