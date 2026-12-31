@@ -43,7 +43,9 @@ test('generate:validate checks the skills mirror', () => {
 // depend on it. Assert against a freshly generated mirror instead, and check the
 // committed mirror's own non-vendored files separately.
 test('a stale skills mirror fails the check and a fresh mirror passes it', () => {
-  const base = path.join(os.homedir(), '.omp');
+  // Resolve HOME first: the local CI gate gives each step a scratch HOME under /tmp, a symlink on macOS, and the bundle
+  // writer refuses any symlink in its output path.
+  const base = path.join(fs.realpathSync(os.homedir()), '.omp');
   fs.mkdirSync(base, { recursive: true });
   const out = fs.mkdtempSync(path.join(base, 'skills-drift-'));
   try {
