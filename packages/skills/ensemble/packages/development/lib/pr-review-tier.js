@@ -337,6 +337,18 @@ const WAIVER_EVIDENCE_MINIMUMS = Object.freeze({ lowPrs: 20, days: 30, maxRevert
 /** Humans required by effective tier: an effective-Low PR needs none, Medium one, High two. */
 const HUMANS_REQUIRED = Object.freeze({ low: 0, medium: 1, high: 2 });
 
+/**
+ * The humans a tier word requires under a policy. Medium is the ordinary product change; a repository whose policy sets
+ * `mediumRequiresHuman: false` asks a person only for what its High paths and the sensitive floor catch (security and
+ * permissions, public surface, token usage), so a Medium PR needs none once CI is green and the automated review is clean.
+ * Anything but a literal `false` (absent, unreadable, no policy) keeps the strict default of one human. A source is the policy
+ * block or a tier record: the record carries the same literal `false` it was computed under, so a gate handed only the record agrees.
+ */
+function humansFloor(word, ...sources) {
+  if (word === 'medium' && sources.some((src) => src !== null && typeof src === 'object' && src.mediumRequiresHuman === false)) return 0;
+  return HUMANS_REQUIRED[word];
+}
+
 const SOLO_NOT_ELIGIBLE = Object.freeze({ eligible: false, login: null });
 
 /**
@@ -468,7 +480,7 @@ function effectiveTier(input) {
       ok: true,
       tier,
       effectiveTier: tier === 'low' ? 'medium' : tier,
-      humansRequired: HUMANS_REQUIRED[tier === 'low' ? 'medium' : tier],
+      humansRequired: humansFloor(tier === 'low' ? 'medium' : tier, policy),
       soloMaintainer: soloEligibility(tier, policy, assignment),
       waiver: { applies: false, reason, evidence: null, enabledBy: enabledByLogin },
       refusals,
@@ -560,13 +572,15 @@ function tierRecord(input) {
   const effectiveWord = fromSet(effective.effectiveTier, TIERS);
   if (tier === null || effectiveWord === null) return blockedRecord('unknown-tier');
   // The record may raise the floor for its tier but never lower it.
-  const humansRequired = Math.max(effective.humansRequired, HUMANS_REQUIRED[effectiveWord]);
+  const mediumOpen = isObject(input.policy) && input.policy.mediumRequiresHuman === false;
+  const humansRequired = Math.max(effective.humansRequired, humansFloor(effectiveWord, mediumOpen ? input.policy : null));
 
   const record = {
     ok: true,
     tier,
     effectiveTier: effectiveWord,
     humansRequired,
+    ...(mediumOpen ? { mediumRequiresHuman: false } : {}),
     originalTier: fromSet(assignment.baseTier, TIERS) === null ? tier : assignment.baseTier,
     finalTier: tier,
     characteristics: Array.isArray(assignment.kinds) ? assignment.kinds.map((entry) => ({ ...entry })) : [],
@@ -600,4 +614,5 @@ module.exports = {
   LOW_KINDS,
   WAIVER_EVIDENCE_MINIMUMS,
   HUMANS_REQUIRED,
+  humansFloor,
 };
