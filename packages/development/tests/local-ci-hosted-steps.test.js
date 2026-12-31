@@ -21,7 +21,12 @@ afterAll(cleanupBaseRepos);
 
 const { VALIDATE, TEST, DRIFT, REPO } = H;
 const ROOT = path.join(__dirname, '..', '..', '..');
-const REAL_WORKFLOWS = Object.fromEntries([VALIDATE, TEST, DRIFT].map((f) => [f, fs.readFileSync(path.join(ROOT, f), 'utf8')]));
+// test.yml is a PINNED copy of the single-job workflow (fixtures/local-ci-hosted/test-workflow-single-job.yml), the shape
+// jobs-test.json was recorded from: since br-259kp.2 the real test.yml splits the tests into group jobs and its `test` job
+// is a one-step aggregate, which has no checkout, install or post steps for the step-mapping mutations below to hit. The
+// real test.yml, its group jobs and the aggregate are checked through verifyHosted in local-ci-hosted-config.test.js.
+const FIXTURES = path.join(__dirname, 'fixtures', 'local-ci-hosted');
+const REAL_WORKFLOWS = Object.fromEntries([VALIDATE, TEST, DRIFT].map((f) => [f, fs.readFileSync(f === TEST ? path.join(FIXTURES, 'test-workflow-single-job.yml') : path.join(ROOT, f), 'utf8')]));
 const REAL_JOBS = Object.fromEntries(['validate', 'test', 'drift'].map((k) => [k, JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'local-ci-hosted', `jobs-${k}.json`), 'utf8'))]));
 const git = H.memoGit();
 const BIND = { pr: PR, baseRefName: BASE_BRANCH };
