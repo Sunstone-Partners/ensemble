@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { buildPlan, parseArgs, runPlan, isReviewControl, POLICY_TESTS } = require('../pre-push');
+const { buildPlan, parseArgs, runPlan, isReviewControl, parsePorcelain, POLICY_TESTS } = require('../pre-push');
 
 const root = path.join(__dirname, '..', '..');
 const names = (files) => buildPlan(files).map((s) => s.name);
@@ -38,6 +38,13 @@ describe('pre-push plan', () => {
   it('parses flags and rejects unknown ones', () => {
     expect(parseArgs(['--base', 'x', '--files', 'a,b', '--fail-fast'])).toMatchObject({ base: 'x', files: ['a', 'b'], failFast: true });
     expect(() => parseArgs(['--nope'])).toThrow(/Unknown argument/);
+  });
+});
+
+describe('pre-push working-tree paths', () => {
+  it('drops deleted files and keeps the new path of a rename', () => {
+    const out = [' M a.js', '?? b.js', ' D gone.js', 'D  staged-gone.js', 'R  old.js -> new.js', ''].join('\n');
+    expect(parsePorcelain(out)).toEqual(['a.js', 'b.js', 'new.js']);
   });
 });
 

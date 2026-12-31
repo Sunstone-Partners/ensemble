@@ -95,11 +95,20 @@ function parseArgs(argv) {
   return o;
 }
 
+/** Paths from `git status --porcelain`: deleted files are dropped (nothing to lint or test), renames keep the new path. */
+function parsePorcelain(text) {
+  return text
+    .split('\n')
+    .filter(Boolean)
+    .filter((l) => !l.slice(0, 2).includes('D'))
+    .map((l) => l.slice(3).split(' -> ').pop());
+}
+
 function changedFiles(base, cwd = ROOT) {
   const run = (args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
   const diff = run(['diff', '--name-only', '--diff-filter=d', `${base}...HEAD`]);
   if (diff.status !== 0) throw new Error(`git diff against ${base} failed: ${(diff.stderr || '').trim()}`);
-  const dirty = run(['status', '--porcelain', '--untracked-files=all']).stdout.split('\n').filter(Boolean).map((l) => l.slice(3));
+  const dirty = parsePorcelain(run(['status', '--porcelain', '--untracked-files=all']).stdout);
   return [...new Set([...diff.stdout.split('\n').filter(Boolean), ...dirty])].filter((f) => !f.startsWith('.beads/')).sort();
 }
 
@@ -129,7 +138,7 @@ function main(argv = process.argv.slice(2)) {
   return runPlan(steps, { failFast: opts.failFast });
 }
 
-module.exports = { buildPlan, groupByPackage, isReviewControl, parseArgs, runPlan, changedFiles, POLICY_TESTS, REVIEW_CONTROL };
+module.exports = { buildPlan, groupByPackage, isReviewControl, parseArgs, runPlan, changedFiles, parsePorcelain, POLICY_TESTS, REVIEW_CONTROL };
 
 if (require.main === module) {
   try {
