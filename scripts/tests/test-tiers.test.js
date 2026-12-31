@@ -13,6 +13,7 @@ const { execFileSync } = require('child_process');
 const yaml = require('js-yaml');
 
 const tiers = require('../lib/test-tiers');
+const { loadGroupSpecs, groupJobIds: groupJobIdsFor } = require('../lib/test-groups');
 
 const ROOT = path.join(__dirname, '..', '..');
 const wf = (name) => yaml.load(fs.readFileSync(path.join(ROOT, '.github', 'workflows', name), 'utf8'));
@@ -242,10 +243,13 @@ describe('release safety', () => {
   // br-259kp.2: the tests run in the group jobs `test-<node>-<group>`; the required `test` job is their aggregate.
   const groupJobIds = (doc) => Object.keys(doc.jobs).filter((k) => /^test-(22|24)-/.test(k));
 
+  /** The group job ids the group data implies: one per Node version and group, and one per shard of a sharded group. */
+  const expectedGroupJobs = () => [22, 24].flatMap((n) => Object.entries(loadGroupSpecs()).flatMap(([g, spec]) => groupJobIdsFor(g, n, spec)));
+
   test('test.yml opts in at the test group jobs only, and keeps its required job names', () => {
     const doc = wf('test.yml');
     const groups = groupJobIds(doc);
-    expect(groups).toHaveLength(6);
+    expect(groups.length).toBe(expectedGroupJobs().length);
     expect(Object.keys(doc.jobs).sort()).toEqual(['test', 'test-no-kata', ...groups].sort());
     for (const id of groups) expect(doc.jobs[id].env).toEqual({ ENSEMBLE_CI_TIERING: '1' });
     expect(doc.jobs.test.env).toBeUndefined();
