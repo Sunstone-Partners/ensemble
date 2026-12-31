@@ -7,8 +7,9 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-const { runGate, cloneAtSha, defaultDeps } = require('../lib/local-ci-runner');
-const { gitBash, stepVariables, nodeOnly, refuseGh, descendants, kill, parseScan, markedProcesses, parseProcessList, windowsStepEnv, LIST_SCRIPT, SCAN } = require('../lib/local-ci-windows');
+const { runGate, cloneAtSha, defaultDeps, RUN_MARKER_VAR } = require('../lib/local-ci-runner');
+const windows = require('../lib/local-ci-windows');
+const { gitBash, stepVariables, nodeOnly, refuseGh, descendants, kill, parseScan, markedProcesses, parseProcessList, windowsStepEnv, LIST_SCRIPT, SCAN } = windows;
 
 const made = [];
 const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'lcw-')); made.push(d); return d; };
@@ -187,6 +188,94 @@ describe('the Windows output that is parsed, as recorded (runs on every platform
       APPDATA: `${scratch.home}\\AppData\\Roaming`, LOCALAPPDATA: `${scratch.home}\\AppData\\Local`,
       GIT_CONFIG_GLOBAL: 'NUL', GIT_CONFIG_SYSTEM: 'NUL', PATHEXT: '.COM;.EXE;.BAT;.CMD',
     }));
+  });
+});
+
+describe('the runner told it is on Windows (runs on every platform)', () => {
+  const BASH = { bash: 'C:\\git\\usr\\bin\\bash.exe', dirs: ['C:\\git\\mingw64\\bin', 'C:\\git\\usr\\bin'] };
+  const spawned = (result) => jest.fn(() => ({ status: 0, stdout: '', stderr: '', ...result }));
+  afterEach(() => jest.restoreAllMocks());
+
+  test('a step runs in the Git Bash beside git, and elsewhere in the bash on PATH', () => {
+    jest.spyOn(windows, 'gitBash').mockReturnValue(BASH);
+    const spawn = spawned();
+    defaultDeps({ platform: 'win32', spawn }).run('true');
+    defaultDeps({ platform: 'linux', spawn }).run('true');
+    expect(spawn.mock.calls.map(([file]) => file)).toEqual([BASH.bash, 'bash']);
+    expect(spawn.mock.calls[0][1].slice(-2)).toEqual(['-c', 'true']);
+  });
+
+  test('without Git Bash a step fails and nothing is started', () => {
+    jest.spyOn(windows, 'gitBash').mockImplementation(() => { throw new Error('no Git Bash'); });
+    const spawn = spawned();
+    expect(defaultDeps({ platform: 'win32', spawn }).run('true')).toEqual(expect.objectContaining({ status: 127, stderr: 'no Git Bash' }));
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  test('what a hung step left is killed, and marked processes are listed, the Windows way', () => {
+    jest.spyOn(windows, 'gitBash').mockReturnValue(BASH);
+    const kill = jest.spyOn(windows, 'kill').mockReturnValue(true);
+    const listed = [{ pid: 20, tokens: [] }];
+    const marked = jest.spyOn(windows, 'markedProcesses').mockReturnValue(listed);
+    const deps = defaultDeps({ platform: 'win32', spawn: spawned({ status: null, pid: 5000020, error: Object.assign(new Error('late'), { code: 'ETIMEDOUT' }) }) });
+    expect(deps.run('sleep 60').timedOut).toBe(true);
+    expect(kill).toHaveBeenCalledWith(-5000020, 'SIGKILL');
+    expect(deps.listProcesses()).toBe(listed);
+    expect(marked).toHaveBeenCalledWith(RUN_MARKER_VAR);
+  });
+
+  test('npx is started through a shell, and elsewhere directly', () => {
+    const execPath = path.join(tmp(), 'node.exe');
+    const spawn = spawned({ stdout: `${execPath}\n` });
+    expect(defaultDeps({ platform: 'win32', spawn }).resolveNodeBinDir(22)).toBe(path.dirname(execPath));
+    defaultDeps({ platform: 'linux', spawn }).resolveNodeBinDir(22);
+    expect(spawn.mock.calls[0]).toEqual(['npx --yes -p node@22 node -p process.execPath', expect.objectContaining({ shell: true })]);
+    expect(spawn.mock.calls[1]).toEqual(['npx', ['--yes', '-p', 'node@22', 'node', '-p', 'process.execPath'], { encoding: 'utf8' }]);
+  });
+
+  /** A run with a fake shell; `see` gets the environment while the scratch home still exists. */
+  const gateOn = (platform, see) => {
+    const { dir, sha } = repo({ 'w.yml': 'jobs:\n  ci:\n    steps:\n      - run: node check.js\n' });
+    const [mingw, usrBin, nodeDir, cache] = [tmp(), tmp(), tmp(), tmp()];
+    fs.writeFileSync(path.join(usrBin, 'false.exe'), 'fails');
+    // What the `node` npm package has in its bin directory on Windows.
+    fs.writeFileSync(path.join(nodeDir, 'node'), 'placeholder');
+    fs.writeFileSync(path.join(nodeDir, 'node.exe'), 'binary');
+    const run = jest.fn((cmd, { env }) => {
+      if (cmd === 'node --version') return { status: 0, stdout: 'v22.0.0\n', stderr: '' };
+      see({ env, dirs: env.PATH.split(path.delimiter), mingw, usrBin, nodeDir, cache });
+      return { status: 0, stdout: '', stderr: '' };
+    });
+    const matrix = { 'node-version': [22] };
+    const result = runGate({
+      repoRoot: dir, headSha: sha, env: { PATH: 'maintainer', HOME: path.join(cache, 'home'), LOCALAPPDATA: cache },
+      approvalSet: { workflows: [{ file: 'w.yml', jobs: [{ id: 'ci', matrix }] }], checks: [{ workflow: 'w.yml', job: 'ci', matrix: { 'node-version': 22 } }], excluded: [], excludedSteps: [], equivalents: [], outputPaths: [], outputFiles: [], steps: [{ name: 'check', cmd: 'node check.js' }] }
+    }, { platform, run, gitBash: platform === 'win32' ? () => ({ bash: 'bash', dirs: [mingw, usrBin] }) : undefined, resolveNodeBinDir: () => nodeDir });
+    expect(result.failures).toEqual([]);
+    expect(run).toHaveBeenCalledTimes(2);
+  };
+
+  test('a step gets the Windows environment, only node.exe, and a gh.exe that refuses', () => {
+    expect.hasAssertions();
+    gateOn('win32', ({ env, dirs, mingw, usrBin, cache }) => {
+      expect(env).toEqual(expect.objectContaining(stepVariables({ home: env.HOME, tmpDir: env.TMPDIR })));
+      for (const name of ['Roaming', 'Local']) expect(fs.existsSync(path.join(env.HOME, 'AppData', name))).toBe(true);
+      expect(env.npm_config_cache).toBe(path.join(cache, 'npm-cache'));
+      expect(dirs.slice(2)).toEqual([mingw, usrBin, 'maintainer']);
+      expect(fs.readdirSync(dirs[0])).toEqual(['node.exe']);
+      expect(fs.readdirSync(dirs[1]).sort()).toEqual(['gh', 'gh.exe']);
+      expect(fs.readFileSync(path.join(dirs[1], 'gh.exe'), 'utf8')).toBe('fails');
+    });
+  });
+
+  test('none of that happens on another platform', () => {
+    expect.hasAssertions();
+    gateOn('linux', ({ env, dirs, nodeDir, cache }) => {
+      expect(env).not.toHaveProperty('USERPROFILE');
+      expect(env.npm_config_cache).toBe(path.join(cache, 'home', '.npm'));
+      expect(dirs).toEqual([nodeDir, path.join(env.HOME, 'shadow-bin'), 'maintainer']);
+      expect(fs.readdirSync(dirs[1])).toEqual(['gh']);
+    });
   });
 });
 
