@@ -588,14 +588,14 @@ describe("local-ci-runner: this repository's real approval set", () => {
 
   });
 
-  test('dropping the recorded exclusion makes the coverage upload unmirrored', () => {
-    expect(unmirrored({ excludedSteps: [] })).toEqual(['Upload coverage']);
+  test('dropping the recorded exclusion makes the test-group aggregate step unmirrored', () => {
+    expect(unmirrored({ excludedSteps: [] })).toEqual(['Check test group results']);
   });
 
   test('an exclusion recorded for a different job does not hide the step', () => {
     const { a } = real();
     const wrongJob = [{ ...a.excludedSteps[0], job: 'validate' }];
-    expect(unmirrored({ excludedSteps: wrongJob })).toEqual(['Upload coverage']);
+    expect(unmirrored({ excludedSteps: wrongJob })).toEqual(['Check test group results']);
   });
 
   test('an exclusion recorded for a different workflow file does not hide the step', () => {
@@ -603,13 +603,13 @@ describe("local-ci-runner: this repository's real approval set", () => {
     const otherFile = a.workflows.map((w) => w.file).find((f) => f !== a.excludedSteps[0].workflow);
     expect(otherFile).toBeTruthy(); // the repo has two required workflow files, so the case is real
     const wrongWorkflow = [{ ...a.excludedSteps[0], workflow: otherFile }];
-    expect(unmirrored({ excludedSteps: wrongWorkflow })).toEqual(['Upload coverage']);
+    expect(unmirrored({ excludedSteps: wrongWorkflow })).toEqual(['Check test group results']);
   });
 
   test('an exclusion recorded for a different step name does not hide the step', () => {
     const { a } = real();
     const wrongStep = [{ ...a.excludedSteps[0], step: 'Some other step' }];
-    expect(unmirrored({ excludedSteps: wrongStep })).toEqual(['Upload coverage']);
+    expect(unmirrored({ excludedSteps: wrongStep })).toEqual(['Check test group results']);
   });
 });
 

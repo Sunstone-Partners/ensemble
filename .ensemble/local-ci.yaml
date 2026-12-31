@@ -100,11 +100,16 @@ equivalents:
     runs: generate-markdown
 
 # Steps that cannot run locally. Recorded, never silently skipped.
+# The hosted `test` job (the required `test (22)` / `test (24)` checks) is only an aggregate since br-259kp.2: the tests run
+# in the group jobs `test-<node>-<group>` it needs, and its one step reads their results. The local `test` and
+# `engine-entry-evals` steps above run everything those group jobs run (scripts/tests/test-groups.test.js pins that the
+# groups partition exactly what `npm test` runs). The group jobs are not listed under `workflows`; their steps (install,
+# run a group, entry evals, the Node 24 coverage upload to codecov.io) are therefore not compared with this list.
 excluded_steps:
   - workflow: .github/workflows/test.yml
     job: test
-    step: Upload coverage
-    reason: Uploads coverage to codecov.io (external service) and only on Node 24; it informs nothing about whether the change is correct.
+    step: Check test group results
+    reason: Aggregates the hosted test-group jobs' results (needs); the local test and engine-entry-evals steps run the same tests directly.
 
 # Hosted CI reuse: when GitHub Actions already ran the jobs below to success on the PR's exact head, `gate` and `merge`
 # accept them instead of repeating the commands locally (packages/development/lib/local-ci-hosted.js: the jobs are read
