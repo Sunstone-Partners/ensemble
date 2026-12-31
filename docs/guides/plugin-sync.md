@@ -17,6 +17,8 @@ ensemble plugin sync --check --json  # report only: moves nothing, records nothi
 ensemble plugin sync --branch main --remote upstream
 ```
 
+On Pi, `/ensemble-plugin-sync` (add `check` to only look) runs the same command in the repository and prints the reloads and restarts the other runtimes need. It exists wherever the checkout has the verb, and it sends nothing to any session.
+
 ## What it does and refuses
 
 It fetches the branch, fast-forwards the checkout's own HEAD when it can, and records the synced
