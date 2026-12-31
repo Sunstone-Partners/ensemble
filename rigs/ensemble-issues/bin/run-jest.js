@@ -45,7 +45,9 @@ const VALUES = {
 const TEST_PATH = /^(?:packages|scripts|evals)\/[A-Za-z0-9._@+/-]*$/;
 
 function validPath(p) {
-  return typeof p === 'string' && p.length <= 200 && TEST_PATH.test(p) && !p.split('/').includes('..') && !p.includes('//');
+  // round 9: a path is accepted only when it equals its own normal form, so `.`, `..`, `//` and a trailing `/.` are all refused the same way
+  // (a `.` segment made `packages/./development/...` look for the config of `packages/.` and run under the root config)
+  return typeof p === 'string' && p.length <= 200 && TEST_PATH.test(p) && path.posix.normalize(p) === p && !p.split('/').includes('..');
 }
 
 /**

@@ -80,7 +80,7 @@ file or expand a variable into the text; write the comment as plain literal text
 `.gitattributes`, `.gitleaks.toml`, `.reviewdog.yml` and everything under `.ensemble/` (the local CI gate, the toolchain configuration and repo-local adapters). They are the guards
 and your own rules, the CI workflows and the files that decide what runs with the repository's
 credentials; a fix never needs them, and `push-fix-branch.js` refuses a branch that changes one (so stage files by
-name, not with `git add -A`, which would take the merged permissions file in `.claude/`). Several limits are still rules for you, because the fragment matches
+name, as `git add -- <path>`: the fragment allows `git add` only after a literal `--`, and `git add -A` and `git add .` would take the merged permissions file in `.claude/`). `git diff` is allowed only as exact forms that name no path (`git diff`, with `--stat`, `--name-only`, `--name-status` or `--cached`, and `HEAD`, `origin/dev...HEAD` or `origin/dev..HEAD`); to look at one file use `git show HEAD:<path>` or the Read tool. Several limits are still rules for you, because the fragment matches
 command text only: `gh pr close` and `gh pr comment` are allowed on any PR number, so use
 them only on the PR you just opened on the wrong base; `gh issue close` is allowed on any
 issue, so use it only on a trusted issue that cannot be reproduced; never copy the content of

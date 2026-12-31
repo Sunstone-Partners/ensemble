@@ -16,6 +16,10 @@ const { jestArgv, plan, FLAGS, VALUES } = require('../../rigs/ensemble-issues/bi
 const { handledBy, closes } = require('../../rigs/ensemble-issues/bin/pr-handles-issue');
 
 const ROOT = path.join(__dirname, '..', '..');
+// One file-wide timeout, set here. `jest.setTimeout` inside a describe body runs while the file is collected and applies to the whole file, so
+// the four calls this replaces (60000 three times, 240000 once) already meant 240000 for every test (round 9). The slowest suites start git
+// repositories and several processes per case; a test that hangs now waits at most this long.
+jest.setTimeout(240000);
 // No inherited GIT_DIR / GIT_INDEX_FILE / GIT_WORK_TREE (jest started from a git hook sets them): they override `git -C <dir>` and a
 // child's cwd, so a fixture's init, commit and push would land in the real checkout. Same line as package-changes.test.js and
 // validate-release-bump.test.js (review of PR #800, round 8, finding 3); every child process below gets `env: CLEAN_ENV`.
@@ -84,6 +88,18 @@ describe('pr-handles-issue', () => {
   // review of PR #800 head cd1a07ae, round 8, finding 2: `\s*:?\s+` after the keyword backtracked quadratically
   describe('the closing-reference match is linear in the body (round 8, finding 2)', () => {
     const SPACES = 65000; // GitHub caps a body at 65,536 characters
+    // Doubling test (round 9, replacing the 250 ms bound): time the match on an input of size n and on one four times larger, each the best of
+    // five runs. A linear match costs about 4x, a quadratic one about 16x; the bound is 9x, so a busy machine slows both runs together and cannot
+    // move the ratio across it, and a floor of 1 ms on the small run keeps timer resolution from deciding it. A body of `k` repeats is
+    // scanned in time proportional to k for the fixed regex of this round and in time proportional to k squared for the one of cd1a07ae.
+    const best = (fn) => Math.min(...Array.from({ length: 5 }, () => timed(fn).ms));
+    const expectLinear = (make) => {
+      const small = make(1);
+      const large = make(4);
+      const t1 = best(() => closes(small, 9));
+      const t4 = best(() => closes(large, 9));
+      expect(t4).toBeLessThan(9 * Math.max(t1, 1));
+    };
     const timed = (fn) => {
       const t = process.hrtime.bigint();
       const value = fn();
@@ -95,20 +111,26 @@ describe('pr-handles-issue', () => {
       ['a keyword, 65000 spaces, a colon, 65000 spaces', `closes${' '.repeat(32000)}:${' '.repeat(32000)}x`],
       ['65000 characters of keyword and space repeated', 'fix '.repeat(16000)],
       ['65000 tabs and newlines after a keyword', `Resolved${'\t\n'.repeat(32000)}#8`],
-    ])('%s: answered in well under a second (the regex of cd1a07ae took 1.6 s on the first)', (_n, body) => {
-      const { value, ms } = timed(() => closes(body, 9));
-      expect(value).toBe(false);
-      expect(ms).toBeLessThan(250);
+    ])('%s: the answer is right and the cost grows with the input, not with its square (round 9: a ratio, not a wall-clock bound)', (_n, body) => {
+      expect(closes(body, 9)).toBe(false);
+      expectLinear((k) => body.repeat(k));
     });
-    test('a reference after a very long run of spaces is still found, and is found fast', () => {
-      const { value, ms } = timed(() => closes(`Fixes${' '.repeat(SPACES)}#9`, 9));
-      expect(value).toBe(true);
-      expect(ms).toBeLessThan(250);
+    test('a reference after a very long run of spaces is still found, and the cost is linear', () => {
+      expect(closes(`Fixes${' '.repeat(SPACES)}#9`, 9)).toBe(true);
+      expectLinear((k) => `Fixes${' '.repeat(SPACES * k)}#9`);
     });
-    test.each(['Fixes #9', 'fixes  #9', 'FIXED\t#9', 'Closes: #9', 'resolves : #9', 'Resolve:\n#9', 'see this.\nFixes #9.', 'Fixes #9, fixes #10', 'close #9)', 'x Fixes #1 and Fixes #9', 'Fixes #9a1'])('accepted: %j', (b) => {
+    // round 9: whether GitHub links `Fixes #9a1` or `Fixes #09` as a closing reference is not stated in its documentation ("Linking a pull request to an
+  // issue" lists the keywords and the `#<number>` form only), and nothing in this repository settles it. It is left unsettled, and the safer side is
+  // taken for both: neither counts, so the poller does not skip an issue because of a reference GitHub may not honour.
+  test('a letter, digit or underscore straight after the number, and a leading zero, are both refused (unsettled; the safer side)', () => {
+    for (const b of ['Fixes #9a1', 'Fixes #09', 'Fixes #9x', 'Fixes #9_']) expect(closes(b, 9)).toBe(false);
+    expect(closes('Fixes #9a1', 91)).toBe(false);
+    expect(closes('Fixes #9.', 9)).toBe(true);
+  });
+  test.each(['Fixes #9', 'fixes  #9', 'FIXED\t#9', 'Closes: #9', 'resolves : #9', 'Resolve:\n#9', 'see this.\nFixes #9.', 'Fixes #9, fixes #10', 'close #9)', 'x Fixes #1 and Fixes #9'])('accepted: %j', (b) => {
       expect(closes(b, 9)).toBe(true);
     });
-    test.each(['Fixes:#9', 'Fixes#9', 'Fixes #90', 'Fixes #09', 'Prefixes #9', 'Unfixes #9', 'closing #9', 'Fixes x #9', 'Fixes ##9', 'Fixes # 9', 'fix', 'Fixes: ', 'Fixes #', '', null, undefined, 9])('refused: %j', (b) => {
+    test.each(['Fixes:#9', 'Fixes#9', 'Fixes #90', 'Fixes #09', 'Prefixes #9', 'Unfixes #9', 'closing #9', 'Fixes x #9', 'Fixes ##9', 'Fixes # 9', 'Fixes #9a1', 'Fixes #9a', 'Fixes #9_', 'Fixes #9b2', 'Fixes #009', 'fix', 'Fixes: ', 'Fixes #', '', null, undefined, 9])('refused: %j', (b) => {
       expect(closes(b, 9)).toBe(false);
     });
   });
@@ -239,7 +261,29 @@ describe('the doc and the role say what the code does (review of PR #800 head e5
     expect(push).toMatch(/only push those rules allow/);
     expect(jestSrc).not.toMatch(/The seat's only way to run jest/);
     expect(jestSrc).toMatch(/`npm test` also runs jest/);
-    expect(doc).toMatch(/These are the spellings denied/);
+    expect(doc).toMatch(/Those denies are defence in depth, not the guard/);
+  });
+  test('the Tool families table cites fragment lines that are rules, and the first cited rule of a row begins with words the row names (round 9)', () => {
+    const fragLines = fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/agents/poller/runtime/claude-permissions.fragment.json'), 'utf8').split('\n');
+    const start = doc.indexOf('| Family | Verdict | Rule | Fragment lines |');
+    const end = doc.indexOf('### Rule-by-rule table');
+    const rows = doc.slice(start, end).split('\n').filter((l) => l.startsWith('| ')).slice(2);
+    expect(rows.length).toBeGreaterThanOrEqual(15);
+    for (const row of rows) {
+      const cells = row.split(' | ');
+      const cites = cells[cells.length - 1].replace(/ \|$/, '').trim();
+      if (cites === '—') continue;
+      const numbers = [...cites.matchAll(/(\d+)(?:–(\d+))?/g)].flatMap((m) => {
+        const a = Number(m[1]);
+        const b = m[2] ? Number(m[2]) : a;
+        return Array.from({ length: b - a + 1 }, (_v, i) => a + i);
+      });
+      expect(numbers.length).toBeGreaterThan(0);
+      for (const n of numbers) expect([n, /^\s+"/.test(fragLines[n - 1] || '')]).toEqual([n, true]);
+      const first = fragLines[numbers[0] - 1].trim().replace(/^"|",?$/g, '').replace(/^(Bash|Edit|Write|Skill)\(/, '').replace(/\)$/, '');
+      const words = first.replace(/[*:]+$/, '').split(' ').slice(0, 2).join(' ').replace(/^\*+|\*+$/g, '');
+      expect([row.slice(0, 40), row.includes(words)]).toEqual([row.slice(0, 40), true]);
+    }
   });
   test('role.md says what to run instead of the two denied commands', () => {
     expect(roleText).toMatch(/when a skill or a step says\s+`npx jest <args>`, run `node rigs\/ensemble-issues\/bin\/run-jest\.js <args>`/);
@@ -264,7 +308,6 @@ describe('what a write under .git does to the allowed git commands (documented l
   // A child process (a test file, a generator) can write `.git/config` and `.git/hooks`; the Edit and Write denies do not apply to it.
   // These run in a throwaway repository in the system temp directory and only `touch` a marker file there: they show that the allowed
   // read-only and checkout commands then run the configured command, which is why `.git` appears in the audit table as unprotected.
-  jest.setTimeout(60000);
   const dirs = [];
   afterAll(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); });
   const repo = () => {
@@ -315,7 +358,6 @@ describe('the check scripts ignore a repository argument', () => {
 });
 
 describe('the role returns the seat to dev although .claude/settings.local.json is modified (review of PR #800 head 7500ab79, finding 1)', () => {
-  jest.setTimeout(60000);
   const role = fs.readFileSync(path.join(ROOT, 'rigs/ensemble-issues/agents/poller/guidance/role.md'), 'utf8');
   const sh = (cwd, cmd) => spawnSync('sh', ['-c', cmd], { cwd, encoding: 'utf8', env: CLEAN_ENV });
   const g = (cwd, ...args) => {
@@ -578,8 +620,170 @@ describe('permission fragment (modelled matching)', () => {
     'node packages/development/lib/issue-run-index-cli.js complete',
     'npm ci --ignore-scripts', 'git remote set-head origin dev', 'npm test', 'npm run validate', 'npm run lint:md',
     'node rigs/ensemble-issues/bin/run-jest.js packages/development/tests/x.test.js --silent',
-    'git diff origin/dev...HEAD -- docs', 'git diff HEAD..origin/dev', 'git diff main...fix/x --stat', 'git diff --stat', 'git log --oneline -5', 'git show HEAD:README.md', 'git status --porcelain',
+    'git diff origin/dev...HEAD', 'git diff --name-only origin/dev..HEAD', 'git diff --stat', 'git add -- docs/a.md', 'git log --oneline -5', 'git show HEAD:README.md', 'git status --porcelain',
   ])('allowed: %s', (c) => expect(verdict(c)).toBe('allow'));
+
+  // review of PR #800 head ac049634 (round 9), the blocking finding: `Bash(git diff:*)` was open and a list of path spellings was
+  // denied in front of it, so `git diff "$HOME/.ssh/config" "$HOME/.zshrc"` (starts with `"$`) matched no deny and fell to the allow.
+  // `git diff` with two paths outside the clone is an implicit `--no-index` diff and prints both files. The fix is on the allow side:
+  // `git diff` is allowed only as the exact forms below, none of which names a path, and `git add` only after a literal `--`.
+  // These tests ask whether ANY allow rule matches, ignoring every deny rule, so a spelling no deny names is still refused.
+  describe('git diff and git add are allowlists (round 9)', () => {
+    const anyAllow = (cmd) => allow.some((r) => matches(r, cmd));
+    const diffRules = allow.filter((r) => /^git diff( |$)/.test(r));
+    const OPTIONS = new Set(['--stat', '--name-only', '--name-status', '--cached']);
+    const REVISIONS = new Set(['HEAD', 'origin/dev...HEAD', 'origin/dev..HEAD']);
+
+    test('every git diff allow is an exact form of fixed options and fixed revisions: no glob, no `--`, no free argument', () => {
+      expect(diffRules.length).toBeGreaterThanOrEqual(10);
+      for (const r of diffRules) {
+        expect(r).not.toMatch(/[*]|:\*$/);
+        const tokens = r.split(' ').slice(2);
+        for (const t of tokens) expect(OPTIONS.has(t) || REVISIONS.has(t)).toBe(true);
+        expect(tokens.filter((t) => REVISIONS.has(t)).length).toBeLessThanOrEqual(1);
+      }
+      expect(allow).not.toContain('git diff:*');
+    });
+
+    test.each([
+      'git diff', 'git diff --stat', 'git diff --name-only', 'git diff --cached', 'git diff --cached --stat', 'git diff HEAD', 'git diff --stat HEAD',
+      'git diff origin/dev...HEAD', 'git diff --name-only origin/dev...HEAD', 'git diff --name-status origin/dev..HEAD',
+    ])('allowed: %s', (c) => {
+      expect(anyAllow(c)).toBe(true);
+      expect(verdict(c)).toBe('allow');
+    });
+
+    // the table the owner asked for: every outside-path spelling, plus the options that write or switch to no-index mode
+    const OUTSIDE = [
+      ['quoted variable (the reviewed bypass)', 'git diff "$HOME/.ssh/config" "$HOME/.zshrc"'],
+      ['quoted variable, braces', 'git diff "${HOME}/.ssh/config" "${HOME}/.zshrc"'],
+      ['single-quoted variable text', "git diff '$HOME/a' '$HOME/b'"],
+      ['bare variable', 'git diff $HOME/a $HOME/b'],
+      ['backslash', 'git diff \\/etc/hosts \\/etc/shells'],
+      ['ANSI-C quote', "git diff $'/etc/hosts' $'/etc/shells'"],
+      ['ANSI-C quote with an escape', "git diff $'\\x2fetc/hosts' $'\\x2fetc/shells'"],
+      ['command substitution', 'git diff $(echo /etc/hosts) $(echo /etc/shells)'],
+      ['backticks', 'git diff `echo /etc/hosts` `echo /etc/shells`'],
+      ['process substitution', 'git diff <(echo a) <(echo b)'],
+      ['glob', 'git diff /etc/h* /etc/s*'],
+      ['glob in the clone', 'git diff */a */b'],
+      ['relative ../', 'git diff ../a ../b'],
+      ['leading ./../', 'git diff ./../a ./../b'],
+      ['embedded ../', 'git diff docs/../../a docs/../../b'],
+      ['absolute', 'git diff /etc/hosts /etc/shells'],
+      ['tilde', 'git diff ~/a ~/b'],
+      ['one outside path, one revision', 'git diff HEAD /etc/hosts'],
+      ['one outside path after --', 'git diff HEAD -- /etc/hosts'],
+      ['a path after -- in the clone', 'git diff HEAD -- docs'],
+      ['a path with no --', 'git diff docs/a.md'],
+      ['paths after a leading -- (git still diffs two outside paths)', 'git diff -- /etc/hosts /etc/shells'],
+      ['paths after --stat and --', 'git diff --stat -- /etc/hosts /etc/shells'],
+      ['--no-index', 'git diff --no-index /etc/hosts /etc/shells'],
+      ['--no-index, abbreviated', 'git diff --no-inde /etc/hosts /etc/shells'],
+      ['--output=', 'git diff --output=.git/hooks/post-checkout HEAD'],
+      ['--output with a space', 'git diff --output .git/hooks/post-checkout HEAD'],
+      ['--out abbreviation', 'git diff --out=x HEAD'],
+      ['-O<file>', 'git diff -O/etc/hosts HEAD'],
+      ['-O <file>', 'git diff -O /etc/hosts HEAD'],
+      ['--rotate-to', 'git diff --rotate-to=/etc/hosts HEAD'],
+      ['-C/--git-dir', 'git -C / diff'],
+      ['--git-dir', 'git --git-dir=/x diff'],
+      ['--work-tree', 'git diff --work-tree=/x'],
+      ['tab as the separator', 'git diff\t/etc/hosts\t/etc/shells'],
+      ['double space', 'git  diff /etc/hosts /etc/shells'],
+      ['a revision the list does not name', 'git diff HEAD~1'],
+      ['a branch range', 'git diff main...fix/x'],
+      ['an option the list does not name', 'git diff --patch'],
+      ['options in the other order', 'git diff HEAD --stat'],
+      ['a second revision', 'git diff HEAD origin/dev...HEAD'],
+      ['a sha', 'git diff 0123456789abcdef0123456789abcdef01234567'],
+      ['trailing path', 'git diff --stat /etc/hosts'],
+      ['a newline-separated second command', 'git diff\ngit diff /etc/hosts /etc/shells'],
+    ];
+    test.each(OUTSIDE)('refused (no allow rule matches, deny rules ignored): %s', (_name, cmd) => {
+      // a compound command is refused when ANY of its parts matches no allow rule
+      const parts = cmd.split(/\n|&&|\|\||;/).map((x) => x.trim()).filter(Boolean);
+      expect(parts.every((p) => anyAllow(p))).toBe(false);
+      expect(verdict(cmd)).not.toBe('allow');
+    });
+
+    test('git add is allowed only after a literal `--`, where nothing is an option', () => {
+      expect(allow).toContain('git add -- *');
+      expect(allow).not.toContain('git add:*');
+      for (const c of ['git add -- docs/x.md', 'git add -- a.js b.js', 'git add -- --pathspec-from-file=x']) expect(verdict(c)).toBe('allow');
+      for (const c of [
+        'git add --pathspec-from-file=/etc/hosts', 'git add --pathspec-from-file /etc/hosts', 'git add --pathspec-from-file=~/x', 'git add --pathspec-f=/etc/hosts',
+        'git add --pathspec-file-nul', 'git add -A', 'git add .', 'git add -u', 'git add -p', 'git add -f x', 'git add --chmod=+x x', 'git add x', 'git add',
+        'git add --intent-to-add x', 'git add -- x && git add --pathspec-from-file=/etc/hosts',
+      ]) {
+        expect(anyAllow(c.split('&&').pop().trim())).toBe(false);
+        expect(verdict(c)).not.toBe('allow');
+      }
+    });
+
+    test('the deny spellings stay as defence in depth: they refuse in every mode, the allowlist only in dontAsk', () => {
+      for (const c of ['git diff /etc/hosts /etc/shells', 'git diff --no-index a b', 'git diff HEAD --output=x']) expect(verdict(c)).toBe('deny');
+    });
+
+    // The mechanism, in a scratch repository with two files that sit outside it (real git, no real home files).
+    describe('what git really does (scratch repository)', () => {
+      const dirs = [];
+      afterAll(() => dirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
+      const scratch = () => {
+        const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ei-r9-'));
+        dirs.push(base);
+        const repo = path.join(base, 'repo');
+        const outside = path.join(base, 'outside');
+        fs.mkdirSync(repo);
+        fs.mkdirSync(outside);
+        fs.writeFileSync(path.join(outside, 'a.txt'), 'outside-secret-A\n');
+        fs.writeFileSync(path.join(outside, 'b.txt'), 'outside-secret-B\n');
+        const g = (...a) => spawnSync('git', ['-C', repo, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', ...a], { encoding: 'utf8', env: CLEAN_ENV });
+        g('init', '-q', '-b', 'dev');
+        fs.writeFileSync(path.join(repo, 'f'), 'f\n');
+        g('add', 'f');
+        g('commit', '-q', '-m', 'i');
+        return { repo, outside, g };
+      };
+      test('`git diff <outside> <outside>` prints both files with no --no-index flag, and `--no-index` is the same mode', () => {
+        const { outside, g } = scratch();
+        const plain = g('diff', path.join(outside, 'a.txt'), path.join(outside, 'b.txt'));
+        const explicit = g('diff', '--no-index', path.join(outside, 'a.txt'), path.join(outside, 'b.txt'));
+        for (const r of [plain, explicit]) {
+          expect(r.stdout).toContain('outside-secret-A');
+          expect(r.stdout).toContain('outside-secret-B');
+        }
+        expect(plain.stdout).toBe(explicit.stdout);
+      });
+      test('a `--` alone does not make `git diff <outside> <outside>` safe; a revision before it does', () => {
+        const { outside, g } = scratch();
+        const a = path.join(outside, 'a.txt');
+        const b = path.join(outside, 'b.txt');
+        expect(g('diff', '--', a, b).stdout).toContain('outside-secret-A');
+        expect(g('diff', '--stat', '--', a, b).stdout).toContain('b.txt');
+        const withRevision = g('diff', 'HEAD', '--', a);
+        expect(withRevision.stdout).toBe('');
+        expect(withRevision.stderr).toMatch(/outside repository/);
+      });
+      test('`git add --pathspec-from-file=<outside file>` prints a line of that file in its error; after `--` the same text is only a path', () => {
+        const { outside, g } = scratch();
+        const spec = path.join(outside, 'spec.txt');
+        fs.writeFileSync(spec, 'outside-pathspec-line\n');
+        expect(g('add', `--pathspec-from-file=${spec}`).stderr).toContain('outside-pathspec-line');
+        const after = g('add', '--', `--pathspec-from-file=${spec}`);
+        expect(after.stderr).not.toContain('outside-pathspec-line');
+        expect(after.status).not.toBe(0);
+      });
+      test('show, log, status, add, merge-base and rev-parse refuse or merely echo an outside path: no file content comes out', () => {
+        const { outside, g } = scratch();
+        const a = path.join(outside, 'a.txt');
+        for (const args of [['show', a], ['log', '-p', '--', a], ['status', '--', a], ['add', '--', a], ['merge-base', a, 'HEAD'], ['rev-parse', a]]) {
+          const r = g(...args);
+          expect(`${r.stdout}${r.stderr}`).not.toContain('outside-secret-A');
+        }
+      });
+    });
+  });
 
   // review of PR #800 head e5640bfc (round 5), finding 2: `npx jest` has no allow rule at all. The seat runs jest through
   // run-jest.js, which accepts a short list of options. A denylist of options that load code missed the ones that only
@@ -622,12 +826,21 @@ describe('permission fragment (modelled matching)', () => {
   });
   test.each([
     [], ['--silent'], ['-t', 'x'], ['/etc/passwd'], ['../x'], ['packages/../scripts/x'], ['packages/x/../../y'], ['package.json'], ['rigs/ensemble-issues/x'], ['.claude/x'], ['packages//x'],
+    ['packages/./development/tests/x.test.js'], ['packages/development/./tests/x.test.js'], ['packages/development/tests/.'], ['scripts/./tests/x.test.js'], ['./scripts/x'],
+    ['packages/development/tests/../tests/x.test.js'], ['scripts//x'], ['scripts/x/.'],
     ['~/x'], ['$HOME/x'], ['packages/x;id'], ['packages/x y'], ['packages/x\nscripts/y'], ['-'], ['--'], ['scripts/x', '--'], ['scripts/x', '-t'], ['scripts/x', '-t', ''],
     ['scripts/x', '--maxWorkers', '0'], ['scripts/x', '--maxWorkers', '2x'], ['scripts/x', '--maxWorkers', '-1'], ['scripts/x', '--runInBand=true'], ['scripts/x', '--silent=false'],
     ['scripts/x', '--run'], ['scripts/x', '--runInB'], ['scripts/x', '--RUNINBAND'], ['scripts/x', '-ti'], ['scripts/x', '-it', 'x'], ['scripts/x', '-t=x'],
     ['scripts/x', '--json', '--outputFile=/Users/me/.claude/settings.local.json'], ['scripts/x', '--coverage', '--coverageDirectory=.claude'], ['scripts/x', '--cacheDirectory=.claude'],
     ['scripts/x', '--config', 'evil.js'], ['scripts/x', '--rootDir', '/'], ['--config=evil.js', 'scripts/x'], [`scripts/${'a'.repeat(300)}`],
   ])('run-jest.js refuses %j', (...args) => expect(() => jestArgv(args)).toThrow());
+  test('a `.` segment is refused before configFor sees it: `packages/./development/...` never reaches the root config (round 9)', () => {
+    const { validPath } = require('../../rigs/ensemble-issues/bin/run-jest');
+    expect(validPath('packages/development/tests/x.test.js')).toBe(true);
+    expect(validPath('scripts/tests/x.test.js')).toBe(true);
+    for (const p of ['packages/./development/tests/x.test.js', 'packages/development/./tests/x.test.js', 'packages/development/tests/.', 'scripts/x/.']) expect(validPath(p)).toBe(false);
+    expect(() => jestArgv(['packages/./development/tests/x.test.js'])).toThrow();
+  });
   test('run-jest.js as a command exits 2 before jest starts, and runs jest for an allowed list', () => {
     const run = (...a) => spawnSync(process.execPath, [path.join(ROOT, 'rigs/ensemble-issues/bin/run-jest.js'), ...a], { encoding: 'utf8', cwd: ROOT, env: CLEAN_ENV });
     for (const a of [[], ['--silent'], ['scripts/x', '--outputFile=x'], ['scripts/x', '--json']]) {
@@ -936,7 +1149,6 @@ describe('permission fragment (modelled matching)', () => {
 // ---------------------------------------------------------------------------------------------------------------------
 describe('trust-check.js and pr-handles-issue.js as commands', () => {
   // each case starts a git repository and two or three processes; under the gate's load the default 5 s is too tight
-  jest.setTimeout(60000);
   const BIN = path.join(ROOT, 'rigs/ensemble-issues/bin');
   const sh = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8', env: CLEAN_ENV });
   const made = [];
@@ -1074,17 +1286,24 @@ describe('trust-check.js and pr-handles-issue.js as commands', () => {
     });
     // round 8, finding 2: check() reads the body of EVERY pull request that targets dev, before any permission lookup, so a stranger's or a
     // fork's body reaches the closing-reference match (call graph: check -> closes for each PR; handledBy's own order only short-cuts its second pass)
-    test('stranger and fork PRs with 65000-space bodies are read in well under a second: the match is linear, whoever wrote the body', () => {
-      const huge = `Fixes${' '.repeat(65000)}x`;
-      const prs = Array.from({ length: 5 }, (_v, i) => ({ ...pr, number: 100 + i, author: { login: 'stranger' }, isCrossRepository: i % 2 === 1, body: huge }));
-      const log = path.join(os.tmpdir(), `ei-ghlog-${process.pid}-${Date.now()}`);
-      const t = process.hrtime.bigint();
-      const r = run(fixture(), 'pr-handles-issue.js', ['9'], ok(prs, 'read'), { env: { GH_LOG: log } });
-      const ms = Number(process.hrtime.bigint() - t) / 1e6;
-      fs.rmSync(log, { force: true });
-      expect(r.status).toBe(1);
-      expect(oneJsonLine(r)).toEqual({ issue: 9, handled: false, pr: null });
-      expect(ms).toBeLessThan(2500); // five such bodies cost about 8 s on the regex of cd1a07ae, plus the scratch repository's own start-up here
+    test('stranger and fork PRs with 65000-space bodies cost no more than the same PRs with short bodies, whoever wrote them (round 9: a control run, not a bound)', () => {
+      const timedRun = (body) => {
+        const prs = Array.from({ length: 5 }, (_v, i) => ({ ...pr, number: 100 + i, author: { login: 'stranger' }, isCrossRepository: i % 2 === 1, body }));
+        const log = path.join(os.tmpdir(), `ei-ghlog-${process.pid}-${Date.now()}`);
+        const t = process.hrtime.bigint();
+        const r = run(fixture(), 'pr-handles-issue.js', ['9'], ok(prs, 'read'), { env: { GH_LOG: log } });
+        const ms = Number(process.hrtime.bigint() - t) / 1e6;
+        fs.rmSync(log, { force: true });
+        expect(r.status).toBe(1);
+        expect(oneJsonLine(r)).toEqual({ issue: 9, handled: false, pr: null });
+        return ms;
+      };
+      // the control pays the same start-up (a scratch repository, two or three processes), so the difference is the cost of the match alone: about
+      // 10 ms with the linear match, about 8000 ms with the regex of cd1a07ae. The bound of 2000 ms on the difference is 200 times the first
+      // and a quarter of the second; a busy machine scales the control and the difference together.
+      const control = timedRun('Fixes x');
+      const huge = timedRun(`Fixes${' '.repeat(65000)}x`);
+      expect(huge - control).toBeLessThan(2000);
     });
     test.each([
       ['no PR closes it', [{ ...pr, body: 'see #9' }], 'maintain'],
@@ -2018,9 +2237,13 @@ describe('the Edit and Write denies carry the case spellings a case-folding file
     fs.mkdirSync(path.join(d, '.github'));
     fs.writeFileSync(path.join(d, '.github', 'x.yml'), 'a');
     const folds = fs.existsSync(path.join(d, '.GitHub', 'x.yml'));
-    if (folds) expect(fs.statSync(path.join(d, '.GitHub')).ino).toBe(fs.statSync(path.join(d, '.github')).ino);
+    const same = folds ? fs.statSync(path.join(d, '.GitHub')).ino === fs.statSync(path.join(d, '.github')).ino : null;
     fs.rmSync(d, { recursive: true, force: true });
-    expect(typeof folds).toBe('boolean');
+    // What this proves: where the volume folds case, the two spellings are ONE directory (same inode), and the fragment then does deny `.GitHub`.
+    // What it does not prove: how Claude Code compares a path in a permission rule (see the one-minute check in the docs). On a volume that keeps
+    // case nothing is asserted about the volume, but the fragment still has to deny the spelling.
+    if (folds) expect(same).toBe(true);
+    expect(fragment.permissions.deny).toEqual(expect.arrayContaining(['Edit(/.GitHub/**)', 'Write(/.GitHub/**)', 'Edit(/.github/**)', 'Write(/.github/**)']));
   });
 });
 
@@ -2101,7 +2324,6 @@ describe('the role stops after three identical failures of a stage and reports (
 // ---- round 8 (review of PR #800 head cd1a07ae) --------------------------------------------------------------------------------
 
 describe('an inherited GIT_DIR and GIT_INDEX_FILE (jest started from a git hook) never reach the suite\'s scratch repositories (round 8, finding 3)', () => {
-  jest.setTimeout(240000);
   // The fixtures run `git -C <tmpdir> init`, `add`, `commit`, `push`, `switch` and `fetch`. With GIT_DIR and GIT_INDEX_FILE inherited, git ignores
   // `-C` and the cwd and works on the repository they name. This runs a sample of the suite's own tests, one for each kind of helper that starts
   // git (the fixture() helper and its run() of the guard scripts, the seat() clone, the .git-config repo(), the real run-index write), as a CHILD

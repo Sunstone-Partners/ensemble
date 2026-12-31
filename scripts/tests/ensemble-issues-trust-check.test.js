@@ -112,6 +112,21 @@ describe('trust-check fetch loops (through a fake gh, so pagination is exercised
     fake = mk([[]], [[], [late]]);
     expect(check(7, 'o/r', { ghJson: fake.ghJson, permission }).trusted).toBe(false);
   });
+
+  // round 9: the test above serves `[[labelEvent], []]`, so a check() that read only the first events page passed it. Each case here puts the
+  // disqualifying event on page 2 (page 1 alone is trusted), and mutating `pages` to return its first page fails all three.
+  test.each([
+    ['the label is removed on page 2', [label('maint', '2026-01-03T00:00:00Z', 'unlabeled')]],
+    ['a stranger renames the title on page 2', [{ event: 'renamed', actor: { login: 'stranger' }, created_at: '2026-01-03T00:00:00Z' }]],
+    ['a stranger relabels on page 2 (the last label event decides)', [label('stranger', '2026-01-03T00:00:00Z')]],
+  ])('check reads page 2 of events: %s', (_n, later) => {
+    const permission = (login) => perms[login] || 'none';
+    const labelEvent = label('maint', '2026-01-02T00:00:00Z');
+    const trustedAlone = fakeGh({ editPages: [[]], restPages: { events: [[labelEvent]], comments: [[]] } });
+    expect(check(7, 'o/r', { ghJson: trustedAlone.ghJson, permission }).trusted).toBe(true);
+    const fake = fakeGh({ editPages: [[]], restPages: { events: [[labelEvent], later], comments: [[]] } });
+    expect(check(7, 'o/r', { ghJson: fake.ghJson, permission }).trusted).toBe(false);
+  });
 });
 
 describe('trust-check evaluate: an unreadable timestamp fails closed (review of PR #800 head 66058c0a)', () => {

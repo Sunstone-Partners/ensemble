@@ -41,7 +41,8 @@ const skipSpace = (text, from) => {
   while (i < text.length && SPACE.test(text[i])) i += 1;
   return i;
 };
-const IS_DIGIT = /\d/;
+// round 9: GitHub's documentation of closing keywords does not say how `#9a1` or `#09` is parsed, so neither counts (see the test)
+const IS_DIGIT = /\w/;
 
 const closes = (body, n) => {
   const text = String(body || '');
