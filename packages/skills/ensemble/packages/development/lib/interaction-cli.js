@@ -71,6 +71,13 @@ function projectRootOf(docPath, explicit) {
 }
 
 /** A stable id for one marker: the project-relative document path and the question it asks. */
+/** True when `root` is the tree the command was started in (the git top level of the working directory, or the directory itself) and was not named by the caller. */
+function isWorkingTree(root, explicit) {
+  if (explicit) return false;
+  const real = (p) => { try { return fs.realpathSync(p); } catch (error) { return path.resolve(p); } };
+  return real(root) === real(projectRootOf(path.join(process.cwd(), '_'), null) || process.cwd());
+}
+
 function markerId(docPath, clarification, projectRoot) {
   // Both sides are real paths: `git rev-parse --show-toplevel` returns one, and path.resolve does not follow symlinks, so the
   // same document named through a symlinked directory (macOS /tmp and /var, a symlinked checkout) would get another id.
@@ -220,7 +227,7 @@ function tagsOf(row) {
  * Post one row per unresolved marker in `docPath`, once per marker while its row is open.
  *
  * @param {string} docPath
- * @param {{ctx?:object, runId?:string, command?:string}} [options]
+ * @param {{ctx?:object, runId?:string, command?:string, explicitRoot?:boolean}} [options]
  * @returns {Promise<{status:string, [key:string]:*}>} `status` is one of: `no-markers`,
  *   `no-transport`, `not-posted` (the gate or adapter refused; `error` says why),
  *   `partial` (at least one row was posted and a later one failed: `posted` lists what was announced, `failed` what was
@@ -259,6 +266,10 @@ async function ask(docPath, options = {}) {
   // The toolchain config is read from here; with no project root it is the working directory, as before.
   const documentRoot = projectRootOf(docPath, ctx.projectRoot);
   ctx.projectRoot = documentRoot || process.cwd();
+  // Same trust rule as toolchain-cli: the tree the command runs in may supply adapter code; any OTHER tree (an explicit
+  // `--project-root`, or a document that lives in a different checkout) supplies config and state only, never adapters, so a
+  // PRD from an untrusted checkout cannot choose the adapter that receives its marker text.
+  if (ctx.untrustedProjectRoot === undefined) ctx.untrustedProjectRoot = !isWorkingTree(ctx.projectRoot, options.explicitRoot);
 
   let markdown;
   try {
@@ -408,7 +419,7 @@ async function main(argv) {
   if (!docPath) return fail('ask-clarifications: missing <doc-path>');
   try {
     const ctx = flags['project-root'] ? { projectRoot: path.resolve(flags['project-root']) } : {};
-    const result = await askClarifications(docPath, { ctx, runId: flags['run-id'], command: flags.command });
+    const result = await askClarifications(docPath, { ctx, runId: flags['run-id'], command: flags.command, explicitRoot: Boolean(flags['project-root']) });
     process.stdout.write(`${JSON.stringify(result)}\n`);
     return 0;
   } catch (error) {

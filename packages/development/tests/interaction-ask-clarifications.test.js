@@ -435,9 +435,12 @@ posix('concurrent runs', () => {
     expect(spawnSync('git', ['init', '-q'], { cwd: projectDir }).status).toBe(0);
     fs.writeFileSync(path.join(fakeDir, 'slow-create'), '1');
     const runOne = () => new Promise((resolve) => {
-      execFile(process.execPath, [CLI, 'ask-clarifications', doc, '--command', 'create-prd'], { cwd: projectDir, env: env(), encoding: 'utf8', timeout: 60000 }, (error, stdout) => resolve(JSON.parse(stdout)));
+      execFile(process.execPath, [CLI, 'ask-clarifications', doc, '--command', 'create-prd'], { cwd: projectDir, env: env(), encoding: 'utf8', timeout: 60000 }, (error, stdout) => {
+        try { resolve(JSON.parse(stdout)); } catch (parseError) { resolve({ crashed: String((error && error.message) || parseError.message), posted: [], skipped: [] }); }
+      });
     });
     const [a, b] = await Promise.all([runOne(), runOne()]);
+    expect([a.crashed, b.crashed]).toEqual([undefined, undefined]);
     expect(creates()).toHaveLength(2);
     expect(a.posted.length + b.posted.length).toBe(2);
     expect(a.skipped.length + b.skipped.length).toBe(2);
