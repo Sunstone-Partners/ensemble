@@ -3,7 +3,6 @@ import { join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import activate from "../src/extension";
 import { parseSubcommandsSection } from "../src/dispatcher-commands";
-import { PLUGIN_SYNC_COMMAND } from "../src/plugin-sync-command";
 import { DISPATCHER_TARGETS, resolveCommand } from "../src/lifecycle/resolve-command";
 
 /**
@@ -130,8 +129,7 @@ describe("resolveCommand", () => {
         process.chdir(originalCwd);
       }
 
-      // The plugin-sync command is a native command, not a dispatcher: it forwards nothing.
-      expect([...commands.keys()].filter((name) => name !== PLUGIN_SYNC_COMMAND).sort()).toEqual(Object.keys(DISPATCHER_TARGETS).sort());
+      expect([...commands.keys()].sort()).toEqual(Object.keys(DISPATCHER_TARGETS).sort());
       for (const [name, keywords] of Object.entries(DISPATCHER_TARGETS)) {
         for (const [keyword, ref] of Object.entries(keywords)) {
           forwarded.length = 0;
