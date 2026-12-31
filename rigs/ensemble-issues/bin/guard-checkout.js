@@ -18,7 +18,7 @@
  *     manager configuration. It returns the commit id that was checked, and the push uses that id.
  *
  * What it cannot do: the code that checks is itself on disk, and the seat runs code it wrote. The fragment allows
- * `npx jest scripts/*`, `npm test` and `npm run generate*`, and Edit and Write are open outside the protected paths, so a
+ * `run-jest.js scripts/*`, `npm test` and `npm run generate*`, and Edit and Write are open outside the protected paths, so a
  * seat can write a test file that rewrites this file (or runs `git push` as a child process, around push-fix-branch.js and
  * every Bash rule), run it, and then pass every check here: reproduced in a scratch clone (PR #800, round 4). No comparison
  * inside a file the seat can overwrite stops that. What this check does stop is a mistake, stale state, a seat that moves a

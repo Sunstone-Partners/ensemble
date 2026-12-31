@@ -121,4 +121,4 @@ if (require.main === module) {
   process.exit(result.trusted ? 0 : 1);
 }
 
-module.exports = { evaluate, check, fetchEdits, pages, TRUSTED };
+module.exports = { evaluate, check, fetchEdits, pages, TRUSTED, REPO };
