@@ -1,0 +1,42 @@
+{
+  "_comment": "CI test groups (br-259kp.2). Every workspace with a test script is in exactly one group; scripts/tests/test-groups.test.js enforces it. Sizes: see scripts/bench-test-groups.js.",
+  "groups": {
+    "development": [
+      "packages/development"
+    ],
+    "guards": [
+      "packages/guards"
+    ],
+    "other": [
+      "packages/agent-core",
+      "packages/ai",
+      "packages/assessment",
+      "packages/blazor",
+      "packages/codex",
+      "packages/core",
+      "packages/dotnet",
+      "packages/e2e-testing",
+      "packages/exunit",
+      "packages/full",
+      "packages/git",
+      "packages/infrastructure",
+      "packages/jest",
+      "packages/lifecycle-claude",
+      "packages/nestjs",
+      "packages/opencode",
+      "packages/permitter",
+      "packages/phoenix",
+      "packages/pi",
+      "packages/pi-extension",
+      "packages/product",
+      "packages/pytest",
+      "packages/quality",
+      "packages/rails",
+      "packages/react",
+      "packages/reqnroll",
+      "packages/rspec",
+      "packages/telemetry",
+      "packages/xunit"
+    ]
+  }
+}
