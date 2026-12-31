@@ -115,23 +115,52 @@ function bodyDir(env) {
 }
 
 /**
- * One lock per document (a directory: `mkdir` is atomic), so concurrent `ask-clarifications` runs for the same document take
- * turns. The directory holds an `owner` file with this run's random token:
- *   - the holder calls `renew()` before each post (it refreshes the directory's mtime and checks the token is still its own), so a
- *     long document or a slow adapter keeps its lock alive: each post is bounded by the adapter timeout, far below LOCK_STALE_MS;
- *   - a lock whose mtime is older than LOCK_STALE_MS is a dead holder's and is taken over by one atomic rename, so two waiters
- *     cannot both take it;
- *   - `release()` removes the directory only while the token is still this run's, so a run that lost its lock never deletes the new
- *     holder's.
- * A run that cannot get the lock within LOCK_WAIT_MS posts nothing and says so, since posting without the lock could duplicate rows.
- * ENSEMBLE_ASK_LOCK_WAIT_MS and ENSEMBLE_ASK_LOCK_STALE_MS override the two limits (the tests use them).
+ * One lock per document: a directory (`mkdir` is atomic), holding an `owner` file with this run's random token.
+ *
+ * Creating the lock needs no helper (`mkdir` either wins or fails). Every OTHER change to an existing lock (the holder's `renew()`
+ * and `release()`, and a waiter's takeover of a stale one) happens inside a second short-lived mutex directory, `<lock>.m`, and
+ * re-checks what it is about to change while holding it:
+ *   - `renew()` refreshes the directory's mtime only if the owner file still holds this run's token;
+ *   - `release()` removes the lock only if the owner file still holds this run's token;
+ *   - a takeover removes the lock only if it is STILL stale and STILL has the token the waiter saw.
+ * Because all three are serialized by the mutex and each re-validates under it, a takeover can neither remove a lock a fresh holder
+ * just created (that holder's `mkdir` cannot succeed while the stale directory exists, and only these serialized steps remove it),
+ * nor can a run that lost its lock refresh or delete the new holder's. The mutex is held for microseconds; one older than 10 s was
+ * left by a process that died inside it and is cleared.
+ * A holder calls `renew()` before each post, so a long document keeps its lock alive (each post is bounded by the adapter timeout,
+ * far below LOCK_STALE_MS). A run that cannot get the lock within LOCK_WAIT_MS posts nothing and says so, since posting without it
+ * could duplicate rows. ENSEMBLE_ASK_LOCK_WAIT_MS and ENSEMBLE_ASK_LOCK_STALE_MS override the two limits (the tests use them).
  */
 const LOCK_STALE_MS = 5 * 60 * 1000;
 const LOCK_WAIT_MS = 30 * 1000;
+const MUTEX_STALE_MS = 10 * 1000;
 
 function lockLimit(env, name, fallback) {
   const n = Number.parseInt(String((env && env[name]) || process.env[name] || ''), 10);
   return Number.isInteger(n) && n >= 0 ? n : fallback;
+}
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** Run `fn` while holding the mutex directory `mutexDir`; returns fn's value, or throws when the mutex stays busy for 5 s. */
+function withMutex(mutexDir, fn) {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try {
+      fs.mkdirSync(mutexDir, { mode: 0o700 });
+      break;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      try {
+        if (Date.now() - fs.statSync(mutexDir).mtimeMs > MUTEX_STALE_MS) { fs.rmdirSync(mutexDir); continue; }
+      } catch (inner) { continue; }
+      if (Date.now() > deadline) throw new Error(`lock mutex ${mutexDir} stayed busy`);
+      sleepSync(5);
+    }
+  }
+  try { return fn(); } finally { try { fs.rmdirSync(mutexDir); } catch (error) { /* already cleared as stale */ } }
 }
 
 async function acquireDocLock(env, docPath) {
@@ -140,28 +169,38 @@ async function acquireDocLock(env, docPath) {
   const dir = path.join(path.dirname(bodyDir(env)), 'ensemble-interaction-locks'); // beside the body dir, never inside it
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const lockDir = path.join(dir, crypto.createHash('sha256').update(real).digest('hex').slice(0, 16));
+  const mutexDir = `${lockDir}.m`;
   const ownerFile = path.join(lockDir, 'owner');
   const token = crypto.randomBytes(8).toString('hex');
   const staleMs = lockLimit(env, 'ENSEMBLE_ASK_LOCK_STALE_MS', LOCK_STALE_MS);
   const deadline = Date.now() + lockLimit(env, 'ENSEMBLE_ASK_LOCK_WAIT_MS', LOCK_WAIT_MS);
-  const owns = () => { try { return fs.readFileSync(ownerFile, 'utf8') === token; } catch (error) { return false; } };
+  const ownerOf = () => { try { return fs.readFileSync(ownerFile, 'utf8'); } catch (error) { return null; } };
   for (;;) {
     try {
       fs.mkdirSync(lockDir, { mode: 0o700 });
       fs.writeFileSync(ownerFile, token, { mode: 0o600 });
       return {
         ok: true,
-        renew: () => { if (!owns()) return false; const now = new Date(); fs.utimesSync(lockDir, now, now); return true; },
-        release: () => { if (owns()) fs.rmSync(lockDir, { recursive: true, force: true }); }
+        renew: () => withMutex(mutexDir, () => {
+          if (ownerOf() !== token) return false;
+          const now = new Date();
+          fs.utimesSync(lockDir, now, now);
+          return true;
+        }),
+        release: () => withMutex(mutexDir, () => { if (ownerOf() === token) fs.rmSync(lockDir, { recursive: true, force: true }); })
       };
     } catch (error) {
       if (error.code !== 'EEXIST') return { ok: false, error: { code: 'LOCK_FAILED', message: String(error.message) } };
     }
     try {
       if (Date.now() - fs.statSync(lockDir).mtimeMs > staleMs) {
-        // One rename wins; the loser's rename finds nothing and simply loops.
-        const tomb = `${lockDir}.stale-${token}`;
-        try { fs.renameSync(lockDir, tomb); fs.rmSync(tomb, { recursive: true, force: true }); } catch (error) { /* another waiter took it */ }
+        const seen = ownerOf();
+        withMutex(mutexDir, () => {
+          // Re-check under the mutex: it must still be the same stale lock, not a fresh one made since the stat above.
+          let stillStale = false;
+          try { stillStale = Date.now() - fs.statSync(lockDir).mtimeMs > staleMs && ownerOf() === seen; } catch (error) { /* gone */ }
+          if (stillStale) fs.rmSync(lockDir, { recursive: true, force: true });
+        });
         continue;
       }
     } catch (error) { continue; } // released between the mkdir and the stat

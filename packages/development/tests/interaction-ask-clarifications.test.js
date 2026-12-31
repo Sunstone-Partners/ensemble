@@ -473,12 +473,43 @@ posix('concurrent runs', () => {
     expect(fs.readFileSync(path.join(dir, 'owner'), 'utf8')).toBe('live-holder'); // untouched
   });
 
-  test('a lock younger than a raised stale limit survives; the same lock is taken over under the default limit', () => {
+  test('a one-minute-old lock is live under both a raised and the default (5 minute) stale limit', () => {
     const dir = plantLock(doc, 60 * 1000, 'slow-holder');
     expect(JSON.parse(runWith({ ENSEMBLE_ASK_LOCK_WAIT_MS: '300', ENSEMBLE_ASK_LOCK_STALE_MS: String(10 * 60 * 1000) }).stdout).error.code).toBe('LOCKED');
     expect(fs.existsSync(dir)).toBe(true);
     // five minutes is the default: a one-minute-old lock is still live there too
     expect(JSON.parse(runWith({ ENSEMBLE_ASK_LOCK_WAIT_MS: '300' }).stdout).error.code).toBe('LOCKED');
+  });
+
+  test('six runs racing for one STALE lock never overlap in the critical section (PR #814 review: takeover was not atomic)', async () => {
+    const { spawn } = require('child_process');
+    plantLock(doc, 10 * 60 * 1000);
+    const log = path.join(root, 'race.log');
+    const script = `
+      const { acquireDocLock } = require(${JSON.stringify(path.join(__dirname, '..', 'lib', 'interaction-cli'))});
+      const fs = require('fs');
+      (async () => {
+        const lock = await acquireDocLock({ HOME: ${JSON.stringify(path.join(root, 'home'))} }, ${JSON.stringify(doc)});
+        if (!lock.ok) { fs.appendFileSync(${JSON.stringify(log)}, 'denied\\n'); return; }
+        fs.appendFileSync(${JSON.stringify(log)}, 'in ' + process.pid + '\\n');
+        await new Promise((r) => setTimeout(r, 120));
+        fs.appendFileSync(${JSON.stringify(log)}, 'out ' + process.pid + '\\n');
+        lock.release();
+      })();`;
+    const run = () => new Promise((resolve) => {
+      const child = spawn(process.execPath, ['-e', script], { env: { ...process.env, ENSEMBLE_ASK_LOCK_STALE_MS: '300000', ENSEMBLE_ASK_LOCK_WAIT_MS: '20000' } });
+      child.on('exit', resolve);
+    });
+    await Promise.all([1, 2, 3, 4, 5, 6].map(run));
+    const events = fs.readFileSync(log, 'utf8').trim().split('\n');
+    expect(events.filter((e) => e.startsWith('in '))).toHaveLength(6);
+    let inside = 0;
+    for (const e of events) {
+      if (e.startsWith('in ')) inside++;
+      if (e.startsWith('out ')) inside--;
+      expect(inside).toBeLessThanOrEqual(1);
+    }
+    expect(inside).toBe(0);
   });
 
   test('ownership: a run that lost its lock cannot renew it or delete the new holder\'s; the holder renews and releases its own', async () => {
@@ -506,7 +537,7 @@ posix('a symlinked directory', () => {
     fs.mkdirSync(path.join(projectDir, 'docs'));
     const real = path.join(projectDir, 'docs', 'PRD.md');
     fs.writeFileSync(real, PRD);
-    const link = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ask-link-')), 'linked-docs');
+    const link = path.join(root, 'linked-docs'); // under the per-test root, which afterEach removes
     fs.symlinkSync(path.join(projectDir, 'docs'), link);
     const askFrom = (docArg) => JSON.parse(spawnSync(process.execPath, [CLI, 'ask-clarifications', docArg, '--command', 'create-prd'], { cwd: projectDir, env: env(), encoding: 'utf8', timeout: 60000 }).stdout);
     const first = askFrom(real);

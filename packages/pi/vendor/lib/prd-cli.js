@@ -358,7 +358,7 @@ function main(argv) {
 
   if (!subcommand) {
     process.stdout.write(JSON.stringify({
-      error: 'Missing subcommand. Usage: prd-cli <list|status|migrate-frontmatter> [...]',
+      error: 'Missing subcommand. Usage: prd-cli <list|status|migrate-frontmatter|ask-clarifications> [...]',
     }) + '\n');
     return 1;
   }
