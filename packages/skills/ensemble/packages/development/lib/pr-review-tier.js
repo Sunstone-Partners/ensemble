@@ -341,12 +341,18 @@ const HUMANS_REQUIRED = Object.freeze({ low: 0, medium: 1, high: 2 });
  * The humans a tier word requires under a policy. Medium is the ordinary product change; a repository whose policy sets
  * `mediumRequiresHuman: false` asks a person only for what its High paths and the sensitive floor catch (security and
  * permissions, public surface, token usage), so a Medium PR needs none once CI is green and the automated review is clean.
- * Anything but a literal `false` (absent, unreadable, no policy) keeps the strict default of one human. A source is the policy
- * block or a tier record: the record carries the same literal `false` it was computed under, so a gate handed only the record agrees.
+ *
+ * The POLICY (read from the base commit) is the only thing that can lower Medium to none. Anything but a literal `false` in it
+ * (absent, unreadable, no policy) keeps the strict default of one human. A tier record may be passed as a second source for
+ * consistency: it can only agree or tighten, never loosen. A record that does not carry the same literal `false` (a stale record,
+ * a forged one, one computed under a stricter policy) keeps the floor at one human, so a mismatch fails closed.
  */
-function humansFloor(word, ...sources) {
-  if (word === 'medium' && sources.some((src) => src !== null && typeof src === 'object' && src.mediumRequiresHuman === false)) return 0;
-  return HUMANS_REQUIRED[word];
+function humansFloor(word, policy, record) {
+  if (word !== 'medium') return HUMANS_REQUIRED[word];
+  const policyOpen = policy !== null && typeof policy === 'object' && policy.mediumRequiresHuman === false;
+  if (!policyOpen) return HUMANS_REQUIRED.medium;
+  if (record === undefined || record === null) return 0;
+  return typeof record === 'object' && record.mediumRequiresHuman === false ? 0 : HUMANS_REQUIRED.medium;
 }
 
 const SOLO_NOT_ELIGIBLE = Object.freeze({ eligible: false, login: null });
