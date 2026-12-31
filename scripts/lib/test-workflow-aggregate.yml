@@ -1,0 +1,4 @@
+  # The required checks `test (22)` and `test (24)` (branch protection): same job id and matrix as before the split. It runs
+  # even when a group failed or was cancelled (`always()`) and then fails itself, since a skipped required check would block
+  # the merge without saying why. It reads only the `needs` results and passes only when every group job of its own Node
+  # version succeeded; a job that is missing from `needs` counts as a failure, never as a pass.
