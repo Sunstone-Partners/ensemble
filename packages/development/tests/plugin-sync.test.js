@@ -365,7 +365,7 @@ describe('plugin sync', () => {
     expect(r).toMatchObject({ status: 'SYNCED', actions: ['/reload-plugins'] });
   });
 
-test('a package that upstream adds is recognised in check mode, before the checkout moves', () => {
+  test('a package that upstream adds is recognised in check mode, before the checkout moves', () => {
     const fx = fixture();
     synced(fx);
     push(fx, (up) => {
@@ -416,6 +416,46 @@ test('a package that upstream adds is recognised in check mode, before the check
     expect(r.note).toMatch(/^Reported/);
     expect(git(fx.live, 'rev-parse', 'HEAD')).toBe(head);
     expect(syncPlugin({ root: fx.live }).status).toBe('UNCHANGED');
+  });
+
+  test('a codex manifest edit restarts Codex, and a lockfile of any package manager asks for an install', () => {
+    const fx = fixture();
+    synced(fx);
+    push(fx, (up) => write(up, 'packages/codex/package.json', '{"name":"codex","version":"2"}\n'));
+    const codex = syncPlugin({ root: fx.live });
+    expect(codex).toMatchObject({ restartCodex: true, installDependencies: false, categories: { codex: 1 } });
+    push(fx, (up) => write(up, 'pnpm-lock.yaml', 'lock\n'));
+    expect(syncPlugin({ root: fx.live }).installDependencies).toBe(true);
+  });
+
+  test('check mode reads a changed skill name from the pending commits', () => {
+    const fx = fixture();
+    synced(fx);
+    push(fx, (up) => write(up, 'packages/dev/skills/alpha/SKILL.md', '---\nname: delta\ndescription: d\n---\nbody\n'));
+    const r = syncPlugin({ root: fx.live, check: true });
+    expect(r).toMatchObject({ status: 'BEHIND', restartClaude: true });
+    expect(r.reasons.join(' ')).toMatch(/from alpha to delta/);
+  });
+
+  test('--hold reports the move but records nothing until --ack, so a lost report can be re-read', () => {
+    const fx = fixture();
+    synced(fx);
+    push(fx, (up) => write(up, 'packages/dev/agents/a.md', 'agent deferred\n'));
+    const moved = syncPlugin({ root: fx.live, hold: true });
+    expect(moved).toMatchObject({ status: 'SYNCED', actions: ['/reload-plugins'] });
+    // The caller crashed before acting: the next run still reports the same change.
+    const again = syncPlugin({ root: fx.live, hold: true });
+    expect(again).toMatchObject({ status: 'SYNCED', actions: ['/reload-plugins'] });
+    const acked = syncPlugin({ root: fx.live, ack: true });
+    expect(acked.status).toBe('ACKED');
+    expect(syncPlugin({ root: fx.live }).status).toBe('UNCHANGED');
+  });
+
+  test('--ack cannot be combined with --check or --hold', () => {
+    const fx = fixture();
+    synced(fx);
+    expect(syncPlugin({ root: fx.live, ack: true, check: true }).status).toBe('INVALID_REF');
+    expect(syncPlugin({ root: fx.live, ack: true, hold: true }).status).toBe('INVALID_REF');
   });
 
   test('through the entry point a refusal exits 1 and an unreachable branch exits 5, each carrying the report', () => {

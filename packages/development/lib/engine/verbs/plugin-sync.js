@@ -6,7 +6,9 @@
  * changed. The project root is the checkout (`--project-root` or the working directory). It moves
  * only the checkout's own HEAD, records the synced commit in the checkout's git directory, and
  * sends nothing to any session: the caller reads `actions` and acts. A refusal to move (dirty,
- * diverged, a bad remote or branch, a failed merge) exits 1; an unreachable remote exits 5.
+ * diverged, a malformed or unknown remote or branch name, a failed merge) exits 1; an unreachable
+ * remote or a branch the remote lacks exits 5. `--hold` moves and reports without recording;
+ * `--ack` then records the checkout's commit once the caller has acted on the report.
  */
 
 const { REFUSED_STATUSES, UNAVAILABLE_STATUSES, syncPlugin } = require('../../plugin-sync');
@@ -18,6 +20,8 @@ function handler(call) {
     remote: call.input.remote || 'origin',
     branch: call.input.branch || 'dev',
     check: Boolean(call.input.check),
+    hold: Boolean(call.input.hold),
+    ack: Boolean(call.input.ack),
   });
   // A sync that could not do its job must not look like one that did: a caller that checks the exit
   // status (cron, an orchestrator) sees REFUSED (1) or UNAVAILABLE (5), with the report in details.
@@ -33,8 +37,10 @@ const spec = {
   inputSchema: {
     additionalProperties: false,
     properties: {
+      ack: { type: 'boolean' },
       branch: { type: 'string' },
       check: { type: 'boolean' },
+      hold: { type: 'boolean' },
       remote: { type: 'string' },
     },
     type: 'object',

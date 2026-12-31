@@ -34,9 +34,13 @@ const RELOADED_DIRS = ['agents', 'commands', 'hooks', 'output-styles', '.claude-
 const RELOADED_FILES = new Set(['.mcp.json', '.lsp.json']);
 const DEPENDENCY_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependencies'];
 
+/** A stalled remote must end as FETCH_FAILED, not hang the caller. */
+const GIT_TIMEOUT_MS = 120000;
+
 function git(root, args, { allowFailure = false } = {}) {
   try {
     return execFileSync('git', ['-C', root, ...args], {
+      timeout: GIT_TIMEOUT_MS,
       encoding: 'utf8',
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
       maxBuffer: 64 * 1024 * 1024,
@@ -169,10 +173,16 @@ function classify(top, base, current, entries) {
   /** One path on one side of a change. `status` is the change as seen from that path. */
   const visit = (file, status) => {
     // package.json / lockfiles: only a dependency edit or a lockfile change needs an install.
-    const manifest = /^(?:packages\/[^/]+\/)?(package\.json|package-lock\.json)$/.exec(file);
+    // Codex reads everything under packages/codex at session start, its manifest included.
+    if (/^packages\/codex\//.test(file)) {
+      restartCodex = true;
+      count('codex');
+      return;
+    }
+    const manifest = /^(?:packages\/[^/]+\/)?(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$/.exec(file);
     if (manifest) {
       count('dependencies');
-      if (manifest[1] === 'package-lock.json' || status === 'A' || status === 'D') installDependencies = true;
+      if (manifest[1] !== 'package.json' || status === 'A' || status === 'D') installDependencies = true;
       else if (dependenciesAt(top, base, file) !== dependenciesAt(top, current, file)) installDependencies = true;
       return;
     }
@@ -187,11 +197,6 @@ function classify(top, base, current, entries) {
       return;
     }
     const [, pkg, rest] = m;
-    if (pkg === 'codex') {
-      restartCodex = true;
-      count('codex');
-      return;
-    }
     if (!isPlugin(pkg)) {
       count('other');
       return;
@@ -252,9 +257,12 @@ function classify(top, base, current, entries) {
  * @param {string} [options.remote]
  * @param {string} [options.branch]
  * @param {boolean} [options.check] report only: fetch, never move the checkout, never record
+ * @param {boolean} [options.hold] move and report, but do not record the new commit; the caller
+ *   records it with `ack` once it has acted on the report, so a crash in between loses nothing
+ * @param {boolean} [options.ack] record the checkout's current commit as synced; fetches and moves nothing
  * @returns {object} the report (see the verb's output schema)
  */
-function syncPlugin({ root, remote = 'origin', branch = 'dev', check = false }) {
+function syncPlugin({ root, remote = 'origin', branch = 'dev', check = false, hold = false, ack = false }) {
   const report = {
     status: 'UNCHANGED',
     previous: null,
@@ -274,6 +282,14 @@ function syncPlugin({ root, remote = 'origin', branch = 'dev', check = false }) 
 
   if (git(root, ['rev-parse', '--is-inside-work-tree'], { allowFailure: true }) !== 'true') {
     return done('NOT_A_CHECKOUT', `${root} is not a git work tree.`);
+  }
+  if (ack) {
+    if (check || hold) return done('INVALID_REF', '--ack cannot be combined with --check or --hold.');
+    const at = git(root, ['rev-parse', 'HEAD']);
+    report.previous = readState(root);
+    report.current = at;
+    writeState(root, at);
+    return done('ACKED', `Recorded ${at.slice(0, 8)} as synced.`);
   }
   const refusal = refRefusal(root, remote, branch);
   if (refusal) return done('INVALID_REF', refusal);
@@ -319,7 +335,7 @@ function syncPlugin({ root, remote = 'origin', branch = 'dev', check = false }) 
   const base = recordedUsable ? recorded : head !== end ? head : null;
 
   if (!base) {
-    if (!check) writeState(root, end);
+    if (!check && !hold) writeState(root, end);
     return done('BASELINE', check
       ? 'No earlier sync is recorded for this checkout; nothing was recorded (check mode).'
       : 'No earlier sync is recorded for this checkout; recorded the current commit as the baseline.');
@@ -332,7 +348,7 @@ function syncPlugin({ root, remote = 'origin', branch = 'dev', check = false }) 
   Object.assign(report, classify(top, base, end, entries));
   report.changed = true;
   report.files = entries.length;
-  if (!check) writeState(root, end);
+  if (!check && !hold) writeState(root, end);
   if (pending) {
     return done('BEHIND', `${remote}/${branch} is ahead of the checkout; nothing was moved or recorded (check mode). The actions are what a sync would ask for.`);
   }
