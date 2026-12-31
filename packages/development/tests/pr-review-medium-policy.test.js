@@ -74,9 +74,9 @@ describe('the shipped policy opts into zero humans for an ordinary product chang
     }
   });
 
-  test('the gate agrees when it is handed only the tier record, with no policy of its own', () => {
+  test('a gate handed only the tier record, with no policy of its own, fails closed: the policy is the only thing that lowers Medium', () => {
     const { gate } = chain(['scripts/tests/x.test.js'], { policyToGate: false });
-    expect(gate).toMatchObject({ mergeable: true, blockers: [] });
+    expect(gate.mergeable).toBe(false);
   });
 
   test('the same PR on a policy without the opt-in keeps one human: the library default is strict', () => {
@@ -91,6 +91,33 @@ describe('the shipped policy opts into zero humans for an ordinary product chang
     const forged = { ...tier, humansRequired: 0 };
     const approvals = HANDLERS.approvals({ reviews: [], headSha: HEAD, tier: forged, policy: STRICT, author: 'agent-bot' });
     expect(approvals).toMatchObject({ satisfied: false, humansRequired: 1 });
+  });
+});
+
+describe('the policy, not the tier record, decides that Medium needs no human (review finding on PR #814)', () => {
+  const { humansFloor } = require('../lib/pr-review-tier');
+  const OPEN = { mediumRequiresHuman: false };
+  test('a record that says false cannot lower the floor when the policy is strict, absent or unreadable', () => {
+    expect(humansFloor('medium', STRICT, OPEN)).toBe(1);
+    expect(humansFloor('medium', { mediumRequiresHuman: true }, OPEN)).toBe(1);
+    expect(humansFloor('medium', null, OPEN)).toBe(1);
+    expect(humansFloor('medium', 'nonsense', OPEN)).toBe(1);
+  });
+  test('a policy that opts in lowers it only when the record agrees or there is none; a stale or strict record keeps one human', () => {
+    expect(humansFloor('medium', OPEN)).toBe(0);
+    expect(humansFloor('medium', OPEN, OPEN)).toBe(0);
+    expect(humansFloor('medium', OPEN, { mediumRequiresHuman: true })).toBe(1);
+    expect(humansFloor('medium', OPEN, {})).toBe(1);
+    expect(humansFloor('medium', OPEN, 'x')).toBe(1);
+  });
+  test('other tiers are untouched by either source', () => {
+    expect(humansFloor('high', OPEN, OPEN)).toBe(2);
+    expect(humansFloor('low', OPEN, OPEN)).toBe(0);
+  });
+  test('end to end: a forged record that says false is refused by the approvals evaluator under a strict policy', () => {
+    const { tier } = chain(['scripts/tests/x.test.js'], { policy: STRICT });
+    const forged = { ...tier, mediumRequiresHuman: false, humansRequired: 0 };
+    expect(HANDLERS.approvals({ reviews: [], headSha: HEAD, tier: forged, policy: STRICT, author: 'agent-bot' })).toMatchObject({ satisfied: false, humansRequired: 1 });
   });
 });
 
