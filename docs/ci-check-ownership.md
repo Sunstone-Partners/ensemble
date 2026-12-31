@@ -33,6 +33,6 @@ Anything unreadable in the record means nothing is known to have passed, so ever
 
 ## Before pushing an ordinary change
 
-1. Run the focused regression tests for what you changed (`npx jest <path>`), and `npm run validate` for repository-wide rules.
+1. Run the focused regression tests for what you changed (`npx jest <path>`), and `npm run validate` for repository-wide rules (it chains plugin and marketplace validation, the test-tier check, version sync, model-id and provider-reference lint, taxonomy coverage, the generated contract docs, and skill validation).
 2. Run `npm run ci:local` when you want clean-clone parity. Steps that already passed on this exact commit are skipped.
 3. Push. Hosted CI runs everything and decides.
