@@ -5,22 +5,29 @@
  * reads in place to the upstream branch, and report what the running sessions must do about what
  * changed. The project root is the checkout (`--project-root` or the working directory). It moves
  * only the checkout's own HEAD, records the synced commit in the checkout's git directory, and
- * sends nothing to any session: the caller reads `actions` and acts.
+ * sends nothing to any session: the caller reads `actions` and acts. A refusal to move (dirty,
+ * diverged, a bad remote or branch, a failed merge) exits 1; an unreachable remote exits 5.
  */
 
-const { syncPlugin } = require('../../plugin-sync');
+const { REFUSED_STATUSES, UNAVAILABLE_STATUSES, syncPlugin } = require('../../plugin-sync');
+const { refused, unavailable } = require('../result');
 
 function handler(call) {
-  return syncPlugin({
+  const report = syncPlugin({
     root: call.projectRoot,
     remote: call.input.remote || 'origin',
     branch: call.input.branch || 'dev',
     check: Boolean(call.input.check),
   });
+  // A sync that could not do its job must not look like one that did: a caller that checks the exit
+  // status (cron, an orchestrator) sees REFUSED (1) or UNAVAILABLE (5), with the report in details.
+  if (REFUSED_STATUSES.includes(report.status)) return refused(report.status, report.note, report);
+  if (UNAVAILABLE_STATUSES.includes(report.status)) return unavailable(report.status, report.note, report);
+  return report;
 }
 
 const spec = {
-  exitCodes: [0],
+  exitCodes: [0, 1, 5],
   group: 'plugin',
   handler,
   inputSchema: {

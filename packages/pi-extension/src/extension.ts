@@ -5,6 +5,7 @@ import { registerDispatcherCommand } from "./dispatcher-commands";
 import { registerGuardToolCall } from "./guards/tool-call";
 import { registerLifecycleHooks } from "./lifecycle/adapter";
 import { registerModelRoleCheck } from "./model-roles";
+import { registerPluginSyncCommand } from "./plugin-sync-command";
 
 /**
  * Walks up from `startDir` looking for a `.git` directory to find the
@@ -29,7 +30,8 @@ function resolveRepoRoot(startDir: string): string {
  * loading globally in every session never pollutes an unrelated
  * repo's command list.
  *
- * It also registers the command lifecycle hooks adapter, which is likewise
+ * It registers `/ensemble-plugin-sync` where the checkout has the verb, and the command lifecycle
+ * hooks adapter, which is likewise
  * inert unless the repo has an `.ensemble/hooks.yaml`.
  *
  * Unlike those, two handlers register in every session, because Ensemble
@@ -79,6 +81,7 @@ function activate(pi: ExtensionAPI): void {
     description: "Dispatch to a coding-standards subcommand by keyword (discover, inject, fold)",
   });
 
+  registerPluginSyncCommand(pi, repoRoot);
   registerLifecycleHooks(pi, repoRoot);
   registerModelRoleCheck(pi);
   registerGuardToolCall(pi);
