@@ -21,6 +21,7 @@ const cli = require('../lib/local-ci-cli');
 const { runGate: realRunGate } = require('../lib/local-ci-runner');
 const { verifyHosted } = require('../lib/local-ci-hosted');
 const { cleanupBaseRepos, prInfoFor, BASE_BRANCH } = require('./helpers/local-ci-base-repo');
+const { loadGroupSpecs, groupJobIds } = require('../../../scripts/lib/test-groups');
 const H = require('./helpers/local-ci-hosted');
 const W = require('./helpers/local-ci-wal');
 const { REPO, PR, CONTEXT, VALIDATE, TEST, DRIFT } = H;
@@ -570,7 +571,7 @@ describe('D5. static checks of a required job and its needs closure', () => {
     const files = Object.fromEntries([VALIDATE, TEST, DRIFT].map((f) => [f, fs.readFileSync(path.join(dir, path.basename(f)), 'utf8')]));
     const fixture = H.hostedRepo({ files });
     const groupJobs = Object.keys(require('js-yaml').load(files[TEST]).jobs).filter((k) => /^test-(22|24)-/.test(k));
-    expect(groupJobs).toHaveLength(6);
+    expect([...groupJobs].sort()).toEqual([22, 24].flatMap((n) => Object.entries(loadGroupSpecs()).flatMap(([g, spec]) => groupJobIds(g, n, spec))).sort());
     const r = verifyHosted(
       { repo: REPO, headSha: fixture.headSha, baseSha: fixture.baseSha, repoRoot: fixture.dir, pr: PR, baseRefName: BASE_BRANCH, approvalSet: H.APPROVAL_SET },
       // br-259kp.2: `test` needs one job per Node version and test group; honest() only models the required jobs.
