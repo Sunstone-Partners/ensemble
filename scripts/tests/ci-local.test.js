@@ -39,9 +39,11 @@ describe('buildPlan', () => {
         .map((m) => m[1].trim());
     const testYml = runs('test.yml');
     const driftYml = runs('generated-drift.yml');
-    // the CI test job installs then runs `npm test` directly, with no build in between
-    const testCmds = testYml.slice(0, testYml.indexOf('npm test') + 1);
-    expect(testCmds).toEqual(['npm ci --legacy-peer-deps', 'npm test']);
+    // the CI test group job installs then runs its group of `npm test` directly (scripts/test-groups.json partitions the
+    // workspaces `npm test` runs; scripts/tests/test-groups.test.js pins that), with no build in between
+    const groupRun = testYml.findIndex((c) => c.startsWith('node scripts/run-test-group.js '));
+    expect(groupRun).toBeGreaterThan(-1);
+    expect(testYml.slice(0, groupRun + 1)).toEqual(['npm ci --legacy-peer-deps', testYml[groupRun]]);
 
     const names = STEPS.map((s) => s.name);
     const buildPi = driftYml.find((c) => /npm run build --workspace=packages\/pi/.test(c));
