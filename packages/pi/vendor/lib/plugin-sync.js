@@ -127,9 +127,17 @@ function parseNameStatus(raw) {
 function skillName(root, rev, file) {
   const text = git(root, ['show', `${rev}:${file}`], { allowFailure: true });
   if (text === null) return null;
-  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
-  const name = front && /^name:[ \t]*(.+?)[ \t]*\r?$/m.exec(front[1]);
-  return name ? name[1].replace(/^(["'])(.*)\1$/, '$2').trim() : null;
+  // Read line by line: the text comes from the remote and a regex over a long run of blanks backtracks quadratically.
+  const lines = text.split('\n').map((line) => line.replace(/\r$/, ''));
+  if (lines[0] !== '---') return null;
+  for (let i = 1; i < lines.length; i += 1) {
+    if (lines[i].startsWith('---')) return null;
+    if (lines[i].startsWith('name:')) {
+      const value = lines[i].slice('name:'.length).trim().replace(/^(["'])(.*)\1$/, '$2').trim();
+      return value || null;
+    }
+  }
+  return null;
 }
 
 function dependenciesAt(root, rev, file) {

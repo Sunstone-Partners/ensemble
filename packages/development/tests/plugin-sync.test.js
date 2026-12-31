@@ -488,6 +488,16 @@ describe('plugin sync', () => {
     }
   });
 
+  test('a skill name line padded with a very long run of blanks is read in linear time', () => {
+    const fx = fixture();
+    synced(fx);
+    push(fx, (up) => write(up, 'packages/dev/skills/alpha/SKILL.md', `---\nname: alpha${' '.repeat(100000)}x\ndescription: a skill\n---\nbody\n`));
+    const started = Date.now();
+    const report = syncPlugin({ root: fx.live });
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(report.status).toBe('SYNCED');
+  });
+
   test('--ack cannot be combined with --check or --hold', () => {
     const fx = fixture();
     synced(fx);
