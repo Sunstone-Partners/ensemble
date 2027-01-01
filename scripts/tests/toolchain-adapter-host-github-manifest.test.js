@@ -108,7 +108,7 @@ describe('TRD-036-TEST: adapter-host-github manifest passes every static validat
     // host.change-request-link-work-item (optional, no fallback) is intentionally NOT declared.
     expect(manifest.capabilities['host.change-request-link-work-item']).toBeUndefined();
     // env: names only (PRD REQ-022).
-    expect(manifest.env).toEqual(['GH_TOKEN']);
+    expect(manifest.env).toEqual(['GH_TOKEN', 'APPDATA']);
     for (const name of manifest.env) {
       expect(name).toMatch(/^[A-Z][A-Z0-9_]*$/);
     }
