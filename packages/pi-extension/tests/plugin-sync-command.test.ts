@@ -56,7 +56,8 @@ describe("registerPluginSyncCommand", () => {
     await cmd.handler("", ctx);
     await cmd.handler("check", ctx);
     expect(calls).toEqual([
-      { args: ["plugin", "sync", "--json"], cwd: root },
+      { args: ["plugin", "sync", "--json", "--hold"], cwd: root },
+      { args: ["plugin", "sync", "--json", "--ack"], cwd: root },
       { args: ["plugin", "sync", "--json", "--check"], cwd: root },
     ]);
     expect(notes[0]).toMatch(/UNCHANGED/);
@@ -70,7 +71,7 @@ describe("registerPluginSyncCommand", () => {
       return { code: 0, stdout: envelope({ status: "UNCHANGED", note: "" }), stderr: "" };
     });
     await commands.get(PLUGIN_SYNC_COMMAND).handler("--remote=--upload-pack=x --branch evil", { hasUI: true, ui: { notify: () => undefined } });
-    expect(calls).toEqual([["plugin", "sync", "--json"]]);
+    expect(calls).toEqual([["plugin", "sync", "--json", "--hold"], ["plugin", "sync", "--json", "--ack"]]);
   });
 
   it("falls back to stderr when there is no UI", async () => {
@@ -80,6 +81,43 @@ describe("registerPluginSyncCommand", () => {
     try {
       await commands.get(PLUGIN_SYNC_COMMAND).handler("", { hasUI: false, ui: { notify: () => undefined } });
       expect(spy).toHaveBeenCalledWith(expect.stringMatching(/UNCHANGED/));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe("recording the sync only after the result was shown", () => {
+  const ok = { code: 0, stdout: envelope({ status: "SYNCED", note: "moved", actions: ["/reload-plugins"] }), stderr: "" };
+
+  it("acks after the notice is delivered, and never acks a check", async () => {
+    const { pi, commands } = fakePi();
+    const order: string[] = [];
+    registerPluginSyncCommand(pi, repo(true), async (args) => (order.push(args.at(-1)!), ok));
+    await commands.get(PLUGIN_SYNC_COMMAND).handler("", { hasUI: true, ui: { notify: () => order.push("notify") } });
+    expect(order).toEqual(["--hold", "notify", "--ack"]);
+    order.length = 0;
+    await commands.get(PLUGIN_SYNC_COMMAND).handler("check", { hasUI: true, ui: { notify: () => order.push("notify") } });
+    expect(order).toEqual(["--check", "notify"]);
+  });
+
+  it("does not ack a run that failed", async () => {
+    const { pi, commands } = fakePi();
+    const calls: string[] = [];
+    registerPluginSyncCommand(pi, repo(true), async (args) => (calls.push(args.at(-1)!), { code: 1, stdout: "", stderr: "boom" }));
+    await commands.get(PLUGIN_SYNC_COMMAND).handler("", { hasUI: true, ui: { notify: () => undefined } });
+    expect(calls).toEqual(["--hold"]);
+  });
+
+  it("falls back to stderr when the UI call throws, and still acks after that delivery", async () => {
+    const { pi, commands } = fakePi();
+    const calls: string[] = [];
+    registerPluginSyncCommand(pi, repo(true), async (args) => (calls.push(args.at(-1)!), ok));
+    const spy = jest.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      await commands.get(PLUGIN_SYNC_COMMAND).handler("", { hasUI: true, ui: { notify: () => { throw new Error("ui down"); } } });
+      expect(spy).toHaveBeenCalled();
+      expect(calls).toEqual(["--hold", "--ack"]);
     } finally {
       spy.mockRestore();
     }

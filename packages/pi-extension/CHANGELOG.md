@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `/ensemble-plugin-sync [check]` runs `ensemble plugin sync --json` in a checkout that has the verb and prints the reloads and restarts the sessions need. It registers nowhere else.
+
+### Fixed
+
+- `/ensemble-plugin-sync` now runs the sync with `--hold` and records the new commit with `--ack` only after the result has been shown (on the UI, or stderr if the UI call fails). Before, a missed notice left the next run reporting UNCHANGED and lost the reload and restart instructions. (#849)
 - The guard handler also judges Pi's `powershell` tool (input `{ command }`, as `bash`), which it passed through unguarded before.
 - Guard enforcement (`src/guards/tool-call.ts`). `activate()` registers a `tool_call` handler in every session that runs the shared guard engine on each tool call and blocks a denied one (a protected-branch push, an edit of the trust store). `ENSEMBLE_GUARDS=0` turns it off (the trust-store rule stays on). An error inside the handler never escapes: a `git push` fails closed, including an error before the command is checked, and any other command is allowed. `tests/guard-containment-mutants.test.ts` holds the containment, with a mutant for each way of losing it.
 - Model role check (`src/model-roles.ts`). When an Ensemble agent asks for the OMP tier role `high` or `medium` and `modelRoles` does not set it, the extension now says so loudly instead of OMP staying quiet. It handles OMP's `before_subagent_spawn` event, which carries the model list after OMP has applied `task.agentModelOverrides` and the role expansion, so it reads no settings or agent file and never fires for a configured role or a pinned agent. With a fallback model that resolves, the agent still runs and you get one warning per session. With nothing to fall back to, the spawn is refused with a message naming the missing `modelRoles.<role>` keys, `~/.omp/agent/config.yml` and an example, instead of OMP's "No model selected" and its advice to `/login`. Measured on omp 18.16.0; Pi and older OMP never emit the event and keep the quiet fallback.
