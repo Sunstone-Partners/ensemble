@@ -9,11 +9,21 @@
 const fs = require('fs');
 const path = require('path');
 const yaml = require('js-yaml');
-const { testWorkspaces, loadGroups, groupProblems } = require('../lib/test-groups');
+const { testWorkspaces, loadGroups, loadGroupSpecs, groupShards, groupJobIds, groupProblems } = require('../lib/test-groups');
 
 const ROOT = path.join(__dirname, '..', '..');
 const WORKFLOW = yaml.load(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'test.yml'), 'utf8'));
 const { groups } = loadGroups();
+const specs = loadGroupSpecs();
+
+let jestAvailable = false;
+try {
+  require.resolve('jest');
+  jestAvailable = true;
+} catch (e) {
+  // jest not installed
+}
+const jestDescribe = jestAvailable ? describe : describe.skip;
 
 /** GitHub's default job name: the id, or `id (v1, v2)` with the matrix values in key order, when `name` is absent. */
 function checkNames(id, job) {
@@ -62,18 +72,72 @@ describe('test groups cover exactly the workspaces `npm test` runs', () => {
   });
 });
 
+jestDescribe('the shards of a group partition its workspace test files exactly', () => {
+  const shardedGroup = Object.entries(specs).find(([, spec]) => groupShards(spec) > 1);
+  it('the union of the shards equals the unsharded list and no file appears in two shards', () => {
+    if (!shardedGroup) throw new Error('no group in scripts/test-groups.json declares shards, so sharding is not exercised');
+    const [g] = shardedGroup;
+    const shardCount = groupShards(shardedGroup[1]);
+    const workspaceDir = path.join(ROOT, groups[g][0]); // Use the first workspace in the group
+
+    const { execFileSync } = require('child_process');
+
+    const listTests = (args = []) => execFileSync('npx', ['jest', '--listTests', ...args], { cwd: workspaceDir, encoding: 'utf8' })
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    const unsharded = listTests().sort();
+    const allShards = [];
+
+    for (let i = 1; i <= shardCount; i++) {
+      allShards.push(...listTests([`--shard=${i}/${shardCount}`]));
+    }
+
+    expect(allShards.sort()).toEqual(unsharded);
+    const set = new Set(allShards);
+    expect(set.size).toBe(allShards.length);
+  });
+
+  it('a sharded group refuses the bare form, so a job that lost its --shard flag fails instead of passing', () => {
+    const { execFileSync } = require('child_process');
+    const [g, spec] = shardedGroup;
+    const shards = groupShards(spec);
+    const run = (group, argv) => {
+      try {
+        execFileSync('node', ['scripts/run-test-group.js', group, ...argv], { cwd: ROOT, encoding: 'utf8', stdio: 'pipe' });
+        return { status: 0, out: '' };
+      } catch (e) {
+        return { status: e.status, out: `${e.stdout || ''}${e.stderr || ''}` };
+      }
+    };
+    const bare = run(g, []);
+    expect(bare.status).toBe(2);
+    expect(bare.out).toContain(`::error::group "${g}" declares ${shards} shard(s)`);
+    // A shard index outside the declared count is refused too: it would run a subset of the suite and still pass.
+    const wrong = run(g, [`--shard=1/${shards + 1}`]);
+    expect(wrong.status).toBe(2);
+    expect(wrong.out).toContain('does not match');
+    // A group that declares no shards keeps accepting the bare form.
+    const unsharded = Object.entries(specs).find(([, s]) => groupShards(s) === 1)[0];
+    expect(run(unsharded, ['--list']).status).toBe(0);
+  });
+});
+
 describe('.github/workflows/test.yml', () => {
   const jobs = WORKFLOW.jobs;
   const required = jobs.test;
   const NODES = [22, 24];
   const steps = (j) => j.steps.map((s) => s.run || s.uses || '');
-  const groupJobs = NODES.flatMap((n) => Object.keys(groups).map((g) => [n, g, `test-${n}-${g}`]));
+  const groupJobs = NODES.flatMap((n) => Object.entries(specs).flatMap(([g, spec]) => groupJobIds(g, n, spec).map((id) => [n, g, id, groupShards(spec)])));
+  /** The command a group job runs: the whole group, or its own shard of a sharded group. */
+  const groupRun = (g, id, shards) => (shards > 1 ? `node scripts/run-test-group.js ${g} --shard=${Number(id.slice(id.lastIndexOf('-') + 1))}/${shards}` : `node scripts/run-test-group.js ${g}`);
 
   it('has one concurrent job per Node version and group; none is a required context name', () => {
-    for (const [n, g, id] of groupJobs) {
+    for (const [n, g, id, shards] of groupJobs) {
       const j = jobs[id];
       expect(j).toBeDefined();
-      expect(steps(j)).toContain(`node scripts/run-test-group.js ${g}`);
+      expect(steps(j)).toContain(groupRun(g, id, shards));
       expect(j.steps.find((s) => String(s.uses).startsWith('actions/setup-node@')).with['node-version']).toBe(n);
       // No matrix, no custom name and no needs: the hosted-CI reuse of the local gate derives the job name from the id.
       expect(j.strategy).toBeUndefined();
@@ -86,7 +150,7 @@ describe('.github/workflows/test.yml', () => {
 
   it('each group job runs exactly one group, so a workspace runs once per Node version', () => {
     const runs = (id) => steps(jobs[id]).filter((r) => r.includes('run-test-group.js') || /npm (run )?test/.test(r));
-    for (const [, g, id] of groupJobs) expect(runs(id)).toEqual([`node scripts/run-test-group.js ${g}`]);
+    for (const [, g, id, shards] of groupJobs) expect(runs(id)).toEqual([groupRun(g, id, shards)]);
   });
 
   it('keeps tiering, full-history checkout, install and pinned actions in every group job', () => {
@@ -111,9 +175,11 @@ describe('.github/workflows/test.yml', () => {
   });
 
   it('uploads coverage on Node 24 only, once per group with a distinct flag', () => {
-    const uploads = groupJobs.flatMap(([n, g, id]) => jobs[id].steps.filter((s) => s.name === 'Upload coverage').map((s) => ({ n, g, s })));
-    expect(uploads.map((u) => u.n)).toEqual(Object.keys(groups).map(() => 24));
-    expect(uploads.map((u) => u.s.with.flags).sort()).toEqual(Object.keys(groups).sort());
+    const uploads = groupJobs.flatMap(([n, g, id, shards]) => jobs[id].steps.filter((s) => s.name === 'Upload coverage').map((s) => ({ n, g, id, shards, s })));
+    expect(uploads.every((u) => u.n === 24)).toBe(true);
+    expect(uploads.length).toBe(groupJobs.length / NODES.length);
+    const expectedFlags = groupJobs.filter(([n]) => n === 24).map(([n, g, id, shards]) => (shards > 1 ? `${g}-${Number(id.slice(id.lastIndexOf('-') + 1))}` : g)).sort();
+    expect(uploads.map((u) => u.s.with.flags).sort()).toEqual(expectedFlags);
     for (const { s } of uploads) expect(s.uses).toMatch(/^codecov\/codecov-action@[0-9a-f]{40}$/);
   });
 
@@ -165,5 +231,22 @@ describe('.github/workflows/test.yml', () => {
   it('leaves test-no-kata alone', () => {
     expect(steps(jobs['test-no-kata'])).toContain('node scripts/check-kata-skips.js');
     expect(fs.existsSync(path.join(ROOT, '.github', 'workflows', 'validate.yml'))).toBe(true);
+  });
+
+  // The workflow file is generated, so a hand edit that drifts from scripts/test-groups.json fails here.
+  it('the workflow file is exactly what the generator produces from the group data', () => {
+    const { execFileSync } = require('child_process');
+    execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'generate-test-workflow.js'), '--check'], { cwd: ROOT, encoding: 'utf8' });
+  });
+
+  // A generated file the drift check does not know about is half-generated: the chain must run the generator.
+  it('the generate chain and the drift check both know about the workflow generator', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+    expect(pkg.scripts.generate).toMatch(/generate-test-workflow\.js(\s|$)/);
+    expect(pkg.scripts['generate:validate']).toMatch(/generate-test-workflow\.js --check/);
+    const drift = yaml.load(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'generated-drift.yml'), 'utf8'));
+    const chain = drift.jobs.drift.steps.findIndex((s) => /npm run generate\b/.test(s.run || ''));
+    expect(chain).toBeGreaterThanOrEqual(0);
+    expect(drift.jobs.drift.steps[chain].run).toMatch(/npm run generate\b/);
   });
 });
