@@ -329,7 +329,7 @@ describe('round 3: the category count, and the review notes that cost nothing to
     expect(cap.inputs).toEqual(['filter']);
     expect(cap.description).not.toMatch(/newest/i);
     // The declared input is really used: it selects the queue state listed.
-    expect(adapter.capabilities['interaction.list-open'].run).toEqual(['rig', 'queue', 'list', '--state', '${filter}', '--json']);
+    expect(adapter.capabilities['interaction.list-open'].run).toEqual(['rig', 'queue', 'list', '--state', '${filter}', '--all-rigs', '--limit', '1000', '--json']);
   });
 
   test('adapter.yaml has no stale "no shipped adapter" comment and no unused env name', () => {

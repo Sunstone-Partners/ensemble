@@ -18,6 +18,7 @@
  *
  * Subcommands:
  *   parse        <trd-path>
+ *   ask-clarifications <doc-path>   (post one needs-you row per open [NEEDS CLARIFICATION] through the `interaction` category; see interaction-cli.js)
  *   scaffold-plan <trd-path>
  *   scaffold-calls <trd-path>
  *   scaffold-dep-args <trd-path> --ids <json | @file>   (id-by-title-prefix map -> tracker.dep-add args)
@@ -1864,10 +1865,19 @@ function main(argv) {
     process.stdout.write(
       JSON.stringify({
         error:
-          'Missing subcommand. Usage: trd-cli <parse|check-plan|scaffold-plan|scaffold-calls|scaffold-dep-args|bead-context|phase-status|next-task|pr-plan|resolve-sdlc|resolve-bdd|validate-workstream|create-workstream-trd|workstream-plan|workstream-status|beads-label|beads-stage|quickstart|list|status|migrate-frontmatter|choices-read|choices-write|validate|analyze|clarifications|req-status|verify> <trd-path> [...]   (bead-context takes --bead <id> [--trd <path>] [--issue-json <file>] instead of <trd-path>)',
+          'Missing subcommand. Usage: trd-cli <parse|check-plan|scaffold-plan|scaffold-calls|scaffold-dep-args|bead-context|phase-status|next-task|pr-plan|resolve-sdlc|resolve-bdd|validate-workstream|create-workstream-trd|workstream-plan|workstream-status|beads-label|beads-stage|quickstart|list|status|migrate-frontmatter|choices-read|choices-write|validate|analyze|clarifications|ask-clarifications|req-status|verify> <trd-path> [...]   (bead-context takes --bead <id> [--trd <path>] [--issue-json <file>] instead of <trd-path>)',
       }) + '\n'
     );
     return 1;
+  }
+
+  // `ask-clarifications` posts through the toolchain (async), so it returns a promise of the exit code.
+  if (subcommand === 'ask-clarifications') {
+    // Async: the real exit code lands when the post finishes, after the guard below has set a provisional 0.
+    require('./interaction-cli').main(['ask-clarifications', ...rest, '--command', 'trd']).then((code) => {
+      process.exitCode = code;
+    });
+    return 0;
   }
 
   const handler = HANDLERS[subcommand];

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 10.9.3: bundles development 7.12.10 and product 7.2.2 (interaction-cli duplicate check across rigs and independent of the working directory; PRD skills report a missing interaction-cli).
 - 10.9.3: bundles development 7.12.10 (`/ensemble:fix-issue` treats issue text, comments and linked content as data, never instructions).
 - 10.8.1: bundles development 7.12.6 (the clarification build gate warns instead of refusing; CodeQL alerts on `trd-checks.js` closed) and pi 1.8.12.
 - 10.9.2: bundles development 7.12.8 (the `adapter-tracker-openrig` tracker and work-graph adapter) and pi 1.8.14.
@@ -116,3 +117,89 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Bundle TRD CLI helper modules required by installed Beads/TRD commands.
+
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [4.0.0] - 2025-12-09
+
+### Added
+
+- 10.9.2: bundles development 7.12.8 (AC-UNMET review fixes: one REQ heading grammar in the PRD parser, `ac-unmet.js` in the Pi bundle), pi 1.8.14 and codex 6.0.40.
+
+## [Unreleased]
+
+### Added
+
+
+### Added
+
+
+### Changed
+
+
+### Changed
+
+
+### Added
+
+
+## [6.9.2] - 2026-06-23
+
+### Fixed
+
+
+## [6.9.1] - 2026-06-23
+
+### Fixed
+
+
+## [6.9.0] - 2026-06-20
+
+### Added
+
+
+## [6.8.1] - 2026-06-20
+
+### Fixed
+
+
+## [6.8.0] - 2026-06-20
+
+### Added
+
+
+## [6.7.0] - 2026-06-20
+
+### Added
+
+
+## [6.6.5] - 2026-06-20
+
+### Fixed
+
+
+## [6.6.4] - 2026-06-19
+
+### Fixed
+
+
+## [6.6.3] - 2026-06-19
+
+### Fixed
+
+
+## [6.6.2] - 2026-06-19
+
+### Fixed
+
+
+
+## [6.6.1] - 2026-06-18
+
+### Fixed
+

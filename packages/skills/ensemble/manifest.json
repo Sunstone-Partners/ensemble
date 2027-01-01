@@ -314,6 +314,9 @@
     "style.css": [
       "packages/core/lib/refinement-review/ui/style.css"
     ],
+    "ac-unmet.js": [
+      "packages/development/lib/ac-unmet.js"
+    ],
     "acceptance.js": [
       "packages/development/lib/acceptance.js",
       "packages/guards/lib/acceptance.js"
@@ -621,6 +624,9 @@
     ],
     "handoff-restore.js": [
       "packages/development/lib/handoff-restore.js"
+    ],
+    "interaction-cli.js": [
+      "packages/development/lib/interaction-cli.js"
     ],
     "issue-run-index-cli.js": [
       "packages/development/lib/issue-run-index-cli.js"
