@@ -55,9 +55,9 @@ case "$1" in
         if has "--search" || has " -S"; then unsupported "$@"; fi
         if has "--jq"; then
           case "$all" in
-            *"[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName]]"*)
+            *"[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName, (.headRepositoryOwner.login // \"\") + \"/\" + (.headRepository.name // \"\")]]"*)
               if [ "$state" = open ]; then
-                note OK; printf '[["31","https://github.com/example-org/export-service/pull/31","OPEN","main","feature/xlsx-export"]]\n'; exit 0
+                note OK; printf '[["31","https://github.com/example-org/export-service/pull/31","OPEN","main","feature/xlsx-export","example-org/export-service"]]\n'; exit 0
               fi ;;
           esac
           unsupported "$@"

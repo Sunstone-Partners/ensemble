@@ -108,7 +108,7 @@
     },
     {
       "name": "ensemble-infrastructure",
-      "version": "6.1.5",
+      "version": "6.1.6",
       "source": "./packages/infrastructure",
       "description": "Infrastructure and DevOps workflows",
       "category": "workflow",
@@ -124,7 +124,7 @@
     },
     {
       "name": "ensemble-git",
-      "version": "6.2.1",
+      "version": "6.2.2",
       "source": "./packages/git",
       "description": "Git workflow automation and best practices",
       "category": "workflow",
@@ -140,7 +140,7 @@
     },
     {
       "name": "ensemble-e2e-testing",
-      "version": "6.1.4",
+      "version": "6.1.5",
       "source": "./packages/e2e-testing",
       "description": "End-to-end testing workflows with Playwright",
       "category": "testing",
