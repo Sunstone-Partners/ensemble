@@ -758,6 +758,25 @@ describe("approval gate stages (TRD-001, REQ-003)", () => {
     expect(loaded.stage).toBe(stage);
   });
 
+  it.each(["trd_create", "beads_plan"])("AC-003-2: a legacy run parked at %s can be mutated and is not sent back to a gate", (stage) => {
+    mkdirSync(runsDir(root), { recursive: true });
+    const now = new Date().toISOString();
+    writeFileSync(
+      join(runsDir(root), "legacy2.json"),
+      JSON.stringify({
+        runId: "legacy2", projectRoot: root, idea: "old", status: "active", stage,
+        stageOutcome: { kind: "success", recordedAt: now }, artifacts: [], beadRefs: [],
+        implementationApprovedAt: null, prApprovedAt: null, revision: 0, createdAt: now, updatedAt: now,
+      }),
+    );
+    const loaded = loadRun(root, "legacy2");
+    const after = mutate(root, "legacy2", loaded.revision, (r) => {
+      r.stageOutcome = { kind: "success", recordedAt: new Date().toISOString() };
+    });
+    expect(after.stage).toBe(stage);
+    expect(loadRun(root, "legacy2").stage).toBe(stage);
+  });
+
   it("a gate stage is accepted by the reader", () => {
     const run = createRun(root, "an idea");
     mutate(root, run.runId, 0, (r) => {
