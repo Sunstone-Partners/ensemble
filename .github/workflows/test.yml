@@ -34,7 +34,7 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
-        run: npm ci --legacy-peer-deps
+        run: npm ci
 
       - name: Run development shard 1/5
         run: node scripts/run-test-group.js development --shard=1/5
