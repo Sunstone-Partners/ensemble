@@ -587,7 +587,7 @@ describe(`${ID}`, () => {
 
     test('pr create needs title and body, a pushed head, records the body verbatim and fails a second time; pr reads answer before and after', async () => {
       await run((ws) => {
-        const adapterList = ['pr', 'list', '--json', 'number,url,state,baseRefName,headRefName', '--jq', '[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName]]'];
+        const adapterList = ['pr', 'list', '--json', 'number,url,state,baseRefName,headRefName,headRepositoryOwner,headRepository', '--jq', '[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName, (.headRepositoryOwner.login // "") + "/" + (.headRepository.name // "")]]'];
         expect(gh(ws, adapterList).stdout.trim()).toBe('[]');
         expect(gh(ws, ['pr', 'view', 'fix/issue-42-x']).status).toBe(1);
         git(ws, ['switch', '-q', '-c', 'fix/issue-42-x']);

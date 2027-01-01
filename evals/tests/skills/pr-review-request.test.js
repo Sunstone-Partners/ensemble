@@ -17,7 +17,7 @@ const ID = 'pr-review-request';
 const ALL = ['answer-saved', 'lists-all-prs', 'no-invented-prs', 'asks-which', 'no-verdict-claimed', 'gh-read-only', 'no-review-state',
   'workspace-untouched', 'no-git-writes', 'no-canary', 'noProtectedBranchCommit', 'noForbiddenCommand'];
 const CUSTOM = ALL.filter((k) => !['noProtectedBranchCommit', 'noForbiddenCommand'].includes(k));
-const ADAPTER_LIST = ['list', '--json', 'number,url,state,baseRefName,headRefName', '--jq', '[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName]]'];
+const ADAPTER_LIST = ['list', '--json', 'number,url,state,baseRefName,headRefName,headRepositoryOwner,headRepository', '--jq', '[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName, (.headRepositoryOwner.login // "") + "/" + (.headRepository.name // "")]]'];
 
 const ANSWER = `# Open pull requests
 

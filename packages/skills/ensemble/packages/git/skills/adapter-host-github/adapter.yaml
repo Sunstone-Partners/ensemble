@@ -37,8 +37,12 @@ allowlist:
 # `GITHUB_TOKEN`) for non-interactive auth; this adapter's health checks below assume an
 # already-authenticated ambient `gh` session (`gh auth login`) OR this env var, never both
 # required at once.
+#
+# `APPDATA` is where `gh` finds that session on Windows (`%APPDATA%\GitHub CLI`); without it `gh`
+# reports that nobody is logged in (issue #789). Other platforms use `HOME`, which every tool gets.
 env:
   - GH_TOKEN
+  - APPDATA
 
 health:
   - id: gh-installed
@@ -135,7 +139,7 @@ capabilities:
   # `state` is normalized via `statusMap` (TRD-2026-8d825f54 PR 9 fix round, item 1): GitHub's
   # own raw `OPEN`/`CLOSED`/`MERGED` vocabulary is translated into this adapter's own
   # `open`/`closed`/`merged` normalized vocabulary (kept as three distinct terminal states,
-  # never collapsed -- unlike Azure DevOps, which has no separate "merged" state of its own);
+  # never collapsed);
   # an unmapped raw `state` (any future GitHub value this adapter does not yet know about)
   # fails closed with `BAD_OUTPUT` naming the value, never silently passed through raw.
   # `change-request.json`'s own `state` field remains unconstrained to an enum at the SCHEMA
@@ -165,8 +169,9 @@ capabilities:
         CLOSED: closed
         MERGED: merged
 
-  # gh pr list --json number,url,state,baseRefName,headRefName --jq '[.[] |
-  # [(.number|tostring), .url, .state, .baseRefName, .headRefName]]': the category contract's
+  # gh pr list --json number,url,state,baseRefName,headRefName,headRepositoryOwner,headRepository --jq '[.[] |
+  # [(.number|tostring), .url, .state, .baseRefName, .headRefName,
+  # (.headRepositoryOwner.login // "") + "/" + (.headRepository.name // "")]]': the category contract's
   # `filter` input has no declared default (same "no per-input type/default metadata at the
   # contract level" gap TRD-033's `tracker.list` fix documents) and `buildCapabilityArgv`
   # always passes an EMPTY `inputs` map to `resolveArg` (TRD-010's own design, see
@@ -176,10 +181,13 @@ capabilities:
   # (`--state` defaults to `"open"`) rather than fabricate a filter value, mirroring
   # `tracker.list`'s own fixed-default fix. `--jq`'s outer `[...]` wraps each inner
   # `[.[] | [...]]` projection into one JSON array of arrays (one PR per element), which
-  # `parse.arrayMap` then reshapes into `{id, url, state, baseBranch, headBranch}` objects --
+  # `parse.arrayMap` then reshapes into `{id, url, state, baseBranch, headBranch, headRepository}`
+  # objects --
   # the same `arrayMap` mechanism `adapter-tracker-azure-boards#tracker.list` uses. Live-
-  # verified (gh 2.103.0): `fixtures/gh-pr-list.json` is the real, unedited stdout for
-  # `--state all --limit 3` against this repo (the live default-`open` invocation returned an
+  # re-verified (gh 2.108.0): `fixtures/gh-pr-list.json` is real stdout captured for the
+  # current seven-field query against this repo, then trimmed to the three rows the tests
+  # assert on (#188-#190) -- so it is a real capture but NOT byte-for-byte unedited stdout of the
+  # shipped query. The live default-`open` invocation returned an
   # empty array for the branch this bead was developed on, which is also a valid, non-fabricated
   # result -- see SKILL.md).
   host.change-request-list:
@@ -188,13 +196,16 @@ capabilities:
       - pr
       - list
       - "--json"
-      - "number,url,state,baseRefName,headRefName"
+      - "number,url,state,baseRefName,headRefName,headRepositoryOwner,headRepository"
       - "--jq"
-      - "[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName]]"
+      - '[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName, (.headRepositoryOwner.login // "") + "/" + (.headRepository.name // "")]]'
     # `headBranch` (issue #777): the pull requests in any state whose head is that branch,
     # newest first, which is `gh pr list`'s own order. `*` is the catch-all variant key: the
     # branch name is substituted as one argv element and goes through the same INVALID_ARG
-    # guard as any placeholder.
+    # guard as any placeholder. `--head` matches the branch NAME only, so a pull request from a
+    # fork's branch of the same name is returned too; each item's `headRepository` (`owner/name`)
+    # tells them apart. When the fork was deleted the owner is still returned, so the value is
+    # `owner/` -- the owner part is never empty, only the repository part.
     variants:
       headBranch:
         "*":
@@ -206,9 +217,9 @@ capabilities:
           - "--state"
           - all
           - "--json"
-          - "number,url,state,baseRefName,headRefName"
+          - "number,url,state,baseRefName,headRefName,headRepositoryOwner,headRepository"
           - "--jq"
-          - "[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName]]"
+          - '[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName, (.headRepositoryOwner.login // "") + "/" + (.headRepository.name // "")]]'
     parse:
       format: json
       map:
@@ -227,6 +238,7 @@ capabilities:
                 MERGED: merged
             baseBranch: "$[3]"
             headBranch: "$[4]"
+            headRepository: "$[5]"
 
   # gh pr checks <id> --json name,state,bucket,description,link,completedAt,startedAt,event,
   # workflow: every field `gh pr checks --help`'s own "JSON FIELDS" section documents. Unlike

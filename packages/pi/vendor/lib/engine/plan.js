@@ -36,7 +36,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { gateAction, completionAction } = require('./pr-plan');
-const { remoteDefaultBranch } = require('./git');
+const { git, remoteDefaultBranch } = require('./git');
 const { isResult, refused, unavailable } = require('./result');
 const { callCapability, classify, isClosed, isTaskLevel, readComments, readIssues, scopeBeads } = require('./tracker');
 const { parseTitlePrefix } = require('../bead-refs');
@@ -330,8 +330,27 @@ function readLiveState(call, model) {
           return unavailable('PR_EVIDENCE_UNAVAILABLE', 'host.change-request-list output has no pull request list', { backend, branch });
         }
         const bare = ref => String(ref == null ? '' : ref).replace(/^refs\/heads\//, '');
+        // `host.change-request-list` gives every item a `headRepository` (`owner/name`), so a
+        // fork's same-named branch is distinguishable from ours. Compare the WHOLE slug against
+        // the origin remote's: a fork named `FortiumPartners/ensemble` must not pass just
+        // because its repo name matches. A backend that declares no such field leaves it absent
+        // (issue #777 contract), and absent means keep.
+        const originSlug = (() => {
+          const url = git(call, ['remote', 'get-url', 'origin']);
+          if (typeof url !== 'string') return null;
+          const m = /(?:github\.com[/:]|^)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url.trim());
+          return m ? `${m[1]}/${m[2]}` : null;
+        })();
+        const notFork = item => {
+          const repo = item.headRepository;
+          if (repo === undefined || repo === null || repo === '') return true;
+          if (originSlug === null) return true; // could not resolve origin: do not guess
+          return String(repo).toLowerCase() === originSlug.toLowerCase();
+        };
         return items.some(
-          item => item && bare(item.headBranch) === branch && bare(item.baseBranch) === base
+          item => item
+            && notFork(item)
+            && bare(item.headBranch) === branch && bare(item.baseBranch) === base
         );
       });
     },

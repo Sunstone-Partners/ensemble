@@ -22,7 +22,7 @@ by actually running `gh` against this repository (not synthetic) unless noted ot
 - `host.auth-status`: report whether `gh` is authenticated to `github.com` (`gh auth status --hostname github.com --json hosts --jq '.hosts["github.com"][0].active'`)
 - `host.change-request-create`: open a pull request (`gh pr create --base ... --head ... --title ... --body ...`) -- maps only `url` (see "Known limits")
 - `host.change-request-view`: read one pull request's id/url/state/branches/checks (`gh pr view <id> --json ... --jq '[...]'`)
-- `host.change-request-list`: list open pull requests (`gh pr list --json ... --jq '[...]'`, default `--state open`); with `headBranch`, that branch's pull requests in any state (`--head <branch> --state all`)
+- `host.change-request-list`: list open pull requests (`gh pr list --json ... --jq '[...]'`, default `--state open`); with `headBranch`, that branch's pull requests in any state (`--head <branch> --state all`), same-named fork branches included: each item's `headRepository` (`owner/name`) tells them apart
 - `host.change-request-checks`: read a pull request's status checks (`gh pr checks <id> --json ...`) -- maps only `checks` (see "Known limits")
 - `host.change-request-threads`: approximated via a pull request's issue-level comments (`gh pr view <id> --json number,comments`), NOT true diff-review threads (see "Known limits")
 - `host.change-request-reviews`: review state of a pull request in one `gh api graphql` call -- `reviewDecision`, `mergeable`, `mergeStateStatus`, the latest decisive review per reviewer (`reviews[]` = `{author, authorType, state}`, `authorType` is GitHub's own `Bot`/`User` account type) and the UNRESOLVED review threads (`threads[]` = `{path, body}`); optional, no `fallback` (see "Known limits")
@@ -34,7 +34,9 @@ capability carries no documented `fallback`, so it resolves `UNAVAILABLE` when r
 
 Required environment variable (`env:`): `GH_TOKEN` -- name only, used by `gh` itself for
 non-interactive auth; an already-authenticated ambient `gh auth login` session works just as
-well and is what this skill's own live verification used.
+well and is what this skill's own live verification used. `APPDATA` is listed
+as well because `gh` finds that session through it on Windows (issue #789); it is not set on
+other platforms.
 
 ## Manifest
 
