@@ -806,7 +806,8 @@ describe("solo maintainer: through the subcommands the skill calls, under this r
   const { policy } = HANDLERS.policy({ text: POLICY_TEXT, baseSha: BASE, sourceSha: BASE });
   const DIRECTOR = 'ldangelo';
   /** High by this repository's `highPaths`, and not sensitive. */
-  const LIB = ['packages/development/lib/trd-parser.js'];
+  // a path under REVIEW.md's highPaths (trust-runtime/**): this repository no longer treats every lib/ file as High
+  const LIB = ['packages/development/lib/trust-runtime/guard.js'];
 
   /** Step 1b's `paths` and Step 10e's `tier`, `approvals` and `gate`, run in order on the CLI's own handlers. */
   function run({ changedPaths, author = 'agent-bot', directedBy = DIRECTOR, reviews, assessment = NO_PEER }) {
@@ -966,8 +967,8 @@ describe("solo maintainer: through the subcommands the skill calls, under this r
   });
 
   test('a High path whose name holds a line separator is still graded High, not waved through as Medium', () => {
-    const { paths, tier } = run({ changedPaths: ['packages/development/lib/a\u2028b.js'] });
-    expect(paths.high).toEqual(['packages/development/lib/a\u2028b.js']);
+    const { paths, tier } = run({ changedPaths: ['packages/development/lib/trust-runtime/a\u2028b.js'] });
+    expect(paths.high).toEqual(['packages/development/lib/trust-runtime/a\u2028b.js']);
     expect(tier.effectiveTier).toBe('high');
   });
 });

@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://sunstonepartners.com/schemas/adapter-manifest-schema.json",
   "title": "Ensemble Adapter Manifest Schema",
-  "description": "Schema for an adapter's `adapter.yaml` (TRD-2026-8d825f54 TRD-005, PRD REQ-005). An adapter is a provider skill directory (`SKILL.md` plus `adapter.yaml`) that implements one or more of the 15 toolchain categories. `adapter.yaml` declares the targeted contract version per category, the binaries and subcommand allowlist the runner may execute, the environment variable names it needs (never literal values, PRD REQ-022), health checks, detection signals, and the run-template plus output-mapping for each capability.",
+  "description": "Schema for an adapter's `adapter.yaml` (TRD-2026-8d825f54 TRD-005, PRD REQ-005). An adapter is a provider skill directory (`SKILL.md` plus `adapter.yaml`) that implements one or more of the 16 toolchain categories. `adapter.yaml` declares the targeted contract version per category, the binaries and subcommand allowlist the runner may execute, the environment variable names it needs (never literal values, PRD REQ-022), health checks, detection signals, and the run-template plus output-mapping for each capability.",
   "type": "object",
   "additionalProperties": false,
   "required": ["adapter", "version", "categories", "contract", "binaries", "allowlist", "env", "health", "detect", "capabilities"],
@@ -38,7 +38,8 @@
           "iac",
           "platform-cloud",
           "package-runner",
-          "docs-site"
+          "docs-site",
+          "interaction"
         ]
       },
       "description": "The toolchain categories this adapter implements; one manifest may implement several (TRD interpretation I7)."
@@ -200,6 +201,13 @@
         "additionalProperties": false,
         "oneOf": [{ "required": ["run"] }, { "required": ["module"] }],
         "properties": {
+          "requireEnv": {
+            "type": "array",
+            "uniqueItems": true,
+            "minItems": 1,
+            "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+            "description": "Environment variable NAMES this capability must have set and non-empty before it runs. If one is missing the runner returns MISSING_ENV and spawns nothing. Each name must also be declared in the manifest's 'env' list, or the child never receives it and the check fails. Use it where an unset variable would make the call do the wrong thing without failing (an unsigned queue row), not for every credential."
+          },
           "timeoutClass": {
             "type": "string",
             "enum": ["short", "long"],

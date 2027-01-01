@@ -1,5 +1,9 @@
 # Changelog
 
+## 6.0.39
+
+- Regenerated output for the interaction category review fixes (development 7.12.7).
+
 ## 6.0.37
 
 - Regenerated the bundle for the commit-time staleness gate (development 7.12.5).

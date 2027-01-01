@@ -14,7 +14,8 @@ const yaml = require('js-yaml');
 const { validateConfig } = require('../lib/local-ci-config');
 const { verifyHosted, expectedJobName } = require('../lib/local-ci-hosted');
 const { makeBaseRepo, cleanupBaseRepos } = require('./helpers/local-ci-base-repo');
-const { REPO, hostedRun, withoutJob, actionsApi, memoGit } = require('./helpers/local-ci-hosted');
+const { loadGroupSpecs, groupJobIds } = require('../../../scripts/lib/test-groups');
+const { REPO, hostedRun, withoutJob, withJob, actionsApi, memoGit } = require('./helpers/local-ci-hosted');
 
 afterAll(cleanupBaseRepos);
 
@@ -218,6 +219,10 @@ describe("this repository's own .ensemble/local-ci.yaml", () => {
   const TEST = '.github/workflows/test.yml';
   const DRIFT = '.github/workflows/generated-drift.yml';
   const HOSTED_NAMES = ['validate', 'test (22)', 'test (24)', 'drift'];
+  // br-259kp.2: the jobs `test` needs, one per Node version and test group (no matrix, no name:, so the hosted name is the id).
+  const GROUP_JOBS = Object.keys(yaml.load(read(TEST)).jobs).filter((k) => /^test-(22|24)-/.test(k));
+  /** The group job ids the group data implies: one per Node version and group, and one per shard of a sharded group. */
+  const expectedGroupJobIds = () => [22, 24].flatMap((n) => Object.entries(loadGroupSpecs()).flatMap(([g, spec]) => groupJobIds(g, n, spec)));
   const configText = read('.ensemble/local-ci.yaml');
   const real = validateConfig(configText);
   // read lazily / from the YAML itself: a config that stopped validating must fail its own test, not crash collection
@@ -266,15 +271,29 @@ describe("this repository's own .ensemble/local-ci.yaml", () => {
     const git = memoGit();
     const entries = () => [
       hostedRun(101, VALIDATE, ['validate'], fx.headSha, { workflow: files[VALIDATE] }),
-      hostedRun(102, TEST, ['test (22)', 'test (24)'], fx.headSha, { workflow: files[TEST] }),
+      hostedRun(102, TEST, ['test (22)', 'test (24)', ...GROUP_JOBS], fx.headSha, { workflow: files[TEST] }),
       hostedRun(103, DRIFT, ['drift'], fx.headSha, { workflow: files[DRIFT] }),
     ];
     const verify = (list) => verifyHosted({ repo: REPO, headSha: fx.headSha, baseSha: fx.baseSha, repoRoot: fx.dir, approvalSet: real.approvalSet, pr: require('./helpers/local-ci-base-repo').PR, baseRefName: require('./helpers/local-ci-base-repo').BASE_BRANCH }, { git, ghApi: actionsApi(list) });
 
-    it('hosted CI green under exactly those four names is accepted', () => {
+    it('hosted CI green under exactly those four names (plus the group jobs `test` needs) is accepted', () => {
+      expect([...GROUP_JOBS].sort()).toEqual(expectedGroupJobIds().sort());
       const r = verify(entries());
       expect(r.ok).toBe(true);
-      expect(r.jobs.map((j) => j.name)).toEqual(HOSTED_NAMES);
+      expect(r.jobs.filter((j) => !j.needed).map((j) => j.name)).toEqual(HOSTED_NAMES);
+      expect(r.jobs.filter((j) => j.needed).map((j) => j.name).sort()).toEqual([...GROUP_JOBS].sort());
+    });
+
+    it.each(GROUP_JOBS)('a group job that failed (%s) refuses hosted reuse even though `test (22)` and `test (24)` are green', (id) => {
+      const r = verify(entries().map((e) => (e.run.path === TEST ? withJob(e, id, { conclusion: 'failure' }) : e)));
+      expect(r.ok).toBe(false);
+      expect(r.reason).toContain(id);
+    });
+
+    it.each(GROUP_JOBS)('a group job that is missing from the run (%s) refuses', (id) => {
+      const r = verify(entries().map((e) => withoutJob(e, id)));
+      expect(r.ok).toBe(false);
+      expect(r.reason).toContain(id);
     });
 
     it.each(HOSTED_NAMES)('and each of them is required: without %s the answer is refused', (name) => {
