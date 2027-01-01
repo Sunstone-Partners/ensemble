@@ -37,8 +37,12 @@ allowlist:
 # `GITHUB_TOKEN`) for non-interactive auth; this adapter's health checks below assume an
 # already-authenticated ambient `gh` session (`gh auth login`) OR this env var, never both
 # required at once.
+#
+# `APPDATA` is where `gh` finds that session on Windows (`%APPDATA%\GitHub CLI`); without it `gh`
+# reports that nobody is logged in (issue #789). Other platforms use `HOME`, which every tool gets.
 env:
   - GH_TOKEN
+  - APPDATA
 
 health:
   - id: gh-installed

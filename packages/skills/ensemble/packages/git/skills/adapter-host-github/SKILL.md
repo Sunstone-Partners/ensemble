@@ -34,7 +34,9 @@ capability carries no documented `fallback`, so it resolves `UNAVAILABLE` when r
 
 Required environment variable (`env:`): `GH_TOKEN` -- name only, used by `gh` itself for
 non-interactive auth; an already-authenticated ambient `gh auth login` session works just as
-well and is what this skill's own live verification used.
+well and is what this skill's own live verification used. `APPDATA` is listed
+as well because `gh` finds that session through it on Windows (issue #789); it is not set on
+other platforms.
 
 ## Manifest
 
