@@ -1,6 +1,6 @@
 {
   "name": "ensemble-plugins",
-  "version": "10.9.0",
+  "version": "10.9.3",
   "private": true,
   "description": "Ensemble Plugin Ecosystem - Modular Claude Code plugins for development workflows",
   "workspaces": [
@@ -13,7 +13,7 @@
     "lint": "npm run lint --workspaces --if-present",
     "lint:eslint": "eslint .",
     "lint:md": "markdownlint .",
-    "validate": "node scripts/validate-all.js && node scripts/check-test-tiers.js && node scripts/validate-version-sync.js && node scripts/lint-model-ids.js && node scripts/lint-provider-refs.js && node scripts/check-taxonomy-coverage.js && node scripts/generate-contract-docs.js --check && node scripts/validate-skills.js",
+    "validate": "node scripts/validate-all.js && node scripts/check-test-tiers.js && node scripts/validate-version-sync.js && node scripts/lint-model-ids.js && node scripts/lint-provider-refs.js && node scripts/check-taxonomy-coverage.js && node scripts/generate-contract-docs.js --check && node scripts/validate-skills.js && node scripts/validate-peer-deps.js",
     "check:test-tiers": "node scripts/check-test-tiers.js",
     "pr:overlap": "node scripts/pr-overlap.js",
     "validate:skills": "node scripts/validate-skills.js",
@@ -22,12 +22,14 @@
     "check:taxonomy": "node scripts/check-taxonomy-coverage.js",
     "docs:contracts": "node scripts/generate-contract-docs.js",
     "docs:contracts:check": "node scripts/generate-contract-docs.js --check",
-    "generate": "node scripts/generate-markdown.js && node scripts/generate-run-index-lib.js && node scripts/generate-bead-hooks-lib.js && node scripts/generate-trust-runtime.js",
+    "generate": "node scripts/generate-markdown.js && node scripts/generate-run-index-lib.js && node scripts/generate-bead-hooks-lib.js && node scripts/generate-trust-runtime.js && node scripts/generate-test-workflow.js",
     "generate:run-index": "node scripts/generate-run-index-lib.js",
     "generate:commands": "node scripts/generate-markdown.js --type commands",
     "generate:agents": "node scripts/generate-markdown.js --type agents",
     "generate:watch": "node scripts/generate-markdown.js --watch",
-    "generate:validate": "node scripts/generate-markdown.js --validate && node scripts/generate-run-index-lib.js --check && node scripts/generate-bead-hooks-lib.js --check && node scripts/generate-trust-runtime.js --check && node scripts/generate-skills/index.js --check && node scripts/validate-pi-generated.js",
+    "generate:validate": "node scripts/generate-markdown.js --validate && node scripts/generate-run-index-lib.js --check && node scripts/generate-bead-hooks-lib.js --check && node scripts/generate-trust-runtime.js --check && node scripts/generate-test-workflow.js --check && node scripts/generate-skills/index.js --check && node scripts/validate-pi-generated.js",
+    "generate:test-workflow": "node scripts/generate-test-workflow.js",
+    "generate:test-workflow:check": "node scripts/generate-test-workflow.js --check",
     "generate:opencode": "node scripts/generate-opencode/index.js",
     "generate:pi": "npm run generate --workspace=packages/pi",
     "postgenerate:pi": "node scripts/bump-pi-version-if-changed.js",
@@ -45,7 +47,8 @@
     "evals": "node evals/run.js",
     "evals:coverage": "node evals/coverage.js",
     "evals:compare": "node evals/compare.js",
-    "ci:local": "node scripts/ci-local.js"
+    "ci:local": "node scripts/ci-local.js",
+    "pre-push": "node scripts/pre-push.js"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

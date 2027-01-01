@@ -337,6 +337,24 @@ const WAIVER_EVIDENCE_MINIMUMS = Object.freeze({ lowPrs: 20, days: 30, maxRevert
 /** Humans required by effective tier: an effective-Low PR needs none, Medium one, High two. */
 const HUMANS_REQUIRED = Object.freeze({ low: 0, medium: 1, high: 2 });
 
+/**
+ * The humans a tier word requires under a policy. Medium is the ordinary product change; a repository whose policy sets
+ * `mediumRequiresHuman: false` asks a person only for what its High paths and the sensitive floor catch (security and
+ * permissions, public surface, token usage), so a Medium PR needs none once CI is green and the automated review is clean.
+ *
+ * The POLICY (read from the base commit) is the only thing that can lower Medium to none. Anything but a literal `false` in it
+ * (absent, unreadable, no policy) keeps the strict default of one human. A tier record may be passed as a second source for
+ * consistency: it can only agree or tighten, never loosen. A record that does not carry the same literal `false` (a stale record,
+ * a forged one, one computed under a stricter policy) keeps the floor at one human, so a mismatch fails closed.
+ */
+function humansFloor(word, policy, record) {
+  if (word !== 'medium') return HUMANS_REQUIRED[word];
+  const policyOpen = policy !== null && typeof policy === 'object' && policy.mediumRequiresHuman === false;
+  if (!policyOpen) return HUMANS_REQUIRED.medium;
+  if (record === undefined || record === null) return 0;
+  return typeof record === 'object' && record.mediumRequiresHuman === false ? 0 : HUMANS_REQUIRED.medium;
+}
+
 const SOLO_NOT_ELIGIBLE = Object.freeze({ eligible: false, login: null });
 
 /**
@@ -468,7 +486,7 @@ function effectiveTier(input) {
       ok: true,
       tier,
       effectiveTier: tier === 'low' ? 'medium' : tier,
-      humansRequired: HUMANS_REQUIRED[tier === 'low' ? 'medium' : tier],
+      humansRequired: humansFloor(tier === 'low' ? 'medium' : tier, policy),
       soloMaintainer: soloEligibility(tier, policy, assignment),
       waiver: { applies: false, reason, evidence: null, enabledBy: enabledByLogin },
       refusals,
@@ -560,13 +578,15 @@ function tierRecord(input) {
   const effectiveWord = fromSet(effective.effectiveTier, TIERS);
   if (tier === null || effectiveWord === null) return blockedRecord('unknown-tier');
   // The record may raise the floor for its tier but never lower it.
-  const humansRequired = Math.max(effective.humansRequired, HUMANS_REQUIRED[effectiveWord]);
+  const mediumOpen = isObject(input.policy) && input.policy.mediumRequiresHuman === false;
+  const humansRequired = Math.max(effective.humansRequired, humansFloor(effectiveWord, mediumOpen ? input.policy : null));
 
   const record = {
     ok: true,
     tier,
     effectiveTier: effectiveWord,
     humansRequired,
+    ...(mediumOpen ? { mediumRequiresHuman: false } : {}),
     originalTier: fromSet(assignment.baseTier, TIERS) === null ? tier : assignment.baseTier,
     finalTier: tier,
     characteristics: Array.isArray(assignment.kinds) ? assignment.kinds.map((entry) => ({ ...entry })) : [],
@@ -600,4 +620,5 @@ module.exports = {
   LOW_KINDS,
   WAIVER_EVIDENCE_MINIMUMS,
   HUMANS_REQUIRED,
+  humansFloor,
 };

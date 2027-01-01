@@ -7,7 +7,7 @@ version: "1.0"
 # TRD-035's prose groups workflow.status/commit/push/log/diff/merge-base/remote-url under a
 # `vcs.*` label ("plain-git vcs.status|commit|push|log|diff|merge-base|remote-url"), and
 # TRD-039's text later refers to `vcs.commit`/`vcs.push`. There is no `vcs` category in
-# category-contract-schema.json's 14-category enum (only `workflow` covers branch/VCS
+# category-contract-schema.json's 16-category enum (only `workflow` covers branch/VCS
 # operations) -- these are `workflow.*` capabilities, not a separate `vcs` category, and they
 # carry no `vcs-` prefix because the category name already disambiguates them.
 #

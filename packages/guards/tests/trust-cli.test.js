@@ -129,7 +129,9 @@ describe('the recorded acceptance names how it was granted', () => {
     fs.mkdirSync(path.dirname(store), { recursive: true });
     const key = `${path.resolve(proj)}::ensemble-command::dod`;
     fs.writeFileSync(store, JSON.stringify({ version: 1, projects: { [key]: { digest: 'sha256:a', trusted_at: 't' } } }));
-    const r = run(['list']);
+    // --store is required: without it `list` reads the default store under the real HOME, so the test passed only when an
+    // earlier workspace's run happened to leave an old-format record there (it failed once the groups ran as separate jobs).
+    const r = run(['list', '--store', store]);
     expect(r.code).toBe(0);
     expect(r.out).toMatch(/\tunknown$/m);
   });

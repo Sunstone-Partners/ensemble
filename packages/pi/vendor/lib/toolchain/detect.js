@@ -106,7 +106,7 @@
  * ## `remote_url_matches` pattern evaluation is memoized per process
  *
  * (PR 4 review round 2, Finding 3.) `detectAdapter` re-sweeps every candidate once per
- * `category` a caller asks about (`resolve`/`explain` ask about all 14), so without caching a
+ * `category` a caller asks about (`resolve`/`explain` ask about all 16), so without caching a
  * single adapter's `remote_url_matches` signal would pay its own (bounded, but non-trivial for
  * a timed-out pattern) evaluation cost once per category it declares. `evaluateRemoteUrlMatch`
  * memoizes the RAW result (including a thrown `DETECTION_SIGNAL_ERROR`) in a module-level,

@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Tests for TRD-2026-8d825f54 TRD-001: the 15-category taxonomy, the skeleton category
+ * Tests for TRD-2026-8d825f54 TRD-001: the 16-category taxonomy, the skeleton category
  * contracts and `loadContracts()`/`validateContract()` in
  * packages/development/lib/toolchain/contracts.js (PRD REQ-001, REQ-002, AC-002-1).
  */
@@ -36,17 +36,18 @@ const EXPECTED_CATEGORIES = [
   'iac',
   'platform-cloud',
   'package-runner',
-  'docs-site'
+  'docs-site',
+  'interaction'
 ];
 
 describe('category taxonomy', () => {
-  test('exactly 15 category yaml files exist, named for the 15 categories', () => {
+  test('exactly 16 category yaml files exist, named for the 16 categories', () => {
     const files = fs
       .readdirSync(CATEGORIES_DIR)
       .filter((name) => name.endsWith('.yaml'))
       .sort();
 
-    expect(files).toHaveLength(15);
+    expect(files).toHaveLength(16);
     expect(files).toEqual([...EXPECTED_CATEGORIES].sort().map((name) => `${name}.yaml`));
   });
 });
@@ -73,7 +74,7 @@ describe('validateContract', () => {
 
   test('every real category contract loaded from disk validates with no errors', () => {
     const contracts = loadContracts(CATEGORIES_DIR);
-    expect(Object.keys(contracts)).toHaveLength(15);
+    expect(Object.keys(contracts)).toHaveLength(16);
 
     for (const [fileName, contract] of Object.entries(contracts)) {
       const result = validateContract(contract, fileName);
@@ -203,7 +204,7 @@ describe('loadContracts', () => {
 describe('TRD-001-TEST: contract capabilities are fully stated', () => {
   test('Scenario: Contract capabilities are fully stated -- every loaded capability states inputs, outputs and required/optional status', () => {
     const contracts = loadContracts(CATEGORIES_DIR);
-    expect(Object.keys(contracts)).toHaveLength(15);
+    expect(Object.keys(contracts)).toHaveLength(16);
 
     for (const [fileName, contract] of Object.entries(contracts)) {
       const result = validateContract(contract, fileName);

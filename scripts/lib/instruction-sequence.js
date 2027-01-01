@@ -305,6 +305,10 @@ function loadDefaultTemplates(root, opts = {}) {
   }
   const templates = new Map();
   for (const [category, adapterName] of Object.entries(defaults)) {
+    // A declared-but-unset category (`interaction`) ships no default transport, so it has no
+    // source manifest and no run templates; skip it rather than looking up an adapter named
+    // "null".
+    if (adapterName === null || adapterName === undefined) continue;
     const candidates = loaded.filter(
       ({ doc }) => doc && Array.isArray(doc.categories) && doc.categories.includes(category)
     );
