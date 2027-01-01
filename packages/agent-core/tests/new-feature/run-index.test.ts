@@ -694,3 +694,75 @@ describe("store-persisted-approval precondition at mutating call sites (TRD-019)
     expect(persisted.revision).toBe(atPrApproval.revision);
   });
 });
+
+describe("approval gate stages (TRD-001, REQ-003)", () => {
+  it("AC-003-1: STAGE_ORDER is the fixed order with the two approval gates", () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { STAGE_ORDER } = require("../../src/new-feature/types");
+    expect(STAGE_ORDER).toEqual([
+      "prd_create",
+      "prd_refine",
+      "prd_approval",
+      "trd_create",
+      "trd_refine",
+      "trd_approval",
+      "beads_plan",
+      "implementation_approval",
+      "implementation",
+      "pr_approval",
+      "pr_create",
+      "done",
+    ]);
+  });
+
+  it("a new run and an adopted-PRD run start with prdApprovedAt and trdApprovedAt null", () => {
+    const fresh = createRun(root, "an idea");
+    expect(fresh.prdApprovedAt).toBeNull();
+    expect(fresh.trdApprovedAt).toBeNull();
+    complete(root, fresh.runId);
+    const adopted = createRunFromArtifact(
+      root,
+      "adopted",
+      { type: "prd", path: "docs/PRD/x.md", documentId: "x", version: "1", producingStage: "prd_create" },
+      "prd_refine",
+    );
+    expect(adopted.prdApprovedAt).toBeNull();
+    expect(adopted.trdApprovedAt).toBeNull();
+  });
+
+  it.each([
+    "prd_create", "prd_refine", "trd_create", "trd_refine", "beads_plan",
+    "implementation_approval", "implementation", "pr_approval", "pr_create", "done",
+  ])("AC-003-2: a legacy run file without the new fields parked at %s loads and keeps its stage", (stage) => {
+    mkdirSync(runsDir(root), { recursive: true });
+    const now = new Date().toISOString();
+    writeFileSync(
+      join(runsDir(root), "legacy.json"),
+      JSON.stringify({
+        runId: "legacy",
+        projectRoot: root,
+        idea: "old",
+        status: "active",
+        stage,
+        stageOutcome: { kind: "success", recordedAt: now },
+        artifacts: [],
+        beadRefs: [],
+        implementationApprovedAt: null,
+        prApprovedAt: null,
+        revision: 0,
+        createdAt: now,
+        updatedAt: now,
+      }),
+    );
+    const loaded = loadRun(root, "legacy");
+    expect(loaded.stage).toBe(stage);
+  });
+
+  it("a gate stage is accepted by the reader", () => {
+    const run = createRun(root, "an idea");
+    mutate(root, run.runId, 0, (r) => {
+      r.stage = "prd_approval";
+    });
+    expect(loadRun(root, run.runId).stage).toBe("prd_approval");
+  });
+});

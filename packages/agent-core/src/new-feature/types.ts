@@ -12,8 +12,10 @@
 export type Stage =
   | "prd_create"
   | "prd_refine"
+  | "prd_approval"
   | "trd_create"
   | "trd_refine"
+  | "trd_approval"
   | "beads_plan"
   | "implementation_approval"
   | "implementation"
@@ -66,6 +68,13 @@ export interface RunRecord {
   stageOutcome: StageOutcome;
   artifacts: ArtifactRef[];
   beadRefs: string[];
+  /**
+   * Operator approval of the PRD / TRD at the `prd_approval` / `trd_approval`
+   * gates. Absent in run files written before the gates existed; readers
+   * treat a missing value as `null`.
+   */
+  prdApprovedAt: string | null;
+  trdApprovedAt: string | null;
   implementationApprovedAt: string | null;
   prApprovedAt: string | null;
   revision: number;
@@ -77,8 +86,10 @@ export interface RunRecord {
 export const STAGE_ORDER: readonly Stage[] = [
   "prd_create",
   "prd_refine",
+  "prd_approval",
   "trd_create",
   "trd_refine",
+  "trd_approval",
   "beads_plan",
   "implementation_approval",
   "implementation",
