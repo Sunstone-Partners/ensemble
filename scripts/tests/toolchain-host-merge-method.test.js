@@ -229,7 +229,7 @@ describe('production: host.change-request-merge method variants against the REAL
       'repos', 'pr', 'update', '--id', '42', '--status', 'completed',
       '--query', '[to_string(pullRequestId), status]', '--output', 'json'
     ]);
-    expect(merge.json.data).toEqual({ id: '42', state: 'closed' });
+    expect(merge.json.data).toEqual({ id: '42', state: 'merged' });
   });
 
   test('method=squash adds --squash true (issue #776: it used to be identical to the base argv, which merges)', () => {

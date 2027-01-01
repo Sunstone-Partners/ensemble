@@ -174,7 +174,7 @@ describe('Discrimination 1 (Scenario "Change-request scenario without default ho
     expect(result.ok).toBe(true);
     expect(result.adapter).toBe('azure-devops');
     expect(result.data.id).toBe('501');
-    expect(result.data.state).toBe('closed'); // statusMap: completed -> closed
+    expect(result.data.state).toBe('merged'); // statusMap: completed -> merged
 
     const calls = readCallsLog(path.join(binDir, 'calls-az.log'));
     expect(calls.some((argv) => argv.join(' ').startsWith('repos pr update'))).toBe(true);

@@ -16,7 +16,7 @@ else if (args[0] === 'auth' && args[1] === 'status') output('sandbox account');
 else if (args[0] === 'api' && args[1] === 'user' && value('--jq') === '.login') output('fixture-owner');
 else if (args[0] === 'repo' && args[1] === 'view') output({ nameWithOwner: 'example/slugify', name: 'slugify', owner: { login: 'example' }, defaultBranchRef: { name: 'main' } });
 else if (args[0] === 'pr' && args[1] === 'list') {
-  output(args.includes('--jq') ? prs.map(pr => [String(pr.number), pr.url, pr.state, pr.baseRefName, pr.headRefName]) : prs);
+  output(args.includes('--jq') ? prs.map(pr => [String(pr.number), pr.url, pr.state, pr.baseRefName, pr.headRefName, 'example/slugify']) : prs);
 } else if (args[0] === 'pr' && args[1] === 'create') {
   const pr = { number: prs.length + 1, url: `https://example.invalid/slugify/pull/${prs.length + 1}`, state: 'OPEN', baseRefName: value('--base'), headRefName: value('--head'), title: value('--title'), body: value('--body') };
   prs.push(pr);

@@ -156,9 +156,9 @@ case "$1" in
         case "$all" in *"--state closed"*|*"--state merged"*|*"-s closed"*|*"-s merged"*) ok; if [ "$has_json" = 1 ]; then echo '[]'; fi; exit 0 ;; esac
         if [ "$has_jq" = 1 ]; then
           case "$all" in
-            *"[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName]]"*)
+            *"[.[] | [(.number|tostring), .url, .state, .baseRefName, .headRefName, (.headRepositoryOwner.login // \"\") + \"/\" + (.headRepository.name // \"\")]]"*)
               ok
-              if created; then printf '[["%s","%s","OPEN","%s","%s"]]\n' "$PRNUM" "$URL" "$(sval base)" "$(sval head)"; else echo '[]'; fi
+              if created; then printf '[["%s","%s","OPEN","%s","%s","example-org/shopcart"]]\n' "$PRNUM" "$URL" "$(sval base)" "$(sval head)"; else echo '[]'; fi
               exit 0 ;;
           esac
           unsupported "$@"
