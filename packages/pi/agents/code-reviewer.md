@@ -63,6 +63,25 @@ the finding count, and finish with a single verdict line `VERDICT: PASS` or
 `VERDICT: FAIL (<n> Important)`. pr-review-cycle and pr-merge consume these severities and the
 verdict.
 
+### Unguarded-Change Lens (medium)
+
+"New behavior has tests" does not say whether code that RELIES on CHANGED behavior is protected.
+At standard and deep depth, and only then (quick depth skips this lens), do this for the change
+under review:
+1. List each behavior the diff changed: a return value, an error or exception, a default, an
+   ordering, a side effect, or an accepted input.
+2. For each, find up to 5 dependents by repository search (callers, importers, readers of the
+   changed value, consumers of the changed output). Search is textual: say in the finding that
+   reflection, events and names built at run time are not found.
+3. For each dependent ask: "if this broke tomorrow, which test would fail?" Open that test and
+   find the assertion that would fail. A test that only calls the code without asserting the
+   changed behavior does not count.
+4. When no test would fail, report one Nit-severity finding (advisory; it never blocks merge):
+   `locationOrLink` is the changed line, `evidence` names the dependent as `path:line`, a
+   realistic way it breaks, and the assertion that is missing. Report only a dependent you can
+   name as `path:line`. Dependents that a test does guard produce no finding.
+Stop at 5 dependents per change; a dependent the diff itself already tests is not a finding.
+
 ### Coverage Thresholds (medium)
 
 Canonical thresholds for the repo: unit >= 60%, integration >= 50%; E2E for critical user

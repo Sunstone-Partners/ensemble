@@ -678,6 +678,9 @@
     "local-ci-timing.js": [
       "packages/development/lib/local-ci-timing.js"
     ],
+    "local-ci-windows.js": [
+      "packages/development/lib/local-ci-windows.js"
+    ],
     "old-guards.js": [
       "packages/development/lib/old-guards.js"
     ],

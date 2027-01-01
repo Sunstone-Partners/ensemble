@@ -100,11 +100,11 @@ describe('TRD-040-TEST: Scenario "Pull request normalizes" -- the real az-repos-
     expect(validateChangeRequest.errors).toBeNull();
   });
 
-  test('every statusMap entry (active/completed/abandoned) normalizes to the {open,closed,closed} enum this schema documents', () => {
+  test('every statusMap entry (active/completed/abandoned) normalizes to the {open,merged,closed} vocabulary this schema documents', () => {
     const rawFixture = JSON.parse(fs.readFileSync(SHOW_FIXTURE_PATH, 'utf8'));
     for (const [raw, normalized] of [
       ['active', 'open'],
-      ['completed', 'closed'],
+      ['completed', 'merged'],
       ['abandoned', 'closed']
     ]) {
       const flattened = deriveFlattenedShowOutput(rawFixture);

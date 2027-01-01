@@ -35,7 +35,10 @@ capabilities:
       `headBranch` (optional), list the change requests in ANY state whose head is that branch,
       which is how a caller finds the change request for a branch it pushed. An adapter that
       declares no `variants.headBranch` ignores the input and returns its default list, so a
-      caller always checks the returned items' own `headBranch`. An optional input on an existing
+      caller always checks the returned items' own `headBranch`. A host with forks can return a
+      fork's branch of the same name; its adapter either leaves those out or gives every item
+      `headRepository` (`owner/name`), and the caller drops an item whose value is not its own
+      repository. An optional input on an existing
       capability needs no contract version bump (see `host.change-request-merge`).
     inputs: [filter, headBranch]
     outputs: [items]
@@ -82,7 +85,11 @@ capabilities:
       defaults to `squash`, preserving behavior from before this input existed. Not every
       adapter supports every method -- an adapter without a given method declared in its own
       `variants.method` fails the call closed with `NOT_ALLOWED`, never silently falling back
-      to a different strategy or passing the caller's value through unvalidated. Adding this
+      to a different strategy or passing the caller's value through unvalidated. When `state` is
+      returned, only `merged` means merged: `closed` is closed without merging, and any other
+      value is not settled yet. An adapter whose tool prints no state returns none: its
+      success says the merge was accepted (a merge queue may still hold it), so a caller confirms
+      with `host.change-request-view`. Adding this
       as an optional input to an EXISTING capability (not a new capability) needs no contract
       version bump: `checkCompat`/`checkAdditiveOnly` (`contracts.js`) gate capability-level
       `required`/removal/addition only, never a capability's own `inputs` list.
