@@ -465,6 +465,9 @@
     "implement.js": [
       "packages/development/lib/engine/groups/implement.js"
     ],
+    "plugin.js": [
+      "packages/development/lib/engine/groups/plugin.js"
+    ],
     "review.js": [
       "packages/development/lib/engine/groups/review.js"
     ],
@@ -595,6 +598,10 @@
     ],
     "implement-verify.js": [
       "packages/development/lib/engine/verbs/implement-verify.js"
+    ],
+    "plugin-sync.js": [
+      "packages/development/lib/engine/verbs/plugin-sync.js",
+      "packages/development/lib/plugin-sync.js"
     ],
     "review-run.js": [
       "packages/development/lib/engine/verbs/review-run.js"
