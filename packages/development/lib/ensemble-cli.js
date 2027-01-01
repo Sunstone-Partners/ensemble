@@ -39,6 +39,7 @@ const NATIVE_GROUPS = [
   require('./engine/groups/review'),
   require('./engine/groups/checks'),
   require('./engine/groups/handoff'),
+  require('./engine/groups/plugin'),
 ];
 
 /**
