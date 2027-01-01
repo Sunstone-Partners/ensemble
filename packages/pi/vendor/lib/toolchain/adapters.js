@@ -217,6 +217,20 @@ function listSubdirs(dir) {
 }
 
 /**
+ * The directory an adapter was loaded from, kept on its manifest under a symbol (not enumerable by JSON, so it never
+ * reaches a serialized manifest). The runner expands `${ADAPTER_DIR}` from it when the caller passes no `adapterDir`,
+ * so every caller that holds a loaded manifest (`beads-label`, `trd-cli`, `beads-stage`, ...) can run an adapter whose
+ * argv names its own helper script, without each of them being taught to carry the directory.
+ */
+const ADAPTER_DIR_KEY = Symbol.for('ensemble.toolchain.adapterDir');
+function withAdapterDir(manifest, dir) {
+  if (manifest && typeof manifest === 'object') {
+    Object.defineProperty(manifest, ADAPTER_DIR_KEY, { value: dir, enumerable: false, configurable: true });
+  }
+  return manifest;
+}
+
+/**
  * Read and parse one adapter directory's `adapter.yaml` fresh off disk. No result is ever
  * cached: every call re-reads the file, so an edit made between two calls in the same process
  * is always visible on the next call.
@@ -726,7 +740,7 @@ function loadAdapter(name, ctx = {}) {
     return {
       origin: 'repo-local',
       dir: repoLocalMatch.dir,
-      manifest: resolvedManifest,
+      manifest: withAdapterDir(resolvedManifest, repoLocalMatch.dir),
       skillMd: readSkillMd(repoLocalMatch.dir)
     };
   }
@@ -738,7 +752,7 @@ function loadAdapter(name, ctx = {}) {
     return {
       origin: 'user',
       dir: userMatch.dir,
-      manifest: resolvedManifest,
+      manifest: withAdapterDir(resolvedManifest, userMatch.dir),
       skillMd: readSkillMd(userMatch.dir)
     };
   }
@@ -750,7 +764,7 @@ function loadAdapter(name, ctx = {}) {
     return {
       origin: 'installed',
       dir: installedMatch.dir,
-      manifest: resolvedManifest,
+      manifest: withAdapterDir(resolvedManifest, installedMatch.dir),
       skillMd: readSkillMd(installedMatch.dir)
     };
   }

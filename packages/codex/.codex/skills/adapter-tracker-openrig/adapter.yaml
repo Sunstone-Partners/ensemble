@@ -43,16 +43,6 @@ health:
 
 detect: []
 
-# A coded error crosses the process boundary as the exit code of `openrig-scope.js` (EXIT_CODES in that file). The runner keeps
-# `error.code` as TOOL_FAILED for every non-zero exit but names a listed one: the message reads `exit <n> (<name>)` and the
-# error carries `exitCode` and `exitName`. Exit 1 (any other failure, including an error `rig` reported) is unnamed.
-exitCodeNames:
-  "3": INVALID_ARG
-  "4": NOT_FOUND
-  "5": UNREADABLE
-  "6": LOCKED
-  "7": BAD_OUTPUT
-
 timeouts:
   short: 60000
   long: 120000
@@ -83,7 +73,6 @@ capabilities:
           default: []
         priority:
           path: "$.priority"
-          asString: true
           optional: true
         owner:
           path: "$.owner"
@@ -92,11 +81,6 @@ capabilities:
         open: open
         in_progress: in_progress
         closed: closed
-        # `statusOf` reads rig scope's blocked bucket as `blocked`. The normalized work-item vocabulary is open, in_progress and
-        # closed, and a status with no entry is a BAD_OUTPUT, so a blocked slice is reported as `in_progress`: unavailable, never
-        # free work (the same convention as the beads adapter's deferred -> open and in_review -> in_progress). `work-graph.ready`
-        # never offers it and `work-graph.plan` and `graph-health` do not schedule it; SKILL.md says what it means at each entry point.
-        blocked: in_progress
     timeoutClass: short
 
   tracker.list:
@@ -118,13 +102,7 @@ capabilities:
           item:
             id: "$.id"
             title: "$.title"
-            status:
-              path: "$.status"
-              statusMap:
-                open: open
-                in_progress: in_progress
-                closed: closed
-                blocked: in_progress
+            status: "$.status"
             labels:
               path: "$.labels"
               default: []
@@ -371,7 +349,6 @@ capabilities:
             status: "$.status"
             priority:
               path: "$.priority"
-              asString: true
               optional: true
     timeoutClass: long
 

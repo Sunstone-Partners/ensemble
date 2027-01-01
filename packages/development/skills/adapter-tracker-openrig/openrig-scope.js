@@ -8,8 +8,7 @@
  * which does not change when a slice is closed in place.
  *
  * Run by `adapter.yaml` as `node ${ADAPTER_DIR}/openrig-scope.js <verb> [--flag value ...]`: every
- * verb prints one JSON document on stdout and exits 0, or prints the reason on stderr and exits non-zero: 1 for any failure, or the
- * code in `EXIT_CODES` (adapter.yaml `exitCodeNames`) for a coded `ScopeError`, which is how the code survives the process boundary.
+ * verb prints one JSON document on stdout and exits 0, or prints the reason on stderr and exits 1.
  * `work-graph-module.js` requires this file for the in-process plan/graph-health capabilities.
  *
  * Where `rig scope` has no verb, the adapter keeps its own state outside SPEC.md (a plan-approved slice locks
@@ -37,15 +36,6 @@ class ScopeError extends Error {
     this.code = code || 'SCOPE_FAILED';
   }
 }
-
-/**
- * The process exit code for each `ScopeError.code`, declared to the toolchain as `exitCodeNames` in adapter.yaml. The runner
- * (lib/toolchain/runner.js, `nonZeroExitEnvelope`) keeps `error.code` as `TOOL_FAILED` for every non-zero exit, but names an
- * exit the manifest lists: the message reads `exit <n> (<name>)` ahead of the tool's own words and the error carries
- * `exitCode` and `exitName`. That is how a code crosses the process boundary; the CLI writes only the message to stderr.
- * Exit 1 (any other failure, including a `rig` error) and 2 (usage) are left unnamed, as in the kata adapter.
- */
-const EXIT_CODES = { INVALID_ARG: 3, NOT_FOUND: 4, UNREADABLE: 5, LOCKED: 6, BAD_OUTPUT: 7 };
 
 /** Build a `rig scope ... --json` caller. `exec` is injectable so tests need no rig binary. */
 function makeRig(env = process.env, exec = execFileSync, cwd) {
@@ -95,75 +85,27 @@ function slugify(title) {
   return slug || 'task';
 }
 
-/** A required argument that was not given: absent, empty or blank. */
-const blank = (value) => value === undefined || value === null || String(value).trim() === '';
-
-/** Throw `INVALID_ARG` with `message` when a required argument is missing. Called before any lookup or comparison that uses it. */
-function need(value, message) {
-  if (blank(value)) throw new ScopeError(message, 'INVALID_ARG');
-}
-
-/**
- * A stored or hand-written value as the string the normalized work item types it as: a string (not blank) or a finite number
- * is text (`priority: 2` in SPEC.md frontmatter, which `rig scope` and people write, is `'2'`); null, a boolean, an array and an
- * object are no value, so the field is left out instead of failing the runner's schema check ("must be string").
- */
-function textOf(value) {
-  if (typeof value === 'string') return blank(value) ? null : value;
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  return null;
-}
-
 const stripComment = (text) => String(text).replace(/\s+#.*$/, '').replace(/^#.*$/, '').trim();
+const unquote = (text) => text.trim().replace(/^["']|["']$/g, '');
 
 /**
- * A slice dot-ID as it may be passed to `rig scope slice set --execution-depends-on <dot-id...>`: no whitespace or YAML
- * punctuation, and no leading dash (rig would read it as an option; the option is variadic, so a `--` separator cannot
- * be used). `PLAIN_ID` is the shape of a parsed list item; `SAFE_ID` is what is passed on the rig command line (rig checks the
- * dot-ID format itself and writes nothing for an id it refuses), so only what would be read as an option or split is refused here.
- */
-const PLAIN_ID = /^(?!-)[^\s{}[\],:#]+$/;
-const SAFE_ID = /^(?!-)\S+$/;
-
-/**
- * `execution.depends_on` from slice.yaml text. Understood, and nothing else:
- *   - an inline list `[a, "b"]` (also `[]`), or `null` or `~` (no dependencies; rig writes the inline form);
- *   - a block list under the key, items at or deeper than the key, in which blank and `#` comment lines are skipped;
- *   - a trailing `# comment` after `execution:` or `depends_on:`; `execution: {}` or `null` (no dependencies);
- *   - LF or CRLF line ends and a leading byte-order mark.
- * Every other form throws `UNREADABLE`, so the slice is kept out of `ready()` instead of being read as having no
- * dependencies: a scalar or a mapping as the value, a bare `depends_on:` with no value and no items, anything nested under the key that is not a list item (a mapping, a
- * continuation line), a list item that is not one plain id (empty, quoted on one side, holding a colon or whitespace), a
- * flow list that does not close on its line or holds an empty entry, a tab in the indentation of a line under `execution:`
- * (YAML forbids it), a second `execution:` or a second `depends_on:`, and any `depends_on` in a file that has no `execution:`
- * block to hold it (which is also what a document written as a flow mapping, `{"execution": {...}}`, looks like to this reader).
+ * `execution.depends_on` from slice.yaml text. Understood: an inline list `[a, "b"]`, or a block list under the key in which
+ * blank lines and `#` comment lines are skipped; a trailing `# comment` after `execution:` or `depends_on:` is allowed.
+ * Anything else under `execution:` that holds the key in a form this parser cannot read (a flow mapping, a multi-line flow
+ * list, an item that is not a plain id) throws `UNREADABLE`, so the slice is kept out of `ready()` instead of being read as
+ * having no dependencies.
  */
 function parseDependsOn(yamlText) {
-  const lines = String(yamlText || '').replace(/^\uFEFF/, '').split(/\r?\n/);
+  const lines = String(yamlText || '').split(/\r?\n/);
   const unreadable = (why) => new ScopeError(`slice.yaml execution.depends_on cannot be read: ${why}`, 'UNREADABLE');
-  const idOf = (raw) => {
-    const text = stripComment(raw);
-    const quoted = text.match(/^(["'])(.*)\1$/);
-    const id = quoted ? quoted[2] : text;
-    if ((!quoted && /["']/.test(text)) || !PLAIN_ID.test(id)) throw unreadable(`list item '${text}' is not a plain id`);
-    return id;
-  };
-  let sawExecution = false;
   let inExecution = false;
   let executionIndent = null;
-  let found = null;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const top = line.match(/^execution:(.*)$/);
     if (top) {
-      if (sawExecution) throw unreadable("'execution:' appears twice");
-      sawExecution = true;
       const inlineValue = stripComment(top[1]);
-      if (['{}', 'null', '~'].includes(inlineValue)) {
-        found = [];
-        inExecution = false;
-        continue;
-      }
+      if (['{}', 'null', '~'].includes(inlineValue)) return [];
       if (inlineValue !== '') throw unreadable(`'execution:' has an inline value (${inlineValue})`);
       inExecution = true;
       executionIndent = null;
@@ -171,46 +113,36 @@ function parseDependsOn(yamlText) {
     }
     if (inExecution && /^\S/.test(line) && !/^\s*#/.test(line)) inExecution = false;
     if (!inExecution) continue;
-    if (/^\s*$/.test(line) || /^\s*#/.test(line)) continue;
-    if (/^[ ]*\t/.test(line)) throw unreadable('a line under execution: is indented with a tab');
-    // The first content line under `execution:` sets the indent of its keys; a `depends_on:` nested deeper (under another
-    // key) is not the slice's own.
-    const indent = line.match(/^( +)\S/);
-    if (indent && executionIndent === null) executionIndent = indent[1].length;
-    const key = line.match(/^( +)depends_on:(.*)$/);
+    // The first non-blank, non-comment line under `execution:` sets the indent of its keys; a `depends_on:` nested deeper
+    // (under another key) is not the slice's own.
+    const indent = line.match(/^(\s+)\S/);
+    if (indent && !/^\s*#/.test(line) && executionIndent === null) executionIndent = indent[1].length;
+    const key = line.match(/^(\s+)depends_on:(.*)$/);
     if (!key || key[1].length !== executionIndent) continue;
-    if (found !== null) throw unreadable("'depends_on:' appears twice under execution:");
     const value = stripComment(key[2]);
     if (value === '') {
       const ids = [];
       for (let j = i + 1; j < lines.length; j++) {
         const text = lines[j];
         if (/^\s*$/.test(text) || /^\s*#/.test(text)) continue;
-        const depth = text.match(/^( *)/)[1].length;
-        const item = text.match(/^ *-(?:\s+(.*))?$/);
-        if (item && depth >= key[1].length) {
-          ids.push(idOf(item[1] || ''));
-          continue;
-        }
-        if (depth > key[1].length) throw unreadable(`'${text.trim()}' under depends_on: is not a list item`);
-        break;
+        const item = text.match(/^\s+-\s+(.*)$/);
+        if (!item) break;
+        const id = unquote(stripComment(item[1]));
+        if (!/^[^\s{}[\],:#]+$/.test(id)) throw unreadable(`list item '${stripComment(item[1])}' is not a plain id`);
+        ids.push(id);
       }
-      if (ids.length === 0) throw unreadable("'depends_on:' has no value and no list items (write [] for no dependencies)");
-      found = ids;
-    } else if (value === 'null' || value === '~') {
-      found = [];
-    } else if (value.startsWith('[') && value.endsWith(']')) {
-      const entries = value.slice(1, -1).split(',').map((x) => x.trim());
-      if (entries.slice(0, -1).includes('')) throw unreadable('the inline list holds an empty entry');
-      found = entries.filter(Boolean).map(idOf);
-    } else {
-      throw unreadable(`value '${value}' is neither an inline list nor a block list`);
+      return ids;
     }
+    if (value === 'null' || value === '~') return [];
+    if (value.startsWith('[') && value.endsWith(']')) {
+      return value.slice(1, -1).split(',').map((x) => unquote(x)).filter(Boolean).map((id) => {
+        if (!/^[^\s{}[\],:#]+$/.test(id)) throw unreadable(`list item '${id}' is not a plain id`);
+        return id;
+      });
+    }
+    throw unreadable(`value '${value}' is neither an inline list nor a block list`);
   }
-  if (!sawExecution && lines.some((l) => !/^\s*#/.test(l) && /depends_on/.test(l))) {
-    throw unreadable("'depends_on' appears in a file with no execution: block that holds it");
-  }
-  return found || [];
+  return [];
 }
 
 /** The text of one `## Heading` section, without the heading. */
@@ -241,93 +173,42 @@ function parseComments(progressMarkdown) {
 }
 
 /**
- * Frontmatter `status:` words rig scope reads as finished, by the rig indexer's own predicate: `sliceStatusBucket` in the
- * installed rig (`@openrig/cli` daemon `dist/domain/slices/slice-indexer.js`, rig 0.8.5; sdlc-conventions.md, "status:"
- * table). It lowercases and trims the word, looks it up in a table (`done`, `shipped`, `promoted`, `closed` are the `done`
- * bucket; `closed-wontfix`, `closed-deferred`, `closed-superseded`, `closed-stale` the `closed` bucket), and for a word the
- * table does not hold falls back to a substring rule: a word containing `done`, `ship` or `close` is finished, then a word
- * containing `block` or `park` is blocked, then `draft` or `pending` is a draft, and anything else is active. This function
- * applies the same rule in the same order, so `shipped-pending`, `close-pending`, `almost-done` and `closed-anything` are
- * finished here exactly as rig reads them. What checks that, and where: `tests/openrig-adapter.test.js` holds the rig's rule as a
- * recorded table (`RIG_BUCKETS`) and tests this function against it, in every run. Whether the recorded table is still what a
- * rig answers is checked against the installed rig's own `sliceStatusBucket` only in a run where `rig` is on PATH (the last
- * `describeReal` block there; it is skipped otherwise, and `ENSEMBLE_REQUIRE_REAL_RIG=1` makes a missing rig a failure). The
- * `openrig-conformance` workflow installs rig 0.8.5 and sets that variable, so drift fails there; the main hosted test jobs do not install
- * rig, and the local gate runs the real-rig check only on a machine that has rig. (The rig's table is the exact-word step; a word it lists is also caught by the
- * substring rule except `promoted`, which is the one exact word kept here.) A slice whose `stage:` is one of the exits
+ * Frontmatter `status:` words rig scope reads as finished (sdlc-conventions.md, "status:" table: the `done` and
+ * `closed` buckets), matched ignoring case: `done`, `shipped`, `promoted`, `closed`, and the `closed-<reason>` words
+ * `rig scope slice close` writes (`closed-wontfix`, `closed-deferred`, `closed-superseded`, `closed-stale`). Any
+ * `closed-*` word counts, so a reason rig adds later is not read as open. A slice whose `stage:` is one of the exits
  * `retired` or `superseded`, or that sits under `<mission>/closed/`, is closed too (`rig scope slice ls --state closed`).
- *
- * Two more words are not open work either: the blocked bucket (`blocked`, `parked-with-evidence`, any word containing
- * `block` or `park`, read as `blocked`) and `in-flight` (read as `in_progress`). `ready()` leaves both out. The default
- * `list` shows `in_progress` slices (an in-flight slice is listed) and leaves `blocked` out; `list all` and `list blocked`
- * show a blocked slice.
  */
-const CLOSED_EXACT = new Set(['promoted']);
-const CLOSED_SUBSTRINGS = ['done', 'ship', 'close'];
+const CLOSED_STATUS = new Set(['done', 'shipped', 'promoted', 'closed']);
 const CLOSED_STAGES = new Set(['retired', 'superseded']);
 
-/**
- * What `blocked` means to every consumer of this adapter, decided once here so the entry points cannot drift apart.
- * A blocked slice (rig scope's blocked bucket) is unavailable work: somebody has said it cannot move. So it is:
- *   - never offered by `work-graph.ready` (`isOffered`: open, readable);
- *   - never scheduled by `work-graph.plan` or `work-graph.graph-health` (`isPlanned`: not closed, not blocked, readable);
- *     a slice that depends on it gets a dangling-edge finding and is left out of the plan's order (the shared scan does
- *     not place an item as though its blocker were done), as for an unreadable slice: the blocker is outside the
- *     schedulable set and the dependant is waiting on it;
- *   - never done: it does not satisfy a dependency, and nothing here reads it as closed;
- *   - reported as `in_progress` by `tracker.show` and `tracker.list` (the normalized work-item vocabulary has no
- *     `blocked`; see adapter.yaml): unavailable, never free work;
- *   - not claimable or releasable through `tracker.set-status` (`setStatus` refuses it).
- * A claimed (`in_progress`) slice is different: it stays in the plan, since its dependants are waiting on work somebody is doing.
- */
-const isOffered = (item) => item.status === 'open' && !item.unreadable;
-const isPlanned = (item) => item.status !== 'closed' && item.status !== 'blocked' && !item.unreadable;
-
-/**
- * Normalized lifecycle status of a slice's frontmatter, and WHERE it is held: `field` names what in the slice's own files
- * decides it (`status: in-flight`, `ensemble_status: in_progress`, `stage: retired`, the `closed/` folder), or is null when
- * nothing does and the slice is open. `statusOf` is the status alone; `set-status` uses `field` to say what a person has to change.
- * `slicePath` is the slice directory when known.
- */
-function statusHolder(frontmatter, slicePath) {
-  const raw = String(frontmatter.status || '').trim();
-  const status = raw.toLowerCase();
+/** Normalized lifecycle status of a slice's frontmatter; `slicePath` is the slice directory when known. */
+function statusOf(frontmatter, slicePath) {
+  const status = String(frontmatter.status || '').toLowerCase();
   const stage = String(frontmatter.stage || '').toLowerCase();
   // `rig scope` files a closed slice directly under a `closed/` folder; only that parent counts, never an ancestor.
   const inClosedDir = typeof slicePath === 'string' && path.basename(path.dirname(slicePath)) === 'closed';
-  if (CLOSED_EXACT.has(status) || CLOSED_SUBSTRINGS.some((word) => status.includes(word))) return { status: 'closed', field: `status: ${raw}` };
-  if (CLOSED_STAGES.has(stage)) return { status: 'closed', field: `stage: ${String(frontmatter.stage).trim()}` };
-  if (inClosedDir) return { status: 'closed', field: 'the closed/ folder' };
-  // rig scope's blocked bucket: `blocked`, `parked-with-evidence`, and any other word containing `block` or `park`.
-  // Somebody has said this slice cannot move, so it is neither offered as ready work nor listed as open.
-  if (status.includes('block') || status.includes('park')) return { status: 'blocked', field: `status: ${raw}` };
-  // rig scope's `in-flight` (active bucket): another seat is working it. A hand-authored `ensemble_status: in_progress` in the
-  // frontmatter reads the same way; `set-status` itself records a claim in the slice's `tracker.json`, not in the frontmatter.
-  if (status === 'in-flight') return { status: 'in_progress', field: `status: ${raw}` };
-  if (frontmatter.ensemble_status === 'in_progress') return { status: 'in_progress', field: 'ensemble_status: in_progress' };
-  return { status: 'open', field: null };
+  if (CLOSED_STATUS.has(status) || status.startsWith('closed-') || CLOSED_STAGES.has(stage) || inClosedDir) return 'closed';
+  if (frontmatter.ensemble_status === 'in_progress') return 'in_progress';
+  return 'open';
 }
-
-const statusOf = (frontmatter, slicePath) => statusHolder(frontmatter, slicePath).status;
 
 function toItem(slice, dependsOn, markdown, sidecar = {}) {
   const fm = slice.frontmatter || {};
-  // the adapter's own file first, then the frontmatter; a value of no usable type (`textOf`) falls through to the next
-  const pick = (key, fmKey) => textOf(sidecar[key]) || textOf(fm[fmKey || key]);
-  const listed = (value) => (Array.isArray(value) ? value.map(textOf).filter(Boolean) : []);
-  const labels = [...listed(fm.labels), ...listed(sidecar.labels)];
+  const pick = (key, fmKey) => (sidecar[key] !== undefined ? sidecar[key] : fm[fmKey || key]);
+  const labels = [...(Array.isArray(fm.labels) ? fm.labels : []), ...(Array.isArray(sidecar.labels) ? sidecar.labels : [])].map(String);
   const status = statusOf(fm, slice.path);
   const item = {
     id: slice.id,
-    title: textOf(sidecar.title) || textOf(fm.intent) || textOf(slice.name) || String(slice.id),
-    type: pick('type', 'ensemble_type') || 'task',
-    priority: pick('priority') || null,
-    owner: pick('owner') || null,
+    title: String(sidecar.title || fm.intent || slice.name || slice.id),
+    type: String(pick('type', 'ensemble_type') || 'task'),
+    priority: pick('priority') === undefined ? null : pick('priority'),
+    owner: pick('owner') === undefined ? null : pick('owner'),
     status: status === 'open' && sidecar.status === 'in_progress' ? 'in_progress' : status,
     labels: [...new Set(labels)],
     dependencies: dependsOn.map((id) => ({ id, type: 'blocks' })),
   };
-  const description = textOf(sidecar.description) || section(markdown, 'Intent');
+  const description = sidecar.description !== undefined ? sidecar.description : section(markdown, 'Intent');
   if (description) item.description = description;
   return item;
 }
@@ -510,10 +391,30 @@ function updateSidecar(dir, edit, { waitMs } = {}) {
 
 function makeBackend(env = process.env, exec = execFileSync, cwd) {
   const rig = makeRig(env, exec, cwd);
-  const mission = () => env.ENSEMBLE_OPENRIG_MISSION || '';
+  // The mission new tasks go in: ENSEMBLE_OPENRIG_MISSION, else the one the TRD's epic created (kept in the project so a
+  // later session resumes into the same graph).
+  const stateFile = () => env.ENSEMBLE_OPENRIG_STATE || path.join(cwd || process.cwd(), '.ensemble', 'openrig-mission');
+  function mission() {
+    if (env.ENSEMBLE_OPENRIG_MISSION) return env.ENSEMBLE_OPENRIG_MISSION;
+    try {
+      return fs.readFileSync(stateFile(), 'utf8').trim();
+    } catch {
+      return '';
+    }
+  }
+
+  /** The TRD is the mission: an `epic` create makes (or reuses) the mission named for the epic's title and remembers it. */
+  function ensureMission(title) {
+    const name = slugify(title);
+    const known = (rig(['mission', 'ls']).missions || []).some((m) => m.name === name);
+    if (!known) rig(['mission', 'create', name, '--title', title]);
+    fs.mkdirSync(path.dirname(stateFile()), { recursive: true });
+    fs.writeFileSync(stateFile(), `${name}\n`);
+    return name;
+  }
 
   function findSlice(id) {
-    need(id, 'an id is required');
+    if (!id) throw new ScopeError('an id is required', 'INVALID_ARG');
     const doc = rig(['slice', 'ls', '--state', 'all']);
     const hit = (doc.slices || []).find((s) => s.id === id);
     if (!hit) throw new ScopeError(`no slice with id '${id}'`, 'NOT_FOUND');
@@ -560,13 +461,20 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
   const show = (id) => readItem(findSlice(id), { strict: true }).item;
 
   function allItems(missionName) {
-    const doc = rig(['slice', 'ls', '--state', 'all', ...(missionName ? ['--mission', missionName] : [])]);
+    let doc;
+    try {
+      doc = rig(['slice', 'ls', '--state', 'all', ...(missionName ? ['--mission', missionName] : [])]);
+    } catch (error) {
+      // A remembered mission that no longer exists (a new workspace, a removed mission) holds no items yet; the epic create
+      // makes it again. Any other failure is a real one.
+      if (missionName && /Mission ".*" not found/.test(String(error && error.message))) return [];
+      throw error;
+    }
     return (doc.slices || []).map((s) => readItem(s).item);
   }
 
   function list(filter, missionName) {
-    // `show` and the runner's status map report a blocked slice as `in_progress`, so asking for `in_progress` finds it too.
-    const wanted = !filter || filter === 'open' ? ['open', 'in_progress'] : filter === 'all' ? null : filter === 'in_progress' ? ['in_progress', 'blocked'] : [filter];
+    const wanted = !filter || filter === 'open' ? ['open', 'in_progress'] : filter === 'all' ? null : [filter];
     let items = allItems(missionName || mission());
     if (wanted && !String(filter || '').startsWith('label:')) items = items.filter((i) => wanted.includes(i.status));
     if (String(filter || '').startsWith('label:')) {
@@ -577,9 +485,10 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
   }
 
   function create(title, description, type) {
-    need(title, 'a title is required');
+    if (type === 'epic') ensureMission(title);
     const m = mission();
     if (!m) throw new ScopeError('ENSEMBLE_OPENRIG_MISSION must name the mission a new task is created in', 'INVALID_ARG');
+    if (!title) throw new ScopeError('a title is required', 'INVALID_ARG');
     const doc = rig(['slice', 'create', m, slugify(title), '--title', title, '--intent', title]);
     const entry = { path: doc.slice.path, id: doc.slice.id };
     // SPEC.md is left alone (a plan-approved slice locks it); the description and the requested type (bug, feature, ...)
@@ -588,41 +497,16 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
     if (description) extra.description = String(description);
     if (type && type !== 'task') extra.type = String(type);
     if (Object.keys(extra).length > 0) updateSidecar(entry.path, (doc) => ({ ...doc, ...extra }));
+    // The epic and the phase stories are slices too (so they can be shown and closed) and carry a kind: label. As in beads
+    // they are blocked by their children, so they become ready only after every task under them is closed.
+    if (type === 'epic' || type === 'feature' || type === 'story') labelOne(doc.slice.id, `kind:${type === 'epic' ? 'epic' : 'story'}`);
     return { id: doc.slice.id };
   }
 
   const UPDATABLE = ['title', 'description', 'priority', 'owner'];
 
-  /**
-   * What `update` accepts for each field, so that what it stores is what `tracker.show` can report (the normalized work item
-   * types all four as strings, and the runner refuses a slice whose `priority` is a number): a string for every field, and for
-   * `priority` also a finite number, which is stored as its string. `null` or a blank string clears the field back to the
-   * slice's own (a title cannot be cleared). Any other value (a boolean, an array, an object) is `INVALID_ARG` naming the field.
-   */
-  function checkedPatch(patch) {
-    const set = {};
-    const clear = [];
-    for (const key of UPDATABLE) {
-      const value = patch[key];
-      if (value === undefined) continue;
-      if (value === null || (typeof value === 'string' && blank(value))) {
-        if (key === 'title') throw new ScopeError('a title cannot be empty', 'INVALID_ARG');
-        clear.push(key);
-      } else if (typeof value === 'string') {
-        set[key] = value;
-      } else if (key === 'priority' && typeof value === 'number') {
-        set[key] = String(value);
-      } else {
-        const kind = Array.isArray(value) ? 'an array' : value === null ? 'null' : typeof value === 'object' ? 'an object' : `a ${typeof value}`;
-        throw new ScopeError(`${key} must be ${key === 'priority' ? 'a string or a number' : 'a string'}, not ${kind}`, 'INVALID_ARG');
-      }
-    }
-    return { set, clear };
-  }
-
   function update(id, fields) {
-    need(id, 'an id is required');
-    need(fields, 'fields is required: a JSON object of the fields to set, or the new description');
+    const entry = findSlice(id);
     let patch = { description: fields };
     try {
       const parsed = JSON.parse(fields);
@@ -634,8 +518,15 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
     if (unknown.length > 0) {
       throw new ScopeError(`tracker.update cannot set ${unknown.join(', ')}; the fields it keeps are ${UPDATABLE.join(', ')}`, 'INVALID_ARG');
     }
-    const { set, clear } = checkedPatch(patch);
-    const entry = findSlice(id);
+    if (patch.title === '' || patch.title === null) throw new ScopeError('a title cannot be empty', 'INVALID_ARG');
+    // A value sets the field; null (or an empty description, priority or owner) clears it back to the slice's own.
+    const set = {};
+    const clear = [];
+    for (const key of UPDATABLE) {
+      if (patch[key] === undefined) continue;
+      if (patch[key] === null || patch[key] === '') clear.push(key);
+      else set[key] = patch[key];
+    }
     if (clear.length > 0 || Object.keys(set).length > 0) {
       updateSidecar(entry.path, (doc) => {
         const next = { ...doc, ...set };
@@ -650,19 +541,12 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
     const entry = findSlice(id);
     const note = [reason, commit ? `(commit ${commit})` : ''].filter(Boolean).join(' ');
     rig(['slice', 'close', entry.path, '--in-place', '--reason', closureReason(reason), ...(note ? ['--note', note] : [])]);
-    // Post-condition: `show` reads the slice as closed. rig said it closed it; check, so a close that did not take is never reported.
-    const after = readItem(entry).item.status;
-    if (after !== 'closed') throw new ScopeError(`rig closed '${id}' but it still reads as ${after}`);
     return { id, status: 'closed' };
   }
 
   function comment(id, text) {
-    need(id, 'an id is required');
-    need(text, 'comment text is required');
-    // rig writes the text raw into PROGRESS.md, so a newline followed by `## ` would start a new section and cut every later
-    // comment off. A comment is one row (`comments` reads one row per comment), so line breaks become spaces.
-    const row = String(text).replace(/\s*\r?\n\s*/g, ' ').trim();
-    rig(['slice', 'progress', findSlice(id).path, '--add', row, '--section', 'Comments']);
+    if (!text) throw new ScopeError('comment text is required', 'INVALID_ARG');
+    rig(['slice', 'progress', findSlice(id).path, '--add', text, '--section', 'Comments']);
     return { id };
   }
 
@@ -678,31 +562,13 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
   }
 
   function setDeps(entry, ids) {
-    const bad = ids.find((id) => !SAFE_ID.test(id));
-    if (bad !== undefined) throw new ScopeError(`'${bad}' is not an id that can be passed to rig scope as an execution dependency (it starts with a dash or holds whitespace)`, 'INVALID_ARG');
     if (ids.length === 0) rig(['slice', 'set', entry.path, '--clear-execution-depends-on']);
     else rig(['slice', 'set', entry.path, '--execution-depends-on', ...ids]);
   }
 
-  // dep-add and dep-remove read the dependency list and write the replacement, so two at once could each keep only their own
-  // edge. They run under a lock of their own (`slice-deps.lock`, taken like the sidecar's; `updateSidecar` keeps its own lock file).
-  function withDepsLock(entry, fn) {
-    const lock = path.join(entry.path, 'slice-deps.lock');
-    const mine = acquireLock(lock);
-    try {
-      return fn();
-    } finally {
-      try {
-        if (fs.statSync(lock).ino === mine) fs.rmSync(lock, { force: true });
-      } catch {
-        /* already gone */
-      }
-    }
-  }
-
-  function depAdd(id, dependsOnId) {
-    need(id, 'an id is required');
-    need(dependsOnId, 'a dependency id is required');
+  function depAdd(id, dependsOnId, type) {
+    // `blocks` edges are execution dependencies. Any other type (a parent-child edge) is structure the mission already carries.
+    if (type && type !== 'blocks') return { id };
     if (id === dependsOnId) throw new ScopeError(`'${id}' cannot depend on itself`, 'INVALID_ARG');
     const entry = findSlice(id);
     const target = findSlice(dependsOnId);
@@ -713,28 +579,21 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
       );
     }
     // dependency edges live in slice.yaml: a corrupt tracker.json must not block them
-    withDepsLock(entry, () => {
-      const deps = readItem(entry, { strict: true, withSidecar: false }).item.dependencies.map((d) => d.id);
-      if (!deps.includes(dependsOnId)) setDeps(entry, [...deps, dependsOnId]);
-    });
+    const deps = readItem(entry, { strict: true, withSidecar: false }).item.dependencies.map((d) => d.id);
+    if (!deps.includes(dependsOnId)) setDeps(entry, [...deps, dependsOnId]);
     return { id };
   }
 
   function depRemove(id, dependsOnId) {
-    need(id, 'an id is required');
-    need(dependsOnId, 'a dependency id is required');
     const entry = findSlice(id);
     // dependency edges live in slice.yaml: a corrupt tracker.json must not block them
-    withDepsLock(entry, () => {
-      const deps = readItem(entry, { strict: true, withSidecar: false }).item.dependencies.map((d) => d.id);
-      if (deps.includes(dependsOnId)) setDeps(entry, deps.filter((d) => d !== dependsOnId));
-    });
+    const deps = readItem(entry, { strict: true, withSidecar: false }).item.dependencies.map((d) => d.id);
+    if (deps.includes(dependsOnId)) setDeps(entry, deps.filter((d) => d !== dependsOnId));
     return { id };
   }
 
   function labelOne(id, label) {
-    need(id, 'an id is required');
-    need(label, 'a label is required');
+    if (!label) throw new ScopeError('a label is required', 'INVALID_ARG');
     const entry = findSlice(id);
     let next = [];
     updateSidecar(entry.path, (doc) => {
@@ -764,50 +623,20 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
     return { id: idList[0], label: labelList[0], ids: idList, labels: labelList };
   }
 
-  /**
-   * `tracker.set-status`. The contract: after it succeeds, `show` reports the status asked for (`closed`, `in_progress`, `open`;
-   * a blocked slice is reported as `in_progress` only by the runner's statusMap, never as `open`). Enforced, not assumed:
-   *   - `closed` is rig's own close, re-read afterwards (`close`);
-   *   - `in_progress` and `open` write only the claim marker in `tracker.json` (SPEC.md is never written: a plan-approved slice
-   *     locks it), so a slice whose frontmatter already decides its state keeps reading that way. The status the slice WOULD read
-   *     with the new marker is computed with the same `toItem`/`statusOf` path `show` uses BEFORE anything is written, and a
-   *     mismatch is `INVALID_ARG` naming the frontmatter field a person has to change; nothing is written. After the write the
-   *     slice is read back once more; if it still does not read as asked (somebody changed SPEC.md in between) the marker is
-   *     put back and the call fails.
-   */
   function setStatus(id, status) {
-    need(id, 'an id is required');
-    need(status, 'a status is required');
     const entry = findSlice(id);
     if (status === 'closed') return { ...close(id), owner: undefined };
-    if (status !== 'open' && status !== 'in_progress') throw new ScopeError(`unknown status '${status}'`, 'INVALID_ARG');
-    const { item, slice } = readItem(entry);
-    const held = statusHolder(slice.frontmatter || {}, slice.path);
-    if (item.status === 'closed') {
-      throw new ScopeError(`'${id}' is closed (${held.field}) and rig scope has no reopen verb`, 'INVALID_ARG');
+    const current = readItem(entry).item.status;
+    if (current === 'closed') {
+      throw new ScopeError(`'${id}' is closed and rig scope has no reopen verb`, 'INVALID_ARG');
     }
-    const marker = (doc) => {
+    if (status !== 'open' && status !== 'in_progress') throw new ScopeError(`unknown status '${status}'`, 'INVALID_ARG');
+    updateSidecar(entry.path, (doc) => {
       const next = { ...doc };
       if (status === 'in_progress') next.status = 'in_progress';
       else delete next.status;
       return next;
-    };
-    // What `show` would report once the marker is written: the same function, over the sidecar as it would then be.
-    const sidecar = readSidecar(entry.path);
-    const reports = toItem(slice, [], slice.readme, marker(sidecar)).status;
-    if (reports !== status) {
-      const claim = status === 'in_progress' ? 'claim' : 'release';
-      throw new ScopeError(
-        `'${id}' is ${held.status === 'blocked' ? 'blocked (rig scope\'s blocked bucket)' : held.status} because of \`${held.field}\` in its SPEC.md frontmatter: tracker.set-status only writes the claim marker in tracker.json and never SPEC.md, so it cannot ${claim} it (it would still read as ${reports}). A person changes \`${held.field.split(':')[0]}\` in SPEC.md`,
-        'INVALID_ARG',
-      );
-    }
-    updateSidecar(entry.path, marker);
-    const after = readItem(entry).item.status;
-    if (after !== status) {
-      updateSidecar(entry.path, () => sidecar);
-      throw new ScopeError(`'${id}' reads as ${after}, not ${status}, after the marker was written (its frontmatter changed meanwhile); the marker was put back`, 'INVALID_ARG');
-    }
+    });
     return { id, status };
   }
 
@@ -815,8 +644,8 @@ function makeBackend(env = process.env, exec = execFileSync, cwd) {
   function ready(missionName) {
     const items = allItems(missionName || mission());
     const byId = new Map(items.map((i) => [i.id, i]));
-    // Only open slices are offered: one a seat has claimed (`in_progress`) must not go to a second seat, and a blocked one is unavailable.
-    const open = items.filter(isOffered);
+    // Only open slices are offered: one a seat has claimed (`in_progress`) must not go to a second seat.
+    const open = items.filter((i) => i.status === 'open' && !i.unreadable);
     return {
       items: open.filter((i) => i.dependencies.every((d) => byId.has(d.id) && byId.get(d.id).status === 'closed')),
     };
@@ -843,13 +672,13 @@ function main(argv, env = process.env, exec = execFileSync) {
   const b = makeBackend(env, exec);
   switch (verb) {
     case 'show': return b.show(f.id);
-    case 'list': return b.list(f.filter);
+    case 'list': return b.list(f.filter || 'all');
     case 'create': return b.create(f.title, f.description, f.type);
     case 'update': return b.update(f.id, f.fields);
     case 'close': return b.close(f.id, f.reason, f.commit);
     case 'comment': return b.comment(f.id, f.text);
     case 'comments': return b.comments(f.id);
-    case 'dep-add': return b.depAdd(f.id, f['depends-on']);
+    case 'dep-add': return b.depAdd(f.id, f['depends-on'], f.type);
     case 'dep-remove': return b.depRemove(f.id, f['depends-on']);
     case 'label': return b.labelMany(f.id, f.label);
     case 'label-one': return b.labelOne(f.id, f.label);
@@ -867,13 +696,12 @@ if (require.main === module) {
     process.stdout.write(`${JSON.stringify(main(process.argv.slice(2)))}\n`);
   } catch (err) {
     process.stderr.write(`${err && err.message ? err.message : err}\n`);
-    process.exit((err instanceof ScopeError && EXIT_CODES[err.code]) || 1);
+    process.exit(1);
   }
 }
 
 module.exports = {
   ScopeError,
-  EXIT_CODES,
   makeRig,
   makeBackend,
   main,
@@ -882,9 +710,6 @@ module.exports = {
   parseComments,
   section,
   statusOf,
-  statusHolder,
-  isOffered,
-  isPlanned,
   toItem,
   closureReason,
   readSidecar,

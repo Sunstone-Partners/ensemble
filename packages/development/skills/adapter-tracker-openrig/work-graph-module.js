@@ -11,8 +11,6 @@
  * items are read through `openrig-scope.js`, which calls `rig scope`.
  */
 
-const { isPlanned } = require('./openrig-scope.js');
-
 function fail(code, message) {
   return { ok: false, error: { code, message } };
 }
@@ -43,18 +41,14 @@ function requireToolchainLib(name) {
 const HANDLED = new Set(['work-graph.plan', 'work-graph.graph-health']);
 
 /**
- * The items `work-graph.plan` and `work-graph.graph-health` scan: the schedulable set, by the same rule `ready` uses
- * (`isPlanned` in openrig-scope.js, which also says what a blocked slice means to every entry point).
  * A closed dependency is satisfied: drop it so it is neither an edge nor a dangling finding. An unreadable item (its
- * dependency edges are unknown) and a blocked one (rig scope's blocked bucket: somebody said it cannot move) are left out
- * of the plan, so a slice that depends on either is reported as a dangling edge (and left out of the plan's order, which
- * the shared scan does for any item with a dangling edge) instead of the unavailable one being scheduled as if it were
- * free work.
+ * dependency edges are unknown) is left out of the plan, so a slice that depends on it shows as dangling instead of
+ * the unreadable one being scheduled as if it had no dependencies.
  */
 function openItemsOnly(items) {
   const closed = new Set(items.filter((i) => i.status === 'closed').map((i) => i.id));
   return items
-    .filter(isPlanned)
+    .filter((i) => i.status !== 'closed' && !i.unreadable)
     .map((i) => ({ ...i, dependencies: (i.dependencies || []).filter((d) => !closed.has(d.id)) }));
 }
 
