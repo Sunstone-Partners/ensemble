@@ -16,8 +16,13 @@
 **2. File Organization**
    Save to docs/PRD/ directory and confirm
 
-- Create docs/PRD/ directory if it doesn't exist only after the Constitution Gate Contract passes
+- Create docs/PRD/ if missing, only after the Constitution Gate Contract passes
 - Save the PRD to docs/PRD/PRD-YYYY-<micro_uuid>-<slug>.md only after `Constitution compliance: passed` is recorded
-- Print: file path, requirement count, readiness score, and suggested next step (e.g., '/ensemble:refine-prd docs/PRD/PRD-YYYY-<micro_uuid>-<slug>.md') only after constitution compliance passes
-- IF --from-meeting flag is set: also print the [NEEDS CLARIFICATION] marker count with the file path, requirement count and readiness score, and name the suggested next step as /ensemble:refine-prd on this file to close out the clarification markers interactively, not /ensemble:create-trd directly, given the marker count -- still only after constitution compliance passes
-- The next step is ALWAYS refine-prd, never create-trd. A freshly created PRD has not been reviewed, and refine-prd is the review: it is where its open questions get answered and where the PRD is locked. Do not print /ensemble:create-trd here, or offer it as an alternative.
+- Print: file path, requirement count, readiness score, and suggested next step ('/ensemble:refine-prd docs/PRD/PRD-YYYY-<micro_uuid>-<slug>.md') only after constitution compliance passes
+- IF --from-meeting flag is set: also print the [NEEDS CLARIFICATION] marker count, and name /ensemble:refine-prd on this file, not /ensemble:create-trd directly, given the marker count, as the next step -- still only after constitution compliance passes
+- The next step is ALWAYS refine-prd, never create-trd: a new PRD is unreviewed, and refine-prd answers its open questions and locks it. Do not print or offer /ensemble:create-trd here.
+
+**3. Announce Open Questions**
+   If a `[NEEDS CLARIFICATION]` marker remains, run `node "$INTERACTION_CLI" ask-clarifications "<PRD path>"` and print its `message`
+
+- Resolve INTERACTION_CLI (RELATIVE_PATH packages/development/lib/interaction-cli.js) via tool-path-resolution; if unresolved, print "Open questions not announced: interaction-cli unavailable". It never waits or edits a marker.

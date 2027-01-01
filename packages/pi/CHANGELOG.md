@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- 1.8.14: the bundler ships `ac-unmet.js` (completion-verification's AC-UNMET step runs it beside `trd-cli.js`); regenerated the vendor mirror and skill (development 7.12.8).
+- 1.8.14: regenerated the vendor and skill mirrors for the interaction-cli duplicate-check and path-resolution fixes (development 7.12.10, product 7.2.2).
 - 1.8.14: regenerated the vendor mirror for the local-ci equivalents strictness check, now a default-deny token comparison (development 7.12.8).
 - 1.8.14: regenerated the prompt and skill mirror for the fix-issue untrusted-input rule (development 7.12.10).
 - 1.8.13: regenerated the vendor mirror for the interaction category review fixes: `NO_TRANSPORT` result, boolean `answered`/`delivered`, every queue state mapped (development 7.12.7).
@@ -63,3 +63,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pi-compatible package manifest with `pi` manifest field
 - Marketplace registration in marketplace.json
 - CI drift detection in validate.yml workflow
+
+# Changelog
+
+All notable changes to ensemble-pi will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Changed
+
+- 1.8.14: the bundler ships `ac-unmet.js` (completion-verification's AC-UNMET step runs it beside `trd-cli.js`); regenerated the vendor mirror and skill (development 7.12.8).
+
+### Added
+
+
+### Changed
+
+
+### Fixed
+
+### Changed
+
+### Security
+
+## [1.0.0] - 2026-03-29
+
+### Added
+

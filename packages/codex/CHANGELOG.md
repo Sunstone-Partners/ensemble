@@ -2,7 +2,7 @@
 
 ## 6.0.40
 
-- Regenerated output for the AC-UNMET review fixes (development 7.12.11).
+- Regenerated output for the interaction-cli duplicate-check and path-resolution fixes (development 7.12.10, product 7.2.2).
 - Regenerated output for the fix-issue untrusted-input rule (development 7.12.10).
 
 ## 6.0.39
@@ -41,3 +41,30 @@
 - Adds version-sync automation and publish workflow improvements for npm release management
 - Adds generated release notes and changelog support for Codex package releases
 - Publishes a leaner runtime bundle by shipping framework skills as SKILL.md-only runtime assets
+
+# Changelog
+
+## 6.0.40
+
+- Regenerated output for the AC-UNMET review fixes (development 7.12.11).
+
+## 6.0.39
+
+
+## 6.0.37
+
+
+## 6.0.36
+
+
+## 6.0.35
+
+
+## 6.0.34
+
+
+## 6.0.32
+
+
+## 5.3.0
+

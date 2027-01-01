@@ -143,8 +143,12 @@ capabilities:
         denied: denied
     timeoutClass: short
 
+  # `rig queue list` defaults to the current rig's active rows, capped at 100. A question addressed
+  # to another rig or to `owner@external` is open but outside that view, so a caller deciding
+  # whether a question is already open would miss it. `--all-rigs --limit 1000` asks for every rig
+  # and a cap high enough that reaching it means the answer may be incomplete.
   interaction.list-open:
-    run: ["rig", "queue", "list", "--state", "${filter}", "--json"]
+    run: ["rig", "queue", "list", "--state", "${filter}", "--all-rigs", "--limit", "1000", "--json"]
     parse:
       format: json
       root: "$"
