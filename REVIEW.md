@@ -143,6 +143,17 @@ logins).
     "packages/development/lib/trust-cli.js",
     "packages/development/lib/trust-runtime/**",
     "packages/development/lib/old-guards.js",
+    "packages/guards/hooks/**",
+    "packages/permitter/hooks/**",
+    "packages/permitter/lib/**",
+    "packages/full/hooks/permitter.js",
+    "packages/full/hooks/pre-bash.js",
+    "packages/full/hooks/stop-gate.js",
+    "packages/full/hooks/user-prompt.js",
+    "packages/full/hooks/old-guards-check.js",
+    "packages/full/hooks/hooks.json",
+    "packages/development/hooks/pre-bash.js",
+    "packages/development/hooks/hooks.json",
     "packages/agent-core/**",
     "packages/pi-extension/**",
     "scripts/prompt-budget-baseline.json"
@@ -166,11 +177,17 @@ targets `dev` (`mediumRequiresHuman: false`: the gate asks for zero humans on su
   splitter they rely on and the trust runtime) and the copies the generator makes of it under `packages/development/lib`
   (`trust-cli.js`, `trust-runtime/**`) plus `old-guards.js`; the review gate and approval code is already under
   `sensitivePaths`;
+- the hooks that decide blocking and permissions: `packages/guards/hooks/**` (`pre-bash.js`, `stop-gate.js`,
+  `user-prompt.js`, `hooks.json`: what blocks, fail-open versus fail-closed, which guards are registered),
+  `packages/permitter/hooks/**` and `packages/permitter/lib/**` (the PermissionRequest hook that emits allow/deny decisions, its `hooks.json` and its allowlist and command matching; `packages/full/hooks/permitter.js` is a symlink to it, so the real path is listed), `packages/full/hooks` (the guard entry
+  points and `hooks.json`) and `packages/development/hooks` (`pre-bash.js`, `hooks.json`). The other hooks there
+  (`handoff-*`, `post-edit.js`) are ordinary code;
 - the published `agent-core` and `pi-extension` packages, whose exports are the public surface;
 - `scripts/prompt-budget-baseline.json`, the one place the repository records what Ensemble's prompts cost a model
   (the word count of each skill, agent and command, ratcheted by `npm run validate`). A prompt cannot grow past its
   entry without a change to this file, so a change to it is the deterministic signal for a token-usage increase.
-  The dark-factory classifier is stricter: it reads the file and asks for a person only when an entry rose or was added.
+  The classifier matches the path only and does not compare old and new values, so any change to this file, a
+  lowered or removed entry included, asks for a person.
 
 | Key | Meaning |
 |---|---|
