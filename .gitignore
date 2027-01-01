@@ -53,6 +53,11 @@ CLAUDE.local.md
 # new-feature run records name the absolute project root of the machine that wrote them (#491)
 .ensemble/new-feature/
 .ensemble/state/
+# fix-issue run-index records: one JSON file per run, with the absolute project root of the machine that wrote it. Untracked, they
+# would make the ensemble-issues poller's `git status --porcelain` return-to-dev check report a change after its first run (#806, round 8).
+# Kept at .ensemble/fix-issue/ rather than moved under .ensemble/state/: the path is written by shipped code and read by the fix-issue
+# command, its generated mirrors and their tests, so moving it would change every user's installed layout to fix one rig's check.
+.ensemble/fix-issue/
 
 # Untracked, resumable PR-review-cycle state reports (TRD-007/TRD-008):
 # committing one would change the PR head SHA and invalidate the very

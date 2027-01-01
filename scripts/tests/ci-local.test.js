@@ -43,7 +43,7 @@ describe('buildPlan', () => {
     // workspaces `npm test` runs; scripts/tests/test-groups.test.js pins that), with no build in between
     const groupRun = testYml.findIndex((c) => c.startsWith('node scripts/run-test-group.js '));
     expect(groupRun).toBeGreaterThan(-1);
-    expect(testYml.slice(0, groupRun + 1)).toEqual(['npm ci --legacy-peer-deps', testYml[groupRun]]);
+    expect(testYml.slice(0, groupRun + 1)).toEqual(['npm ci', testYml[groupRun]]);
 
     const names = STEPS.map((s) => s.name);
     const buildPi = driftYml.find((c) => /npm run build --workspace=packages\/pi/.test(c));

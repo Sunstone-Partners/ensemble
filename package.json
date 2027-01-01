@@ -13,7 +13,7 @@
     "lint": "npm run lint --workspaces --if-present",
     "lint:eslint": "eslint .",
     "lint:md": "markdownlint .",
-    "validate": "node scripts/validate-all.js && node scripts/check-test-tiers.js && node scripts/validate-version-sync.js && node scripts/lint-model-ids.js && node scripts/lint-provider-refs.js && node scripts/check-taxonomy-coverage.js && node scripts/generate-contract-docs.js --check && node scripts/validate-skills.js",
+    "validate": "node scripts/validate-all.js && node scripts/check-test-tiers.js && node scripts/validate-version-sync.js && node scripts/lint-model-ids.js && node scripts/lint-provider-refs.js && node scripts/check-taxonomy-coverage.js && node scripts/generate-contract-docs.js --check && node scripts/validate-skills.js && node scripts/validate-peer-deps.js",
     "check:test-tiers": "node scripts/check-test-tiers.js",
     "pr:overlap": "node scripts/pr-overlap.js",
     "validate:skills": "node scripts/validate-skills.js",

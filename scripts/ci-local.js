@@ -26,6 +26,9 @@ const path = require('path');
 const CI_NODE_MATRIX = [22, 24];
 
 const STEPS = [
+  // `install` keeps --legacy-peer-deps because validate.yml's required job still runs exactly `npm ci --legacy-peer-deps` and the
+  // gate's trusted list must match it. test.yml's `test` job runs plain `npm ci` (br-e4f0y); the gate covers that with its
+  // `install-plain` step in .ensemble/local-ci.yaml, which a bare `npm run ci:local` does NOT run (issue #828).
   { name: 'install', cmd: 'npm ci --legacy-peer-deps' },
   { name: 'scripts-tests', cmd: 'npx jest scripts/tests' },
   { name: 'validate', cmd: 'npm run validate' },

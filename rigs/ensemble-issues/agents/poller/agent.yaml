@@ -1,0 +1,42 @@
+name: poller
+version: "1.0"
+description: GitHub issue poller. Finds issues a maintainer approved with the darkship label and hands them to the ensemble fix-issue skill.
+
+defaults:
+  runtime: claude-code
+
+# The shared starter resources ship inside the OpenRig CLI install, so this path is
+# machine-specific: replace <OPENRIG_CLI> with your install, for example
+# `$(npm root -g)/@openrig/cli`, before `rig up` (docs/rigs/ensemble-issues.md).
+imports:
+  - ref: path:<OPENRIG_CLI>/daemon/specs/agents/shared
+
+profiles:
+  default:
+    uses:
+      skills: []
+      guidance: [role]
+      subagents: []
+      plugins: [shared:openrig-core]
+      # No shared:claude-default-settings and no shared:claude-default-mcp: they enable the exa and context7 MCP
+      # servers, which reach the web. The permissions fragment also denies every mcp__ tool, because the checkout's own
+      # .mcp.json defines servers too (docs/rigs/ensemble-issues.md, "Capability table").
+      runtime_resources: [shared:claude-activity-hooks, claude-permissions]
+
+resources:
+  guidance:
+    - id: role
+      path: guidance/role.md
+  runtime_resources:
+    - id: claude-permissions
+      path: runtime/claude-permissions.fragment.json
+      runtime: claude-code
+      type: claude_settings_fragment
+
+startup:
+  files:
+    - path: guidance/role.md
+      orientation: role
+      delivery_hint: send_text
+      required: true
+  actions: []
