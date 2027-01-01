@@ -109,6 +109,18 @@ describe("recording the sync only after the result was shown", () => {
     expect(calls).toEqual(["--hold"]);
   });
 
+  it("says so on stderr when recording the sync fails", async () => {
+    const { pi, commands } = fakePi();
+    registerPluginSyncCommand(pi, repo(true), async (args) => (args.at(-1) === "--ack" ? { code: 1, stdout: "", stderr: "ack boom" } : ok));
+    const spy = jest.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      await commands.get(PLUGIN_SYNC_COMMAND).handler("", { hasUI: true, ui: { notify: () => undefined } });
+      expect(spy.mock.calls.map((c) => String(c[0])).join("")).toMatch(/could not record.*ack boom/s);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("falls back to stderr when the UI call throws, and still acks after that delivery", async () => {
     const { pi, commands } = fakePi();
     const calls: string[] = [];

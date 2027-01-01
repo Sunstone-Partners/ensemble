@@ -74,7 +74,11 @@ export function registerPluginSyncCommand(pi: ExtensionAPI, repoRoot: string, ru
         // The host's UI failed; the message still reaches the person, on stderr.
       }
       if (!shown) process.stderr.write(`${message}\n`);
-      if (!check && result.code === 0) await run(["plugin", "sync", "--json", "--ack"], repoRoot);
+      if (!check && result.code === 0) {
+        const ack = await run(["plugin", "sync", "--json", "--ack"], repoRoot);
+        // The result is already shown; a failed record only means the next run repeats it, but say so.
+        if (ack.code !== 0) process.stderr.write(`ensemble plugin sync could not record the sync; the next run will repeat this report. ${(ack.stderr || ack.stdout).trim()}\n`);
+      }
     },
   });
 }
