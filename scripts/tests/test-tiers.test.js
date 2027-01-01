@@ -13,6 +13,7 @@ const { execFileSync } = require('child_process');
 const yaml = require('js-yaml');
 
 const tiers = require('../lib/test-tiers');
+const { loadGroupSpecs, groupJobIds: groupJobIdsFor } = require('../lib/test-groups');
 
 const ROOT = path.join(__dirname, '..', '..');
 const wf = (name) => yaml.load(fs.readFileSync(path.join(ROOT, '.github', 'workflows', name), 'utf8'));
@@ -239,23 +240,33 @@ describe('release safety', () => {
     expect(create).toBeGreaterThan(test);
   });
 
-  test('test.yml opts in at the test job only, and keeps its required job names', () => {
+  // br-259kp.2: the tests run in the group jobs `test-<node>-<group>`; the required `test` job is their aggregate.
+  const groupJobIds = (doc) => Object.keys(doc.jobs).filter((k) => /^test-(22|24)-/.test(k));
+
+  /** The group job ids the group data implies: one per Node version and group, and one per shard of a sharded group. */
+  const expectedGroupJobs = () => [22, 24].flatMap((n) => Object.entries(loadGroupSpecs()).flatMap(([g, spec]) => groupJobIdsFor(g, n, spec)));
+
+  test('test.yml opts in at the test group jobs only, and keeps its required job names', () => {
     const doc = wf('test.yml');
-    expect(Object.keys(doc.jobs)).toEqual(['test', 'test-no-kata']);
-    expect(doc.jobs.test.env).toEqual({ ENSEMBLE_CI_TIERING: '1' });
+    const groups = groupJobIds(doc);
+    expect(groups.length).toBe(expectedGroupJobs().length);
+    expect(Object.keys(doc.jobs).sort()).toEqual(['test', 'test-no-kata', ...groups].sort());
+    for (const id of groups) expect(doc.jobs[id].env).toEqual({ ENSEMBLE_CI_TIERING: '1' });
+    expect(doc.jobs.test.env).toBeUndefined();
     expect(doc.jobs['test-no-kata'].env).toBeUndefined();
     expect(doc.env).toBeUndefined();
     expect(doc.on.push.branches).toEqual(expect.arrayContaining(['main', 'dev']));
     expect(doc.on.pull_request).toBeDefined();
   });
 
-  test('the test job keeps its step commands and has no conditional step, so the local CI gate still accepts it', () => {
-    const steps = stepsOf(wf('test.yml'), 'test');
-    expect(steps.find((s) => s.name === 'Run tests').run).toBe('npm test');
-    for (const s of steps) {
-      if (s.name === 'Upload coverage') continue;
-      expect(s.if).toBeUndefined();
+  test('the group jobs have no conditional step, and `test` is the always() aggregate, so a skipped group cannot pass', () => {
+    const doc = wf('test.yml');
+    for (const id of groupJobIds(doc)) {
+      for (const s of stepsOf(doc, id)) expect(s.if).toBeUndefined();
+      expect(doc.jobs[id].if).toBeUndefined();
     }
+    expect(doc.jobs.test.if).toBe('${{ always() }}');
+    expect(stepsOf(doc, 'test').map((s) => s.name)).toEqual(['Check test group results']);
   });
 });
 

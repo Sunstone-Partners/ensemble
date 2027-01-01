@@ -139,15 +139,55 @@ logins).
     "packages/full/commands/git"
   ],
   "highPaths": [
-    "packages/development/lib/**",
+    "packages/guards/lib/**",
+    "packages/development/lib/trust-cli.js",
+    "packages/development/lib/trust-runtime/**",
+    "packages/development/lib/old-guards.js",
+    "packages/guards/hooks/**",
+    "packages/permitter/hooks/**",
+    "packages/permitter/lib/**",
+    "packages/full/hooks/permitter.js",
+    "packages/full/hooks/pre-bash.js",
+    "packages/full/hooks/stop-gate.js",
+    "packages/full/hooks/user-prompt.js",
+    "packages/full/hooks/old-guards-check.js",
+    "packages/full/hooks/hooks.json",
+    "packages/development/hooks/pre-bash.js",
+    "packages/development/hooks/hooks.json",
     "packages/agent-core/**",
-    "packages/pi-extension/**"
+    "packages/pi-extension/**",
+    "scripts/prompt-budget-baseline.json"
   ],
   "lowWaiverEnabled": false,
+  "mediumRequiresHuman": false,
   "soloMaintainer": true,
   "sliceThreshold": 1500
 }
 ```
+
+### When a person must approve
+
+Human approval is for three things only: a change to **security or permission behaviour**, a change to Ensemble's
+**public surface** (commands, agents, skills, package `exports`/`bin`/`main`/`name`, hooks and equivalent interfaces),
+and a change that **increases Ensemble's token usage**. Ordinary internal code, tests, docs, refactors, generated
+mirrors that change no surface, and bug fixes do not need one when the review is clean, required CI is green and the PR
+targets `dev` (`mediumRequiresHuman: false`: the gate asks for zero humans on such a Medium PR). `highPaths` therefore lists only the places where those three live and a path alone is a reliable signal:
+
+- the trust and guard code: its source in `packages/guards/lib/**` (the guard rules, the trust-accept rule, the shell
+  splitter they rely on and the trust runtime) and the copies the generator makes of it under `packages/development/lib`
+  (`trust-cli.js`, `trust-runtime/**`) plus `old-guards.js`; the review gate and approval code is already under
+  `sensitivePaths`;
+- the hooks that decide blocking and permissions: `packages/guards/hooks/**` (`pre-bash.js`, `stop-gate.js`,
+  `user-prompt.js`, `hooks.json`: what blocks, fail-open versus fail-closed, which guards are registered),
+  `packages/permitter/hooks/**` and `packages/permitter/lib/**` (the PermissionRequest hook that emits allow/deny decisions, its `hooks.json` and its allowlist and command matching; `packages/full/hooks/permitter.js` is a symlink to it, so the real path is listed), `packages/full/hooks` (the guard entry
+  points and `hooks.json`) and `packages/development/hooks` (`pre-bash.js`, `hooks.json`). The other hooks there
+  (`handoff-*`, `post-edit.js`) are ordinary code;
+- the published `agent-core` and `pi-extension` packages, whose exports are the public surface;
+- `scripts/prompt-budget-baseline.json`, the one place the repository records what Ensemble's prompts cost a model
+  (the word count of each skill, agent and command, ratcheted by `npm run validate`). A prompt cannot grow past its
+  entry without a change to this file, so a change to it is the deterministic signal for a token-usage increase.
+  The classifier matches the path only and does not compare old and new values, so any change to this file, a
+  lowered or removed entry included, asks for a person.
 
 | Key | Meaning |
 |---|---|
@@ -155,8 +195,9 @@ logins).
 | `maintainerLogins` | Logins whose approval counts for this repository. |
 | `botLogins` | Review bots. A bot approval never satisfies a human-approval requirement. |
 | `sensitivePaths` | Owner-declared sensitive areas, added to the built-in floor. |
-| `highPaths` | Areas that start at the High risk tier. |
+| `highPaths` | Areas that start at the High risk tier. Keep it to the owner's three reasons for a human (below), never a whole code directory. |
 | `lowWaiverEnabled` | Whether a Low-risk PR may waive review with evidence (off here). |
+| `mediumRequiresHuman` | Whether an ordinary (Medium) product change needs one human approval. `false` here: such a PR needs none once required CI is green and the automated review is clean; High paths and the sensitive floor keep their humans. Absent or anything but `false` keeps one human (the strict default). |
 | `soloMaintainer` | With exactly one maintainer login: a High PR that touches no sensitive path and was directed by that maintainer needs one human instead of two. If that maintainer is not the PR's author they must have approved the current head on the host; if they are the author (an agent PR committed under their own login, which the host will not let them approve) the discount rests on their own credit as author-as-director and the gate result carries the warning `solo-maintainer-self-credit`. A PR whose author cannot be read keeps two humans, and a `Directed by:` line alone never lowers the requirement for any other author. The security lane still blocks High. Sensitive-path PRs keep two humans. |
 | `sliceThreshold` | Changed-line count above which `planSlices` splits a PR area by area. The review runner does not use it to decide whether to slice: it cuts every PR by size (`sliceMaxFiles`, `sliceTargetLines`) and the threshold only names the one slice. |
 | `sliceMaxFiles` | Most paths in one reviewer's slice (default 8, derived from the one real full-mode run, kata `sfpb`). |

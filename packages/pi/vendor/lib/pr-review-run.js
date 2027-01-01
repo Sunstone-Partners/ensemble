@@ -886,7 +886,7 @@ async function prepareStages(input, deps, ctx) {
   // 5-6. tier from the paths alone, then the mode
   const assignment = assignTier({ paths: facts.paths, kinds: S.deriveKinds(facts.changedPaths) });
   const effective = effectiveTier({ assignment, policy: run.policy === null ? undefined : run.policy, author: run.author });
-  const record = tierRecord({ assignment, effective, assignedBy: 'review-run (changed paths only)', at: new Date(startedAt).toISOString() });
+  const record = tierRecord({ assignment, effective, policy: run.policy === null ? undefined : run.policy, assignedBy: 'review-run (changed paths only)', at: new Date(startedAt).toISOString() });
   const tier = { ...record, ok: record.ok === true && assignment.ok === true && effective.ok === true };
   const mode = selectMode(tier);
   run.tier = tier;
