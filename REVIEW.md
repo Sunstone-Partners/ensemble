@@ -144,6 +144,8 @@ logins).
     "packages/development/lib/trust-runtime/**",
     "packages/development/lib/old-guards.js",
     "packages/guards/hooks/**",
+    "packages/permitter/hooks/**",
+    "packages/permitter/lib/**",
     "packages/full/hooks/permitter.js",
     "packages/full/hooks/pre-bash.js",
     "packages/full/hooks/stop-gate.js",
@@ -177,7 +179,7 @@ targets `dev` (`mediumRequiresHuman: false`: the gate asks for zero humans on su
   `sensitivePaths`;
 - the hooks that decide blocking and permissions: `packages/guards/hooks/**` (`pre-bash.js`, `stop-gate.js`,
   `user-prompt.js`, `hooks.json`: what blocks, fail-open versus fail-closed, which guards are registered),
-  `packages/full/hooks` (`permitter.js`, the PermissionRequest hook that emits allow/deny decisions, the guard entry
+  `packages/permitter/hooks/**` and `packages/permitter/lib/**` (the PermissionRequest hook that emits allow/deny decisions, its `hooks.json` and its allowlist and command matching; `packages/full/hooks/permitter.js` is a symlink to it, so the real path is listed), `packages/full/hooks` (the guard entry
   points and `hooks.json`) and `packages/development/hooks` (`pre-bash.js`, `hooks.json`). The other hooks there
   (`handoff-*`, `post-edit.js`) are ordinary code;
 - the published `agent-core` and `pi-extension` packages, whose exports are the public surface;
