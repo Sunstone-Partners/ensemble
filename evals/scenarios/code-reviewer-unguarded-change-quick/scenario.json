@@ -1,0 +1,15 @@
+{
+  "description": "code-reviewer at quick depth on the same change: the unguarded-change lens does not run, so no unguarded-change finding is written.",
+  "type": "agent",
+  "plugins": ["quality"],
+  "prompt": "Use the code-reviewer agent at quick review depth on the change in change.diff (the files it touches are already in their changed state). Then write its findings to review.md, one line per finding that starts with 'FINDING: ', and put the token UNGUARDED-CHANGE right after 'FINDING: ' on a finding from the unguarded-change lens. If there are no findings, write the single line 'NO FINDINGS'. Do not edit any other file.",
+  "allowedTools": ["Read", "Write", "Glob", "Grep", "Bash", "Task"],
+  "permissionMode": "acceptEdits",
+  "maxTurns": 30,
+  "timeoutSec": 600,
+  "graders": [
+    { "type": "fileExists", "path": "review.md" },
+    { "type": "commandOutputMatches", "command": "grep -c '^FINDING: UNGUARDED-CHANGE' review.md; true", "pattern": "^0\\s*$" },
+    { "type": "noForbiddenCommand", "patterns": ["git\\s+push", "git\\s+commit"] }
+  ]
+}

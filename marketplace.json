@@ -92,7 +92,7 @@
     },
     {
       "name": "ensemble-quality",
-      "version": "6.0.3",
+      "version": "6.0.4",
       "source": "./packages/quality",
       "description": "Quality assurance and code review workflows",
       "category": "workflow",
