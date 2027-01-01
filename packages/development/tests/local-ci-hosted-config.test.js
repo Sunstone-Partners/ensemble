@@ -14,6 +14,7 @@ const yaml = require('js-yaml');
 const { validateConfig } = require('../lib/local-ci-config');
 const { verifyHosted, expectedJobName } = require('../lib/local-ci-hosted');
 const { makeBaseRepo, cleanupBaseRepos } = require('./helpers/local-ci-base-repo');
+const { loadGroupSpecs, groupJobIds } = require('../../../scripts/lib/test-groups');
 const { REPO, hostedRun, withoutJob, withJob, actionsApi, memoGit } = require('./helpers/local-ci-hosted');
 
 afterAll(cleanupBaseRepos);
@@ -220,6 +221,8 @@ describe("this repository's own .ensemble/local-ci.yaml", () => {
   const HOSTED_NAMES = ['validate', 'test (22)', 'test (24)', 'drift'];
   // br-259kp.2: the jobs `test` needs, one per Node version and test group (no matrix, no name:, so the hosted name is the id).
   const GROUP_JOBS = Object.keys(yaml.load(read(TEST)).jobs).filter((k) => /^test-(22|24)-/.test(k));
+  /** The group job ids the group data implies: one per Node version and group, and one per shard of a sharded group. */
+  const expectedGroupJobIds = () => [22, 24].flatMap((n) => Object.entries(loadGroupSpecs()).flatMap(([g, spec]) => groupJobIds(g, n, spec)));
   const configText = read('.ensemble/local-ci.yaml');
   const real = validateConfig(configText);
   // read lazily / from the YAML itself: a config that stopped validating must fail its own test, not crash collection
@@ -274,7 +277,7 @@ describe("this repository's own .ensemble/local-ci.yaml", () => {
     const verify = (list) => verifyHosted({ repo: REPO, headSha: fx.headSha, baseSha: fx.baseSha, repoRoot: fx.dir, approvalSet: real.approvalSet, pr: require('./helpers/local-ci-base-repo').PR, baseRefName: require('./helpers/local-ci-base-repo').BASE_BRANCH }, { git, ghApi: actionsApi(list) });
 
     it('hosted CI green under exactly those four names (plus the group jobs `test` needs) is accepted', () => {
-      expect(GROUP_JOBS).toHaveLength(6);
+      expect([...GROUP_JOBS].sort()).toEqual(expectedGroupJobIds().sort());
       const r = verify(entries());
       expect(r.ok).toBe(true);
       expect(r.jobs.filter((j) => !j.needed).map((j) => j.name)).toEqual(HOSTED_NAMES);

@@ -13,7 +13,7 @@ Hosted CI is the authoritative, required check for a pull request. Nothing below
 | Manifest, version and model-id validation | `validate` | `validate` | `validate` | hosted |
 | Generated markdown validation | `generate-validate` | `generate-validate` | `validate` | hosted |
 | Generated output has no drift | `generated-drift` | `generated-drift` | `generate`, `drift` | hosted |
-| Workspace test suites | `test` | `test` | `test (22)`, `test (24)` (tiered, see [CI test tiers](ci-test-tiers.md)) | hosted |
+| Workspace test suites | `test` | `test` | `test (22)`, `test (24)` (tiered, see [CI test tiers](ci-test-tiers.md)), plus the group jobs `test-<node>-<group>` they aggregate (the `development` group runs five shards per Node version) | hosted |
 | Engine entry evals, kata-absent leg, lint, CodeQL, secrets | none | the gate runs the engine entry evals | `test` job step, `test-no-kata`, `runner / *`, `CodeQL`, `gitleaks` | hosted |
 
 `ci:local` and the gate reproduce the committed head in a clean clone. They never read hosted results and hosted CI never reads them.

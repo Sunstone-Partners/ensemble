@@ -23,7 +23,7 @@ const RELOAD_PLUGINS = '/reload-plugins';
 const RELOAD_SKILLS = '/reload-skills';
 
 /** Statuses a caller must treat as a failure (the verb turns them into REFUSED or UNAVAILABLE). */
-const REFUSED_STATUSES = ['DIRTY', 'DIVERGED', 'INVALID_REF', 'MERGE_FAILED', 'NOT_A_CHECKOUT'];
+const REFUSED_STATUSES = ['DIRTY', 'DIVERGED', 'INVALID_REF', 'INVALID_USAGE', 'MERGE_FAILED', 'NOT_A_CHECKOUT'];
 const UNAVAILABLE_STATUSES = ['FETCH_FAILED'];
 
 /** Packages that are not Claude Code plugins even though they sit beside the ones that are. */
@@ -34,11 +34,22 @@ const RELOADED_DIRS = ['agents', 'commands', 'hooks', 'output-styles', '.claude-
 const RELOADED_FILES = new Set(['.mcp.json', '.lsp.json']);
 const DEPENDENCY_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependencies'];
 
+/** The caller's environment minus the variables that would retarget git at another repository (a hook sets them). */
+function gitEnv() {
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+  for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY']) delete env[key];
+  return env;
+}
+
+/** A stalled remote must end as FETCH_FAILED, not hang the caller. */
+const GIT_TIMEOUT_MS = 120000;
+
 function git(root, args, { allowFailure = false } = {}) {
   try {
     return execFileSync('git', ['-C', root, ...args], {
+      timeout: GIT_TIMEOUT_MS,
       encoding: 'utf8',
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      env: gitEnv(),
       maxBuffer: 64 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();
@@ -64,8 +75,12 @@ function readState(root) {
   }
 }
 
+/** Written to a temp file and renamed, so a crash or a second run never leaves a truncated record. */
 function writeState(root, sha) {
-  fs.writeFileSync(statePath(root), `${JSON.stringify({ sha, at: new Date().toISOString() })}\n`);
+  const file = statePath(root);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify({ sha, at: new Date().toISOString() })}\n`);
+  fs.renameSync(tmp, file);
 }
 
 /**
@@ -82,7 +97,8 @@ function refRefusal(root, remote, branch) {
   if (typeof branch !== 'string' || branch.startsWith('-') || branch.length === 0) {
     return `The branch '${branch}' is not a valid branch name.`;
   }
-  if (git(root, ['check-ref-format', '--branch', branch], { allowFailure: true }) === null) {
+  // `check-ref-format --branch` expands `@{-1}` to the previous branch; a branch name here is literal.
+  if (branch.includes('@{') || git(root, ['check-ref-format', '--branch', branch], { allowFailure: true }) === null) {
     return `The branch '${branch}' is not a valid branch name.`;
   }
   return null;
@@ -111,9 +127,17 @@ function parseNameStatus(raw) {
 function skillName(root, rev, file) {
   const text = git(root, ['show', `${rev}:${file}`], { allowFailure: true });
   if (text === null) return null;
-  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
-  const name = front && /^name:[ \t]*(.+?)[ \t]*\r?$/m.exec(front[1]);
-  return name ? name[1].replace(/^(["'])(.*)\1$/, '$2').trim() : null;
+  // Read line by line: the text comes from the remote and a regex over a long run of blanks backtracks quadratically.
+  const lines = text.split('\n').map((line) => line.replace(/\r$/, ''));
+  if (lines[0] !== '---') return null;
+  for (let i = 1; i < lines.length; i += 1) {
+    if (lines[i].startsWith('---')) return null;
+    if (lines[i].startsWith('name:')) {
+      const value = lines[i].slice('name:'.length).trim().replace(/^(["'])(.*)\1$/, '$2').trim();
+      return value || null;
+    }
+  }
+  return null;
 }
 
 function dependenciesAt(root, rev, file) {
@@ -128,16 +152,18 @@ function dependenciesAt(root, rev, file) {
 }
 
 /**
- * A package is a Claude Code plugin when its manifest exists in the checkout or existed at the
- * commit the sync started from; the second case is a package the sync has just deleted.
+ * A package is a Claude Code plugin when its manifest exists in the checkout, existed at the commit
+ * the sync started from (a package the sync has just deleted) or exists at the commit the diff ends
+ * at (a package a check-mode run has not yet moved the checkout to).
  */
-function makePluginTest(top, base) {
+function makePluginTest(top, base, end) {
   const cache = new Map();
   return (pkg) => {
     if (NOT_A_CLAUDE_PLUGIN.has(pkg)) return false;
     if (!cache.has(pkg)) {
       const rel = `packages/${pkg}/.claude-plugin/plugin.json`;
-      cache.set(pkg, fs.existsSync(path.join(top, rel)) || git(top, ['cat-file', '-e', `${base}:${rel}`], { allowFailure: true }) !== null);
+      cache.set(pkg, fs.existsSync(path.join(top, rel))
+        || [base, end].some((rev) => git(top, ['cat-file', '-e', `${rev}:${rel}`], { allowFailure: true }) !== null));
     }
     return cache.get(pkg);
   };
@@ -155,18 +181,28 @@ function classify(top, base, current, entries) {
   let restartClaude = false;
   let restartCodex = false;
   let installDependencies = false;
-  const isPlugin = makePluginTest(top, base);
+  const isPlugin = makePluginTest(top, base, current);
+  // The old side of a rename is visited for its actions only: one entry is one file in the totals.
+  let counting = true;
   const count = (kind) => {
-    categories[kind] = (categories[kind] || 0) + 1;
+    if (counting) categories[kind] = (categories[kind] || 0) + 1;
   };
+  const skillsRemoved = new Set();
+  const skillsAdded = new Set();
 
   /** One path on one side of a change. `status` is the change as seen from that path. */
   const visit = (file, status) => {
     // package.json / lockfiles: only a dependency edit or a lockfile change needs an install.
-    const manifest = /^(?:packages\/[^/]+\/)?(package\.json|package-lock\.json)$/.exec(file);
+    // Codex reads everything under packages/codex at session start, its manifest included.
+    if (/^packages\/codex\//.test(file)) {
+      restartCodex = true;
+      count('codex');
+      return;
+    }
+    const manifest = /^(?:packages\/[^/]+\/)?(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml)$/.exec(file);
     if (manifest) {
       count('dependencies');
-      if (manifest[1] === 'package-lock.json' || status === 'A' || status === 'D') installDependencies = true;
+      if (manifest[1] !== 'package.json' || status === 'A' || status === 'D') installDependencies = true;
       else if (dependenciesAt(top, base, file) !== dependenciesAt(top, current, file)) installDependencies = true;
       return;
     }
@@ -181,11 +217,6 @@ function classify(top, base, current, entries) {
       return;
     }
     const [, pkg, rest] = m;
-    if (pkg === 'codex') {
-      restartCodex = true;
-      count('codex');
-      return;
-    }
     if (!isPlugin(pkg)) {
       count('other');
       return;
@@ -195,6 +226,8 @@ function classify(top, base, current, entries) {
       count('skills');
       actions.add(RELOAD_PLUGINS);
       if (status === 'A' || status === 'D' || status === 'R') actions.add(RELOAD_SKILLS);
+      if (counting && status === 'A') skillsAdded.add(pkg);
+      if (counting && status === 'D') skillsRemoved.add(pkg);
       if (status === 'R') {
         restartClaude = true;
         reasons.push(`skill ${skill[1]} was renamed`);
@@ -221,7 +254,19 @@ function classify(top, base, current, entries) {
   for (const e of entries) {
     visit(e.path, e.status);
     // A rename also removes the old path, which can sit in another package or category.
-    if (e.status === 'R' && e.from && e.from !== e.path) visit(e.from, 'D');
+    if (e.status === 'R' && e.from && e.from !== e.path) {
+      counting = false;
+      visit(e.from, 'D');
+      counting = true;
+    }
+  }
+  // git reports a moved skill whose SKILL.md was also rewritten as a delete plus an add, not a rename;
+  // a package that lost one skill and gained another may have renamed it, so be safe and restart.
+  for (const pkg of skillsRemoved) {
+    if (skillsAdded.has(pkg)) {
+      restartClaude = true;
+      reasons.push(`a skill in ${pkg} was removed and another added, which may be a rename`);
+    }
   }
   return { categories, actions: [...actions], restartClaude, restartCodex, installDependencies, reasons };
 }
@@ -232,9 +277,12 @@ function classify(top, base, current, entries) {
  * @param {string} [options.remote]
  * @param {string} [options.branch]
  * @param {boolean} [options.check] report only: fetch, never move the checkout, never record
+ * @param {boolean} [options.hold] move and report, but do not record the new commit; the caller
+ *   records it with `ack` once it has acted on the report, so a crash in between loses nothing
+ * @param {boolean} [options.ack] record the checkout's current commit as synced; fetches and moves nothing
  * @returns {object} the report (see the verb's output schema)
  */
-function syncPlugin({ root, remote = 'origin', branch = 'dev', check = false }) {
+function syncPlugin({ root, remote = 'origin', branch = 'dev', check = false, hold = false, ack = false }) {
   const report = {
     status: 'UNCHANGED',
     previous: null,
@@ -254,6 +302,14 @@ function syncPlugin({ root, remote = 'origin', branch = 'dev', check = false }) 
 
   if (git(root, ['rev-parse', '--is-inside-work-tree'], { allowFailure: true }) !== 'true') {
     return done('NOT_A_CHECKOUT', `${root} is not a git work tree.`);
+  }
+  if (ack) {
+    if (check || hold) return done('INVALID_USAGE', '--ack cannot be combined with --check or --hold.');
+    const at = git(root, ['rev-parse', 'HEAD']);
+    report.previous = readState(root);
+    report.current = at;
+    writeState(root, at);
+    return done('ACKED', `Recorded ${at.slice(0, 8)} as synced.`);
   }
   const refusal = refRefusal(root, remote, branch);
   if (refusal) return done('INVALID_REF', refusal);
@@ -282,6 +338,10 @@ function syncPlugin({ root, remote = 'origin', branch = 'dev', check = false }) 
   if (move === 'forward' && git(root, ['status', '--porcelain', '--untracked-files=no'])) {
     return done('DIRTY', 'The checkout has uncommitted tracked changes, so it was not moved.');
   }
+  const recordedUsable = Boolean(recorded) && git(top, ['cat-file', '-e', `${recorded}^{commit}`], { allowFailure: true }) !== null;
+  // Holding the first move of a checkout with no usable record: keep the commit it started at as the
+  // base, so every run until the ack reports the same change instead of calling it a baseline.
+  if (move === 'forward' && !check && hold && !recordedUsable) writeState(root, head);
   if (move === 'forward' && !check) {
     try {
       git(root, ['merge', '--ff-only', '--quiet', target]);
@@ -294,15 +354,15 @@ function syncPlugin({ root, remote = 'origin', branch = 'dev', check = false }) 
   // The commit the diff ends at: the target in check mode (the move has not happened), HEAD otherwise.
   const pending = check && move === 'forward';
   const end = pending ? target : report.current;
-  const recordedUsable = recorded && git(top, ['cat-file', '-e', `${recorded}^{commit}`], { allowFailure: true }) !== null;
   // With nothing recorded, the commit the sync started from is the base, so a first move is reported too.
   const base = recordedUsable ? recorded : head !== end ? head : null;
 
   if (!base) {
-    if (!check) writeState(root, end);
-    return done('BASELINE', check
-      ? 'No earlier sync is recorded for this checkout; nothing was recorded (check mode).'
-      : 'No earlier sync is recorded for this checkout; recorded the current commit as the baseline.');
+    if (!check && !hold) writeState(root, end);
+    if (check || hold) {
+      return done('BASELINE', `No earlier sync is recorded for this checkout; nothing was recorded (${check ? 'check mode' : '--hold'}).`);
+    }
+    return done('BASELINE', 'No earlier sync is recorded for this checkout; recorded the current commit as the baseline.');
   }
   if (base === end) {
     return done('UNCHANGED', 'Nothing changed since the last sync.');
@@ -312,7 +372,7 @@ function syncPlugin({ root, remote = 'origin', branch = 'dev', check = false }) 
   Object.assign(report, classify(top, base, end, entries));
   report.changed = true;
   report.files = entries.length;
-  if (!check) writeState(root, end);
+  if (!check && !hold) writeState(root, end);
   if (pending) {
     return done('BEHIND', `${remote}/${branch} is ahead of the checkout; nothing was moved or recorded (check mode). The actions are what a sync would ask for.`);
   }

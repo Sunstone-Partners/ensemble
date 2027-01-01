@@ -365,6 +365,146 @@ describe('plugin sync', () => {
     expect(r).toMatchObject({ status: 'SYNCED', actions: ['/reload-plugins'] });
   });
 
+  test('a package that upstream adds is recognised in check mode, before the checkout moves', () => {
+    const fx = fixture();
+    synced(fx);
+    push(fx, (up) => {
+      write(up, 'packages/newpkg/.claude-plugin/plugin.json', '{"name":"newpkg"}\n');
+      write(up, 'packages/newpkg/agents/a.md', 'agent\n');
+    });
+    const r = syncPlugin({ root: fx.live, check: true });
+    expect(r.status).toBe('BEHIND');
+    expect(r.actions).toContain('/reload-plugins');
+    expect(r.categories.other).toBeUndefined();
+  });
+
+  test('a skill that git sees as deleted plus added (moved and rewritten) asks for a restart', () => {
+    const fx = fixture();
+    synced(fx);
+    push(fx, (up) => {
+      git(up, 'rm', '-q', 'packages/dev/skills/alpha/SKILL.md');
+      write(up, 'packages/dev/skills/omega/SKILL.md', '---\nname: omega\ndescription: something else entirely, rewritten\n---\nnew body text\n');
+    });
+    const r = syncPlugin({ root: fx.live });
+    expect(r.actions).toEqual(['/reload-plugins', '/reload-skills']);
+    expect(r.restartClaude).toBe(true);
+    expect(r.reasons.join(' ')).toMatch(/removed and another added/);
+  });
+
+  test('a renamed skill is one file in the totals, not two', () => {
+    const fx = fixture();
+    synced(fx);
+    push(fx, (up) => {
+      fs.mkdirSync(path.join(up, 'packages/dev/skills/beta'), { recursive: true });
+      git(up, 'mv', 'packages/dev/skills/alpha/SKILL.md', 'packages/dev/skills/beta/SKILL.md');
+    });
+    const r = syncPlugin({ root: fx.live });
+    expect(r.files).toBe(1);
+    expect(r.categories).toEqual({ skills: 1 });
+    expect(r.restartClaude).toBe(true);
+  });
+
+  test('a checkout that is ahead of upstream reports what its own commits changed and moves nothing', () => {
+    const fx = fixture();
+    synced(fx);
+    write(fx.live, 'packages/dev/agents/local.md', 'local agent\n');
+    git(fx.live, 'add', '-A');
+    git(fx.live, 'commit', '--quiet', '-m', 'local');
+    const head = git(fx.live, 'rev-parse', 'HEAD');
+    const r = syncPlugin({ root: fx.live });
+    expect(r).toMatchObject({ status: 'SYNCED', actions: ['/reload-plugins'] });
+    expect(r.note).toMatch(/^Reported/);
+    expect(git(fx.live, 'rev-parse', 'HEAD')).toBe(head);
+    expect(syncPlugin({ root: fx.live }).status).toBe('UNCHANGED');
+  });
+
+  test('a codex manifest edit restarts Codex, and a lockfile of any package manager asks for an install', () => {
+    const fx = fixture();
+    synced(fx);
+    push(fx, (up) => write(up, 'packages/codex/package.json', '{"name":"codex","version":"2"}\n'));
+    const codex = syncPlugin({ root: fx.live });
+    expect(codex).toMatchObject({ restartCodex: true, installDependencies: false, categories: { codex: 1 } });
+    push(fx, (up) => write(up, 'pnpm-lock.yaml', 'lock\n'));
+    expect(syncPlugin({ root: fx.live }).installDependencies).toBe(true);
+  });
+
+  test('check mode reads a changed skill name from the pending commits', () => {
+    const fx = fixture();
+    synced(fx);
+    push(fx, (up) => write(up, 'packages/dev/skills/alpha/SKILL.md', '---\nname: delta\ndescription: d\n---\nbody\n'));
+    const r = syncPlugin({ root: fx.live, check: true });
+    expect(r).toMatchObject({ status: 'BEHIND', restartClaude: true });
+    expect(r.reasons.join(' ')).toMatch(/from alpha to delta/);
+  });
+
+  test('--hold reports the move but records nothing until --ack, so a lost report can be re-read', () => {
+    const fx = fixture();
+    synced(fx);
+    push(fx, (up) => write(up, 'packages/dev/agents/a.md', 'agent deferred\n'));
+    const moved = syncPlugin({ root: fx.live, hold: true });
+    expect(moved).toMatchObject({ status: 'SYNCED', actions: ['/reload-plugins'] });
+    // The caller crashed before acting: the next run still reports the same change.
+    const again = syncPlugin({ root: fx.live, hold: true });
+    expect(again).toMatchObject({ status: 'SYNCED', actions: ['/reload-plugins'] });
+    const acked = syncPlugin({ root: fx.live, ack: true });
+    expect(acked.status).toBe('ACKED');
+    expect(syncPlugin({ root: fx.live }).status).toBe('UNCHANGED');
+  });
+
+  test('--hold on the first move of an unrecorded checkout reports it again on every run until the ack', () => {
+    const fx = fixture();
+    push(fx, (up) => write(up, 'packages/dev/agents/a.md', 'agent first hold\n'));
+    const first = syncPlugin({ root: fx.live, hold: true });
+    expect(first).toMatchObject({ status: 'SYNCED', actions: ['/reload-plugins'] });
+    const second = syncPlugin({ root: fx.live, hold: true });
+    expect(second).toMatchObject({ status: 'SYNCED', actions: ['/reload-plugins'] });
+    expect(syncPlugin({ root: fx.live, ack: true }).status).toBe('ACKED');
+    expect(syncPlugin({ root: fx.live }).status).toBe('UNCHANGED');
+  });
+
+  test('a branch written as @{-1} is refused, not expanded', () => {
+    const fx = fixture();
+    expect(syncPlugin({ root: fx.live, branch: '@{-1}' }).status).toBe('INVALID_REF');
+  });
+
+  test('the record is replaced by rename, leaving no temp file behind', () => {
+    const fx = fixture();
+    synced(fx);
+    const leftovers = fs.readdirSync(path.join(fx.live, '.git')).filter((n) => n.startsWith(STATE_FILE) && n !== STATE_FILE);
+    expect(leftovers).toEqual([]);
+  });
+
+  test('a GIT_DIR inherited from a hook does not retarget the sync', () => {
+    const fx = fixture();
+    synced(fx);
+    push(fx, (up) => write(up, 'packages/dev/agents/a.md', 'agent env\n'));
+    const saved = process.env.GIT_DIR;
+    process.env.GIT_DIR = path.join(fx.up, '.git');
+    try {
+      expect(syncPlugin({ root: fx.live })).toMatchObject({ status: 'SYNCED', actions: ['/reload-plugins'] });
+    } finally {
+      if (saved === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = saved;
+    }
+  });
+
+  test('a skill name line padded with a very long run of blanks is read in linear time', () => {
+    const fx = fixture();
+    synced(fx);
+    push(fx, (up) => write(up, 'packages/dev/skills/alpha/SKILL.md', `---\nname: alpha${' '.repeat(100000)}x\ndescription: a skill\n---\nbody\n`));
+    const started = Date.now();
+    const report = syncPlugin({ root: fx.live });
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(report.status).toBe('SYNCED');
+  });
+
+  test('--ack cannot be combined with --check or --hold', () => {
+    const fx = fixture();
+    synced(fx);
+    expect(syncPlugin({ root: fx.live, ack: true, check: true }).status).toBe('INVALID_USAGE');
+    expect(syncPlugin({ root: fx.live, ack: true, hold: true }).status).toBe('INVALID_USAGE');
+  });
+
   test('through the entry point a refusal exits 1 and an unreachable branch exits 5, each carrying the report', () => {
     const fx = fixture();
     synced(fx);
