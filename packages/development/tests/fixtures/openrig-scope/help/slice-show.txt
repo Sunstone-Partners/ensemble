@@ -1,0 +1,18 @@
+Usage: rig scope slice show [options] <slice-path>
+
+Inspect a single slice (frontmatter + README + children)
+
+Arguments:
+  slice-path        Slice path (absolute, relative-to-substrate, or NN-slug)
+
+Options:
+  --mission <name>  Hint mission when path is just NN-slug
+  --json            Machine-readable output
+  -h, --help        display help for command
+
+Workspace: the parent option --workspace selects the missions root this command reads.
+  rig scope --workspace <project root> slice show ...
+A project root uses its project.yaml missions.root, else its missions/ folder; a
+folder named missions is used as is. Use it for a catalog project, for example
+$(rig config get workspace.projects_root)/<project>. Without --workspace,
+OPENRIG_WORK_ROOT applies, then the configured workspace.slices_root.
