@@ -312,6 +312,36 @@ describe('run-index-cli (new-feature extras)', () => {
     expect(reset.trdApprovedAt).toBe(trd.trdApprovedAt);
   });
 
+  test('approval at the gate stage is recorded with a time and advances the revision', () => {
+    const root = scratch();
+    const { runId } = run('create', root, { idea: 'f' }).out.run;
+    const gate = run('mutate', root, { runId, expectedRevision: 0, patch: [{ op: 'setStage', stage: 'prd_approval' }, { op: 'setStageOutcome', kind: 'approval_wait', detail: 'prd_approval not yet attempted' }] }).out.run;
+    expect(gate).toMatchObject({ stage: 'prd_approval', revision: 1, prdApprovedAt: null, trdApprovedAt: null });
+    const approved = run('mutate', root, { runId, expectedRevision: 1, patch: [{ op: 'setPrdApprovedAt', value: 'now' }, { op: 'setStage', stage: 'trd_create' }] }).out.run;
+    expect(approved.revision).toBe(2);
+    expect(new Date(approved.prdApprovedAt).toISOString()).toBe(approved.prdApprovedAt);
+    expect(approved.trdApprovedAt).toBeNull();
+  });
+
+  test.each([
+    ['prd', 'prd_refine', 'setPrdApprovedAt', 'prdApprovedAt'],
+    ['trd', 'trd_refine', 'setTrdApprovedAt', 'trdApprovedAt'],
+  ])('a later %s artifact stales the approval: timestamps compare, and null clears it', (type, producingStage, op, field) => {
+    const root = scratch();
+    const { runId } = run('create', root, { idea: 'f' }).out.run;
+    const approved = run('mutate', root, { runId, expectedRevision: 0, patch: [{ op, value: 'now' }] }).out.run;
+    const later = run('mutate', root, {
+      runId,
+      expectedRevision: 1,
+      patch: [{ op: 'appendArtifact', type, path: `docs/${type.toUpperCase()}/${type}-9.md`, documentId: `${type}-9`, version: '2.0.0', producingStage }],
+    }).out.run;
+    const artifact = later.artifacts.find((a) => a.producingStage === producingStage);
+    expect(Date.parse(artifact.recordedAt)).toBeGreaterThanOrEqual(Date.parse(later[field]));
+    expect(later[field]).toBe(approved[field]);
+    const cleared = run('mutate', root, { runId, expectedRevision: 2, patch: [{ op, value: null }] }).out.run;
+    expect(cleared[field]).toBeNull();
+  });
+
   test('an invalid approval value writes nothing', () => {
     const root = scratch();
     const { runId } = run('create', root, { idea: 'f' }).out.run;
