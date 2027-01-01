@@ -17,6 +17,7 @@
  * before `test` would mask failures that CI's required test jobs would hit.
  */
 
+const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -25,6 +26,9 @@ const path = require('path');
 const CI_NODE_MATRIX = [22, 24];
 
 const STEPS = [
+  // `install` keeps --legacy-peer-deps because validate.yml's required job still runs exactly `npm ci --legacy-peer-deps` and the
+  // gate's trusted list must match it. test.yml's `test` job runs plain `npm ci` (br-e4f0y); the gate covers that with its
+  // `install-plain` step in .ensemble/local-ci.yaml, which a bare `npm run ci:local` does NOT run (issue #828).
   { name: 'install', cmd: 'npm ci --legacy-peer-deps' },
   { name: 'scripts-tests', cmd: 'npx jest scripts/tests' },
   { name: 'validate', cmd: 'npm run validate' },
@@ -38,13 +42,83 @@ const STEPS = [
   { name: 'test', cmd: 'npm test' },
 ];
 
+/**
+ * Pass records: the one local rerun that is redundant. A step that already PASSED in a clean clone of this exact committed
+ * tree, under the same Node and the same command, will pass again (a message-only amend, a push retry, a rebase that
+ * changes no content), so it is skipped and the skip is printed. Nothing else is skipped: a changed tree, another Node
+ * major, a changed command, a failed step and `--rerun` all run it. Hosted CI never reads this file and always runs
+ * everything, so it stays the authoritative required check. See docs/ci-check-ownership.md.
+ *
+ * A record is a hash, not a claim about the working tree: ci:local only ever tests the committed HEAD.
+ */
+const PASS_RECORD_LIMIT = 300;
+
+function passRecordPath(env = process.env) {
+  return env.ENSEMBLE_CI_LOCAL_PASSES || path.join(env.HOME || os.homedir(), '.ensemble', 'ci-local-passes.json');
+}
+
+/** The identity of one passed step: tree, Node (major, or the `--node` request), step name and exact command. */
+function passKey({ tree, nodeKey, step }) {
+  return crypto.createHash('sha256').update([tree, nodeKey, step.name, step.cmd].join('\u0000')).digest('hex');
+}
+
+function readPasses(file) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return parsed && typeof parsed === 'object' && Array.isArray(parsed.passed) ? parsed.passed.filter((k) => typeof k === 'string') : [];
+  } catch {
+    return []; // missing or unreadable: nothing is known to have passed, so everything runs
+  }
+}
+
+function writePasses(file, keys) {
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ passed: keys.slice(-PASS_RECORD_LIMIT) }));
+    fs.renameSync(tmp, file);
+  } catch {
+    // a cache that cannot be written only means the next run does not skip
+  }
+}
+
+/**
+ * Pure: which of `steps` to run. A step with a recorded pass is skipped, except that `install` is kept whenever any other
+ * step runs (every step needs the clean clone's node_modules). `rerun` or an unknown tree skips nothing.
+ * Returns { run, skipped: [{name, reason}] }.
+ */
+function selectSteps({ steps, passed = [], tree = null, nodeKey = '', rerun = false }) {
+  if (rerun || !tree) return { run: steps, skipped: [] };
+  const known = new Set(passed);
+  const done = (step) => known.has(passKey({ tree, nodeKey, step }));
+  let run = steps.filter((st) => !done(st));
+  const skipped = steps.filter((st) => !run.includes(st)).map((st) => ({ name: st.name, reason: 'already passed on this exact tree, Node and command' }));
+  if (run.some((st) => st.name !== 'install')) {
+    const install = steps.find((st) => st.name === 'install');
+    if (install && !run.includes(install)) {
+      run = steps.filter((st) => run.includes(st) || st === install);
+      const at = skipped.findIndex((x) => x.name === 'install');
+      if (at >= 0) skipped.splice(at, 1);
+    }
+  } else {
+    // only `install` is left to run, which nothing needs: it is not a check of its own
+    const install = run.find((st) => st.name === 'install');
+    if (install && steps.some((st) => st.name !== 'install')) {
+      run = run.filter((st) => st !== install);
+      skipped.push({ name: 'install', reason: 'nothing left to run needs it' });
+    }
+  }
+  return { run, skipped };
+}
+
 function parseArgs(argv) {
-  const opts = { failFast: false, keep: false, list: false, help: false, steps: null, node: null };
+  const opts = { failFast: false, keep: false, list: false, help: false, rerun: false, steps: null, node: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--fail-fast') opts.failFast = true;
     else if (a === '--keep') opts.keep = true;
     else if (a === '--list') opts.list = true;
+    else if (a === '--rerun') opts.rerun = true;
     else if (a === '--help' || a === '-h') opts.help = true;
     else if (a === '--steps') opts.steps = (argv[++i] || '').split(',').map((s) => s.trim()).filter(Boolean);
     else if (a.startsWith('--steps=')) opts.steps = a.slice(8).split(',').map((s) => s.trim()).filter(Boolean);
@@ -70,7 +144,7 @@ function buildPlan(opts = {}, steps = STEPS) {
     const want = new Set(opts.steps);
     selected = steps.filter((s) => want.has(s.name));
   }
-  return { steps: selected, failFast: Boolean(opts.failFast) };
+  return { steps: selected, failFast: Boolean(opts.failFast), rerun: Boolean(opts.rerun) };
 }
 
 /** Pure: render the summary table. results = [{name, status, seconds}] */
@@ -132,7 +206,7 @@ function resolveNodeBinDir(major) {
  * Run the plan in a clean clone of repoRoot's HEAD.
  * Returns { code, results, dir }.
  */
-function runCi({ repoRoot, steps = STEPS, failFast = false, keep = false, nodeBinDir = null, stdio = 'inherit', log = console.log }) {
+function runCi({ repoRoot, steps = STEPS, failFast = false, keep = false, nodeBinDir = null, stdio = 'inherit', log = console.log, rerun = false, nodeKey = String(process.versions.node.split('.')[0]), passesFile = null }) {
   const dirty = dirtyFiles(repoRoot);
   if (dirty.length) {
     log('\n!!! WARNING: working tree has uncommitted/untracked changes. They are NOT under test:');
@@ -142,6 +216,13 @@ function runCi({ repoRoot, steps = STEPS, failFast = false, keep = false, nodeBi
   }
 
   const dir = cloneHead(repoRoot);
+  const treeOut = git(['rev-parse', 'HEAD^{tree}'], dir);
+  const tree = treeOut.status === 0 ? treeOut.stdout.trim() : null;
+  const file = passesFile; // null: no pass records read or written (the default for a library call; the CLI passes its file)
+  const passed = file && !rerun ? readPasses(file) : [];
+  const picked = selectSteps({ steps, passed, tree, nodeKey, rerun });
+  picked.skipped.forEach((x) => log(`=== ${x.name}: SKIPPED (${x.reason}; --rerun to run it)`));
+  steps = picked.run;
   let cleaned = false;
   const cleanup = () => {
     if (cleaned || keep) return;
@@ -166,6 +247,10 @@ function runCi({ repoRoot, steps = STEPS, failFast = false, keep = false, nodeBi
       const r = spawnSync('bash', ['-c', step.cmd], { cwd: dir, env, stdio });
       const seconds = (Date.now() - t0) / 1000;
       results.push({ name: step.name, status: r.status === 0 ? 'PASS' : 'FAIL', seconds });
+      if (r.status === 0 && tree && file) {
+        // record each pass as it happens, so an interrupted run keeps what it proved
+        writePasses(file, [...readPasses(file).filter((k) => k !== passKey({ tree, nodeKey, step })), passKey({ tree, nodeKey, step })]);
+      }
       if (r.status !== 0 && failFast) break;
     }
   } finally {
@@ -173,6 +258,7 @@ function runCi({ repoRoot, steps = STEPS, failFast = false, keep = false, nodeBi
     process.removeListener('SIGTERM', onSigint);
     cleanup();
   }
+  picked.skipped.forEach((x) => results.push({ name: x.name, status: 'SKIPPED', seconds: 0 }));
   log(`\n${formatSummary(results)}`);
   if (keep) log(`Kept clean clone at: ${dir}`);
   return { code: results.some((r) => r.status === 'FAIL') ? 1 : 0, results, dir };
@@ -187,6 +273,9 @@ Options:
   --steps a,b     run only the named steps (canonical order)
   --list          list step names and commands, then exit
   --fail-fast     stop at the first failing step (default: continue)
+  --rerun         run every selected step even if it already passed on this exact
+                  committed tree, Node and command (default: a recorded pass is
+                  skipped; hosted CI never skips anything)
   --keep          keep the temp clone and print its path
   --node <major>  run steps under another Node via \`npx --yes -p node@<major>\`
                   (downloads Node; will not work offline unless cached)
@@ -232,7 +321,7 @@ function main(argv = process.argv.slice(2)) {
   }
   const repoRoot = git(['rev-parse', '--show-toplevel'], process.cwd()).stdout.trim() || path.resolve(__dirname, '..');
   try {
-    return runCi({ repoRoot, steps: plan.steps, failFast: plan.failFast, keep: opts.keep, nodeBinDir }).code;
+    return runCi({ repoRoot, steps: plan.steps, failFast: plan.failFast, keep: opts.keep, nodeBinDir, rerun: plan.rerun, passesFile: passRecordPath(), nodeKey: opts.node ? `node@${opts.node}` : undefined }).code;
   } catch (e) {
     console.error(e.message);
     return 2;
@@ -243,4 +332,4 @@ if (require.main === module) {
   process.exit(main());
 }
 
-module.exports = { STEPS, CI_NODE_MATRIX, parseArgs, buildPlan, formatSummary, runCi, cloneHead, main };
+module.exports = { STEPS, CI_NODE_MATRIX, parseArgs, buildPlan, selectSteps, passKey, passRecordPath, readPasses, writePasses, formatSummary, runCi, cloneHead, main };
