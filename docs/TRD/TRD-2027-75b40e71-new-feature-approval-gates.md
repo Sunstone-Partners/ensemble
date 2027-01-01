@@ -9,6 +9,10 @@ date: 2027-01-01
 test_approach: standard
 design_readiness_score: 4.3
 Constitution compliance: passed
+ensemble_implement_trd_beads:
+  branch_name: feature/trd-2027-75b40e71-new-feature-approval-gates
+  use_proposed: true
+  stacked_prs: false
 ---
 
 # TRD-2027-75b40e71: Operator approval gates in the feature workflow
