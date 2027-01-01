@@ -412,6 +412,417 @@ function actionName(uses) {
 }
 
 /**
+ * An `equivalents` entry says a configured command covers a workflow step. That is only true when the configured command
+ * is at least as strict, and "laxer" cannot be listed flag by flag (`--legacy-peer-deps=true`, `-f`, `--omit peer`, an
+ * `npm_config_*=` prefix are all spellings of the same thing), so the rule is default-deny: the workflow step's package-manager
+ * commands (npm, npx, node, yarn, pnpm, bun) are compared token by token with the configured command's, and anything the
+ * comparison does not positively recognise as no weaker is a problem.
+ *
+ * For each package-manager command of the workflow step, the configured command must contain one command with the same
+ * executable and subcommand whose
+ *   - positional arguments are identical;
+ *   - flags are the workflow's, each with the same value or a stricter one (STRICTER_FLAGS), and no others, except the
+ *     NEUTRAL_FLAGS (output and telemetry options that change what is printed, never what runs or what fails);
+ *   - environment assignments (`VAR=x cmd`, `env VAR=x cmd`) are the workflow step's own (prefix, `env:` of the step, job or
+ *     workflow), and every assignment the step makes itself is kept (a dropped strict value is a weaker command).
+ * It must also be free of constructs that can hide a failure (`||`, a pipe, `&`, a `;` outside an if/for/while block) and
+ * of `$`/backtick expansion in the compared command. Commands the workflow step runs that are not package-manager
+ * commands (git, echo, a shell test) are not compared; the config author declares those equivalent.
+ */
+const PM_EXECUTABLES = new Set(['npm', 'npx', 'node', 'yarn', 'pnpm', 'bun']);
+
+/**
+ * Flags a configured command may add. Each changes only what is printed or reported, never which checks run or whether they
+ * pass: `--no-audit` and `--no-fund` skip the install-time advisory and funding notices (the repo's install steps use
+ * neither today); `--no-update-notifier`, `--progress`/`--no-progress` and `--color`/`--no-color` are display only;
+ * `--loglevel` sets how much npm logs. `--quiet` and `--silent` are deliberately NOT here: on `eslint` `--quiet` stops warn-level
+ * rules from running at all (quietRuleFilter in eslint's lib/shared/translate-cli-options.js), so `eslint . --quiet
+ * --max-warnings=0` exits 0 where `eslint . --max-warnings=0` exits 1 (checked on eslint 10.11.0, issue #828), and nothing
+ * the repo configures needs either flag.
+ */
+const NEUTRAL_FLAGS = new Set(['--no-audit', '--no-fund', '--no-update-notifier', '--progress', '--no-progress', '--color', '--no-color', '--loglevel']);
+
+/** Flags where a different value can be stricter, not just different. */
+const STRICTER_FLAGS = {
+  '--engine-strict': 'true',
+  '--strict-peer-deps': 'true',
+  '--strict-ssl': 'true',
+  '--max-warnings': 'lower',
+};
+
+const ASSIGNMENT_RE = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
+const SHELL_OPENERS = new Set(['if', 'for', 'while', 'until', 'case']);
+const SHELL_CLOSERS = new Set(['fi', 'done', 'esac']);
+const SHELL_LEADERS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'time']);
+/**
+ * Words the shell treats specially in command position. In `parseShellCommand(cmd, { strict: true })` (the configured
+ * command) any of them there is a problem: the shell would negate, condition, loop, group or time the command that follows
+ * rather than just run it, so nothing is skipped or stripped.
+ */
+const RESERVED_WORDS = new Set([
+  '!', '{', '}', '[[', 'if', 'then', 'elif', 'else', 'fi', 'for', 'while', 'until', 'do', 'done', 'case', 'esac', 'select',
+  'function', 'time', 'coproc', 'in'
+]);
+
+/**
+ * Shell-style tokenisation: quotes, backslashes, `$(...)` and backticks kept inside a token, operators split into commands.
+ * `strict` is for the configured command, which must be ONE simple command: every control operator (`&&`, `||`, `;`, `&`,
+ * `|`, parentheses, a second line) and every reserved word in command position is reported in `unsafe` rather than
+ * understood. Without it (the workflow step's text, which only says which commands are required) it splits on them.
+ */
+function parseShellCommand(cmd, { strict = false } = {}) {
+  const text = String(cmd);
+  const segments = [];
+  const unsafe = [];
+  let tokens = [];
+  let cur = null;
+  let depth = 0;
+  const pending = []; // here-documents opened on the current line, whose bodies start after its newline
+  const heredocs = []; // { owner: index of the segment that reads it, body }
+  const comments = []; // text the shell never runs: `# ...` to the end of the line
+  const pushToken = () => { if (cur !== null) { tokens.push(cur); cur = null; } };
+  const endSegment = (semicolon) => {
+    pushToken();
+    if (tokens.length > 0) {
+      segments.push(tokens);
+      if (SHELL_OPENERS.has(tokens[0])) depth += 1;
+      if (SHELL_CLOSERS.has(tokens[0])) depth -= 1;
+      if (semicolon && depth <= 0 && !strict) unsafe.push('a `;` outside an if/for/while block');
+      if (strict) {
+        let k = 0;
+        while (k < tokens.length && ASSIGNMENT_RE.test(tokens[k])) k += 1;
+        if (k < tokens.length && RESERVED_WORDS.has(tokens[k])) unsafe.push(`the shell word \`${tokens[k]}\` in command position`);
+      }
+    }
+    tokens = [];
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "'") {
+      const j = text.indexOf("'", i + 1);
+      if (j < 0) return { error: 'an unterminated quote' };
+      cur = (cur || '') + text.slice(i + 1, j);
+      i = j;
+    } else if (c === '"') {
+      let s = '';
+      let j = i + 1;
+      for (; j < text.length && text[j] !== '"'; j++) {
+        if (text[j] === '\\' && j + 1 < text.length) j += 1;
+        s += text[j];
+      }
+      if (j >= text.length) return { error: 'an unterminated quote' };
+      cur = (cur || '') + s;
+      i = j;
+    } else if (c === '\\') {
+      if (i + 1 >= text.length) return { error: 'a trailing backslash' };
+      if (text[i + 1] !== '\n') cur = (cur || '') + text[i + 1];
+      i += 1;
+    } else if (c === '#' && cur === null) {
+      const from = i;
+      while (i < text.length && text[i] !== '\n') i += 1;
+      comments.push(text.slice(from, i));
+      i -= 1;
+    } else if (c === '$' && text[i + 1] === '(') {
+      let level = 0;
+      let j = i + 1;
+      for (; j < text.length; j++) {
+        if (text[j] === '(') level += 1;
+        if (text[j] === ')') { level -= 1; if (level === 0) break; }
+      }
+      // Without a closing parenthesis the rest of the text would be swallowed into this one token, hiding every command in it.
+      if (j >= text.length) return { error: 'an unterminated $(' };
+      cur = (cur || '') + text.slice(i, j + 1);
+      i = j;
+    } else if (c === '$' && text[i + 1] === '{') {
+      // `${{ expr }}` (a GitHub expression) and `${VAR}` both close with a brace; none at all means a parameter expansion that never ends.
+      if (text.indexOf('}', i + 2) < 0) return { error: 'an unterminated ${' };
+      cur = (cur || '') + c;
+    } else if (c === '`') {
+      const j = text.indexOf('`', i + 1);
+      if (j < 0) return { error: 'an unterminated backtick' };
+      cur = (cur || '') + text.slice(i, j + 1);
+      i = j;
+    } else if (c === '<' && text[i + 1] === '<' && text[i + 2] !== '<') {
+      // A here-document body is data (or a script for a shell): it is not tokenised, so an apostrophe in it is not a quote.
+      const m = /^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|([^\s;&|<>()'"]+))/.exec(text.slice(i));
+      if (!m) return { error: 'a here-document with no delimiter' };
+      pending.push({ word: m[2] ?? m[3] ?? m[4], strip: m[1] === '-', owner: segments.length });
+      cur = (cur || '') + m[0];
+      i += m[0].length - 1;
+    } else if (c === '\n') {
+      endSegment(false);
+      for (const h of pending.splice(0)) {
+        const body = [];
+        let found = false;
+        for (let start = i + 1; start <= text.length; ) {
+          let end = text.indexOf('\n', start);
+          if (end < 0) end = text.length;
+          const line = text.slice(start, end);
+          if ((h.strip ? line.replace(/^\t+/, '') : line) === h.word) { found = true; i = end; break; }
+          body.push(line);
+          if (end >= text.length) break;
+          start = end + 1;
+        }
+        if (!found) return { error: 'an unterminated here-document' };
+        heredocs.push({ owner: h.owner, body: body.join('\n') });
+      }
+    } else if (/\s/.test(c)) {
+      pushToken();
+    } else if (c === ';') {
+      if (strict) unsafe.push('a `;`');
+      endSegment(true);
+    } else if (strict && (c === '(' || c === ')')) {
+      unsafe.push('a parenthesis (subshell, grouping or process substitution)');
+      endSegment(false);
+    } else if (c === '&' && text[i + 1] === '&') {
+      if (strict) unsafe.push('a `&&`');
+      endSegment(false);
+      i += 1;
+    } else if (c === '&' && (text[i - 1] === '>' || text[i - 1] === '<')) {
+      cur = (cur || '') + c;
+    } else if (c === '&') {
+      unsafe.push('a background `&`');
+      endSegment(false);
+    } else if (c === '|') {
+      unsafe.push(text[i + 1] === '|' ? 'a `||` fallback' : 'a pipe');
+      if (text[i + 1] === '|') i += 1;
+      endSegment(false);
+    } else {
+      cur = (cur || '') + c;
+    }
+  }
+  if (pending.length > 0) return { error: 'an unterminated here-document' };
+  endSegment(false);
+  if (strict && segments.length > 1) unsafe.push('more than one command');
+  return { segments, unsafe: [...new Set(unsafe)], heredocs, comments };
+}
+
+/** `./node_modules/.bin/npm`, `/usr/bin/npm` and `npm.cmd` are npm: compare and require them under that name. */
+const EXEC_SUFFIX = /\.(cmd|exe|ps1|bat)$/i;
+const execName = (token) => (token.includes('/') || EXEC_SUFFIX.test(token) ? token.replace(/^.*\//, '').replace(EXEC_SUFFIX, '') : token);
+
+/** One command's executable, environment assignments, positional arguments and flags; null for one that cannot be read. */
+function analyzeCommand(tokens, { skipLeaders = false } = {}) {
+  let i = 0;
+  if (skipLeaders) while (i < tokens.length && SHELL_LEADERS.has(tokens[i])) i += 1;
+  const env = {};
+  const takeAssignments = () => {
+    for (let m; i < tokens.length && (m = ASSIGNMENT_RE.exec(tokens[i])); i += 1) env[m[1]] = m[2];
+  };
+  takeAssignments();
+  if (tokens[i] === 'env') {
+    i += 1;
+    takeAssignments();
+    if (tokens[i] !== undefined && tokens[i].startsWith('-')) return null;
+  }
+  if (i >= tokens.length) return null;
+  const raw = tokens[i];
+  const exec = execName(raw);
+  const positionals = [];
+  const flags = new Map();
+  let terminated = false;
+  for (const token of tokens.slice(i + 1)) {
+    if (terminated || !token.startsWith('-') || token === '-') {
+      positionals.push(token);
+    } else if (token === '--') {
+      terminated = true;
+      positionals.push(token);
+    } else {
+      const eq = token.indexOf('=');
+      const name = (eq < 0 ? token : token.slice(0, eq)).toLowerCase();
+      const value = eq < 0 ? 'true' : token.slice(eq + 1).toLowerCase();
+      flags.set(name, [...(flags.get(name) || []), value]);
+    }
+  }
+  return { exec, raw, env, positionals, flags };
+}
+
+/** `--max-warnings` takes a count; a negative one means no limit in eslint (the loosest value), so only non-negative integers compare. */
+const isCount = (value) => /^\d+$/.test(value);
+const isExpanded = (token) => token.includes('$') || token.includes('`');
+
+/** Why `local` is not at least as strict as `workflow` (both from analyzeCommand); [] when it is. */
+function commandProblems(workflow, local, workflowEnv) {
+  const problems = [];
+  if (JSON.stringify(workflow.positionals) !== JSON.stringify(local.positionals)) {
+    problems.push(`its arguments (${local.positionals.join(' ') || 'none'}) differ from the workflow's (${workflow.positionals.join(' ') || 'none'})`);
+  }
+  for (const [name, values] of local.flags) {
+    const had = workflow.flags.get(name);
+    if (had === undefined) {
+      const strict = STRICTER_FLAGS[name];
+      const stricterAdd = strict === 'true' ? values.every((v) => v === 'true') : false;
+      if (!NEUTRAL_FLAGS.has(name) && !stricterAdd) problems.push(`it adds ${name}${values[0] === 'true' ? '' : `=${values.join(',')}`}, which the workflow step does not have`);
+    } else if (JSON.stringify(had) !== JSON.stringify(values) && !NEUTRAL_FLAGS.has(name)) {
+      const strict = STRICTER_FLAGS[name];
+      const ok = strict === 'true' ? values.length === 1 && values[0] === 'true'
+        : strict === 'lower' ? values.length === 1 && had.length === 1 && isCount(values[0]) && isCount(had[0]) && Number(values[0]) <= Number(had[0])
+          : false;
+      if (!ok) problems.push(`it sets ${name} to ${values.join(',')} where the workflow step has ${had.join(',')}`);
+    }
+  }
+  for (const [name] of workflow.flags) {
+    if (!local.flags.has(name) && !NEUTRAL_FLAGS.has(name)) problems.push(`it drops ${name}, which the workflow step has`);
+  }
+  for (const [name, value] of Object.entries(local.env)) {
+    if (workflowEnv.all[name] !== value) problems.push(`it sets ${name}=${value}, which the workflow step does not`);
+  }
+  for (const [name, value] of Object.entries(workflowEnv.step)) {
+    if (local.env[name] !== value) problems.push(`it drops ${name}=${value}, which the workflow step sets`);
+  }
+  for (const [name, value] of Object.entries(workflowEnv.all)) {
+    if (/^npm_config_/i.test(name) && local.env[name] !== value && workflowEnv.step[name] === undefined) problems.push(`it drops ${name}=${value}, which the workflow sets`);
+  }
+  return problems;
+}
+
+/**
+ * Commands that run another command: a package manager after one of these is invoked, but `analyzeCommand` sees only the
+ * wrapper. (A shell reads its `-c` text as one token, so it is searched too.)
+ */
+const WRAPPER_EXECS = new Set([
+  'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'eval', 'xargs', 'sudo', 'doas', 'nohup', 'command', 'exec', 'builtin', 'env',
+  'time', 'nice', 'ionice', 'timeout', 'stdbuf', 'corepack', 'script', 'setsid', 'chroot', 'su', 'runuser'
+]);
+/**
+ * Commands whose arguments are data, so a package manager's name among them is not a package manager running. This is a
+ * PROOF list, not a list of "commands that usually do not run things" (issue #828 round 5: it held `git`, and
+ * `git rebase -x "npm test"`, `git bisect run`, `git submodule foreach`, `git -c alias.x='!npm test' x` run their argument
+ * text). An entry stays only if it cannot execute text taken from its arguments under ANY option, on any common
+ * implementation, and cannot store the text where a later line would run it. Everything else, named or not, "may execute its
+ * arguments": a package-manager name inside it is a problem unless the configured command accounts for it.
+ *
+ * Removed in round 5, with the reason (the audit table is in the PR and in packages/development/tests/local-ci-data-commands.test.js):
+ *   git (rebase -x, bisect run, submodule foreach, filter-branch, -c alias.x='!cmd', -c core.sshCommand, hooks), sort
+ *   (--compress-program runs a program), grep (ugrep's --filter and --pre run commands, and `grep` is ugrep on some systems),
+ *   tee (writes its input to a file a later line can run), export, set, unset and read (carry a name in a variable or in
+ *   `set -- npm ci; "$@"` to a later line), and cp, mv, rm, chmod, touch, diff, date (data, but nothing here needs them to be
+ *   data and each is one more claim to defend).
+ */
+const DATA_COMMANDS = new Set([
+  'echo', 'printf', 'cat', 'which', 'type', 'ls', 'cd', 'mkdir', 'test', '[', 'true', 'false', ':', 'exit', 'sleep', 'head', 'tail', 'wc', 'pwd'
+]);
+/**
+ * A package manager's name anywhere in a piece of text: whole word only (`npm-run-all`, `setup-node`, `node_modules`, `npmrc`
+ * are not it), any case, whatever precedes it that is not a word character (a path separator, `=`, `$`, a quote, a paren). A
+ * superset of what `analyzeCommand` calls a package-manager command, on purpose: this is the conservative test the workflow
+ * step is judged by, so nothing the lenient parser failed to understand can fall out of the comparison unseen.
+ */
+const PM_MENTION = new RegExp(`(?<![A-Za-z0-9_-])(?:${[...PM_EXECUTABLES].join('|')})(?![A-Za-z0-9_-])`, 'i');
+const PM_MENTION_ALL = new RegExp(PM_MENTION.source, 'gi');
+const mentionsPm = (text) => PM_MENTION.test(text);
+const countMentions = (text) => (text.match(PM_MENTION_ALL) || []).length;
+/** Quotes and backslashes only join or split words, so the raw step is searched with them removed AND as written. */
+const unquoted = (text) => text.replace(/['"\\]/g, '');
+/** Commands that run text they are given: a name printed by `echo` and piped to one of these is a command, not a word. */
+const SINK_EXECS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'eval', 'source', '.', 'xargs', 'parallel']);
+/** What a token runs when the shell expands it: the text inside `$(...)` and backticks (not `${{ expr }}`, not words around them). */
+const substitutions = (token) => [...token.matchAll(/\$\(([\s\S]*)\)/g), ...token.matchAll(/`([^`]*)`/g)].map((m) => m[1]);
+
+/**
+ * Whether a command redirects its output into a file other than the runner's own (`/dev/*`, `$GITHUB_*`, `&1`): text written
+ * to a file can be run by a later line, so what `echo` or `cat <<EOF` writes there is not just a printed word.
+ */
+function writesFile(tokens) {
+  return tokens.some((t, i) => {
+    const m = /^\d*>>?(.*)$/.exec(t);
+    if (!m) return false;
+    const target = m[1] || tokens[i + 1] || '';
+    return !/^(&|\/dev\/|\$\{?GITHUB_)/.test(target);
+  });
+}
+
+/**
+ * Reads the WORKFLOW step the way the configured command is read: every package-manager name in its raw text must be
+ * accounted for, or it is a problem. There is no "the parser did not understand it, so skip it" here, because four rounds of
+ * #828 were that one defect (a quote, a wrapper, a `$(`, a subshell). A name is accounted for in exactly three ways:
+ *
+ *   1. it is the executable of a command `analyzeCommand` read in full (`npm ci`, `time npm ci`, `{ npm ci; }`, `A=b npm ci`,
+ *      `./node_modules/.bin/npm ci`): returned in `commands` to be compared with the configured step;
+ *   2. it is DATA: an argument of a command that only prints, tests or moves it (`echo`, `git commit -m`, `cd`, `cat <<EOF`) or
+ *      text after a `#`, and nothing in the step can run text (no pipe, no shell, eval, source or xargs, no output written to a
+ *      file): `echo "npm ci" | sh` is a command, `echo npm` is a word;
+ *   3. it was reported.
+ *
+ * Anything else that names a package manager (a subshell `(npm ci)`, `$(npm ci)`, backticks, `bash -c '...'`, `xargs npm ci`,
+ * `sudo`, an operand, a here-document a shell reads, a name the parser dropped) is a problem. Last, the names counted in the
+ * raw text must equal the names found in the commands, here-documents and comments read from it: a name that fell out of the
+ * tokenisation, wherever it went, is reported. What no text check can see (a name built in a variable, an alias, a script that
+ * runs one) stays the config author's declaration and is not claimed.
+ */
+function readWorkflowStep(wf, raw) {
+  const problems = [];
+  const commands = [];
+  const sink = wf.unsafe.includes('a pipe') || wf.segments.some((t) => {
+    const c = analyzeCommand(t, { skipLeaders: true });
+    return c !== null && SINK_EXECS.has(c.exec);
+  });
+  wf.segments.forEach((tokens, index) => {
+    const command = analyzeCommand(tokens, { skipLeaders: true });
+    const owned = wf.heredocs.filter((h) => h.owner === index);
+    // a name inside `$(...)`, backticks or a process substitution `<(...)` / `>(...)` is run, wherever the token sits
+    const expands = tokens.some((t) => substitutions(t).some(mentionsPm) || (/[<>]\(/.test(t) && mentionsPm(t)));
+    const fed = owned.some((h) => mentionsPm(h.body)); // a name in the here-document this command reads
+    if (command && PM_EXECUTABLES.has(command.exec) && !expands && !fed) { commands.push(command); return; } // read in full
+    if (!expands && !fed && !tokens.some(mentionsPm)) return; // this command names no package manager
+    const isData = command !== null && DATA_COMMANDS.has(command.exec) && !WRAPPER_EXECS.has(command.exec);
+    if (isData && !expands && !sink && !writesFile(tokens)) return; // printed, tested or moved (or read as a here-document by `cat`), and nothing here executes text
+    const shown = command ? command.exec : tokens.join(' ');
+    const why = isData && sink ? ' (the step also pipes to or runs a shell, so printed text may be executed)' : isData && writesFile(tokens) ? ' (it writes the text to a file, which a later line may run)' : '';
+    problems.push(`the workflow step runs \`${shown}\`, which hides a package-manager command this check cannot read${why}`);
+  });
+  if (wf.heredocs.some((h) => h.owner >= wf.segments.length && mentionsPm(h.body))) {
+    problems.push('the workflow step has a here-document naming a package manager that no command reads');
+  }
+  const seen = countMentions(wf.segments.map((t) => t.join(' ')).join('\n'))
+    + wf.heredocs.reduce((n, h) => n + countMentions(h.body), 0)
+    + wf.comments.reduce((n, c) => n + countMentions(c), 0);
+  const written = Math.max(countMentions(raw), countMentions(unquoted(raw)));
+  if (written > seen) problems.push(`the workflow step names a package manager ${written - seen} more time(s) than any command read from it, so one was lost in reading it`);
+  return { commands, problems: [...new Set(problems)] };
+}
+
+/**
+ * Why `localCmd` is not an acceptable equivalent of the workflow step's `run`; [] when it is. `env` is the step's, job's and
+ * workflow's `env:` mappings.
+ *
+ * The answer is a problem unless the two were compared and match, or the step is PROVEN irrelevant. The one early return that
+ * says "no problems" is the second, and it proves exactly this: `readWorkflowStep` accounted for every package-manager name in
+ * the step's raw text (none at all, or only as data: a printed word, a comment) and found no command to compare. A step that
+ * cannot be tokenised, or that names a package manager anywhere this check could not read as a command, is a problem, because
+ * a stricter command can sit behind exactly that text.
+ */
+function equivalenceProblems(workflowRun, localCmd, env = {}) {
+  const wf = parseShellCommand(workflowRun);
+  if (wf.error) return [`the workflow step cannot be read (${wf.error}), so nothing can be compared with it`];
+  const local = parseShellCommand(localCmd, { strict: true });
+  const { commands: wfCommands, problems: hidden } = readWorkflowStep(wf, String(workflowRun));
+  // PROVEN IRRELEVANT: every package-manager name in the step is accounted for as data or absent, and no command is left to compare.
+  if (wfCommands.length === 0 && hidden.length === 0) return [];
+  // A name that could not be read as a command: reported, and there is no command to hold the configured one to.
+  if (wfCommands.length === 0) return hidden;
+  if (local.error) return [...hidden, `the command cannot be read (${local.error})`];
+  const problems = [...hidden, ...local.unsafe.map((u) => `it contains ${u}, which can hide a failure`)];
+  const localCommands = local.segments
+    .map((tokens) => { const c = analyzeCommand(tokens); return c && PM_EXECUTABLES.has(c.exec) ? { ...c, expanded: tokens.some(isExpanded) } : null; })
+    .filter(Boolean);
+  const asEnv = (obj) => Object.fromEntries(Object.entries(obj || {}).filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v)).map(([k, v]) => [k, String(v)]));
+  const inherited = { ...asEnv(env.workflow), ...asEnv(env.job), ...asEnv(env.step) };
+  for (const w of wfCommands) {
+    const sameExec = localCommands.filter((l) => l.exec === w.exec && l.positionals[0] === w.positionals[0]);
+    const exact = sameExec.filter((l) => JSON.stringify(l.positionals) === JSON.stringify(w.positionals));
+    const candidates = exact.length > 0 ? exact : sameExec;
+    const shown = `${w.exec} ${w.positionals.join(' ')}`.trim();
+    if (candidates.length === 0) { problems.push(`it runs no \`${shown}\``); continue; }
+    const workflowEnv = { all: { ...inherited, ...w.env }, step: { ...asEnv(env.step), ...w.env } };
+    const tries = candidates.map((l) => (l.expanded ? ['it uses $ or backtick expansion'] : commandProblems(w, l, workflowEnv)));
+    if (tries.some((p) => p.length === 0)) continue;
+    for (const p of tries[0]) problems.push(`\`${shown}\`: ${p}`);
+  }
+  return problems;
+}
+
+/**
  * Pure: compare the REQUIRED steps of the approval-set workflow jobs with the
  * steps the runner actually runs.
  *
@@ -435,6 +846,7 @@ function findUnmirroredSteps({ workflows, approvalSet, runnable, equivalents = [
   const ignored = new Set(ignoredActions.map((a) => a.toLowerCase()));
   const byCmd = new Set(runnable.map((r) => normalizeCmd(r.cmd)));
   const byName = new Set(runnable.map((r) => r.name));
+  const cmdOf = new Map(runnable.map((r) => [r.name, r.cmd]));
   const unmirrored = [];
   const parsed = new Map(workflows.map((w) => [w.file, w.doc]));
 
@@ -458,12 +870,19 @@ function findUnmirroredSteps({ workflows, approvalSet, runnable, equivalents = [
         const eq = equivalents.find(
           (e) => isObject(e) && (e.workflowStep === label || (typeof step.run === 'string' && normalizeCmd(e.workflowStep) === normalizeCmd(step.run)))
         );
-        if (eq && byName.has(eq.runs)) continue;
+        const weaker = eq && byName.has(eq.runs) && typeof step.run === 'string'
+          ? equivalenceProblems(step.run, cmdOf.get(eq.runs), { workflow: isObject(doc) ? doc.env : undefined, job: jobDef.env, step: step.env })
+          : [];
+        if (eq && byName.has(eq.runs) && weaker.length === 0) continue;
         unmirrored.push({
           workflow: wf.file,
           job: job.id,
           step: label,
-          reason: eq ? `equivalent step "${eq.runs}" is not in the configured step list` : 'no configured step mirrors it',
+          reason: !eq
+            ? 'no configured step mirrors it'
+            : weaker.length > 0
+              ? `equivalent step "${eq.runs}" is not at least as strict as the workflow step: ${weaker.join('; ')}`
+              : `equivalent step "${eq.runs}" is not in the configured step list`,
         });
       }
     }
