@@ -328,11 +328,11 @@ describe('AC1/AC2: scripted push/open/check-status/merge through adapter-host-az
     { PATH }
   );
 
-  test('Implementation AC1(d): host.change-request-merge exits 0, state normalized to "closed"', () => {
+  test('Implementation AC1(d): host.change-request-merge exits 0, state normalized to "merged"', () => {
     expect(merge.status).toBe(0);
     expect(merge.json && merge.json.ok).toBe(true);
     expect(merge.json.data.id).toBe('501');
-    expect(merge.json.data.state).toBe('closed'); // statusMap: completed -> closed
+    expect(merge.json.data.state).toBe('merged'); // statusMap: completed -> merged
   });
 
   test('Implementation AC2: the real argv az received routes through "repos pr", never "pr view"/"pr merge"', () => {

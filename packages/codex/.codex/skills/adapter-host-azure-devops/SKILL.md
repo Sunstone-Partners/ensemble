@@ -16,10 +16,9 @@ same convention `adapter-host-github`/`adapter-tracker-azure-boards` use.
 Backing tool: the `az` CLI with the `azure-devops` extension
 (`az extension add --name azure-devops`). **Azure DevOps Services (cloud) only** -- the
 extension does not support Azure DevOps Server, exactly matching
-`adapter-tracker-azure-boards`'s own stated scope (the same backing CLI family). No `az`
-binary is installed in this environment, so every fixture and `--help` capture in this skill
-directory is a disclosed SYNTHETIC reconstruction, never a captured live run -- see
-`fixtures/README.md` and "Known limits" below.
+`adapter-tracker-azure-boards`'s own stated scope (the same backing CLI family). Two of
+the three fixtures are disclosed SYNTHETIC reconstructions, one is real CLI output, and some
+capabilities have been run live -- see `fixtures/README.md` and "Known limits" below.
 
 ## Vocabulary
 
@@ -84,8 +83,8 @@ review/vote-shaped capability today, so this entry is reserved for a future one,
   would carry) -- `change-request.json`'s own `checks[]` item shape is intentionally
   unconstrained beyond `object` for exactly this kind of cross-tool shape variance.
 - **`host.change-request-link-work-item` declares no `parse` block.** No publicly documented
-  JSON output shape exists for `az repos pr work-item add`'s success case, and no `az` binary
-  is installed here to confirm one empirically; the runner returns the raw stdout as `data`
+  JSON output shape exists for `az repos pr work-item add`'s success case, and it has not been
+  run live; the runner returns the raw stdout as `data`
   rather than fabricate an `{id, workItemId}` shape -- the same choice
   `adapter-host-github#host.change-request-merge` makes for its own structurally-uncertain
   mutating command.
@@ -97,7 +96,7 @@ review/vote-shaped capability today, so this entry is reserved for a future one,
   form). Per-item `state` IS normalized, unlike `headBranch`/`baseBranch`: the new per-item
   `statusMap` form reaches inside the `arrayMap`-built array (unlike the top-level
   `statusMap`), so `state` goes through the same `active`/`completed`/`abandoned` ->
-  `open`/`closed`/`closed` translation `host.change-request-view`/`-merge` use, failing closed
+  `open`/`merged`/`closed` translation `host.change-request-view`/`-merge` use, failing closed
   with `BAD_OUTPUT` on an unmapped raw status.
 - **`host.change-request-list`'s `filter` input is unused**, relying on `az repos pr list`'s
   own documented `--status` default (`active`) instead, the same fixed-default convention
@@ -118,8 +117,8 @@ review/vote-shaped capability today, so this entry is reserved for a future one,
   Azure DevOps completes a pull request asynchronously: the response to an accepted completion
   request still says `active`, and the pull request was seen to become `completed` about a
   second later. This capability maps that `active` to `merging`. A caller that needs the
-  outcome reads `host.change-request-view` until it reports `closed`, and treats a pull request
-  still `open` after a short wait as not merged. What the CLI returns when a pull request
+  outcome reads `host.change-request-view` until it reports `merged`, and treats a pull request
+  still `open` after a short wait, or `closed` (abandoned), as not merged. What the CLI returns when a pull request
   cannot complete (a conflict, an unmet policy) has not been observed, so a non-zero exit is not
   relied on.
 - **`url` is the web page where `az` returns the repository's web address, and the REST address
