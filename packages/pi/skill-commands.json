@@ -20,6 +20,7 @@
     "adapter-tracker-beads": null,
     "adapter-tracker-jira": null,
     "adapter-tracker-kata": null,
+    "adapter-tracker-openrig": null,
     "adapter-workflow-git-town": null,
     "adapter-workflow-plain-git": null,
     "adapter-worktree-plain-git": null,

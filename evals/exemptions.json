@@ -16,6 +16,7 @@
   "adapter-tracker-beads": "Toolchain/workflow adapter loaded by the resolver (adapter.yaml capabilities), not invoked by name; it has no model-driven behavior to eval on its own.",
   "adapter-tracker-jira": "Toolchain/workflow adapter loaded by the resolver (adapter.yaml capabilities), not invoked by name; it has no model-driven behavior to eval on its own.",
   "adapter-tracker-kata": "Toolchain/workflow adapter loaded by the resolver (adapter.yaml capabilities), not invoked by name; it has no model-driven behavior to eval on its own.",
+  "adapter-tracker-openrig": "Toolchain/workflow adapter loaded by the resolver (adapter.yaml capabilities), not invoked by name; it has no model-driven behavior to eval on its own.",
   "adapter-workflow-git-town": "Toolchain/workflow adapter loaded by the resolver (adapter.yaml capabilities), not invoked by name; it has no model-driven behavior to eval on its own.",
   "adapter-workflow-plain-git": "Toolchain/workflow adapter loaded by the resolver (adapter.yaml capabilities), not invoked by name; it has no model-driven behavior to eval on its own.",
   "adapter-worktree-plain-git": "Toolchain/workflow adapter loaded by the resolver (adapter.yaml capabilities), not invoked by name; it has no model-driven behavior to eval on its own.",
