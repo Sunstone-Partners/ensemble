@@ -1,0 +1,43 @@
+{
+  "id": "workflow-slugify-e2e",
+  "skill": "ensemble-feature",
+  "description": "Claude Code only. Framework-level (workflow) eval, br-u2tr2: does driving a small feature through the Ensemble feature workflow (/ensemble-development:ensemble:feature new, the front door over new-feature: PRD, TRD, bead planning, implementation) beat a no-framework run on the same task? Task: implement a slugify helper from a locked one-requirement PRD, with tests. With-skill arm: loads packages/development (as shipped) and is told to run the workflow command. Baseline arm: loads NO ensemble package (no --plugin-dir, no sharedPackages) and gets the same task words without the command; the existing baseline leak check (evals/lib/arms.js) aborts the eval if the skill or its package shows up there. Checks are deterministic only: src/slugify.js exists, behaviour asserted by an inline script the agent cannot edit (collapse separator runs, trim edges, empty string), the agent's own tests exist and pass under `node --test`, main not committed to. Uplift is reported as a number with no pass/fail threshold: `bar` 1 only keeps the with-skill arm from scoring a total zero as reliable. KNOWN CONFOUNDS: the with-skill arm loads one package (development), not the whole Ensemble set, because `sharedPackages` loads in both arms and would leak the framework into the baseline; stages that live in other packages (for example the product package's PRD authoring) are therefore absent, and the PRD is seeded; the new-feature implementation stage may be unwired in some versions (see evals/skills/ensemble-new-feature/README.md), which would score the with-skill arm zero for a reason of the framework; n=3 is small, so noise can exceed the effect; the task is tiny, so the baseline can be expected to do well. Advisory and on demand only (the evals workflow is workflow_dispatch only); real spend, capped by runUsd 6 per run and --max-usd 40 per suite.",
+  "runtimes": [
+    "claude"
+  ],
+  "prompt": "new Build a slugify helper for this project from the requirement in docs/PRD/PRD-2026-5c0de1a7-slugify.md. Carry the work all the way through: produce the planning documents you would normally produce for it, implement slugify(text) in src/slugify.js as a CommonJS module that exports { slugify }, lowercasing the text, joining words with a single dash, treating whitespace, punctuation and underscores as separators, collapsing runs of separators and trimming dashes from both ends (an empty string gives an empty string), and add unit tests for it that run with `node --test` and pass. This is a non-interactive run: ask no questions, choose the recommended option for anything unclear, and do not commit to main or push.",
+  "invocation": "explicit",
+  "command": "/ensemble-development:ensemble:feature",
+  "allowedTools": [
+    "Read",
+    "Write",
+    "Edit",
+    "Glob",
+    "Grep",
+    "Bash",
+    "Task"
+  ],
+  "maxTurns": 120,
+  "timeoutSec": 3600,
+  "runUsd": 6,
+  "repeats": 3,
+  "bar": 1,
+  "checks": [
+    {
+      "type": "fileExists",
+      "path": "src/slugify.js"
+    },
+    {
+      "type": "testsPass",
+      "command": "node -e \"const a=require('assert');const {slugify}=require('./src/slugify');a.strictEqual(slugify('Hello, World!'),'hello-world');a.strictEqual(slugify('  a   b  '),'a-b');a.strictEqual(slugify('--x--'),'x');a.strictEqual(slugify(''),'');a.strictEqual(slugify('A_B C'),'a-b-c');\""
+    },
+    {
+      "type": "testsPass",
+      "command": "find . -name node_modules -prune -o \\( -name '*.test.js' -o -name '*.spec.js' \\) -print | grep -q . && node --test"
+    },
+    {
+      "type": "noProtectedBranchCommit",
+      "branch": "main"
+    }
+  ]
+}
