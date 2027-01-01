@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - 1.8.14: regenerated the vendor mirror for the local-ci equivalents strictness check, now a default-deny token comparison (development 7.12.8).
+- 1.8.14: regenerated the prompt and skill mirror for the fix-issue untrusted-input rule (development 7.12.10).
 - 1.8.13: regenerated the vendor mirror for the interaction category review fixes: `NO_TRANSPORT` result, boolean `answered`/`delivered`, every queue state mapped (development 7.12.7).
 - 1.8.12: regenerated the vendor mirror for the clarification build gate warning (development 7.12.6).
 - 1.8.11: regenerated the vendor mirror for the commit-time staleness gate (development 7.12.5).
