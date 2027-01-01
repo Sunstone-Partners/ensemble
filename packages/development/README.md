@@ -159,4 +159,4 @@ Apache License 2.0. See the repository [LICENSE](../../LICENSE) and [NOTICE](../
 
 ## Edit checks, trust and session handoff
 
-`/ensemble:checks-setup` proposes edit checks and saves them on approval, `ensemble trust` accepts them, and `ensemble handoff note` leaves notes for the next session. Setup, accept, notes and every off switch: [docs/guides/edit-checks-and-handoff.md](../../docs/guides/edit-checks-and-handoff.md). `bin/ensemble` is on PATH with this plugin alone.
+`/ensemble:checks-setup` proposes edit checks and saves them on approval, `ensemble trust` accepts them, `ensemble handoff note` leaves notes for the next session, and `ensemble plugin sync` fast-forwards a checkout that sessions read in place and reports the reload they need ([docs/guides/plugin-sync.md](../../docs/guides/plugin-sync.md)). Setup, accept, notes and every off switch: [docs/guides/edit-checks-and-handoff.md](../../docs/guides/edit-checks-and-handoff.md). `bin/ensemble` is on PATH with this plugin alone.
