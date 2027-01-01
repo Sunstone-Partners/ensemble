@@ -3,6 +3,7 @@
 ## 6.0.40
 
 - Regenerated output for the AC-UNMET review fixes (development 7.12.11).
+- Regenerated output for the fix-issue untrusted-input rule (development 7.12.10).
 
 ## 6.0.39
 
