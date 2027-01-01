@@ -251,9 +251,9 @@ function parseComments(progressMarkdown) {
  * finished here exactly as rig reads them. What checks that, and where: `tests/openrig-adapter.test.js` holds the rig's rule as a
  * recorded table (`RIG_BUCKETS`) and tests this function against it, in every run. Whether the recorded table is still what a
  * rig answers is checked against the installed rig's own `sliceStatusBucket` only in a run where `rig` is on PATH (the last
- * `describeReal` block there; it is skipped otherwise, and `ENSEMBLE_REQUIRE_REAL_RIG=1` makes a missing rig a failure, which no
- * workflow or `.ensemble/local-ci.yaml` step sets). Hosted CI does not install rig, so there the recorded table is all that checks
- * it; the local gate runs the real-rig check only on a machine that has rig. (The rig's table is the exact-word step; a word it lists is also caught by the
+ * `describeReal` block there; it is skipped otherwise, and `ENSEMBLE_REQUIRE_REAL_RIG=1` makes a missing rig a failure). The
+ * `openrig-conformance` workflow installs rig 0.8.5 and sets that variable, so drift fails there; the main hosted test jobs do not install
+ * rig, and the local gate runs the real-rig check only on a machine that has rig. (The rig's table is the exact-word step; a word it lists is also caught by the
  * substring rule except `promoted`, which is the one exact word kept here.) A slice whose `stage:` is one of the exits
  * `retired` or `superseded`, or that sits under `<mission>/closed/`, is closed too (`rig scope slice ls --state closed`).
  *

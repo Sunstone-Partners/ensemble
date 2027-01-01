@@ -89,18 +89,16 @@ describe('tracker.set-status: after it succeeds, show reports the status asked f
 });
 
 
-// The same contract against the installed rig's own files (a run where `rig` is on PATH; skipped, with a warning, otherwise: hosted CI
-// does not install rig, and no workflow or local-CI step sets ENSEMBLE_REQUIRE_REAL_RIG=1, which would make a missing rig fail here).
+// The same contract against the installed rig's own files (a run where `rig` is on PATH). A missing rig skips it, with a warning, unless
+// ENSEMBLE_REQUIRE_REAL_RIG=1, which makes a missing rig fail. The hosted workflow .github/workflows/openrig-conformance.yml installs rig 0.8.5
+// and sets that variable, so there drift from the real rig fails the gate. `CI` alone does not require rig:
+// the local gate sets CI=true and runs on machines that may have no rig.
 const { spawnSync } = require('child_process');
 const os = require('os');
 const rigPresent = spawnSync('rig', ['--version'], { encoding: 'utf8' }).status === 0;
 if (!rigPresent) console.warn('openrig postconditions real-rig suite SKIPPED: `rig` is not on PATH (set ENSEMBLE_REQUIRE_REAL_RIG=1 to fail instead)');
-// The suite must run wherever a `rig` can be installed: set ENSEMBLE_REQUIRE_REAL_RIG=1, or run under a CI that is not GitHub-hosted
-// (`CI` set, `GITHUB_ACTIONS` not: the local gate and other runners), and a missing rig fails here instead of skipping. Only the
-// GitHub-hosted runners, which do not install rig, may skip; there the recorded status table and help fixture are the check.
-const hostedRunner = Boolean(process.env.GITHUB_ACTIONS);
-const mustHaveRig = process.env.ENSEMBLE_REQUIRE_REAL_RIG === '1' || (Boolean(process.env.CI) && !hostedRunner);
-test('the real-rig set-status suite runs where it must (ENSEMBLE_REQUIRE_REAL_RIG=1, or a CI that is not GitHub-hosted)', () => {
+const mustHaveRig = process.env.ENSEMBLE_REQUIRE_REAL_RIG === '1';
+test('the real-rig set-status suite runs where ENSEMBLE_REQUIRE_REAL_RIG=1 says it must', () => {
   if (mustHaveRig) expect(rigPresent).toBe(true);
 });
 (rigPresent ? describe : describe.skip)('tracker.set-status against the installed rig: a frontmatter-held slice is refused, never reported as released', () => {

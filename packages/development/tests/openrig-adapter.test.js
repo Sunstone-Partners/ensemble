@@ -159,8 +159,8 @@ describe('openrig backend: tracker capabilities', () => {
 // @openrig/cli daemon/dist/domain/slices/slice-indexer.js, the code `GET /api/slices` and `rig scope slice ls` use). RIG_BUCKETS is
 // its answer for each word, recorded from that function. This file tests the adapter against the recorded table in every run. The
 // real-rig suite at the end of this file re-asks the installed rig for every word here and every combination of the fragments
-// below, but only in a run where `rig` is on PATH: it is skipped otherwise, hosted CI does not install rig, and
-// ENSEMBLE_REQUIRE_REAL_RIG=1 (which would make a missing rig fail) is set by no workflow or local-CI step.
+// below, but only in a run where `rig` is on PATH: it is skipped otherwise. The hosted openrig-conformance workflow installs rig 0.8.5 and sets
+// ENSEMBLE_REQUIRE_REAL_RIG=1 (.github/workflows/openrig-conformance.yml), so there a missing rig, or drift from it, fails.
 const RIG_BUCKETS = {
   done: 'done', shipped: 'done', promoted: 'done', closed: 'done', Closed: 'done', DONE: 'done', ' done ': 'done', ' promoted ': 'done',
   'closed-wontfix': 'closed', 'closed-deferred': 'closed', 'closed-superseded': 'closed', 'closed-stale': 'closed',
