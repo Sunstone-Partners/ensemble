@@ -145,6 +145,8 @@ output_paths:
   - packages/agent-core/node_modules
   - packages/pi/node_modules
   - packages/pi-extension/node_modules
+  # `npm run generate:skills` installs the skills mirror's own dependencies here, so every gate step sees them as untracked.
+  - packages/skills/ensemble/node_modules
   - packages/pi/dist
   - packages/agent-core/dist
   # beads_rust runtime state: a step that opens the tracker (br/bv) creates these local-only files (all listed in
