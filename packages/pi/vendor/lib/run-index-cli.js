@@ -29,6 +29,8 @@
  *   {op:"appendBeadRef", ref}               bead id or "pr:<url>"; skipped when already present
  *   {op:"setImplementationApprovedAt", value}   "now" | null
  *   {op:"setPrApprovedAt", value}               "now" | null
+ *   {op:"setPrdApprovedAt", value}              "now" | null
+ *   {op:"setTrdApprovedAt", value}              "now" | null
  */
 
 const store = require('./run-index/new-feature/run-index');
@@ -43,7 +45,7 @@ const cli = createCli({
   store,
   stages: STAGE_ORDER,
   create: { field: 'idea' },
-  extraOps: ['setImplementationApprovedAt'],
+  extraOps: ['setImplementationApprovedAt', 'setPrdApprovedAt', 'setTrdApprovedAt'],
   hasArtifactLookup: true,
   artifactFields: ['type', 'path', 'documentId', 'version', 'producingStage'],
   artifact: (op, root, at) => {

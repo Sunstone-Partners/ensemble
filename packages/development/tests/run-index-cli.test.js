@@ -60,7 +60,7 @@ const FLAVOURS = [
     nextStage: 'prd_refine',
     artifact: { type: 'prd', path: 'docs/PRD/PRD-1.md', documentId: 'PRD-1', version: '1.0.0', producingStage: 'prd_create' },
     badArtifactType: { type: 'spec', path: 'docs/PRD/PRD-1.md', documentId: 'PRD-1', version: '1.0.0', producingStage: 'prd_create' },
-    ops: ['setStage', 'setStageOutcome', 'appendArtifact', 'appendBeadRef', 'setPrApprovedAt', 'setImplementationApprovedAt'],
+    ops: ['setStage', 'setStageOutcome', 'appendArtifact', 'appendBeadRef', 'setPrApprovedAt', 'setImplementationApprovedAt', 'setPrdApprovedAt', 'setTrdApprovedAt'],
   },
 ];
 
@@ -160,6 +160,13 @@ describe.each(FLAVOURS)('$name', (f) => {
     rejected([42], 'object');
     if (f.badArtifactType) rejected([{ op: 'appendArtifact', ...f.badArtifactType }], 'type');
     if (f.name === 'issue-run-index-cli') rejected([{ op: 'setImplementationApprovedAt', value: 'now' }], 'unknown op');
+    if (f.name === 'issue-run-index-cli') rejected([{ op: 'setPrdApprovedAt', value: 'now' }], 'unknown op');
+    if (f.name === 'issue-run-index-cli') rejected([{ op: 'setTrdApprovedAt', value: 'now' }], 'unknown op');
+    if (f.name === 'run-index-cli') {
+      rejected([{ op: 'setPrdApprovedAt', value: '2020-01-01' }], 'value');
+      rejected([{ op: 'setTrdApprovedAt', value: 'yes' }], 'value');
+      rejected([{ op: 'setPrdApprovedAt' }], 'value');
+    }
   });
 
   test('the op vocabulary the CLI exports is the one this suite knows', () => {
@@ -289,5 +296,27 @@ describe('run-index-cli (new-feature extras)', () => {
       patch: [{ op: 'setImplementationApprovedAt', value: null }, { op: 'setStage', stage: 'implementation_approval' }],
     }).out.run;
     expect(reset).toMatchObject({ implementationApprovedAt: null, stage: 'implementation_approval' });
+  });
+
+  test('approvals: setPrdApprovedAt and setTrdApprovedAt are independent, stamped by the CLI, and reset with null', () => {
+    const root = scratch();
+    const { runId } = run('create', root, { idea: 'f' }).out.run;
+    const prd = run('mutate', root, { runId, expectedRevision: 0, patch: [{ op: 'setPrdApprovedAt', value: 'now' }, { op: 'setStage', stage: 'trd_create' }] }).out.run;
+    expect(Date.parse(prd.prdApprovedAt)).not.toBeNaN();
+    expect(prd.trdApprovedAt).toBeNull();
+    const trd = run('mutate', root, { runId, expectedRevision: 1, patch: [{ op: 'setTrdApprovedAt', value: 'now' }] }).out.run;
+    expect(trd.prdApprovedAt).toBe(prd.prdApprovedAt);
+    expect(Date.parse(trd.trdApprovedAt)).not.toBeNaN();
+    const reset = run('mutate', root, { runId, expectedRevision: 2, patch: [{ op: 'setPrdApprovedAt', value: null }] }).out.run;
+    expect(reset.prdApprovedAt).toBeNull();
+    expect(reset.trdApprovedAt).toBe(trd.trdApprovedAt);
+  });
+
+  test('an invalid approval value writes nothing', () => {
+    const root = scratch();
+    const { runId } = run('create', root, { idea: 'f' }).out.run;
+    const bad = run('mutate', root, { runId, expectedRevision: 0, patch: [{ op: 'setPrdApprovedAt', value: 'now' }, { op: 'setTrdApprovedAt', value: 'later' }] });
+    expect(bad.out.ok).toBe(false);
+    expect(run('load', root, { runId }).out.run).toMatchObject({ revision: 0, prdApprovedAt: null });
   });
 });
