@@ -38,6 +38,9 @@ function world(extraEnv = {}) {
     ENSEMBLE_OPENRIG_MISSION: 'trd-a',
     ...extraEnv,
   };
+  // The mission must exist before a slice can be created in it; `create` only makes one for an epic.
+  fs.mkdirSync(path.join(root, 'missions', 'trd-a', 'slices'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'missions', 'trd-a', 'mission.json'), JSON.stringify({ n: 0 }));
   const cli = (verb, flags = {}, over = {}) => {
     const argv = [SCRIPT, verb];
     for (const [k, v] of Object.entries(flags)) argv.push(`--${k}`, String(v));
@@ -51,13 +54,38 @@ function world(extraEnv = {}) {
     return { status: r.status, stdout: r.stdout, stderr: r.stderr.trim(), json };
   };
   const create = (title, over = {}) => {
+    // The mission a slice is created in must exist; `create` only makes one for an epic.
+    const mission = (over && over.ENSEMBLE_OPENRIG_MISSION) || 'trd-a';
+    fs.mkdirSync(path.join(root, 'missions', mission, 'slices'), { recursive: true });
+    const missionFile = path.join(root, 'missions', mission, 'mission.json');
+    // Each mission gets its own index, so ids are unique across missions the way the real rig's are.
+    if (!fs.existsSync(missionFile)) {
+      const n = fs.readdirSync(path.join(root, 'missions')).filter((m) => fs.existsSync(path.join(root, 'missions', m, 'mission.json'))).length;
+      fs.writeFileSync(missionFile, JSON.stringify({ n }));
+    }
     const r = cli('create', { title, description: `about ${title}` }, over);
     expect(r.status).toBe(0);
     return r.json.id;
   };
+  // The fake rig keeps its state as files under `<root>/missions/<mission>/slices/<NN-slug>/`, so a slice is
+  // located by reading the id out of each slice's SPEC.md frontmatter.
   const sliceDir = (id) => {
-    const state = JSON.parse(fs.readFileSync(path.join(root, 'state.json'), 'utf8'));
-    return state.slices.find((s) => s.id === id).path;
+    const missionsDir = path.join(root, 'missions');
+    if (!fs.existsSync(missionsDir)) throw new Error(`no slice with id ${id}`);
+    for (const mission of fs.readdirSync(missionsDir)) {
+      for (const place of ['slices', path.join('slices', 'closed')]) {
+        const base = path.join(missionsDir, mission, place);
+        if (!fs.existsSync(base)) continue;
+        for (const name of fs.readdirSync(base)) {
+          const dir = path.join(base, name);
+          if (!fs.existsSync(path.join(dir, 'SPEC.md'))) continue;
+          const fm = fs.readFileSync(path.join(dir, 'SPEC.md'), 'utf8').match(/^---\n([\s\S]*?)\n---/);
+          const m = fm && fm[1].match(/^id:\s*(.+)$/m);
+          if (m && m[1].trim() === id) return dir;
+        }
+      }
+    }
+    throw new Error(`no slice with id ${id}`);
   };
   const setSpec = (id, key, value) => {
     const file = path.join(sliceDir(id), 'SPEC.md');

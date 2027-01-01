@@ -43,6 +43,15 @@ health:
 
 detect: []
 
+# The adapter's own exit codes, from SKILL.md's table. 1 (anything else, including an error rig reported)
+# and 2 (a usage error) are left unnamed on purpose: they carry the adapter's own message and nothing extra.
+exitCodeNames:
+  "3": INVALID_ARG
+  "4": NOT_FOUND
+  "5": UNREADABLE
+  "6": LOCKED
+  "7": BAD_OUTPUT
+
 timeouts:
   short: 60000
   long: 120000
@@ -73,6 +82,7 @@ capabilities:
           default: []
         priority:
           path: "$.priority"
+          asString: true
           optional: true
         owner:
           path: "$.owner"
@@ -80,6 +90,7 @@ capabilities:
       statusMap:
         open: open
         in_progress: in_progress
+        blocked: in_progress
         closed: closed
     timeoutClass: short
 
@@ -102,7 +113,13 @@ capabilities:
           item:
             id: "$.id"
             title: "$.title"
-            status: "$.status"
+            status:
+              path: "$.status"
+              statusMap:
+                open: open
+                in_progress: in_progress
+                blocked: in_progress
+                closed: closed
             labels:
               path: "$.labels"
               default: []
@@ -349,6 +366,7 @@ capabilities:
             status: "$.status"
             priority:
               path: "$.priority"
+              asString: true
               optional: true
     timeoutClass: long
 

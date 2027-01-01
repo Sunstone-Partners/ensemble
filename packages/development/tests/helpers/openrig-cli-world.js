@@ -43,7 +43,15 @@ function cliWorld(extraEnv = {}) {
     ENSEMBLE_OPENRIG_MISSION: 'trd-a',
     ...extraEnv,
   };
+  // The world names a mission, so the world owns it: create it up front rather than letting the first verb that
+  // needs it discover it is missing (a `slice create` into a mission that does not exist fails).
   const backend = SCOPE.makeBackend({ ...env }, sharedExec(root));
+  const missionsDir = path.join(root, 'missions');
+  fs.mkdirSync(path.join(missionsDir, env.ENSEMBLE_OPENRIG_MISSION, 'slices'), { recursive: true });
+  fs.writeFileSync(
+    path.join(missionsDir, env.ENSEMBLE_OPENRIG_MISSION, 'mission.json'),
+    JSON.stringify({ n: 0 })
+  );
   const sliceDir = (id) => JSON.parse(fs.readFileSync(path.join(root, 'state.json'), 'utf8')).slices.find((s) => s.id === id).path;
   /** `node openrig-scope.js <verb> --flag value ...`: exit status, stdout, stderr and the parsed document. */
   const cli = (verb, flags = {}, over = {}) => {

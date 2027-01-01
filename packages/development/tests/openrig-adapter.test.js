@@ -245,7 +245,9 @@ describe('openrig backend: closed statuses (every word rig scope reads as finish
     expect(b.ready().items.map((i) => i.id)).toEqual([d]);
   });
 
-  test.each(['placeholder', 'draft', 'active', 'in-flight', 'blocked', 'complete', 'wontfix'])('status %s stays open', (word) => {
+  // SKILL.md's STATES table gives `blocked` (any word containing `block` or `park`) and `in-flight` their own
+  // buckets, so they are not in this list of words that stay open.
+  test.each(['placeholder', 'draft', 'active', 'complete', 'wontfix'])('status %s stays open', (word) => {
     const b = backend();
     const a = b.create('A').id;
     setSpecLine(b, a, 'status', word);
@@ -300,7 +302,8 @@ describe('openrig backend: a description round-trips exactly, and SPEC.md is nev
     b.labelMany(id, 'b,c');
     b.setStatus(id, 'in_progress');
     expect(fs.readFileSync(spec, 'utf8')).toBe(before);
-    expect(b.show(id)).toMatchObject({ title: 'Locked, renamed', description: 'second', priority: 1, owner: 'sam', type: 'bug', status: 'in_progress', labels: ['a', 'b', 'c'] });
+    // A `priority` number is kept as its string (SKILL.md), so it reads back as '1'.
+    expect(b.show(id)).toMatchObject({ title: 'Locked, renamed', description: 'second', priority: '1', owner: 'sam', type: 'bug', status: 'in_progress', labels: ['a', 'b', 'c'] });
     b.setStatus(id, 'open');
     expect(b.show(id).status).toBe('open');
   });
@@ -488,7 +491,7 @@ describe('openrig backend: a description round-trips exactly, and SPEC.md is nev
     expect(readEdgesOf(b, c)).toEqual([]);
     const d = b.create('D').id;
     b.update(d, JSON.stringify({ priority: 2, owner: 'sam', description: 'text' }));
-    expect(b.show(d)).toMatchObject({ priority: 2, owner: 'sam', description: 'text' });
+    expect(b.show(d)).toMatchObject({ priority: '2', owner: 'sam', description: 'text' }); // a priority number is kept as its string
     b.update(d, JSON.stringify({ priority: null, owner: '', description: '' }));
     expect(b.show(d)).toMatchObject({ priority: null, owner: null });
     expect(b.show(d).description).toBe('D'); // cleared back to the slice's own Intent section
@@ -837,7 +840,9 @@ describe('openrig backend: work-graph', () => {
       expect(beads.data.items.length).toBe(expected.length ? 1 : 0);
       for (const [o, bd] of [[ours[0], beads.data.items[0]]].filter(([x]) => x)) {
         expect(Object.keys(o).sort()).toEqual(Object.keys(bd).sort()); // the same normalized keys, priority included
-        expect(o.priority).toBe(bd.priority);
+        // The normalized work-item schema wants priority as a string; beads' adapter does not map it at all
+        // (br reports a JSON number and the mapping engine has no type-cast operator), so compare as strings.
+        expect(String(o.priority)).toBe(String(bd.priority));
         expect(o.status).toBe(bd.status);
       }
     }

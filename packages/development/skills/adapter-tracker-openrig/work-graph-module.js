@@ -45,11 +45,19 @@ const HANDLED = new Set(['work-graph.plan', 'work-graph.graph-health']);
  * dependency edges are unknown) is left out of the plan, so a slice that depends on it shows as dangling instead of
  * the unreadable one being scheduled as if it had no dependencies.
  */
+// Two kinds of slice leave the planned scope, for different reasons:
+//   - a closed slice is SATISFIED work: its edges are dropped, so a waiter is neither ordered behind it nor
+//     reported dangling;
+//   - a blocked slice is unavailable work: it leaves the array too, but the edge to it is KEPT, so the scan
+//     reports the waiter as dangling on the blocker rather than scheduling it behind unavailable work.
+const SATISFIED = new Set(['closed']);
+const UNAVAILABLE = new Set(['blocked']);
+
 function openItemsOnly(items) {
-  const closed = new Set(items.filter((i) => i.status === 'closed').map((i) => i.id));
+  const satisfied = new Set(items.filter((i) => SATISFIED.has(i.status)).map((i) => i.id));
   return items
-    .filter((i) => i.status !== 'closed' && !i.unreadable)
-    .map((i) => ({ ...i, dependencies: (i.dependencies || []).filter((d) => !closed.has(d.id)) }));
+    .filter((i) => !SATISFIED.has(i.status) && !UNAVAILABLE.has(i.status) && !i.unreadable)
+    .map((i) => ({ ...i, dependencies: (i.dependencies || []).filter((d) => !satisfied.has(d.id)) }));
 }
 
 function defaultFetchItems(ctx) {

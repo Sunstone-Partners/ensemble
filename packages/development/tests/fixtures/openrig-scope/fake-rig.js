@@ -13,7 +13,12 @@
 const fs = require('fs');
 const path = require('path');
 
-const [root, ...rest] = process.argv.slice(2);
+// The adapter invokes `rig scope ...` with no root positional; the real rig reads OPENRIG_WORK_ROOT
+// from the environment. Accept an explicit first positional too, so direct invocations still work.
+const positional = process.argv.slice(2);
+const explicitRoot = positional[0] && !positional[0].startsWith('--') && positional[0] !== 'scope' ? positional[0] : undefined;
+const root = explicitRoot || process.env.OPENRIG_WORK_ROOT;
+const rest = explicitRoot ? positional.slice(1) : positional;
 const args = rest.filter((a) => a !== '--json');
 const ok = (extra) => process.stdout.write(`${JSON.stringify({ ok: true, ...extra })}\n`);
 const bad = (message) => {
@@ -26,12 +31,25 @@ const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : unde
 const missionNames = () => (fs.existsSync(missionsDir) ? fs.readdirSync(missionsDir).sort() : []);
 const missionIndex = (name) => (JSON.parse(fs.readFileSync(path.join(missionsDir, name, 'mission.json'), 'utf8')).n);
 
+// A bare scalar is read the way YAML reads it: `null`/`~` are null, `true`/`false` are booleans, a numeric scalar is a
+// number, and `[]` is an empty list. A quoted scalar is JSON, so its type is exactly what was written.
+function readScalar(text) {
+  // A quoted scalar or a flow collection is JSON: its type is exactly what was written.
+  if (text.startsWith('"') || text.startsWith('[') || text.startsWith('{')) return JSON.parse(text);
+  if (text === '[]') return [];
+  if (text === 'null' || text === '~' || text === '') return null;
+  if (text === 'true') return true;
+  if (text === 'false') return false;
+  if (/^-?\d+(\.\d+)?$/.test(text)) return Number(text);
+  return text;
+}
+
 function readFrontmatter(dir) {
   const m = fs.readFileSync(path.join(dir, 'SPEC.md'), 'utf8').match(/^---\n([\s\S]*?)\n---/);
   const out = {};
   for (const line of m[1].split('\n')) {
     const kv = line.match(/^([\w-]+):\s*(.*)$/);
-    if (kv) out[kv[1]] = kv[2].startsWith('"') ? JSON.parse(kv[2]) : kv[2] === '[]' ? [] : kv[2];
+    if (kv) out[kv[1]] = readScalar(kv[2]);
   }
   return out;
 }

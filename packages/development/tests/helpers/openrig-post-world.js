@@ -15,6 +15,9 @@ const { EXIT_CODES: EXIT } = require(SCRIPT);
 function world() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'openrig-post-'));
   const env = { PATH: process.env.PATH, HOME: root, OPENRIG_WORK_ROOT: root, ENSEMBLE_OPENRIG_BIN: FAKE_RIG, ENSEMBLE_OPENRIG_MISSION: 'trd-a' };
+  // The mission must exist before a slice can be created in it; `create` only makes one for an epic.
+  fs.mkdirSync(path.join(root, 'missions', 'trd-a', 'slices'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'missions', 'trd-a', 'mission.json'), JSON.stringify({ n: 0 }));
   const cli = (verb, flags = {}) => {
     const argv = [SCRIPT, verb];
     for (const [k, v] of Object.entries(flags)) argv.push(`--${k}`, String(v));
@@ -27,9 +30,33 @@ function world() {
     }
     return { status: r.status, stderr: r.stderr.trim(), json };
   };
-  const stateFile = path.join(root, 'state.json');
-  const readState = () => JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-  const sliceDir = (id) => readState().slices.find((s) => s.id === id).path;
+  // The fake rig keeps its state as files under `<root>/missions/<mission>/slices/<NN-slug>/`, so a slice is
+  // located by reading the id out of each slice's SPEC.md frontmatter.
+  const missionsDir = path.join(root, 'missions');
+  const allSliceDirs = () => {
+    if (!fs.existsSync(missionsDir)) return [];
+    const out = [];
+    for (const mission of fs.readdirSync(missionsDir)) {
+      for (const place of ['slices', path.join('slices', 'closed')]) {
+        const base = path.join(missionsDir, mission, place);
+        if (!fs.existsSync(base)) continue;
+        for (const name of fs.readdirSync(base)) {
+          const dir = path.join(base, name);
+          if (!fs.existsSync(path.join(dir, 'SPEC.md'))) continue;
+          out.push({ mission, dir });
+        }
+      }
+    }
+    return out;
+  };
+  const sliceDir = (id) => {
+    for (const s of allSliceDirs()) {
+      const fm = fs.readFileSync(path.join(s.dir, 'SPEC.md'), 'utf8').match(/^---\n([\s\S]*?)\n---/);
+      const m = fm && fm[1].match(/^id:\s*(.+)$/m);
+      if (m && m[1].trim() === id) return s.dir;
+    }
+    throw new Error(`no slice with id ${id}`);
+  };
   const create = (title, extra = {}) => {
     const r = cli('create', { title, ...extra });
     expect(r.status).toBe(0);
@@ -44,13 +71,12 @@ function world() {
   };
   /** Move the slice under `<mission>/closed/`, where `rig scope slice ls --state closed` files a closed slice. */
   const moveToClosedFolder = (id) => {
-    const state = readState();
-    const s = state.slices.find((x) => x.id === id);
-    const target = path.join(root, 'missions', s.mission, 'closed', path.basename(s.path));
+    const from = sliceDir(id);
+    const mission = path.basename(path.dirname(path.dirname(from)));
+    // The fake rig files a closed slice under `<mission>/slices/closed/`.
+    const target = path.join(root, 'missions', mission, 'slices', 'closed', path.basename(from));
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.renameSync(s.path, target);
-    s.path = target;
-    fs.writeFileSync(stateFile, JSON.stringify(state));
+    fs.renameSync(from, target);
   };
   const show = (id) => cli('show', { id });
   const ids = (r) => r.json.items.map((i) => i.id);
