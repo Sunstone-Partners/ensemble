@@ -8,9 +8,8 @@
  * status` already uses, unchanged) in both shipped host adapters:
  *   - `adapter-host-github`: all three methods map to `gh pr merge`'s own three real,
  *     documented, mutually-exclusive flags (`--squash`/`--merge`/`--rebase`).
- *   - `adapter-host-azure-devops`: `az repos pr update` has NO merge-strategy flag at all
- *     (confirmed against its own `fixtures/az-repos-pr-help.txt`), so only `squash` is
- *     declared; `method: merge`/`method: rebase` fail closed with `NOT_ALLOWED`.
+ *   - `adapter-host-azure-devops`: `az repos pr update` has one strategy flag, `--squash`, so
+ *     `squash` and `merge` are declared; `method: rebase` fails closed with `NOT_ALLOWED`.
  *
  * Every "production" test here spawns the REAL, un-copied `packages/development/lib/
  * toolchain-cli.js` against real, stub `gh`/`az` binaries that log every argv they receive
@@ -243,7 +242,15 @@ describe('production: host.change-request-merge method variants against the REAL
     ]);
   });
 
-  test.each(['merge', 'rebase'])(
+  test('method=merge adds --squash false (issue #787)', () => {
+    const { projectRoot, binDir, env } = setup();
+    const { merge } = preflightAndMerge(TOOLCHAIN_CLI, projectRoot, env, ['--arg', 'id=42', '--arg', 'method=merge']);
+    expect(merge.status).toBe(0);
+    const call = updateCall(readCallsLog(path.join(binDir, 'calls-az.log')));
+    expect(call.slice(3, 9)).toEqual(['--id', '42', '--status', 'completed', '--squash', 'false']);
+  });
+
+  test.each(['rebase'])(
     'method=%s fails closed with NOT_ALLOWED (az repos pr update has no such flag) and never spawns the update call',
     (method) => {
       const { projectRoot, binDir, env } = setup();

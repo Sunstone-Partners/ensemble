@@ -36,7 +36,7 @@
     },
     "adapters": {
       "type": "object",
-      "description": "Per-adapter overrides keyed by adapter id (e.g. `adapters: { jira: { statusMap: {...}, statusNames: {...} } }`). Lets a repository extend an adapter's status vocabulary without duplicating the adapter.",
+      "description": "Per-adapter overrides keyed by adapter id (e.g. `adapters: { jira: { statusMap: {...}, statusNames: {...} } }`). Lets a repository extend an adapter's status vocabulary, or set a host adapter's merge method, without duplicating the adapter.",
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
@@ -55,6 +55,11 @@
               "in_progress": { "type": "string", "minLength": 1, "pattern": "^[^-]" },
               "closed": { "type": "string", "minLength": 1, "pattern": "^[^-]" }
             }
+          },
+          "mergeMethod": {
+            "type": "string",
+            "enum": ["squash", "merge", "rebase"],
+            "description": "The method host.change-request-merge uses when the caller passes none. A host adapter that does not declare it refuses the merge (NOT_ALLOWED)."
           }
         }
       }

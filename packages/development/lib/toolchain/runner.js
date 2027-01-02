@@ -343,6 +343,7 @@ const { mapOutput } = require('./mapping');
 const { resolveAdapterOverrides } = require('./config');
 const { resolveLaunch } = require('./launch');
 const { applyStatusOverrides } = require('./status-overrides');
+const { applyMergeMethod } = require('./merge-method');
 const { redactSecrets } = require('../complexity-analyzer');
 
 // A placeholder is `{name}` where `name` is a bare identifier-like token (no whitespace). A
@@ -1361,21 +1362,20 @@ function nonZeroExitEnvelope(adapter, adapterId, capability, exitCode, rawDetail
 }
 
 /**
- * Resolve the project-level per-adapter status overrides (`.ensemble/toolchain.yaml`
- * `adapters: { <adapterId>: { statusMap, statusNames } }`) for one capability call.
+ * Resolve the project-level per-adapter overrides (`.ensemble/toolchain.yaml`
+ * `adapters: { <adapterId>: { statusMap, statusNames, mergeMethod } }`) for one capability call.
  *
  * The overrides are read ONLY when the caller supplied a project root or an already-read project
  * config (`opts.projectRoot` / `opts.projectConfig`): a caller that does not know its project
- * keeps exactly the adapter's own vocabulary, byte for byte. A malformed override block fails
- * the call with `CONFIG_INVALID` rather than silently falling back to the default vocabulary.
+ * keeps exactly the adapter's own behavior, byte for byte. A malformed override block fails
+ * the call with `CONFIG_INVALID` rather than silently falling back to the adapter's defaults.
  *
  * @param {string} adapterId the adapter id (e.g. `jira`)
- * @param {object} adapter the parsed adapter manifest
  * @param {{projectRoot?: string, projectConfig?: object|null}} [opts]
- * @returns {{overrides: {statusMap: Record<string,string>, statusNames: Record<string,string>}} |
+ * @returns {{overrides: {statusMap: Record<string,string>, statusNames: Record<string,string>, mergeMethod?: string}} |
  *   {envelope: {ok:false, error:{code:'CONFIG_INVALID', message:string}}}}
  */
-function resolveStatusOverrides(adapterId, adapter, opts = {}) {
+function resolveOverrides(adapterId, opts = {}) {
   if (opts.projectRoot === undefined && opts.projectConfig === undefined) {
     return { overrides: { statusMap: {}, statusNames: {} } };
   }
@@ -1387,7 +1387,8 @@ function resolveStatusOverrides(adapterId, adapter, opts = {}) {
     return {
       overrides: {
         statusMap: overrides.statusMap || {},
-        statusNames: overrides.statusNames || {}
+        statusNames: overrides.statusNames || {},
+        mergeMethod: overrides.mergeMethod
       }
     };
   } catch (error) {
@@ -1518,10 +1519,12 @@ async function runCapabilityRaw(adapter, capability, args = {}, opts = {}) {
   if (lookup.envelope) return lookup.envelope;
   const cap = lookup.cap;
 
-  const built = buildCapabilityArgv(cap, args);
-  if (built.envelope) return built.envelope;
-  const overrideState = resolveStatusOverrides(adapterId, adapter, opts);
+  const overrideState = resolveOverrides(adapterId, opts);
   if (overrideState.envelope) return overrideState.envelope;
+  const merge = applyMergeMethod({ adapterId, capability, cap, args, mergeMethod: overrideState.overrides.mergeMethod });
+  if (merge.envelope) return merge.envelope;
+  const built = buildCapabilityArgv(cap, merge.args);
+  if (built.envelope) return built.envelope;
   const applied = applyStatusOverrides({
     adapter,
     cap,
@@ -1796,10 +1799,12 @@ function runCapabilitySyncRaw(adapter, capability, args = {}, opts = {}) {
   if (lookup.envelope) return lookup.envelope;
   const cap = lookup.cap;
 
-  const built = buildCapabilityArgv(cap, args);
-  if (built.envelope) return built.envelope;
-  const overrideState = resolveStatusOverrides(adapterId, adapter, opts);
+  const overrideState = resolveOverrides(adapterId, opts);
   if (overrideState.envelope) return overrideState.envelope;
+  const merge = applyMergeMethod({ adapterId, capability, cap, args, mergeMethod: overrideState.overrides.mergeMethod });
+  if (merge.envelope) return merge.envelope;
+  const built = buildCapabilityArgv(cap, merge.args);
+  if (built.envelope) return built.envelope;
   const applied = applyStatusOverrides({
     adapter,
     cap,

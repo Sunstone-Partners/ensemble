@@ -119,13 +119,12 @@ capabilities:
   # `baseBranch` (another `mapping.js` generalization from this same bead -- `az --query`
   # (JMESPath) has no substring/prefix-removal function and the base dotted-path grammar has no
   # string-transform operator, so this could not be done in the `run[]` template or the old
-  # engine). Never executed live (side-effecting: would open a real pull request against a real
-  # Azure DevOps project, and no reachable project exists in this environment).
+  # engine).
   #
   # `url` is the page a person opens, not the REST address (issue #779). `az` returns the REST
   # address in `url` and, on some commands only, the repository's web address in
   # `repository.webUrl`: `pr show` has it, `pr list` does not (both confirmed against a live
-  # repository), and `pr create` is unconfirmed. The `--query` therefore builds
+  # repository), and `pr create` has it. The `--query` therefore builds
   # `<webUrl>/pullrequest/<id>` when `webUrl` is there and falls back to `url` when it is not.
   # The `&&` guard matters: `join()` on a missing `webUrl` is a JMESPath error, and on `create`
   # that error would come after the pull request had been opened. `create`, `view` and `list`
@@ -321,15 +320,15 @@ capabilities:
                 "-5": waiting-for-author
                 "-10": rejected
 
-  # az repos pr update --id <id> --status completed [--squash true] --query "[...]" --output json.
+  # az repos pr update --id <id> --status completed [--squash true|false] --query "[...]" --output json.
   #
   # `method` (`host.yaml`'s optional input) selects the merge strategy. `az repos pr update` has
   # one strategy flag, `--squash {false,true}` (`fixtures/az-repos-pr-update-help.captured.txt`,
-  # captured from the real CLI), so `variants.method` declares `squash` only, and it passes
+  # captured from the real CLI), so `variants.method` declares `squash`, which passes
   # `--squash true` (issue #776: it used to be identical to the base command, which completed
-  # with a merge commit). An omitted `method` passes no strategy flag, so the pull request's own
-  # completion options and the repository's policy decide, as before. `method: merge` and
-  # `method: rebase` are refused with `NOT_ALLOWED` by `runner.js#selectTemplate`, never passed
+  # with a merge commit), and `merge`, which passes `--squash false` (issue #787). With no
+  # `method` and no configured `mergeMethod` no strategy flag is passed, so the pull request's own
+  # completion options and the repository's policy decide, as before. `method: rebase` is refused with `NOT_ALLOWED` by `runner.js#selectTemplate`, never passed
   # through.
   #
   # `--status completed` is a fixed literal, never a caller-supplied value.
@@ -339,8 +338,8 @@ capabilities:
   # later. For THIS capability `active` therefore maps to `merging`, not `open`: the request was
   # accepted and the outcome is not known yet. A caller that needs the outcome reads
   # `host.change-request-view` until it reports `merged`, and treats a pull request that is
-  # still `open` after a short wait, or `closed` (abandoned), as not merged. What the CLI returns when a pull request
-  # cannot complete (a conflict, an unmet policy) has not been observed; see SKILL.md "Known
+  # still `open` after a short wait, or `closed` (abandoned), as not merged. A pull request with a
+  # conflict was seen to exit 0, report `active` and stay `open`; an unmet policy has not been observed; see SKILL.md "Known
   # limits".
   host.change-request-merge:
     run:
@@ -369,6 +368,21 @@ capabilities:
           - completed
           - "--squash"
           - "true"
+          - "--query"
+          - "[to_string(pullRequestId), status]"
+          - "--output"
+          - json
+        merge:
+          - az
+          - repos
+          - pr
+          - update
+          - "--id"
+          - "${id}"
+          - "--status"
+          - completed
+          - "--squash"
+          - "false"
           - "--query"
           - "[to_string(pullRequestId), status]"
           - "--output"
