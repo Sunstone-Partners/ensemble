@@ -19,7 +19,7 @@ ensemble plugin sync --ack --json    # record the checkout's commit as synced (a
 ensemble plugin sync --branch main --remote upstream
 ```
 
-On Pi, `/ensemble-plugin-sync` (add `check` to only look) runs the same command in the repository and prints the reloads and restarts the other runtimes need. It exists wherever the checkout has the verb, and it sends nothing to any session.
+On Pi, `/ensemble-plugin-sync` (add `check` to only look) runs the same command in the repository and prints the reloads and restarts the other runtimes need. It exists wherever the checkout has the verb, and it sends nothing to any session. It holds the sync's record until the result has been shown, then acknowledges it, so a missed message is repeated by the next run.
 
 ## What it does and refuses
 

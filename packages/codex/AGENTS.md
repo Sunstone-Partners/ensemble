@@ -1,6 +1,6 @@
 # Ensemble for Codex
 
-Use this bundle to bring Ensemble into Codex CLI. It provides 24 custom agents, 43 command skills, and 50 framework/testing skills.
+Use this bundle to bring Ensemble into Codex CLI. It provides 24 custom agents, 43 command skills, and 51 framework/testing skills.
 
 ## What Codex Should Know
 

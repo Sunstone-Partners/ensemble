@@ -275,7 +275,27 @@ function checkPrState(branch, opts = {}) {
   }
 
   const items = (envelope.data && Array.isArray(envelope.data.items)) ? envelope.data.items : [];
-  const pr = items.find((item) => item && item.headBranch === branch);
+  // `host.change-request-list` reports each item's own `headRepository` (`owner/name`), so a
+  // fork's same-named branch is distinguishable from ours: keep an item only when it declares no
+  // such field, or when it names THIS repository. A backend that declares none leaves it absent,
+  // and absent means keep (issue #777 contract).
+  const slug = (() => {
+    // Default from this module's own origin probe so callers need not pass anything; an
+    // explicit `opts.remoteUrl` still wins.
+    const url = typeof opts.remoteUrl === 'string' && opts.remoteUrl.trim() !== ''
+      ? opts.remoteUrl
+      : (detectRepoHost({ gitExec: opts.gitExec }).remoteUrl);
+    if (typeof url !== 'string' || url.trim() === '') return null;
+    const m = /(?:github\.com[/:]|^)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(url.trim());
+    return m ? `${m[1]}/${m[2]}` : null;
+  })();
+  const isOurs = (item) => {
+    const repo = item.headRepository;
+    if (repo === undefined || repo === null || repo === '') return true;
+    if (slug === null) return true; // could not resolve origin: do not guess
+    return String(repo).toLowerCase() === slug.toLowerCase();
+  };
+  const pr = items.find((item) => item && isOurs(item) && item.headBranch === branch);
 
   if (!pr) {
     return { hasOpenPr: false, state: null, url: null, number: null, baseBranch: null };

@@ -1,6 +1,6 @@
 {
   "name": "@sunstone-partners/ensemble-product",
-  "version": "7.2.1",
+  "version": "7.2.2",
   "description": "Product management agents and workflows (PRD creation, analysis)",
   "main": "lib/index.js",
   "scripts": {
@@ -25,6 +25,12 @@
     "jest": "^30.5.2"
   },
   "peerDependencies": {
-    "@sunstone-partners/ensemble-core": "^6.0.0"
+    "@sunstone-partners/ensemble-core": "^6.0.0",
+    "@sunstone-partners/ensemble-development": "^7.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@sunstone-partners/ensemble-development": {
+      "optional": true
+    }
   }
 }

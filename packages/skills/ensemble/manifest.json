@@ -41,6 +41,7 @@
     "adapter-test-runner-default": "skills/adapter-test-runner-default/SKILL.md",
     "adapter-tracker-beads": "skills/adapter-tracker-beads/SKILL.md",
     "adapter-tracker-kata": "skills/adapter-tracker-kata/SKILL.md",
+    "adapter-tracker-openrig": "skills/adapter-tracker-openrig/SKILL.md",
     "completion-verification": "skills/completion-verification/SKILL.md",
     "docs-config-discovery": "skills/docs-config-discovery/SKILL.md",
     "ensemble-analyze-complexity": "skills/ensemble-analyze-complexity/SKILL.md",
@@ -312,6 +313,9 @@
     ],
     "style.css": [
       "packages/core/lib/refinement-review/ui/style.css"
+    ],
+    "ac-unmet.js": [
+      "packages/development/lib/ac-unmet.js"
     ],
     "acceptance.js": [
       "packages/development/lib/acceptance.js",
@@ -621,6 +625,9 @@
     "handoff-restore.js": [
       "packages/development/lib/handoff-restore.js"
     ],
+    "interaction-cli.js": [
+      "packages/development/lib/interaction-cli.js"
+    ],
     "issue-run-index-cli.js": [
       "packages/development/lib/issue-run-index-cli.js"
     ],
@@ -674,6 +681,9 @@
     ],
     "local-ci-timing.js": [
       "packages/development/lib/local-ci-timing.js"
+    ],
+    "local-ci-windows.js": [
+      "packages/development/lib/local-ci-windows.js"
     ],
     "old-guards.js": [
       "packages/development/lib/old-guards.js"
@@ -1297,6 +1307,10 @@
       "optional": []
     },
     "adapter-tracker-kata": {
+      "required": [],
+      "optional": []
+    },
+    "adapter-tracker-openrig": {
       "required": [],
       "optional": []
     },

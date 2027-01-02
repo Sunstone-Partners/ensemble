@@ -1,0 +1,30 @@
+Usage: rig scope mission create [options] <name>
+
+Create a new mission with SPEC.md and mission.yaml (mints a stable dot-ID into
+frontmatter)
+
+Arguments:
+  name                      Mission folder name (e.g., release-0.4.0,
+                            backlog-foo)
+
+Options:
+  --template <kind>         Template: placeholder | release (auto when name
+                            matches release-X.Y.Z) (default: "")
+  --id <dot-id>             Explicit dot-ID. Overrides name-pattern inference.
+  --title <text>            Display title (defaults to titlecased name)
+  --intent <text>           Authored intent stored in SPEC.md frontmatter
+                            (defaults to title)
+  --depends-on <dot-id...>  Advisory build-order dependencies on sibling mission
+                            dot-IDs
+  --parent <dot-id>         Mission or slice this mission breaks down
+  --no-notes                Skip NOTES.md scaffolding
+  --no-mission-notes        Deprecated alias for --no-notes
+  --json                    Machine-readable output
+  -h, --help                display help for command
+
+Workspace: the parent option --workspace selects the missions root this command reads.
+  rig scope --workspace <project root> mission create ...
+A project root uses its project.yaml missions.root, else its missions/ folder; a
+folder named missions is used as is. Use it for a catalog project, for example
+$(rig config get workspace.projects_root)/<project>. Without --workspace,
+OPENRIG_WORK_ROOT applies, then the configured workspace.slices_root.

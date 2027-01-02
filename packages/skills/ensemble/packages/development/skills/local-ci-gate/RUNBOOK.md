@@ -278,6 +278,12 @@ refused only when the wait runs out).
 
 ### Known gaps
 
+- On Windows the steps run in Git Bash, which must be installed with git. A process a step left running is found through its
+  parent or the run's marker, so one that scrubs its environment after its parent exited is missed.
+  If Windows cannot list its processes, none is found and the run does not say so. The package manager itself runs on the installed
+  Node; the scripts it starts run on the required version.
+- On Windows a step can still reach the maintainer's credential store (Credential Manager, or files under the real profile) by
+  absolute path: the scratch profile and the refusing GitHub CLI stub only hide what a step finds by the usual variables and PATH.
 - A dead holder whose pid was reused by an unrelated live process stays "held" until the wait runs out.
 - A gate killed with SIGKILL leaves the CI step it was running alive: the runner starts every step in its own process
   group, so killing the gate's group does not reach it, and the lock sees only the dead pid. The next run can start while

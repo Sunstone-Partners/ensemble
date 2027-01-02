@@ -52,7 +52,7 @@ capabilities:
 
   interaction.list-open:
     description: >-
-      List questions currently awaiting an operator decision, in the order the queue returns them. `filter` is
+      List questions currently awaiting an operator decision, across every rig (up to 1000 rows), in the order the queue returns them. `filter` is
       the queue state(s) to list, comma-separated; pass `pending` for the open ones.
       Lets a person see every open decision in one place instead of reading each document
       for markers.

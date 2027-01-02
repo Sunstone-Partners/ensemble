@@ -192,6 +192,8 @@ async function dispatchWorkGraphCapability(resolved, capability, args, opts = {}
   return run(manifest, capability, args, {
     source: opts.source,
     timeouts: opts.timeouts,
+    // An argv capability may name `${ADAPTER_DIR}` (the openrig adapter's `work-graph.ready` runs its own helper).
+    adapterDir: resolved.dir,
     projectRoot: opts.cwd,
     execFileOptions: { cwd: opts.cwd }
   });

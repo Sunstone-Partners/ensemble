@@ -1069,7 +1069,9 @@ const ADAPTER_DIR_TOKEN = '${ADAPTER_DIR}';
  * @param {string|undefined} adapterDir
  * @returns {{adapter: object} | {envelope: {ok:false, error:{code:string, message:string}}}}
  */
-function expandAdapterDir(adapter, adapterDir) {
+function expandAdapterDir(adapter, explicitDir) {
+  // A manifest from `loadAdapter` remembers where it came from; an explicit `adapterDir` still wins.
+  const adapterDir = explicitDir || (adapter && adapter[Symbol.for('ensemble.toolchain.adapterDir')]);
   if (!adapter || !JSON.stringify(adapter).includes(ADAPTER_DIR_TOKEN)) return { adapter };
   if (typeof adapterDir !== 'string' || adapterDir.length === 0) {
     const adapterId = adapter.adapter || '(unknown adapter)';

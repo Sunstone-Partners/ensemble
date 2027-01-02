@@ -45,7 +45,7 @@ export function describeSyncResult(result: { code: number; stdout: string; stder
 
 /**
  * Registers `/ensemble-plugin-sync [check]`, which runs `ensemble plugin sync --json` (with `--check`
- * when asked) in the repository and reports the result. It sends no reload to any session: Pi does
+ * when asked, else `--hold` followed by `--ack` once the result has been shown) in the repository and reports the result. It sends no reload to any session: Pi does
  * not load Claude Code plugins, so the command is how a person on Pi keeps a shared checkout current
  * and learns what the other runtimes need.
  *
@@ -60,16 +60,25 @@ export function registerPluginSyncCommand(pi: ExtensionAPI, repoRoot: string, ru
       "check".startsWith(prefix.trim().toLowerCase()) ? [{ value: "check", label: "check", description: "Report only: move nothing, record nothing" }] : [],
     handler: async (args: string, ctx: ExtensionCommandContext) => {
       const check = args.trim().toLowerCase().split(/\s+/).includes("check");
-      const { message, level } = describeSyncResult(await run(["plugin", "sync", "--json", ...(check ? ["--check"] : [])], repoRoot));
+      // Without --check the sync moves the checkout; --hold keeps it from recording the new commit
+      // until the person has been shown the result, so a missed message is repeated by the next run.
+      const result = await run(["plugin", "sync", "--json", ...(check ? ["--check"] : ["--hold"])], repoRoot);
+      const { message, level } = describeSyncResult(result);
+      let shown = false;
       try {
         if (ctx.hasUI) {
           ctx.ui.notify(message, level);
-          return;
+          shown = true;
         }
       } catch {
         // The host's UI failed; the message still reaches the person, on stderr.
       }
-      process.stderr.write(`${message}\n`);
+      if (!shown) process.stderr.write(`${message}\n`);
+      if (!check && result.code === 0) {
+        const ack = await run(["plugin", "sync", "--json", "--ack"], repoRoot);
+        // The result is already shown; a failed record only means the next run repeats it, but say so.
+        if (ack.code !== 0) process.stderr.write(`ensemble plugin sync could not record the sync; the next run will repeat this report. ${(ack.stderr || ack.stdout).trim()}\n`);
+      }
     },
   });
 }
