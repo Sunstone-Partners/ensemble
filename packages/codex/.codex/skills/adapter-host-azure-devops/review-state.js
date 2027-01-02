@@ -131,4 +131,4 @@ if (require.main === module) {
   );
 }
 
-module.exports = { reviewState, read, azCommand };
+module.exports = { reviewState, read, az, azCommand };

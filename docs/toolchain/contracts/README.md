@@ -10,7 +10,7 @@ Each tool category has a versioned capability contract. Commands and agents call
 | [container-deploy](container-deploy.md) | `1.0` | 2 | 1 | 1 |
 | [docs-site](docs-site.md) | `1.0` | 7 | 2 | 5 |
 | [e2e-quality](e2e-quality.md) | `1.0` | 3 | 1 | 2 |
-| [host](host.md) | `1.0` | 9 | 6 | 3 |
+| [host](host.md) | `1.0` | 12 | 6 | 6 |
 | [iac](iac.md) | `1.0` | 3 | 1 | 2 |
 | [interaction](interaction.md) | `1.0` | 3 | 1 | 2 |
 | [lint](lint.md) | `1.0` | 1 | 1 | 0 |

@@ -47,9 +47,9 @@ describe('the host contract', () => {
     expect(list.description).toMatch(/ANY state whose head is that branch/);
   });
 
-  test('the contract version and the capability set are unchanged', () => {
+  test('the contract version is unchanged and the capability set is the known one', () => {
     expect(HOST.version).toBe('1.0');
-    expect(Object.keys(HOST.capabilities)).toHaveLength(9);
+    expect(Object.keys(HOST.capabilities)).toHaveLength(12);
   });
 });
 
