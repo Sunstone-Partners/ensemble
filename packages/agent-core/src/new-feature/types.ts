@@ -74,8 +74,8 @@ export interface RunRecord {
    * loader does not default them); the skill's stage resolution skips the
    * gate staleness check for a record without the field.
    */
-  prdApprovedAt: string | null;
-  trdApprovedAt: string | null;
+  prdApprovedAt?: string | null;
+  trdApprovedAt?: string | null;
   implementationApprovedAt: string | null;
   prApprovedAt: string | null;
   revision: number;

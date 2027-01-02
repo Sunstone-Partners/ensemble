@@ -3,7 +3,7 @@ document_id: TRD-2027-75b40e71
 label: trd-feature-approval-gates
 kind: trd
 prd_reference: docs/PRD/PRD-2027-75b40e71-new-feature-approval-gates.md
-version: 1.0.2
+version: 1.0.3
 status: Draft
 date: 2027-01-01
 test_approach: standard
@@ -30,7 +30,7 @@ Based on PRD: docs/PRD/PRD-2027-75b40e71-new-feature-approval-gates.md
 - **Change request** is `[setPrdApprovedAt null, setStage prd_refine, setStageOutcome approval_wait detail "changes requested: <reason>"]` (TRD equivalent for `trd_refine`). The reason becomes the input of the re-run refinement; an empty reason is rejected before any write.
 - **Abandon** uses the existing `abandon` subcommand with a reason naming the gate stage; nothing new is needed and the lock is released by the store.
 - **Foreman mode** grants the gate itself in one mutate call (`setPrdApprovedAt now`, `setStage trd_create`, `setStageOutcome approval_wait` with a detail that says it was granted by Foreman policy with no human present and names `FOREMAN_SOURCE`), the same pattern as `implementation_approval`. Non-Foreman runs never self-grant; `CI` and `ENSEMBLE_NON_INTERACTIVE` do not imply Foreman.
-- **Legacy runs:** run files written before this change have neither new field. The reader does not require them, the ops treat a missing value as `null`, and gate checks only happen when a run is at a gate stage, so a legacy run parked at any existing stage continues exactly as before.
+- **Legacy runs:** run files written before this change have neither new field. The reader does not require them, the ops treat a missing value as `null`, and gate checks only happen when a run is at a gate stage, so a legacy run parked at an attempted stage continues as before. A legacy run that finished `prd_refine` or `trd_refine` with outcome `success` reads as "run the stage after this one" and so reaches the new gate, which is intended: its approval field is absent and the operator is asked. A run at `trd_create` or `beads_plan` whose approval field is present and `null` skipped its gate, so stage resolution sends it back to that gate.
 
 **Alternatives rejected:**
 
@@ -94,6 +94,7 @@ at a gate (stage = *_approval, outcome = approval_wait):
   - Validates PRD ACs: AC-003-1, AC-003-2
   - Test AC:
     - [ ] Scenario: order is fixed -- Given `STAGE_ORDER`, When read, Then it equals the twelve-stage list with `prd_approval` after `prd_refine` and `trd_approval` after `trd_refine`
+    - [ ] Scenario: a legacy run that finished refinement reaches the gate -- Given a run file without the new fields at `prd_refine` with outcome `success`, When stage resolution reads it, Then the eligible stage is `prd_approval`
     - [ ] Scenario: legacy run loads -- Given a run file without the new fields parked at `trd_create`, When loaded and mutated, Then it loads, keeps `trd_create`, and continues without being sent back to a gate
 
 - [ ] **TRD-002** Add the approval patch ops to the run-index CLI (`packages/development/lib/run-index-cli.js`, `run-index-cli-core.js`) [satisfies REQ-004] [satisfies REQ-008] [Depends: TRD-001] (2h)
@@ -119,6 +120,7 @@ at a gate (stage = *_approval, outcome = approval_wait):
     - [ ] Given phase 2, when `prd_approval` or `trd_approval` is the eligible stage, then dispatch goes to the PRD or TRD Approval Checkpoint, and the staleness check clears an approval older than the latest refine artifact of that document and shows the gate again
     - [ ] Given phase 3, when any stage advances (including `prd_create` to `prd_refine` and `trd_create` to `trd_refine`, and a refine stage to its gate), then the patch ends with `setStageOutcome approval_wait` so the stage just entered is the eligible stage and is not skipped; approval patches end the same way for the next stage
     - [ ] Given phase 2, when `trd_create` or `beads_plan` (or `prd_approval` or `trd_approval`) is the eligible stage and the matching approval field is a timestamp, then the staleness check runs and clears an approval older than the latest refine artifact; a record without the field is not checked
+    - [ ] Given phase 2, when `trd_create` (or `beads_plan`) is the eligible stage and the matching approval field is present but `null`, then the gate was skipped and the same patch as the staleness check returns the run to the gate; a record without the field is not checked
     - [ ] Given a gate, when it presents, then it names the document (path, document id, version) via AskUserQuestion with the three choices approve, request changes, abandon; a bare resume repeats the same gate and changes nothing
     - [ ] Given request changes, when the reason is empty, then nothing is written; otherwise the patch clears the approval and re-enters the matching refine stage with the reason as its input, leaving earlier stages' artifacts untouched
     - [ ] Given abandon, when chosen, then the existing abandon is called with a reason naming the gate stage
@@ -132,6 +134,7 @@ at a gate (stage = *_approval, outcome = approval_wait):
     - [ ] Scenario: gate unreachable before refinement -- Given phase 2, When read, Then `prd_approval` is only eligible from a run whose `prd_refine` is complete
     - [ ] Scenario: every advance enters its stage -- Given phase 3, When any advance patch is read, Then it ends with `setStageOutcome approval_wait` for the stage entered, so `prd_create` is followed by `prd_refine` and not by a gate
     - [ ] Scenario: staleness check is reachable -- Given phase 2, When `trd_create` is the eligible stage and `prdApprovedAt` is older than the latest `prd_refine` artifact, Then the approval is cleared and the PRD gate is shown again
+    - [ ] Scenario: a skipped gate is denied -- Given phase 2, When `trd_create` is the eligible stage and `prdApprovedAt` is present but `null`, Then the run returns to the PRD gate; a record without the field is left alone
     - [ ] Scenario: TRD gate follows refinement -- Given phase 3, When read, Then a successful `trd_refine` advances to `trd_approval` and `beads_plan` is not dispatched
     - [ ] Scenario: gate names the TRD and the approved PRD -- Given the TRD Approval Checkpoint, When read, Then it presents the TRD reference beside the approved PRD
     - [ ] Scenario: TRD gate follows the PRD gate -- Given the stage order, When read, Then `trd_approval` is reached only through `prd_approval` and `trd_create`, and a legacy run whose record lacks `prdApprovedAt` continues unchanged
@@ -280,3 +283,4 @@ Constitution Gate: running -> PASSED (`docs/standards/constitution.md`, Non-Nego
 | 2027-01-01 | 1.0.0 | Initial TRD |
 | 2027-01-01 | 1.0.1 | Refinement (`--foreman`, auto-applied 2 findings): the skill's patch-op list and `run-index-cli.test.js` op list are pinned against the CLI, added to TRD-003/TRD-003-TEST/TRD-005; TRD-006 (regeneration) now runs after TRD-002 and TRD-007. Tasks 14 -> 14 (0%), estimate 29h unchanged. Design readiness 4.3 -> 4.3 (unchanged) |
 | 2027-01-01 | 1.0.2 | Review round 1 of PR #852 (`--foreman`): TRD-003 now requires every advance patch to end with `approval_wait` and the gate staleness check to run from `trd_create`/`beads_plan`; scenarios added; risk register and TRD-005-TEST wording aligned. Tasks 14 -> 14, estimate 29h unchanged |
+| 2027-01-02 | 1.0.3 | Review round 9 of PR #852 (`--foreman`): the legacy-run claim now says a legacy run that finished a refine stage reaches the new gate; stage resolution returns a run at `trd_create`/`beads_plan` whose approval field is present and `null` to its gate; scenarios added |

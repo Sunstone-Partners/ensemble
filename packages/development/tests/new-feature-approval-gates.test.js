@@ -126,9 +126,9 @@ describe('resume and staleness (REQ-007, REQ-008)', () => {
 
   test('resume after approval proceeds to the next stage without asking again', () => {
     // The approve patch leaves stage = next stage with approval_wait, so the parked-stage rule
-    // runs that stage; the gate is not re-presented because the run is no longer at it.
-    expect(bullet(prdGate, 'Approve')).toMatch(/setStage trd_create/);
-    expect(bullet(trdGate, 'Approve')).toMatch(/setStage beads_plan/);
+    // runs that stage. The assertions pin that tail of each patch; they cannot execute the gate.
+    expect(bullet(prdGate, 'Approve')).toMatch(/setStage trd_create, setStageOutcome kind approval_wait, detail "trd_create not yet attempted"/);
+    expect(bullet(trdGate, 'Approve')).toMatch(/setStage beads_plan, setStageOutcome kind approval_wait, detail "beads_plan not yet attempted"/);
     expect(loadStep).toMatch(/Gate staleness check: if ELIGIBLE_STAGE is "prd_approval" or "trd_create" \(or "trd_approval" or "beads_plan"\) and ACTIVE_RUN.prdApprovedAt \(or trdApprovedAt\) is a timestamp/);
   });
 
@@ -137,6 +137,20 @@ describe('resume and staleness (REQ-007, REQ-008)', () => {
     expect(line).toMatch(/compare it with the recordedAt of every artifacts\[\] entry whose producingStage is "prd_refine" \(or "trd_refine"\)/);
     expect(line).toMatch(/\[setPrdApprovedAt null \(or setTrdApprovedAt null\), setStage prd_approval \(or trd_approval\), setStageOutcome kind approval_wait/);
     expect(line).toMatch(/gate is presented again/);
+  });
+
+  test('a gate skipped with a null approval is sent back to it, and a record without the field is left alone', () => {
+    const line = bullet(loadStep, 'Gate staleness check');
+    expect(line).toMatch(/A null field at "trd_create" \(or "beads_plan"\) means a skipped gate: apply the same patch\./);
+    expect(line.indexOf('skipped gate')).toBeLessThan(line.indexOf('legacy run whose record has no'));
+  });
+
+  test('a legacy run that finished a refine stage with success resolves to the new gate', () => {
+    const { STAGE_ORDER } = require('../lib/run-index/new-feature/types');
+    const after = (stage) => STAGE_ORDER[STAGE_ORDER.indexOf(stage) + 1];
+    expect(loadStep).toMatch(/kind === "success": ELIGIBLE_STAGE is the next entry in STAGE_ORDER/);
+    expect(after('prd_refine')).toBe('prd_approval');
+    expect(after('trd_refine')).toBe('trd_approval');
   });
 
   test('a legacy run without the new fields is treated as null and continues unchanged', () => {
@@ -260,7 +274,7 @@ describe('regression guards (TRD-005; REQ-012)', () => {
   });
 });
 
-describe('docs and version sync (TRD-007-TEST; REQ-010)', () => {
+describe('docs sync (TRD-007-TEST; REQ-010)', () => {
   const fs = require('fs');
   const path = require('path');
   const guide = fs.readFileSync(path.join(__dirname, '../../../docs/guides/user-guide.md'), 'utf8');
