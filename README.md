@@ -23,6 +23,7 @@ implementation protocol, model handoffs, gates and supported legacy CLI entry po
 - [Runtimes](#runtimes)
 - [Upgrading to 7.0.0](#upgrading-to-700)
 - [Configuration and model tiers](#configuration-and-model-tiers)
+- [Toolchain configuration](#toolchain-configuration)
 - [Development](#development)
 - [Versioning](#versioning)
 - [Documentation and links](#documentation-and-links)
@@ -620,6 +621,18 @@ Pi/OMP   = provide the agent loop and invocation substrate
 ```
 
 The Elixir activation runner in `packages/core` is not a Pi/OMP adapter; the Pi/OMP-facing integration is the TypeScript extension in `packages/pi-extension`.
+
+## Toolchain configuration
+
+`.ensemble/toolchain.yaml` pins which adapter Ensemble uses for each toolchain category (`host`, `workflow`, `tracker`, `review`, `lint` and the rest) in one project. The file is optional and a project sets only the categories it wants to pin. For each category the first hit wins:
+
+```text
+project config > user config > env-compat > detection > shipped default
+```
+
+The user-level file is `$XDG_CONFIG_HOME/ensemble/toolchain.yaml`, env-compat means older variables such as `ENSEMBLE_PR_BACKEND` and `ENSEMBLE_BRANCHING_STRATEGY`, and the shipped defaults are in `packages/development/toolchain/toolchain.default.yaml`. Run `ensemble tool explain` to see what each category resolved to and from where. The schema checks category names but not adapter ids: `ensemble tool explain` reports an unknown adapter as `UNKNOWN_ADAPTER` for most categories, but a misspelt `tracker` or `host` is only caught at load time, as `NOT_INSTALLED`.
+
+The full reference (every category, the `work-graph: auto` sentinel, finding adapter ids, a precedence example) is in [docs/guides/toolchain-config.md](docs/guides/toolchain-config.md) and on the [Toolchain Configuration wiki page](https://github.com/Sunstone-Partners/ensemble/wiki/Toolchain-Configuration).
 
 ## Development
 
