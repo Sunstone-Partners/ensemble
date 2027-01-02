@@ -145,10 +145,10 @@ describe('generated docs', () => {
     return line.split('|').slice(1, -1).map((c) => c.trim());
   }
 
-  test('tracker.md names beads, kata, jira and azure-boards with per-capability cells', () => {
+  test('tracker.md names beads, kata, openrig, jira and azure-boards with per-capability cells', () => {
     const doc = read('tracker');
     const header = matrixHeader(doc);
-    expect(header).toEqual(['Capability', 'azure-boards', 'beads', 'jira', 'kata']);
+    expect(header).toEqual(['Capability', 'azure-boards', 'beads', 'jira', 'kata', 'openrig']);
     const row = matrixRow(doc, 'tracker.show');
     expect(row.slice(1).every((c) => ['native', 'fallback', 'unavailable'].includes(c))).toBe(true);
     // jira ships 8 tracker capabilities only: stage-export is unavailable or fallback, beads is native.
@@ -156,14 +156,15 @@ describe('generated docs', () => {
     expect(matrixRow(doc, 'tracker.stage-export')[beadsIdx]).toBe('native');
   });
 
-  test('work-graph.md names beads, kata and work-graph-links-fallback; kata plan and graph-health are native', () => {
+  test('work-graph.md names beads, kata, openrig and work-graph-links-fallback; kata and openrig plan and graph-health are native', () => {
     const doc = read('work-graph');
     const header = matrixHeader(doc);
-    expect(header).toEqual(['Capability', 'beads', 'kata', 'work-graph-links-fallback']);
-    expect(matrixRow(doc, 'work-graph.ready')).toEqual(['`work-graph.ready`', 'native', 'native', 'native']);
-    expect(matrixRow(doc, 'work-graph.plan')).toEqual(['`work-graph.plan`', 'native', 'native', 'native']);
+    expect(header).toEqual(['Capability', 'beads', 'kata', 'openrig', 'work-graph-links-fallback']);
+    expect(matrixRow(doc, 'work-graph.ready')).toEqual(['`work-graph.ready`', 'native', 'native', 'native', 'native']);
+    expect(matrixRow(doc, 'work-graph.plan')).toEqual(['`work-graph.plan`', 'native', 'native', 'native', 'native']);
     expect(matrixRow(doc, 'work-graph.graph-health')).toEqual([
       '`work-graph.graph-health`',
+      'native',
       'native',
       'native',
       'native'

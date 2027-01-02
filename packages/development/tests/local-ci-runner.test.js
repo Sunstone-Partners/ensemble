@@ -398,6 +398,133 @@ jobs:
     expect(u[0].step).toBe('Lint');
   });
 
+  describe('an equivalent must be at least as strict as the workflow step (issues #826, #828)', () => {
+    const run = (workflowRun, localCmd, stepEnv) =>
+      findUnmirroredSteps({
+        workflows: [{ file: 'w.yml', doc: { jobs: { j: { steps: [{ name: 'Install', run: workflowRun, ...(stepEnv ? { env: stepEnv } : {}) }] } } } }],
+        approvalSet: { workflows: [{ file: 'w.yml', jobs: [{ id: 'j' }] }] },
+        runnable: [{ name: 'install', cmd: localCmd }],
+        equivalents: [{ workflowStep: 'Install', runs: 'install' }],
+      });
+
+    test('`npm ci --legacy-peer-deps` is refused as the equivalent of plain `npm ci`, and the step is reported unmirrored with the reason', () => {
+      const u = run('npm ci', 'npm ci --legacy-peer-deps');
+      expect(u).toHaveLength(1);
+      expect(u[0].step).toBe('Install');
+      expect(u[0].reason).toMatch(/not at least as strict as the workflow step: `npm ci`: it adds --legacy-peer-deps/);
+    });
+
+    // Every spelling of a laxer command the reviewers named, and the neighbours of each. Unknown means refused.
+    test.each([
+      ['a flag with an explicit value', 'npm ci --legacy-peer-deps=true'],
+      ['a flag set to false (still an unknown extra)', 'npm ci --legacy-peer-deps=false'],
+      ['a repeated flag', 'npm ci --legacy-peer-deps --legacy-peer-deps'],
+      ['the short -f', 'npm ci -f'],
+      ['--force', 'npm ci --force'],
+      ['a space-separated --omit value', 'npm ci --omit peer'],
+      ['--omit=peer', 'npm ci --omit=peer'],
+      ['--omit=peer,dev', 'npm ci --omit=peer,dev'],
+      ['--engine-strict=false', 'npm ci --engine-strict=false'],
+      ['--no-engine-strict', 'npm ci --no-engine-strict'],
+      ['--ignore-scripts', 'npm ci --ignore-scripts'],
+      ['--no-strict-ssl', 'npm ci --no-strict-ssl'],
+      ['--strict-ssl=false', 'npm ci --strict-ssl=false'],
+      ['an unknown future flag', 'npm ci --some-new-permissive-flag'],
+      ['an unknown short flag', 'npm ci -x'],
+      ['a flag that points npm at another config', 'npm ci --userconfig=/tmp/lax.npmrc'],
+      ['an npm_config_ env prefix', 'npm_config_legacy_peer_deps=true npm ci'],
+      ['an NPM_CONFIG_ env prefix in capitals', 'NPM_CONFIG_LEGACY_PEER_DEPS=true npm ci'],
+      ['a CI= env prefix', 'CI=1 npm ci'],
+      ['an env wrapper', 'env npm_config_force=true npm ci'],
+      ['an env wrapper with an option', 'env -i npm ci'],
+      ['a single-quoted flag', "npm ci '--legacy-peer-deps'"],
+      ['a double-quoted flag', 'npm ci "--legacy-peer-deps"'],
+      ['a quoted flag with its value', 'npm ci "--omit=peer"'],
+      ['a flag after the -- terminator', 'npm ci -- --legacy-peer-deps'],
+      ['a bare -- terminator', 'npm ci --'],
+      ['an extra argument', 'npm ci extra'],
+      ['a flag from a variable', 'npm ci $FLAGS'],
+      ['a flag from a command substitution', 'npm ci $(echo --force)'],
+      ['a flag from backticks', 'npm ci `echo --force`'],
+      ['a different subcommand', 'npm install'],
+      ['another executable', 'yarn install'],
+      ['a wrapper that is not npm', 'sudo npm ci'],
+      ['a failure swallowed by ||', 'npm ci || true'],
+      ['a failure swallowed by a pipe', 'npm ci | cat'],
+      ['a failure swallowed by ;', 'npm ci; true'],
+      ['a background &', 'npm ci &'],
+      ['an unterminated quote', 'npm ci "--x'],
+      ['an empty command', ''],
+      ['a laxer copy next to a strict one that is skipped', 'npm ci --force || npm ci'],
+      ['the right command inside a longer one (a compound command is never compared)', 'npm run build && npm ci && npm test'],
+      ['--quiet, which stops eslint running warn rules', 'npm ci --quiet'],
+      ['--silent', 'npm ci --silent'],
+    ])('a local command with %s is refused', (_name, localCmd) => {
+      expect(run('npm ci', localCmd)).toHaveLength(1);
+    });
+
+    test('a laxer command is refused when it is one step of a longer command', () => {
+      expect(run('npm ci', 'npm run build && npm ci --legacy-peer-deps && npm test')).toHaveLength(1);
+    });
+
+    // A strict flag or assignment the workflow step has must survive in the local command.
+    test.each([
+      ['a dropped --engine-strict', 'npm ci --engine-strict', 'npm ci', undefined],
+      ['a dropped --omit=dev', 'npm ci --omit=dev', 'npm ci', undefined],
+      ['a dropped --strict-peer-deps', 'npm ci --strict-peer-deps --foo', 'npm ci --foo', undefined],
+      ['a dropped env prefix', 'npm_config_engine_strict=true npm ci', 'npm ci', undefined],
+      ['a dropped env: value of the step', 'npm ci --no-audit', 'npm ci', { npm_config_engine_strict: 'true' }],
+      ['an env value changed to a laxer one', 'npm_config_engine_strict=true npm ci', 'npm_config_engine_strict=false npm ci', undefined],
+      ['a flag value changed', 'npm ci --omit=dev', 'npm ci --omit=optional', undefined],
+      ['a stricter flag weakened to false', 'npm ci --engine-strict', 'npm ci --engine-strict=false', undefined],
+      ['a numeric limit raised', 'npx eslint . --max-warnings=0', 'npx eslint . --max-warnings=5', undefined],
+    ])('%s is refused', (_name, workflowRun, localCmd, stepEnv) => {
+      expect(run(workflowRun, localCmd, stepEnv)).toHaveLength(1);
+    });
+
+    test.each([
+      ['the same command', 'npm ci', 'npm ci'],
+      ['the same command with other spacing and a trailing newline', 'npm   ci', 'npm ci\n'],
+      ['the same laxer flag when the workflow step has it too', 'npm ci --legacy-peer-deps', 'npm ci --legacy-peer-deps'],
+      ['the same flag spelled with its default value', 'npm ci --legacy-peer-deps', 'npm ci --legacy-peer-deps=true'],
+      ['the same flags in another order', 'npm ci --force --omit=dev', 'npm ci --omit=dev --force'],
+      ['an allowlisted neutral flag: --no-audit --no-fund', 'npm ci', 'npm ci --no-audit --no-fund'],
+      ['an allowlisted neutral flag: --loglevel=error', 'npm ci', 'npm ci --loglevel=error'],
+      ['a neutral flag the workflow has and the local command drops', 'npm ci --no-audit', 'npm ci'],
+      ['an added stricter flag', 'npm ci', 'npm ci --engine-strict'],
+      ['a stricter value of a known flag', 'npm ci --engine-strict=false', 'npm ci --engine-strict'],
+      ['a lower numeric limit', 'npx eslint . --max-warnings=5', 'npx eslint . --max-warnings=0'],
+      ['the same command with a quoted argument', 'npm run generate', "npm run 'generate'"],
+      ['the same env prefix', 'npm_config_engine_strict=true npm ci', 'npm_config_engine_strict=true npm ci'],
+      ['the same env through an env wrapper', 'npm_config_engine_strict=true npm ci', 'env npm_config_engine_strict=true npm ci'],
+      ['a flag value after the -- terminator that the workflow has too', 'npx jest -- --ci', 'npx jest -- --ci'],
+    ])('a local command that is %s is accepted', (_name, workflowRun, localCmd) => {
+      expect(run(workflowRun, localCmd)).toEqual([]);
+    });
+
+    test('an env: assignment of the step, the job or the workflow is accepted when the local command makes the same one', () => {
+      expect(run('npm ci', 'npm_config_engine_strict=true npm ci', { npm_config_engine_strict: 'true' })).toEqual([]);
+      const viaJob = findUnmirroredSteps({
+        workflows: [{ file: 'w.yml', doc: { env: { CI: 'true' }, jobs: { j: { env: { npm_config_foo: '1' }, steps: [{ name: 'Install', run: 'npm ci' }] } } } }],
+        approvalSet: { workflows: [{ file: 'w.yml', jobs: [{ id: 'j' }] }] },
+        runnable: [{ name: 'install', cmd: 'CI=true npm_config_foo=1 npm ci' }],
+        equivalents: [{ workflowStep: 'Install', runs: 'install' }],
+      });
+      expect(viaJob).toEqual([]);
+    });
+
+    test('a workflow step with no package-manager command is the config author\'s declaration, as before', () => {
+      expect(run("if bad=$(git ls-files | grep ':'); then exit 1; fi", "! git ls-files | grep ':'")).toEqual([]);
+    });
+
+    test('a laxer command is still refused when the workflow step is several commands', () => {
+      const wf = 'npm run generate\ngit diff --exit-code || { echo stale; exit 1; }';
+      expect(run(wf, 'npm run generate --foo')).toHaveLength(1);
+      expect(run(wf, 'npm run generate')).toEqual([]);
+      expect(run(wf, 'npm run build && npm run generate && if [ -n "$(git status --porcelain)" ]; then exit 1; fi')).toHaveLength(1);
+    });
+  });
+
   test('a required job missing from the workflow fails closed', () => {
     const u = findUnmirroredSteps({
       workflows: [{ file: 'w.yml', doc: { jobs: {} } }],
@@ -458,16 +585,17 @@ describe("local-ci-runner: this repository's real approval set", () => {
 
   test('dropping the generated-markdown equivalent makes that step unmirrored', () => {
     expect(unmirrored({ equivalents: [] })).toEqual(['Check generated markdown is up to date']);
+
   });
 
-  test('dropping the recorded exclusion makes the coverage upload unmirrored', () => {
-    expect(unmirrored({ excludedSteps: [] })).toEqual(['Upload coverage']);
+  test('dropping the recorded exclusion makes the test-group aggregate step unmirrored', () => {
+    expect(unmirrored({ excludedSteps: [] })).toEqual(['Check test group results']);
   });
 
   test('an exclusion recorded for a different job does not hide the step', () => {
     const { a } = real();
     const wrongJob = [{ ...a.excludedSteps[0], job: 'validate' }];
-    expect(unmirrored({ excludedSteps: wrongJob })).toEqual(['Upload coverage']);
+    expect(unmirrored({ excludedSteps: wrongJob })).toEqual(['Check test group results']);
   });
 
   test('an exclusion recorded for a different workflow file does not hide the step', () => {
@@ -475,13 +603,13 @@ describe("local-ci-runner: this repository's real approval set", () => {
     const otherFile = a.workflows.map((w) => w.file).find((f) => f !== a.excludedSteps[0].workflow);
     expect(otherFile).toBeTruthy(); // the repo has two required workflow files, so the case is real
     const wrongWorkflow = [{ ...a.excludedSteps[0], workflow: otherFile }];
-    expect(unmirrored({ excludedSteps: wrongWorkflow })).toEqual(['Upload coverage']);
+    expect(unmirrored({ excludedSteps: wrongWorkflow })).toEqual(['Check test group results']);
   });
 
   test('an exclusion recorded for a different step name does not hide the step', () => {
     const { a } = real();
     const wrongStep = [{ ...a.excludedSteps[0], step: 'Some other step' }];
-    expect(unmirrored({ excludedSteps: wrongStep })).toEqual(['Upload coverage']);
+    expect(unmirrored({ excludedSteps: wrongStep })).toEqual(['Check test group results']);
   });
 });
 

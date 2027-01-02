@@ -114,4 +114,29 @@ function assertKnownAdapter(category, resolved, ctx = {}) {
   throw error;
 }
 
-module.exports = { assertKnownAdapter, shippedAdapterNames, EXCLUDED_CATEGORIES };
+/**
+ * A category the shipped default declares but leaves unset (`interaction`) resolves to a `null`
+ * value: no transport is selected. That is a defined state, not a crash: every entry point that
+ * would hand `resolved.value` to `loadAdapter` calls this first, so it reports `NO_TRANSPORT`
+ * instead of Node's `ERR_INVALID_ARG_TYPE` ("path" must be a string, received null). A command
+ * reads that code as "nothing announces this": it writes its marker and halts, as it would
+ * without the adapter.
+ *
+ * @param {string} category
+ * @param {{value: string|null, source: string}} resolved `resolveCategory`'s own return shape
+ * @throws {Error} with `.code === 'NO_TRANSPORT'` when `resolved.value` is null or undefined
+ */
+function assertAdapterSelected(category, resolved) {
+  if (resolved.value != null) {
+    return;
+  }
+  const error = new Error(
+    `${category}: no adapter is selected, so nothing was announced. Select one in ` +
+      `.ensemble/toolchain.yaml (for example '${category}: openrig-queue') or continue without it: ` +
+      `the command writes its marker and halts.`
+  );
+  error.code = 'NO_TRANSPORT';
+  throw error;
+}
+
+module.exports = { assertKnownAdapter, assertAdapterSelected, shippedAdapterNames, EXCLUDED_CATEGORIES };

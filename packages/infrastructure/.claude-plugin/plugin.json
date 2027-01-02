@@ -1,6 +1,6 @@
 {
   "name": "ensemble-infrastructure",
-  "version": "6.1.5",
+  "version": "6.1.6",
   "description": "Infrastructure management for AWS, Kubernetes, Docker, Helm, Fly.io",
   "author": {
     "name": "Sunstone Partners",

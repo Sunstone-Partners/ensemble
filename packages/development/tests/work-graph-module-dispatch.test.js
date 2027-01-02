@@ -141,8 +141,10 @@ describe('TRD-016: unchanged declarative and builtin paths', () => {
     // `projectRoot` rides along with the capability call so the runner can resolve the
     // repo's `.ensemble/toolchain.yaml` adapter status overrides (tracker statusMap /
     // statusNames). The assertion stays exact: every key the runner receives is named.
+    // `adapterDir` lets an argv capability expand `${ADAPTER_DIR}`.
     expect(calls[0][3]).toEqual({
       source: 'project',
+      adapterDir: dir,
       projectRoot: '/proj',
       execFileOptions: { cwd: '/proj' }
     });

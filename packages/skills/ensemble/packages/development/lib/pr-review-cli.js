@@ -749,6 +749,7 @@ function runTier(payload) {
   const record = tierRecord({
     assignment,
     effective,
+    policy: request.policy,
     assignedBy: request.assignedBy,
     at: request.at,
   });

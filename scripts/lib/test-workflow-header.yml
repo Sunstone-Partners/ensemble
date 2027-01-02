@@ -1,0 +1,7 @@
+  # The tests run in one job per Node version and test group, all concurrent (br-259kp.2). The groups are
+  # scripts/test-groups.json; they partition exactly the workspaces `npm test` runs, and scripts/tests/test-groups.test.js
+  # fails when a workspace is in no group or a group has no job here. A failure names its job: `test-<node>-<group>`.
+  # The jobs are written out, with no matrix and no `name:`, on purpose: the local CI gate reuses a green hosted run only
+  # when every job the required `test` job needs has an exact, derivable name (packages/development/lib/local-ci-hosted.js).
+  # The `other` group also runs the deterministic engine entry evals. `ENSEMBLE_CI_TIERING` opts in to test tiers
+  # (issue #665, docs/ci-test-tiers.md); release-gate and release do not set it.
