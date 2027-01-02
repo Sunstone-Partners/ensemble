@@ -47,7 +47,7 @@ Human gate after PRD refinement; TRD creation does not start without a recorded 
 
 - Present the PRD under review via ask: its path, document id and version from the latest `prd_refine` artifacts[] entry, exactly as recorded in the run. Offer three choices: approve, request changes, abandon.
 - Approve: call RUN_INDEX_CLI mutate with patch [setPrdApprovedAt now, setStage trd_create, setStageOutcome kind approval_wait, detail "trd_create not yet attempted"] in one call. The approval applies to this document version only; an earlier approval never satisfies the TRD gate.
-- Request changes: require a non-empty reason first; an empty reason writes nothing and the run stays at the gate. Then call mutate with patch [setPrdApprovedAt null, setStage prd_refine, setStageOutcome kind approval_wait, detail "changes requested: <reason>"]. The reason is the input of the re-run PRD refinement (ensemble-refine-prd); earlier artifacts[] are untouched. When refinement completes the run reaches this gate again.
+- Request changes: require a non-empty reason first; an empty reason writes nothing and the run stays at the gate. Then call mutate with patch [setPrdApprovedAt null, setStage prd_refine, setStageOutcome kind approval_wait, detail "changes requested: <reason>"]. The reason is the input of the re-run PRD refinement (ensemble-refine-prd); earlier artifacts[] are untouched.
 - Abandon: call RUN_INDEX_CLI abandon with a reason naming the stage, "abandoned at prd_approval"; the store releases the single-active-run lock and the run stays readable through `--status`.
 - No decision (bare resume, or the question is not answered): make no mutate call; the run stays at prd_approval and presents this same gate again.
 - Foreman mode: when FOREMAN == true, ask nothing. Grant in a single mutate call with patch [setPrdApprovedAt now, setStage trd_create, setStageOutcome kind approval_wait, detail "PRD approval granted by --foreman policy (no human present); trd_create not yet attempted" or, when FOREMAN_SOURCE is env, "PRD approval granted by Foreman dispatch (FOREMAN_TASK_TITLE set; no human present); trd_create not yet attempted"]. Refinement has already run; the gate never stands in for it.
@@ -63,7 +63,6 @@ Human gate after TRD refinement; bead planning does not start without a recorded
 - Abandon: call RUN_INDEX_CLI abandon with a reason naming the stage, "abandoned at trd_approval".
 - No decision (bare resume): make no mutate call; the run stays at trd_approval and presents this same gate again.
 - Foreman mode: when FOREMAN == true, ask nothing. Grant in a single mutate call with patch [setTrdApprovedAt now, setStage beads_plan, setStageOutcome kind approval_wait, detail "TRD approval granted by --foreman policy (no human present); beads_plan not yet attempted" or, when FOREMAN_SOURCE is env, "TRD approval granted by Foreman dispatch (FOREMAN_TASK_TITLE set; no human present); beads_plan not yet attempted"].
-- When FOREMAN is not true the gate never grants itself.
 
 #### Step 3.6: PR Approval Checkpoint
 
