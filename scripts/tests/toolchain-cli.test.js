@@ -29,7 +29,8 @@ const CATEGORIES = [
   'iac',
   'platform-cloud',
   'package-runner',
-  'docs-site'
+  'docs-site',
+  'interaction'
 ];
 
 const tempDirs = [];
@@ -110,7 +111,7 @@ function captureStderr(fn) {
 }
 
 describe('resolve/explain envelope shape', () => {
-  test('resolve(ctx) resolves every one of the 15 categories to the shipped default when no config or detection applies', () => {
+  test('resolve(ctx) resolves every one of the 16 categories to the shipped default when no config or detection applies', () => {
     const tmpProjectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'toolchain-cli-defaults-'));
     tempDirs.push(tmpProjectDir);
 
@@ -119,9 +120,13 @@ describe('resolve/explain envelope shape', () => {
     expect(result.ok).toBe(true);
     expect(Object.keys(result.data).sort()).toEqual([...CATEGORIES].sort());
     for (const category of CATEGORIES) {
-      expect(typeof result.data[category].adapter).toBe('string');
+      // `interaction` ships no default transport, so its adapter is null; every other category
+      // resolves to an adapter id string.
+      const adapter = result.data[category].adapter;
+      expect(typeof adapter === 'string' || adapter === null).toBe(true);
       expect(typeof result.data[category].source).toBe('string');
     }
+    expect(result.data.interaction).toEqual({ adapter: null, source: 'default' });
   });
 
   test('resolve(ctx) returns {ok:false, error:{code:"RESOLVE_FAILED", message}} instead of throwing when resolveCategory throws', () => {
@@ -193,7 +198,8 @@ describe('TRD-004-TEST: explain output in human and machine-readable form', () =
     for (const category of CATEGORIES) {
       const { adapter, source } = parsed.data[category];
       expect(humanOutput).toContain(category);
-      expect(humanOutput).toContain(adapter);
+      // A null adapter (interaction ships unset) prints as "(none selected)", never the text "null".
+      expect(humanOutput).toContain(adapter === null ? '(none selected)' : adapter);
       expect(humanOutput).toContain(source);
     }
   });

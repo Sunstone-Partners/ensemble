@@ -9,15 +9,12 @@ description: >-
 
 # TRD Completion Verification Gate
 
-Independently re-verify a TRD's completion state before any calling command may
-declare it "done." If gaps are found, block completion messaging and require
-an explicit user override.
+Independently re-verify a TRD's completion before any calling command may
+declare it "done." On gaps, block completion messaging and require an explicit user override.
 
 ## Motivation
 
-Completion logic that trusts self-reported state (bead status, checkbox ticks, `req-verified:` tokens) can declare a TRD done with large swaths missing. This skill recomputes completion from first principles (TRD parse, live bead/checkbox state, a fresh PRD requirement scan, a full test run) and blocks the calling command when the recomputed state disagrees.
-
-Sibling of `staleness-gate` (`packages/development/skills/staleness-gate/SKILL.md`), which gates the *start* of implementation; this skill gates the *end*.
+Completion logic that trusts self-reported state (bead status, checkbox ticks, `req-verified:` tokens) can declare a TRD done with large swaths missing. This skill recomputes completion (TRD parse, live state, a PRD requirement scan, a full test run) and blocks the calling command on disagreement. Sibling of `staleness-gate`, which gates the *start*; this skill gates the *end*.
 
 ---
 
@@ -30,6 +27,7 @@ Sibling of `staleness-gate` (`packages/development/skills/staleness-gate/SKILL.m
 | `TRACKING_MODE`   | string | `'beads'` or `'checkbox'` |
 | `ROOT_EPIC_ID`    | string | **Required when `TRACKING_MODE == 'beads'`.** The TRD's root epic bead id |
 | `TRD_TO_BEAD_MAP` | object | **Required when `TRACKING_MODE == 'beads'`.** Map of `taskId -> beadId` built during Scaffold |
+| `SKIP_AC_CHECK`   | boolean | Optional, default `false`. Caller-set; skips Step 3b, report unchanged. |
 
 ---
 
@@ -43,35 +41,27 @@ Resolve `$LIFECYCLE_CLI` (`packages/development/lib/lifecycle-report-cli.js`, to
 
 ### Step 1 — Deterministic Task Inventory
 
-Resolve `$TRD_CLI` with the chain from
-`implement-trd-tasks.yaml` (Preflight step 3): first try
-the canonical monorepo root via `git rev-parse --show-toplevel 2>/dev/null`
-+ `/packages/development/lib/trd-cli.js`; if that fails, fall back to the
-legacy CWD-relative `packages/development/lib/trd-cli.js`; finally check `${CLAUDE_PLUGIN_ROOT}/lib/trd-cli.js`. If none
-exist OR `which node` fails: print the same error used there ("ERROR:
+Resolve `$TRD_CLI` with the chain from `implement-trd-tasks.yaml` (Preflight step 3): `git rev-parse --show-toplevel 2>/dev/null`
++ `/packages/development/lib/trd-cli.js`, then the CWD-relative `packages/development/lib/trd-cli.js`, then `${CLAUDE_PLUGIN_ROOT}/lib/trd-cli.js`. If none
+exist OR `which node` fails: print the error used there ("ERROR:
 Node.js and the TRD CLI (lib/trd-cli.js) are required. Ensure Node.js is
 installed and the ensemble-development or ensemble-pi plugin bundle is present.")
-and treat this as a `PARSE-FAILURE` gap (see below); this gate
-never silently skips itself.
+and treat it as a `PARSE-FAILURE` gap; this gate never silently skips itself.
 
 ```bash
 node "$TRD_CLI" parse "<TRD_FILE_PATH>"
 ```
 
-Parse the JSON result as `{ok, trd: {tasksById, phases, prdReference,
-warnings, ...}}`.
+Parse the JSON as `{ok, trd: {tasksById, phases, prdReference, warnings, ...}}`.
 
-Independent cross-check (catches exactly the class of bug that motivated this
-skill — a formatting deviation, such as a missing `**bold**` wrap around the
-task id, that makes the deterministic parser silently return zero tasks while
-reporting no hard error):
+Independent cross-check (catches a formatting deviation, such as a missing `**bold**` task-id wrap, that makes the parser return zero tasks):
 
 ```bash
 PARSED_COUNT=$(node -e 'console.log(Object.keys(JSON.parse(require("fs").readFileSync(0,"utf8")).trd.tasksById).length)' < parse_output.json)
 INDEPENDENT_COUNT=$(grep -cE '^\s*- \[[ xX]\]\s+\*{0,2}TRD-[A-Za-z0-9-]+\*{0,2}' "<TRD_FILE_PATH>")
 ```
 
-`INDEPENDENT_COUNT` counts only task-shaped lines (checkbox plus `TRD-` id, bold or not), not bare `- [ ]` sub-item checklists.
+`INDEPENDENT_COUNT` counts task-shaped lines only (checkbox plus `TRD-` id), not sub-item checklists.
 
 ```
 IF ok is false:
@@ -88,14 +78,14 @@ ELSE IF PARSED_COUNT == 0:
     SKIP Steps 2-4, go to Step 5, FORCE verdict=INCOMPLETE
 
 ELSE IF PARSED_COUNT != INDEPENDENT_COUNT:
-    GAP: class=PARSE-FAILURE, reason="deterministic parser found <PARSED_COUNT> task(s) but a raw grep of the TRD file found <INDEPENDENT_COUNT> task-shaped checkbox line(s) — the parser silently missed real tasks (check for a formatting deviation such as a missing **bold** wrap around a task id)"
+    GAP: class=PARSE-FAILURE, reason="deterministic parser found <PARSED_COUNT> task(s) but a raw grep of the TRD file found <INDEPENDENT_COUNT> task-shaped checkbox line(s) — the parser silently missed real tasks (check for a missing **bold** wrap around a task id)"
     SKIP Steps 2-4, go to Step 5, FORCE verdict=INCOMPLETE
 
 ELSE:
     Task inventory is trustworthy — proceed to Step 2.
 ```
 
-A `PARSE-FAILURE` gap is unconditionally blocking: Steps 2-4 are skipped rather than producing false-confidence partial results.
+A `PARSE-FAILURE` gap is unconditionally blocking: Steps 2-4 are skipped.
 
 ---
 
@@ -106,21 +96,17 @@ For every non-TEST task id in the inventory (`isTest == false`):
 ```
 IF TRACKING_MODE == 'beads':
     bead_id = TRD_TO_BEAD_MAP[task.id]
-    run: node "$TOOLCHAIN_CLI" run tracker.show --run-id "$RUN_ID" --arg id=<bead_id> --json   # live query — never trust a cached status
+    run: node "$TOOLCHAIN_CLI" run tracker.show --run-id "$RUN_ID" --arg id=<bead_id> --json   # live query
     require: status == 'closed'
 
 IF TRACKING_MODE == 'checkbox':
     require: the task's line in TRD_FILE_PATH reads "- [x] **<task.id>**" or
-             "- [X] **<task.id>**" (re-read the file now; do not reuse any
-             earlier in-memory checkbox state)
+             "- [X] **<task.id>**" (re-read the file now)
 ```
 
 If the closure check fails: `GAP: class=TASK-OPEN, task=<task.id>`.
 
-Test-pair check (runs for every task in the inventory, whether or not it
-closed cleanly): if `tasksById["<task.id>-TEST"]` exists, that paired TEST
-task must ALSO pass the same closure check (live bead status `closed` in
-`beads` mode, `- [x]` in `checkbox` mode). A task closed without its test pair
+Test-pair check (every task): if `tasksById["<task.id>-TEST"]` exists, it must ALSO pass the closure check. A task closed without its test pair
 closed is `GAP: class=TEST-GAP, task=<task.id>, testTask=<task.id>-TEST`.
 
 ---
@@ -129,14 +115,12 @@ closed is `GAP: class=TEST-GAP, task=<task.id>, testTask=<task.id>-TEST`.
 
 Skipped if `trd.prdReference` is empty/null (no PRD to cross-check).
 
-1. Resolve the PRD path as `trd-cli.js`'s internal `resolvePrd()` does: try
-   `trd.prdReference` as-given from cwd, then relative to `TRD_FILE_PATH`'s
-   directory. If neither resolves to a readable file, record one gap
+1. Resolve the PRD path as `trd-cli.js`'s `resolvePrd()` does: `trd.prdReference` as-given from cwd, then
+   relative to `TRD_FILE_PATH`'s directory. If neither is a readable file, record one gap
    (`class=REQ-UNSATISFIED`, `reason="PRD reference '<trd.prdReference>' could
    not be resolved to a file"`) and skip the rest of this step.
 
-2. Extract REQ-NNN ids and MoSCoW priorities with
-   `packages/development/lib/prd-parser.js#extractReqPriorities` (read-only):
+2. Extract REQ ids and MoSCoW priorities with `prd-parser.js#extractReqPriorities`:
 
    ```bash
    node -e '
@@ -146,21 +130,18 @@ Skipped if `trd.prdReference` is empty/null (no PRD to cross-check).
    ' "<dir of $TRD_CLI>/prd-parser.js" "<resolved PRD path>"
    ```
 
-   Returns `[{id: "REQ-011", priority: "Must"}, ...]`; a REQ with no readable
-   priority is `null` (items 3-4).
+   Returns `[{id: "REQ-011", priority: "Must"}, ...]`; an unreadable priority is `null`.
 
 3. For every REQ-NNN with `priority` in `{Must, Should}`: confirm at least one
    task in the inventory has `task.satisfies` containing that REQ-NNN
-   (`trd.tasksById[*].satisfies`, already extracted by Step 1's parse — do not
-   re-scan the TRD text for `[satisfies ...]` annotations) AND that task
-   passed Step 2's closure check.
+   (`trd.tasksById[*].satisfies` from Step 1's parse; do not re-scan the TRD text) AND passed Step 2's closure check.
 
    ```
    IF no satisfying task exists, OR the satisfying task(s) all failed Step 2:
        GAP: class=REQ-UNSATISFIED, req=<REQ-NNN>, priority=<Must|Should>
    ```
 
-4. Coverage sanity check. A PRD whose REQs all lack a priority was never checked.
+4. Coverage sanity check (a PRD whose REQs all lack a priority was never checked).
 
    ```
    IF item 2 returned 0 REQs, OR every parsed REQ has priority === null:
@@ -168,22 +149,45 @@ Skipped if `trd.prdReference` is empty/null (no PRD to cross-check).
             reason="<resolved PRD path>: <N> REQ(s), none with a MoSCoW priority"
    ```
 
-   The gap forces `INCOMPLETE`: the Must/Should gate in item 3 had nothing to
-   check. Partially unclassified is not a gap: classified REQs gate in item 3.
+   The gap forces `INCOMPLETE`. Partially unclassified is not a gap.
+
+---
+
+### Step 3b — AC-UNMET Check (report only)
+
+Skipped, report unchanged, when `SKIP_AC_CHECK` is true, Step 1 forced a `PARSE-FAILURE`, the PRD did not
+resolve, or no Must REQ has ACs. Read-only: edits no TRD or source, appends no tasks.
+
+1. Plan (Must REQs only), with `$AC_UNMET_CLI` = `ac-unmet.js` beside `$TRD_CLI`:
+
+   ```bash
+   node "$AC_UNMET_CLI" plan "<resolved PRD path>" "<TRD_FILE_PATH>"
+   ```
+
+2. For each `reqs[]` entry, a read-only subagent (Read, Grep, Glob) reads its `files` and returns only the ACs
+   it judges NOT implemented, as `{req, ac, evidence: "<repo-relative path>:<line>", reason}`. No file:line, no finding.
+3. Write both to scratch files and keep what `node "$AC_UNMET_CLI" validate <plan.json> <findings.json> "<repo root>"`
+   returns as `gaps` (the file must be one of that REQ's planned `files`, exist, and the line be inside it); `rejected` ones are dropped.
+
+   ```
+   FOR each kept finding:
+       GAP: class=AC-UNMET, req=<REQ-NNN>, ac=<AC-NNN-N>, evidence=<file:line>, reason=<one line>
+   ```
+
+   Each gap counts, so the verdict is `INCOMPLETE`.
+   A Must REQ with `noFiles: true` is never skipped: `validate` returns it first among the gaps. Print each plan `notes[]` entry. A non-zero exit from `$AC_UNMET_CLI` or an unusable subagent result is never "no findings": record `GAP: class=PARSE-FAILURE, reason="AC-UNMET check failed: <message>"`.
 
 ---
 
 ### Step 4 — Independent Full Test-Suite Execution
 
-Run the full suite RIGHT NOW, from the repo root, regardless of what any
-earlier phase-gate recorded:
+Run the full suite now, from the repo root, whatever any earlier phase-gate recorded:
 
 ```bash
 npm run test --workspaces --if-present
 ```
 
-This is deliberate: a prior phase's recorded "tests passed" does not prove the
-FULL suite still passes after later phases' changes (the reported bug's mechanism).
+A prior phase's recorded "tests passed" does not prove the full suite still passes after later phases' changes.
 
 ```
 IF exit code != 0:
@@ -195,13 +199,10 @@ IF exit code != 0:
 
 ### Step 5 — Report Generation
 
-Always runs — whether the verdict ends up COMPLETE or INCOMPLETE. This is a
-durable audit trail, not just a failure notice.
+Always runs, COMPLETE or INCOMPLETE: a durable audit trail.
 
 1. Create `docs/reports/` if it does not exist.
-2. Write `docs/reports/<TRD_SLUG>-completion-<YYYY-MM-DD>.md` (today's date,
-   `YYYY-MM-DD`; if the file already exists from an earlier run today,
-   overwrite it — one report per TRD per day).
+2. Write `docs/reports/<TRD_SLUG>-completion-<YYYY-MM-DD>.md` (today's date; overwrite an earlier run's file, one report per TRD per day).
 3. Report structure:
 
 ```markdown
@@ -249,6 +250,9 @@ Total gaps: <N>
 ### REQ-UNSATISFIED (<count>)
 - REQ-NNN (Must): no closed satisfying task
 
+### AC-UNMET (<count>)
+- REQ-NNN AC-NNN-N: <one-line reason> (<file>:<line>)
+
 ### TEST-SUITE-FAILURE (<count>)
 - <failing suite/file summary>
 
@@ -267,8 +271,9 @@ or, when gaps exist:
 **VERDICT: INCOMPLETE (<N> gaps found)**
 ```
 
-The verdict line is always the final line of the report and is printed
-verbatim (not paraphrased) by the calling command.
+Before writing the report, with Step 3b gaps, `node "$AC_UNMET_CLI" apply <gapSummary.txt> <count> <gaps.json>` prints the new `{gapSummary, gapCount}`; with none, or skipped, change nothing.
+
+The verdict line is always the final line of the report, printed verbatim by the calling command.
 
 ---
 
@@ -294,36 +299,26 @@ IF verdict == 'INCOMPLETE':
       - write PR/completion messaging that claims full completion
     The calling command MUST:
       - print "COMPLETION VERIFICATION FAILED: <gapCount> gap(s) found. Report: <reportPath>"
-      - require an EXPLICIT user override before proceeding anyway (e.g. an
-        AskUserQuestion confirmation, or an explicit non-interactive
-        --force-complete-style flag if the calling command defines one)
-      - if the user does not override: HALT / pause, do not proceed with
-        completion
+      - require an EXPLICIT user override before proceeding anyway (an
+        AskUserQuestion confirmation, or a non-interactive --force-complete-style
+        flag if the calling command defines one); without it, HALT
 
 IF verdict == 'COMPLETE':
-    The calling command proceeds with its existing completion flow unchanged,
-    and MUST mention <reportPath> (and <lifecycleReportPath> when present) in its
-    final printed output so the audit trail is discoverable.
+    The calling command proceeds unchanged and MUST mention <reportPath> (and
+    <lifecycleReportPath> when present) in its final output.
 ```
 
-**RETURN** (implicit on `COMPLETE`, or on `INCOMPLETE` with explicit user
-override): resume execution at the next step in the calling command's
-completion flow.
-**HALT** (on `INCOMPLETE` without an override): the calling command stops
-before any completion side effect (epic closure, checkbox sync framed as
-"done", completion PR).
+**RETURN** (`COMPLETE`, or `INCOMPLETE` with an override): resume the calling command's completion flow.
+**HALT** (`INCOMPLETE`, no override): stop before any completion side effect (epic closure, "done" checkbox sync, completion PR).
 
 ---
 
 ## Known Limitations
 
-**The Step 1 independent grep count is heuristic.** It matches any checkbox line like
-`- [ ] TRD-...` (bold or not), so a task line quoted in a code fence could inflate
-`INDEPENDENT_COUNT` and cause a false-positive `PARSE-FAILURE`. An accepted tradeoff: a false
-positive costs a report and a prompt; the false negative this skill exists to prevent is the reported bug.
+**The Step 1 independent grep count is heuristic.** A task line quoted in a code fence could inflate
+`INDEPENDENT_COUNT` and cause a false-positive `PARSE-FAILURE`. Accepted: a false positive costs a report and a prompt.
 
-**`extractReqPriorities()` reads two MoSCoW conventions.** Priority is a bracketed tag ending a
+**`extractReqPriorities()` reads two MoSCoW conventions:** a bracketed tag ending a
 `###`/`####` `REQ-NNN:` heading (`(Must)`, `[Should]`, a trailing `[RISK: ...]` allowed) or a
-`**Priority:**` line in its scope, case-insensitive. A REQ with neither is `null`. When every REQ
-is null, or the PRD uses only the `# REQ-NNN — Title` style (0 REQs), item 3 is vacuous and item 4
-files a gap; re-author such headings as `### REQ-NNN: Title (Must)`.
+`**Priority:**` line in its scope; neither gives `null`. When every REQ is null, or the PRD uses only the
+`# REQ-NNN — Title` style (0 REQs), item 3 is vacuous and item 4 files a gap; re-author headings as `### REQ-NNN: Title (Must)`.

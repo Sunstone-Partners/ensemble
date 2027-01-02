@@ -33,26 +33,26 @@ The `tracker` category defines 18 capabilities: 4 required and 14 optional. An a
 
 One column per shipped backend. `native` = the backend answers the capability itself; `fallback` = the capability is answered by the fallback named in the contract (a builtin analyzer such as work-graph-links-fallback, or a documented degraded path), not by the backend itself; `unavailable` = neither.
 
-| Capability | azure-boards | beads | jira | kata |
-| --- | --- | --- | --- | --- |
-| `tracker.show` | native | native | native | native |
-| `tracker.list` | native | native | native | native |
-| `tracker.create` | native | native | native | native |
-| `tracker.update` | native | native | native | native |
-| `tracker.close` | native | native | native | native |
-| `tracker.comment` | native | native | native | native |
-| `tracker.comments` | unavailable | native | native | native |
-| `tracker.dep-add` | native | native | unavailable | native |
-| `tracker.dep-remove` | unavailable | native | unavailable | native |
-| `tracker.label` | fallback | native | fallback | native |
-| `tracker.label-one` | unavailable | unavailable | unavailable | native |
-| `tracker.set-status` | native | native | native | native |
-| `tracker.sync` | unavailable | native | unavailable | native |
-| `tracker.stage-export` | fallback | native | fallback | native |
-| `tracker.create-detailed` | fallback | native | fallback | native |
-| `tracker.find-by-key` | fallback | native | fallback | native |
-| `tracker.update-detailed` | fallback | native | fallback | native |
-| `tracker.close-with-reason` | fallback | native | fallback | native |
+| Capability | azure-boards | beads | jira | kata | openrig |
+| --- | --- | --- | --- | --- | --- |
+| `tracker.show` | native | native | native | native | native |
+| `tracker.list` | native | native | native | native | native |
+| `tracker.create` | native | native | native | native | native |
+| `tracker.update` | native | native | native | native | native |
+| `tracker.close` | native | native | native | native | native |
+| `tracker.comment` | native | native | native | native | native |
+| `tracker.comments` | unavailable | native | native | native | native |
+| `tracker.dep-add` | native | native | unavailable | native | native |
+| `tracker.dep-remove` | unavailable | native | unavailable | native | native |
+| `tracker.label` | fallback | native | fallback | native | native |
+| `tracker.label-one` | unavailable | unavailable | unavailable | native | native |
+| `tracker.set-status` | native | native | native | native | native |
+| `tracker.sync` | unavailable | native | unavailable | native | native |
+| `tracker.stage-export` | fallback | native | fallback | native | native |
+| `tracker.create-detailed` | fallback | native | fallback | native | fallback |
+| `tracker.find-by-key` | fallback | native | fallback | native | fallback |
+| `tracker.update-detailed` | fallback | native | fallback | native | fallback |
+| `tracker.close-with-reason` | fallback | native | fallback | native | native |
 
 ## Details
 

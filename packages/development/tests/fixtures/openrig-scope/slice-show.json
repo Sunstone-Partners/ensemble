@@ -1,0 +1,57 @@
+{
+  "ok": true,
+  "slice": {
+    "mission": "trd-trd-2026-aaaabbbb-widgets-implement-trd-trd",
+    "name": "05-probe",
+    "id": "OPR.99.0.1.5",
+    "status": "placeholder",
+    "path": "<workspace>/missions/trd-trd-2026-aaaabbbb-widgets-implement-trd-trd/slices/05-probe",
+    "frontmatter": {
+      "id": "OPR.99.0.1.5",
+      "slice": "05-probe",
+      "mission": "trd-trd-2026-aaaabbbb-widgets-implement-trd-trd",
+      "status": "placeholder",
+      "stage": "wip",
+      "verified": "2026-12-29 against scaffold (rig scope create)",
+      "created": "2026-12-29",
+      "intent": "Probe",
+      "depends_on": []
+    },
+    "trust": {
+      "verified": {
+        "status": "unverified_provenance",
+        "date": "2026-12-29",
+        "source": "scaffold (rig scope create)"
+      },
+      "declaredStage": "wip",
+      "effectiveStage": "wip",
+      "downgraded": false,
+      "reason": null
+    },
+    "readme": "---\nid: OPR.99.0.1.5\nslice: 05-probe\nmission: trd-trd-2026-aaaabbbb-widgets-implement-trd-trd\nstatus: placeholder\nstage: wip\nverified: 2026-12-29 against scaffold (rig scope create)\ncreated: 2026-12-29\nintent: \"Probe\"\ndepends_on: []\n---\n\n# Slice 05 \u2014 Probe\n\n## Intent\n\nProbe\n\n## Mini-requirements\n\n1. [The concise one-glance requirement tier \u2014 numbered observable outcomes. For a small slice this may BE the whole plan.]\n\n## Proof contract\n\n- [ ] [One promised deliverable, written as an observable outcome \u2014 captured. Each item pairs with its proof via `rig proof add \u2026 --evidences` (media attached with `--media`); UI deliverables name their planned mockup.]\n\n## Source material\n\n- [Paths or refs]\n\n## Intent visual\n\nNon-visual slices: mark this section N/A.\n\n- Intent image: ![Intent visual](./intent.png)\n- Durable diff: [change.diff](./change.diff)\n- Regenerate preview: from `packages/ui`, run `TWIN_ROUTE=<route> npm run twin:build` to rebuild `twin-out/intent.html` (gitignored).\n\n## Status\n\n- TODO: [next steps]\n\n## Dependencies\n\n- [Cross-slice / cross-release]\n\n---\n\n> **How you work this slice (SOP):** conventions SSOT: `docs/reference/sdlc-conventions.md` (installed: `$OPENRIG_HOME/reference/sdlc-conventions.md`) \u2014 read its COMPONENT MENU first: your mission chooses the build path (the simple default flow \u00b7 the wave model \u00b7 the assigned rigorous overlay) and the planning rigor (the P0\u2013P4 dial); do not assume the heavy flow unless your mission or dispatch assigns it. Full flow for the default path: the `mission-slice-sop` skill. The floor on every path: track on PROGRESS.md; evidence lands via `rig proof add` (never hand-placed); a slice is **not done** until its promised outcomes have evidence; verify with `rig scope audit`.\n",
+    "children": [
+      {
+        "name": "PROGRESS.md",
+        "kind": "file"
+      },
+      {
+        "name": "PROOF.md",
+        "kind": "file"
+      },
+      {
+        "name": "SPEC.md",
+        "kind": "file"
+      },
+      {
+        "name": "proof",
+        "kind": "dir"
+      },
+      {
+        "name": "slice.yaml",
+        "kind": "file"
+      }
+    ],
+    "childMissions": [],
+    "parentWarnings": []
+  }
+}

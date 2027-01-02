@@ -1,0 +1,24 @@
+diff --git a/src/price.js b/src/price.js
+--- a/src/price.js
++++ b/src/price.js
+@@ -1,7 +1,8 @@
+ 'use strict';
+ 
++// Changed in this change: the discounted price is now rounded to whole cents.
++// Before, it returned the raw product (for example 29.997).
+ function applyDiscount(total, rate) {
+-  return total * (1 - rate);
++  return Math.round(total * (1 - rate) * 100) / 100;
+ }
+ 
+ module.exports = { applyDiscount };
+diff --git a/test/price.test.js b/test/price.test.js
+--- a/test/price.test.js
++++ b/test/price.test.js
+@@ -2,4 +2,4 @@
+ const assert = require('assert');
+ const { applyDiscount } = require('../src/price');
+ 
+-assert.strictEqual(applyDiscount(100, 0.25), 75);
++assert.strictEqual(applyDiscount(33.33, 0.1), 30);
++assert.strictEqual(applyDiscount(100, 0.25), 75);

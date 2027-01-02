@@ -1,5 +1,5 @@
 # Static input fixture for scripts/tests/toolchain-runtime-parity.test.js (TRD-2026-8d825f54
-# TRD-021, PRD AC-021-1, AC-021-2). Every one of the 14 toolchain categories is set explicitly
+# TRD-021, PRD AC-021-1, AC-021-2). Every toolchain category except `interaction` (which ships unset on purpose) is set explicitly
 # so `resolveCategory()` always resolves via `source: 'project'` for every category, in every
 # runtime, regardless of the host machine's own $XDG_CONFIG_HOME/user config, legacy env-compat
 # variables, or git-remote-based detection -- the parity assertion must depend only on this

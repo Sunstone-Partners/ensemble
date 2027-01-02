@@ -55,6 +55,7 @@ jobs:
         with:
           node-version: '24'
       - name: Install dependencies
+        # --legacy-peer-deps kept: plain npm ci not yet proven on CI Node 22/24; drop after test.yml passes (br-e4f0y)
         run: npm ci --legacy-peer-deps
       - name: Verify protected approval environment
         env:

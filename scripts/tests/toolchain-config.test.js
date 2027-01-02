@@ -217,7 +217,7 @@ describe('TRD-003-TEST: provider selection precedence chain', () => {
     expect(resolveCategory('tracker', ctx)).toEqual({ value: 'b', source: 'user' });
   });
 
-  test('Scenario: Shipped default fallback -- Given no config and no detectable signal, When resolved, Then the shipped default is used. -- holds for all 14 shipped categories against hardcoded expected values', () => {
+  test('Scenario: Shipped default fallback -- Given no config and no detectable signal, When resolved, Then the shipped default is used. -- holds for all 16 shipped categories against hardcoded expected values', () => {
     const tmpEmptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-toolchain-multi-default-'));
     tempDirs.push(tmpEmptyDir);
 
@@ -238,9 +238,10 @@ describe('TRD-003-TEST: provider selection precedence chain', () => {
       iac: 'terraform',
       'platform-cloud': 'aws',
       'package-runner': 'npm',
-      'docs-site': 'folder'
+      'docs-site': 'folder',
+      interaction: null
     };
-    expect(Object.keys(expectedDefaults)).toHaveLength(15);
+    expect(Object.keys(expectedDefaults)).toHaveLength(16);
 
     for (const [category, expectedValue] of Object.entries(expectedDefaults)) {
       const result = resolveCategory(category, { projectRoot: tmpEmptyDir, env: {} });

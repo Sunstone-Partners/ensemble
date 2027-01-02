@@ -63,7 +63,7 @@ const {
   withoutDeferral,
 } = require('./pr-review-ledger');
 const { gradeCoverage } = require('./pr-review-coverage');
-const { TIERS, HUMANS_REQUIRED } = require('./pr-review-tier');
+const { TIERS, HUMANS_REQUIRED, humansFloor } = require('./pr-review-tier');
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isText = (value) => typeof value === 'string' && value.trim() !== '';
@@ -458,7 +458,7 @@ function evaluateGate(input) {
     const tierResult = isObject(input.tier) && input.tier.ok !== false ? input.tier : null;
     if (tierResult !== null && tier !== null) {
       let floor = Math.max(
-        HUMANS_REQUIRED[tier],
+        humansFloor(tier, isObject(input.policy) ? input.policy : null, tierResult),
         Number.isInteger(tierResult.humansRequired) && tierResult.humansRequired >= 0 ? tierResult.humansRequired : 0
       );
       // Solo maintainer: the tier record says the PR is eligible and the

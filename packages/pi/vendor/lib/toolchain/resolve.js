@@ -41,7 +41,7 @@
  *
  * `lookupContractCapability` re-reads and re-parses every `*.yaml` file in `categoriesDir` on
  * every call (via `loadContracts`, which does no caching) -- acceptable for this toolchain's
- * small (14-category) contract set and CLI-invocation lifetime, but a caller resolving many
+ * small (16-category) contract set and CLI-invocation lifetime, but a caller resolving many
  * capabilities in a hot loop should memoize `loadContracts()`'s result itself rather than
  * calling this function repeatedly; no caching is added here since none of the real callers in
  * this repo are a hot loop (preflight check, one-off CLI subcommand).
