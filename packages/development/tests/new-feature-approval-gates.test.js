@@ -208,3 +208,48 @@ describe('--status and resume at a gate (TRD-004-TEST; REQ-003, REQ-007)', () =>
     expect(bullet(statusAction, 'status=false, found, and ACTIVE_RUN.stageOutcome.kind is "failure"')).toMatch(/Retry <stage>/);
   });
 });
+
+describe('regression guards (TRD-005; REQ-012)', () => {
+  const { STAGE_ORDER } = require('../lib/run-index/new-feature/types');
+  const TWELVE = [
+    'prd_create', 'prd_refine', 'prd_approval', 'trd_create', 'trd_refine', 'trd_approval',
+    'beads_plan', 'implementation_approval', 'implementation', 'pr_approval', 'pr_create', 'done',
+  ];
+
+  test('the run index stage order is the twelve-stage order with both gates', () => {
+    expect(STAGE_ORDER).toEqual(TWELVE);
+  });
+
+  test('the skill constraint and dispatch table name the same twelve stages in order', () => {
+    const constraint = feature.constraints.find((c) => c.includes('Stage order is fixed'));
+    const positions = TWELVE.map((s) => constraint.indexOf(s));
+    expect(positions.every((p) => p >= 0)).toBe(true);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+    const table = TWELVE.map((s) => dispatchStep.indexOf(`${s} ->`));
+    expect(table.every((p) => p >= 0)).toBe(true);
+    expect(table).toEqual([...table].sort((a, b) => a - b));
+  });
+
+  // Every patch in the prose is a bracketed op list. A stage must never be made runnable without
+  // the approval that guards it: the only patches that set trd_create / beads_plan as the next
+  // stage are the gate approvals (manual and Foreman), and each carries its own timestamp.
+  const patches = [...feature.prompt.matchAll(/\[((?:set|append)[A-Z][^\]]*)\]/g)].map((m) => m[1]);
+
+  test('a patch that sets stage trd_create also records prdApprovedAt now', () => {
+    const hits = patches.filter((p) => /setStage trd_create\b/.test(p));
+    expect(hits.length).toBeGreaterThanOrEqual(2);
+    hits.forEach((p) => expect(p).toMatch(/setPrdApprovedAt now/));
+  });
+
+  test('a patch that sets stage beads_plan also records trdApprovedAt now', () => {
+    const hits = patches.filter((p) => /setStage beads_plan\b/.test(p));
+    expect(hits.length).toBeGreaterThanOrEqual(2);
+    hits.forEach((p) => expect(p).toMatch(/setTrdApprovedAt now/));
+  });
+
+  test('every patch that lands on a gate or leaves it ends with approval_wait', () => {
+    const gatePatches = patches.filter((p) => /setStage (prd_approval|trd_approval|prd_refine|trd_refine|trd_create|beads_plan)\b/.test(p) && /ApprovedAt/.test(p));
+    expect(gatePatches.length).toBeGreaterThanOrEqual(6);
+    gatePatches.forEach((p) => expect(p).toMatch(/setStageOutcome kind approval_wait/));
+  });
+});
