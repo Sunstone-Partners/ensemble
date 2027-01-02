@@ -71,10 +71,11 @@ Adapters ship as `adapter-*` skills. Each one's `adapter.yaml` has a `categories
 
 The config schema (`packages/development/toolchain/schemas/toolchain-config-schema.json`) sets `additionalProperties: false`, which rejects an unknown category name. It does **not** check the value: every category takes any string, so a typo passes schema validation. What happens next depends on the category:
 
-- **Every category except `tracker` and `host`**: `ensemble tool explain` (and `resolve`) fail at once with `UNKNOWN_ADAPTER` when a project or user file names an adapter that does not ship. The message lists the shipped ids for that category.
-- **`tracker` and `host`**: the guard skips these two, so `explain` reports a typo such as `tracker: beedz` as resolved. The mistake surfaces only when the adapter is loaded, as `NOT_INSTALLED`. For these two, check the id against the adapter list above instead of relying on `explain`.
+- **Most categories** (everything except `tracker`, `host` and `work-graph`): `ensemble tool explain` (and `resolve`) fail at once with `UNKNOWN_ADAPTER` when a project or user file names an adapter that does not ship. The message lists the shipped ids for that category.
+- **`tracker` and `work-graph`**: `explain` fails at once with `NOT_INSTALLED`, because the work graph (`auto` by default) loads the tracker adapter. The message lists the places searched but not the valid ids, so check the id against the adapter list above.
+- **`host`**: the guard skips it, so `explain` reports a misspelt `host` as resolved, and the mistake surfaces only when the adapter is loaded, as `NOT_INSTALLED`. Check the id against the adapter list above.
 
-After editing the file, run `ensemble tool explain`: it catches a bad value in every category but `tracker` and `host`.
+After editing the file, run `ensemble tool explain`: it catches a bad value in every category but `host`.
 
 ## Related
 

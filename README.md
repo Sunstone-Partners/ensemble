@@ -630,7 +630,7 @@ The Elixir activation runner in `packages/core` is not a Pi/OMP adapter; the Pi/
 project config > user config > env-compat > detection > shipped default
 ```
 
-The user-level file is `$XDG_CONFIG_HOME/ensemble/toolchain.yaml`, env-compat means older variables such as `ENSEMBLE_PR_BACKEND` and `ENSEMBLE_BRANCHING_STRATEGY`, and the shipped defaults are in `packages/development/toolchain/toolchain.default.yaml`. Run `ensemble tool explain` to see what each category resolved to and from where. The schema checks category names but not adapter ids: `ensemble tool explain` reports an unknown adapter as `UNKNOWN_ADAPTER` for most categories, but a misspelt `tracker` or `host` is only caught at load time, as `NOT_INSTALLED`.
+The user-level file is `$XDG_CONFIG_HOME/ensemble/toolchain.yaml`, env-compat means older variables such as `ENSEMBLE_PR_BACKEND` and `ENSEMBLE_BRANCHING_STRATEGY`, and the shipped defaults are in `packages/development/toolchain/toolchain.default.yaml`. Run `ensemble tool explain` to see what each category resolved to and from where. The schema checks category names but not adapter ids: `ensemble tool explain` reports an unknown adapter as `UNKNOWN_ADAPTER` for most categories, fails with `NOT_INSTALLED` for a misspelt `tracker` or `work-graph`, and reports a misspelt `host` as resolved, so check a `host` id against the shipped adapters.
 
 The full reference (every category, the `work-graph: auto` sentinel, finding adapter ids, a precedence example) is in [docs/guides/toolchain-config.md](docs/guides/toolchain-config.md) and on the [Toolchain Configuration wiki page](https://github.com/Sunstone-Partners/ensemble/wiki/Toolchain-Configuration).
 
