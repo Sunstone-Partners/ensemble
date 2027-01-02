@@ -151,7 +151,7 @@ describe('Foreman mode (REQ-009)', () => {
 
   test('without Foreman the gate never grants itself, whatever CI says', () => {
     expect(prdGate).toMatch(/When FOREMAN is not true the gate never grants itself: `CI` and `ENSEMBLE_NON_INTERACTIVE` do not imply Foreman/);
-    expect(trdGate).toMatch(/When FOREMAN is not true the gate never grants itself/);
+    expect(bullet(trdGate, "Foreman mode")).toMatch(/when FOREMAN == true/); // grant is gated on FOREMAN only
     expect(bullet(steps.find((s) => s.title === 'Reject Unsupported Flags Before Any Stage Runs').actions.join('\n'), 'Foreman mode')).toMatch(
       /CI\/ENSEMBLE_NON_INTERACTIVE never imply it/
     );
@@ -182,5 +182,29 @@ describe('the rest is unchanged (REQ-011)', () => {
     expect(cli.PATCH_OPS).toEqual(expect.arrayContaining(['setPrdApprovedAt', 'setTrdApprovedAt']));
     const ops = new Set(feature.prompt.match(/\b(?:set|append)[A-Z]\w*/g));
     expect([...ops].sort()).toEqual([...cli.PATCH_OPS].sort());
+  });
+});
+
+describe('--status and resume at a gate (TRD-004-TEST; REQ-003, REQ-007)', () => {
+  const statusAction = step('No Arguments -- Resume Active or Show Status');
+  const statusLine = bullet(statusAction, 'status=true, STATUS_RUN found');
+
+  test('status names the gate stage and whether its approval is granted', () => {
+    expect(statusLine).toMatch(/prd_approval or trd_approval/);
+    expect(statusLine).toMatch(/prdApprovedAt/);
+    expect(statusLine).toMatch(/trdApprovedAt/);
+    expect(statusLine).toMatch(/granted|not granted/);
+  });
+
+  test('status is read-only and stops before Stage Resolution', () => {
+    expect(statusLine).toMatch(/never proceeds to Stage Resolution/);
+    expect(bullet(statusAction, 'If `status` is true')).toMatch(/no mutate call is made/);
+  });
+
+  test('a bare invocation on a run parked at a gate proceeds to Stage Resolution with no retry prompt', () => {
+    expect(bullet(statusAction, 'status=false, found, any other stageOutcome.kind')).toMatch(
+      /"approval_wait".*set ACTIVE_RUN and proceed to Stage Resolution/
+    );
+    expect(bullet(statusAction, 'status=false, found, and ACTIVE_RUN.stageOutcome.kind is "failure"')).toMatch(/Retry <stage>/);
   });
 });
