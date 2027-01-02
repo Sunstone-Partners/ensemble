@@ -31,6 +31,7 @@ capabilities have been run live -- see `fixtures/README.md` and "Known limits" b
 - `host.change-request-list`: list pull requests (`az repos pr list --query "[].[...]" --output json`, default `--status active`); with `headBranch`, that branch's pull requests in any state (`--source-branch <branch> --status all`)
 - `host.change-request-checks`: approximated via a pull request's reviewer vote records (`az repos pr show --id <id> --query "[...reviewers...]"`), NOT true branch-policy evaluations (see "Known limits")
 - `host.change-request-merge`: complete a pull request (`az repos pr update --id <id> --status completed`); `method: squash` adds `--squash true`, `method: merge` adds `--squash false`, `method: rebase` fails closed with `NOT_ALLOWED`, and an omitted `method` uses the configured `mergeMethod`, else leaves the strategy to the pull request and the repository's policy. `state` is `merging` while Azure DevOps is still completing the pull request (see "Known limits")
+- `host.change-request-reviews`: review state, from three `az` reads made by `review-state.js` (see "Known limits")
 - `host.change-request-link-work-item`: link a pull request to a work item (`az repos pr work-item add --id <id> --work-items <workItemId>`) -- no structured output (see "Known limits")
 
 `host.change-request-threads` is not implemented: no `az repos pr` subcommand in this
@@ -54,7 +55,7 @@ organization=<url> project=<name>`, outside this manifest's concern.
 identical to `adapter-tracker-azure-boards`'s own detect signal (same backing tool family, same
 org/project source).
 
-`binaries: [az]`. `allowlist: [{bin: az, sub: ["repos pr create", "repos pr show", "repos pr
+`binaries: [az, node]`; `node` runs only `review-state.js`. `allowlist: [{bin: az, sub: ["repos pr create", "repos pr show", "repos pr
 list", "repos pr update", "repos pr set-vote", "repos pr work-item add", "account show",
 "devops configure", "--version", "extension show"]}]` -- the first eight entries are TRD-040's
 own directed allowlist; `"--version"`/`"extension show"` are two extra entries (beyond
@@ -67,6 +68,11 @@ review/vote-shaped capability today, so this entry is reserved for a future one,
 "declared but unwired" convention `adapter-host-github` uses for its own unused `"api"` entry.
 
 ## Known limits
+
+- **`host.change-request-reviews`**: Azure DevOps does not say whether a reviewer is a bot, so every
+  `authorType` is `User` and a bot's rejection blocks. A vote names no commit, and an approval was
+  seen to survive a later push where no policy resets votes. "Waiting for author" is
+  `CHANGES_REQUESTED`.
 
 - **`host.auth-status` cannot distinguish "logged out" from "errored".** `az account show`
   exits non-zero with an error message when no Azure session exists, rather than printing a
@@ -141,5 +147,5 @@ review/vote-shaped capability today, so this entry is reserved for a future one,
   validates against `change-request.json` -- see this bead's report for the exact command and
   output; TRD-040 Implementation AC 2's literal "`state` is `open`" wording IS now satisfied.
 - **Live coverage is partial.** On 2026-12-28 every capability except `link-work-item` was run
-  against a real Azure DevOps Services repository with no branch policies; `checks` only with no
-  reviewers.
+  against a real Azure DevOps Services repository with no branch policies, so no real policy evaluation has been
+  read; `checks` only with no reviewers.

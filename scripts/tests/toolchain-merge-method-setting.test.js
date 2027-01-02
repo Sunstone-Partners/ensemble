@@ -20,6 +20,8 @@ const { resolveAdapterOverrides, parseToolchainConfigText } = require(path.join(
 const load = (...parts) => yaml.load(fs.readFileSync(path.join(ROOT, 'packages', ...parts, 'adapter.yaml'), 'utf8'));
 const GITHUB = load('git', 'skills', 'adapter-host-github');
 const AZURE = load('infrastructure', 'skills', 'adapter-host-azure-devops');
+// The Azure DevOps manifest names a script by `${ADAPTER_DIR}`; the GitHub one ignores this.
+const AZURE_DIR = path.join(ROOT, 'packages', 'infrastructure', 'skills', 'adapter-host-azure-devops');
 const MERGE = 'host.change-request-merge';
 
 const dirs = [];
@@ -37,7 +39,7 @@ function stub(bin, projectConfig) {
   );
   return {
     argv: () => (fs.existsSync(log) ? JSON.parse(fs.readFileSync(log, 'utf8')) : null),
-    opts: { projectConfig, parentEnv: { ...process.env, PATH: [dir, process.env.PATH].join(path.delimiter) } }
+    opts: { projectConfig, adapterDir: AZURE_DIR, parentEnv: { ...process.env, PATH: [dir, process.env.PATH].join(path.delimiter) } }
   };
 }
 

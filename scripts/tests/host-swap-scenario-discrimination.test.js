@@ -167,6 +167,7 @@ describe('Discrimination 1 (Scenario "Change-request scenario without default ho
     installHostAzureDevOpsStub(binDir, { prId: '501' });
 
     const result = await runCapability(manifest, 'host.change-request-merge', { id: '501' }, {
+      adapterDir: adapterCopyDir,
       parentEnv: { ...process.env, PATH: buildPath(binDir) },
       timeoutMs: 5000
     });
@@ -195,6 +196,7 @@ describe('Discrimination 1 (Scenario "Change-request scenario without default ho
     installHostAzureDevOpsStub(binDir, { prId: '501' });
 
     const result = await runCapability(mutatedManifest, 'host.change-request-merge', { id: '501' }, {
+      adapterDir: adapterCopyDir,
       parentEnv: { ...process.env, PATH: buildPath(binDir) },
       timeoutMs: 5000
     });

@@ -69,7 +69,7 @@ capabilities:
       the LATEST decisive review per reviewer with the reviewer's host-reported account type
       (`authorType`: `Bot` or `User`, never inferred from a name), and the UNRESOLVED review
       threads (`{path, body}`). Optional, not required: not every host adapter has a
-      review-state CLI surface (Azure DevOps' `az repos pr` allowlist has none), and there is
+      review-state CLI surface, and there is
       no generic cross-tool fallback, so this carries no `fallback` field. A caller that gates
       on review state (`/ensemble:pr-merge`) MUST fail closed when this resolves
       `UNAVAILABLE` or returns `ok:false`, never treat it as "no reviews".
