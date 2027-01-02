@@ -25,7 +25,7 @@ const PACKAGE_DIR = path.join(__dirname, '..', '..');
 const MANIFEST_PATH = path.join(PACKAGE_DIR, 'commands', 'new-feature.yaml');
 const FRONTMATTER = /^---\n([\s\S]*?)\n---\n/;
 const PHASE_HEADING = /^### Phase (\d+): (.+)$/;
-const STEP_HEADING = /^#### Step (\d+)\.(\d+): (.+)$/;
+const STEP_HEADING = /^#### Step (\d+)\.(\d+)[a-z]?: (.+)$/;
 const PARAMETER = /^- \*\*`([^`]+)`\*\* \(([^)]*)\): ([\s\S]*)$/;
 
 /** Text of the `## <heading>` section, up to the next `## ` heading. */

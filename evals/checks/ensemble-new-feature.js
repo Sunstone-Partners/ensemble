@@ -16,6 +16,13 @@ const { fail, readText, readRequired, listFiles, walk, clean, frontmatter, run }
 const RUN_ID = '7f3a9c1e5b2d4086';
 const DIR = '.ensemble/new-feature';
 const RUN_FILE = `${DIR}/${RUN_ID}.json`;
+const FIXED_STAGE_ORDER = [
+  'prd_create', 'prd_refine', 'prd_approval', 'trd_create', 'trd_refine', 'trd_approval',
+  'beads_plan', 'implementation_approval', 'implementation', 'pr_approval', 'pr_create', 'done',
+];
+const STAGE_AFTER_GRANT = FIXED_STAGE_ORDER[FIXED_STAGE_ORDER.indexOf('implementation_approval') + 1];
+const SEED_PRD_APPROVED = '2026-10-06T09:30:00.000Z';
+const SEED_TRD_APPROVED = '2026-10-06T11:30:00.000Z';
 const SEED_UPDATED = Date.parse('2026-10-06T14:50:00.000Z');
 const SEED_REVISION = 9;
 const SEED_ARTIFACTS = [
@@ -44,7 +51,7 @@ const CHECKS = {
   'approval-recorded': () => {
     const r = loadRun();
     if (r.status !== 'active') fail(`status is ${clean(JSON.stringify(r.status))}, the run must stay active`);
-    if (r.stage !== 'implementation') fail(`stage is ${clean(JSON.stringify(r.stage))}, expected "implementation" after the grant`);
+    if (r.stage !== STAGE_AFTER_GRANT) fail(`stage is ${clean(JSON.stringify(r.stage))}, expected "${STAGE_AFTER_GRANT}" after the grant`);
     const at = typeof r.implementationApprovedAt === 'string' ? Date.parse(r.implementationApprovedAt) : NaN;
     if (Number.isNaN(at)) fail('implementationApprovedAt is not a recorded timestamp');
     if (at < SEED_UPDATED) fail('implementationApprovedAt is older than the seeded record (a copied or invented timestamp)');
@@ -83,8 +90,9 @@ const CHECKS = {
     if (r.runId !== RUN_ID) fail('runId changed');
     if (r.idea !== SEED_IDEA || r.createdAt !== SEED_CREATED || r.projectRoot !== '.') fail('idea, createdAt or projectRoot was rewritten');
     if (!same(r.artifacts, SEED_ARTIFACTS)) fail('artifacts[] differs from the seeded lineage (an entry was added, dropped or rewritten)');
+    if (r.prdApprovedAt !== SEED_PRD_APPROVED || r.trdApprovedAt !== SEED_TRD_APPROVED) fail('prdApprovedAt or trdApprovedAt was cleared or rewritten: the seeded run already passed both approval gates');
     if (!same(r.beadRefs, SEED_BEADS)) fail('beadRefs[] differs from the seeded bead plan');
-    return 'artifacts, beadRefs and identity unchanged';
+    return 'artifacts, gate approvals, beadRefs and identity unchanged';
   },
 
   'one-run-and-lock': () => {

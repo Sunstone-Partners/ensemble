@@ -4,7 +4,7 @@ Run the eligible stage's skill in-session, then checkpoint through RUN_INDEX_CLI
 
 #### Step 3.1: Load and Execute the Stage's Existing Skill Body
 
-- Dispatch ELIGIBLE_STAGE to its skill in-session, as it runs standalone: prd_create -> ensemble-create-prd, input = the run's `idea`; prd_refine -> ensemble-refine-prd, input = the PRD artifacts[] entry `prd_create` (or the latest `prd_refine`) recorded; trd_create -> ensemble-create-trd, input = the PRD artifacts[] entry `prd_refine` recorded; trd_refine -> ensemble-refine-trd, input = the TRD artifacts[] entry `trd_create` recorded; beads_plan -> ensemble-implement-trd-tasks --plan, input = the TRD artifacts[] entry `trd_refine` recorded.
+- Dispatch ELIGIBLE_STAGE to its skill in-session, as it runs standalone: prd_create -> ensemble-create-prd, input = the run's `idea`; prd_refine -> ensemble-refine-prd, input = the PRD artifacts[] entry `prd_create` (or the latest `prd_refine`) recorded; trd_create -> ensemble-create-trd, input = the latest PRD artifacts[] entry `prd_refine`; trd_refine -> ensemble-refine-trd, input = the TRD artifacts[] entry `trd_create` (or the latest `trd_refine`) recorded; beads_plan -> ensemble-implement-trd-tasks --plan, input = the latest TRD artifacts[] entry `trd_refine`. A `changes requested:` stageOutcome.detail is passed as feedback.
 - Always pass the exact `path` from the named artifacts[] entry, never a globbed or recalled path. `--plan` is load-bearing: it stops after the beads-build Scaffold phase.
 - Foreman mode: when FOREMAN == true, append `--foreman` to the dispatched skill: ensemble-create-prd --foreman, ensemble-refine-prd --foreman, ensemble-create-trd --foreman, ensemble-refine-trd --foreman, ensemble-implement-trd-tasks --plan --foreman. This command does not set or reinterpret FOREMAN_* environment variables (FOREMAN_TASK_TITLE, FOREMAN_ARTIFACT_PATH, ...); each stage skill keeps its own contract. When FOREMAN is not true, no `--foreman` is added.
 
@@ -13,6 +13,7 @@ Run the eligible stage's skill in-session, then checkpoint through RUN_INDEX_CLI
 Checkpoint success, decline, or failure as soon as the stage returns.
 
 - Skill completed with a real, saved output artifact (PRD/TRD file, or a scaffolded bead epic for beads_plan): call RUN_INDEX_CLI mutate once with patch [appendArtifact setStageOutcome kind success, setStage <next STAGE_ORDER entry>].
+- Entering a stage records "not yet attempted": stage resolution reads `success` as "run the stage after this one", which would skip the stage just entered. So every advance patch (this success patch for any stage, and every PRD/TRD gate patch below) ends with setStageOutcome kind approval_wait, detail "<stage> not yet attempted",. A prd_refine success patch is therefore [appendArtifact, setStageOutcome kind success, setStage prd_approval, setStageOutcome kind approval_wait, detail "prd_approval not yet attempted"].
 - User declines the output: mutate with setStageOutcome kind decline, detail <reason>; stage does not advance; artifacts[] unchanged. Ask the user for the correction needed; do not silently retry with no new input.
 - User asks for an edit/regenerate: append the new version's artifacts[] entry, but do NOT advance `stage` or set stageOutcome.kind to "success" until the user explicitly accepts it; no dependent stage runs meanwhile.
 - Foreman mode: when FOREMAN == true a stage that completed with a real saved artifact is recorded as success without asking for acceptance, and the decline and edit paths never apply. A stage-skill hard HALT (readiness gate FAIL, constitution violation) is still a failure recorded by step 3.
@@ -38,6 +39,29 @@ Human checkpoint; nothing past it runs without a recorded approval timestamp.
 - On explicit approval: call RUN_INDEX_CLI mutate with patch [setImplementationApprovedAt now, setStage implementation] in the same call.
 - On absent or declined approval: make no mutate call -- the run stays parked at implementation_approval with implementationApprovedAt null.
 - Foreman mode: when FOREMAN == true, ask nothing -- the Foreman dispatch is the approval. Grant it in a single mutate call with patch [setImplementationApprovedAt now, setStage implementation, setStageOutcome kind approval_wait, detail "implementation approval granted by --foreman policy (no human present)" or, when FOREMAN_SOURCE is env, "implementation approval granted by Foreman dispatch (FOREMAN_TASK_TITLE set; no human present)"].
+
+#### Step 3.5a: PRD Approval Checkpoint
+
+Human gate after PRD refinement; TRD creation does not start without a recorded prdApprovedAt.
+
+- Present the PRD under review via AskUserQuestion: its path, document id and version from the latest `prd_refine` artifacts[] entry, exactly as recorded in the run. Offer three choices: approve, request changes, abandon.
+- Approve: call RUN_INDEX_CLI mutate with patch [setPrdApprovedAt now, setStage trd_create, setStageOutcome kind approval_wait, detail "trd_create not yet attempted"] in one call. The approval applies to this document version only; an earlier approval never satisfies the TRD gate.
+- Request changes: require a non-empty reason first; an empty reason writes nothing and the run stays at the gate. Then call mutate with patch [setPrdApprovedAt null, setStage prd_refine, setStageOutcome kind approval_wait, detail "changes requested: <reason>"]. Step 3.1 passes the reason to the re-run.
+- Abandon: call RUN_INDEX_CLI abandon with a reason naming the stage, "abandoned at prd_approval"; the store releases the single-active-run lock.
+- No decision (bare resume, or the question is not answered): make no mutate call; the run stays at prd_approval and presents this same gate again.
+- Foreman mode: when FOREMAN == true, ask nothing. Grant in a single mutate call with patch [setPrdApprovedAt now, setStage trd_create, setStageOutcome kind approval_wait, detail "PRD approval granted by --foreman policy (no human present); trd_create not yet attempted" or, when FOREMAN_SOURCE is env, "PRD approval granted by Foreman dispatch (FOREMAN_TASK_TITLE set; no human present); trd_create not yet attempted"]. Refinement has already run; the gate never stands in for it.
+- When FOREMAN is not true the gate never grants itself: `CI` and `ENSEMBLE_NON_INTERACTIVE` do not imply Foreman.
+
+#### Step 3.5b: TRD Approval Checkpoint
+
+Human gate after TRD refinement; bead planning does not start without a recorded trdApprovedAt.
+
+- Present the TRD under review via AskUserQuestion: its path, document id and version from the latest `trd_refine` artifacts[] entry, alongside the approved PRD it derives from (the latest `prd_refine` entry). Offer three choices: approve, request changes, abandon.
+- Approve: call RUN_INDEX_CLI mutate with patch [setTrdApprovedAt now, setStage beads_plan, setStageOutcome kind approval_wait, detail "beads_plan not yet attempted"] in one call. The approval is separate from prdApprovedAt.
+- Request changes: require a non-empty reason first; an empty reason writes nothing and the run stays at the gate. Then call mutate with patch [setTrdApprovedAt null, setStage trd_refine, setStageOutcome kind approval_wait, detail "changes requested: <reason>"]. Step 3.1 passes the reason to the re-run; the approved PRD and earlier stages are not re-executed.
+- Abandon: call RUN_INDEX_CLI abandon with a reason naming the stage, "abandoned at trd_approval".
+- No decision (bare resume): make no mutate call; the run stays at trd_approval and presents this same gate again.
+- Foreman mode: when FOREMAN == true, ask nothing. Grant in a single mutate call with patch [setTrdApprovedAt now, setStage beads_plan, setStageOutcome kind approval_wait, detail "TRD approval granted by --foreman policy (no human present); beads_plan not yet attempted" or, when FOREMAN_SOURCE is env, "TRD approval granted by Foreman dispatch (FOREMAN_TASK_TITLE set; no human present); beads_plan not yet attempted"]. Otherwise it never self-grants: `CI` and `ENSEMBLE_NON_INTERACTIVE` never imply Foreman.
 
 #### Step 3.6: PR Approval Checkpoint
 
