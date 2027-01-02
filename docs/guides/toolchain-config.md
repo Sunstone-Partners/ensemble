@@ -2,7 +2,7 @@
 
 `.ensemble/toolchain.yaml` pins which adapter Ensemble uses for each toolchain category in one project. Without it Ensemble detects a provider where it can (for example `host` follows the git remote) and otherwise uses the shipped default. Writing a value here makes the choice explicit and stable.
 
-The file is optional and a project need not set every category. A user-level file at `$XDG_CONFIG_HOME/ensemble/toolchain.yaml` (default `~/.config/ensemble/toolchain.yaml`) uses the same format. A repository may keep `.ensemble/toolchain.yaml` out of git (for example through `.git/info/exclude`), so check whether your checkout tracks it.
+The file is optional and a project need not set every category. A user-level file uses the same format. Its location is `$XDG_CONFIG_HOME/ensemble/toolchain.yaml` when `XDG_CONFIG_HOME` is set, else `~/.config/ensemble/toolchain.yaml` when `~/.config` exists, else `~/.ensemble/toolchain.yaml`. A repository may keep `.ensemble/toolchain.yaml` out of git (for example through `.git/info/exclude`), so check whether your checkout tracks it.
 
 ## Resolution order
 
@@ -13,7 +13,7 @@ project config > user config > env-compat > detection > shipped default
 ```
 
 1. **Project config**: `.ensemble/toolchain.yaml` in the repository.
-2. **User config**: `$XDG_CONFIG_HOME/ensemble/toolchain.yaml`.
+2. **User config**: the user-level file described above.
 3. **Env-compat**: older environment variables that still select an adapter. Today `host` reads `ENSEMBLE_PR_BACKEND` and `workflow` reads `ENSEMBLE_BRANCHING_STRATEGY`.
 4. **Detection**: signals such as the git remote host.
 5. **Shipped default**: `packages/development/toolchain/toolchain.default.yaml`.
@@ -65,11 +65,16 @@ The shipped default is null, which a file cannot express: the schema requires a 
 
 ## Finding valid adapter IDs
 
-Adapters ship as `adapter-*` skills. Each one's `adapter.yaml` has a `categories:` block naming the categories it serves, and the adapter id is the value to write here. `ensemble tool explain` shows only the adapter each category resolved to, not the others available, so read the `categories:` blocks of the installed `adapter-*/adapter.yaml` files (in this repository, `packages/development/skills/adapter-*/adapter.yaml`) to enumerate them.
+Adapters ship as `adapter-*` skills. Each one's `adapter.yaml` has a `categories:` block naming the categories it serves, and the adapter id is the value to write here. `ensemble tool explain` shows only the adapter each category resolved to, not the others available. To enumerate them, read the `categories:` blocks of the installed `adapter-*/adapter.yaml` files. In this repository they are spread over several packages, so search them all: `ls packages/*/skills/adapter-*/adapter.yaml` (for example `host-github` and `workflow-git-town` are not under `packages/development`). A wrong id in most categories fails with an error that lists the shipped ids for that category (see below).
 
-## A bad value passes validation
+## A bad value passes schema validation
 
-The config schema (`packages/development/toolchain/schemas/toolchain-config-schema.json`) sets `additionalProperties: false`, which rejects an unknown category name. It does **not** check the value: every category takes any string. A typo such as `tracker: beedz` passes validation and fails later, when the adapter is loaded, with `NOT_INSTALLED`. After editing the file, run `ensemble tool explain` to confirm each category resolves.
+The config schema (`packages/development/toolchain/schemas/toolchain-config-schema.json`) sets `additionalProperties: false`, which rejects an unknown category name. It does **not** check the value: every category takes any string, so a typo passes schema validation. What happens next depends on the category:
+
+- **Every category except `tracker` and `host`**: `ensemble tool explain` (and `resolve`) fail at once with `UNKNOWN_ADAPTER` when a project or user file names an adapter that does not ship. The message lists the shipped ids for that category.
+- **`tracker` and `host`**: the guard skips these two, so `explain` reports a typo such as `tracker: beedz` as resolved. The mistake surfaces only when the adapter is loaded, as `NOT_INSTALLED`. For these two, check the id against the adapter list above instead of relying on `explain`.
+
+After editing the file, run `ensemble tool explain`: it catches a bad value in every category but `tracker` and `host`.
 
 ## Related
 
