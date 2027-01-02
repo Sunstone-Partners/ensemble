@@ -1069,7 +1069,9 @@ const ADAPTER_DIR_TOKEN = '${ADAPTER_DIR}';
  * @param {string|undefined} adapterDir
  * @returns {{adapter: object} | {envelope: {ok:false, error:{code:string, message:string}}}}
  */
-function expandAdapterDir(adapter, adapterDir) {
+function expandAdapterDir(adapter, explicitDir) {
+  // A manifest from `loadAdapter` remembers where it came from; an explicit `adapterDir` still wins.
+  const adapterDir = explicitDir || (adapter && adapter[Symbol.for('ensemble.toolchain.adapterDir')]);
   if (!adapter || !JSON.stringify(adapter).includes(ADAPTER_DIR_TOKEN)) return { adapter };
   if (typeof adapterDir !== 'string' || adapterDir.length === 0) {
     const adapterId = adapter.adapter || '(unknown adapter)';
@@ -1127,6 +1129,37 @@ function buildCapabilityArgv(cap, args) {
   } catch (error) {
     return { envelope: { ok: false, error: { code: error.code || 'INVALID_ARG', message: error.message } } };
   }
+}
+
+/**
+ * Build the `MISSING_ENV` envelope for a capability that declares `requireEnv`, or `null` when
+ * every named variable reached the child environment non-empty. Checked on the SAME `childEnv`
+ * the spawn would get, so a name the adapter did not declare in `env[]` counts as missing.
+ * Shared by `runCapability` and `runCapabilitySync`; runs before anything is spawned.
+ *
+ * @param {string} adapterId
+ * @param {string} capability capability id, for the message
+ * @param {{requireEnv?: string[]}} cap the capability's manifest entry
+ * @param {NodeJS.ProcessEnv} childEnv the environment built by `buildChildEnv`
+ * @returns {{ok:false, error:{code:'MISSING_ENV', message:string}} | null}
+ */
+function checkRequiredEnvEnvelope(adapterId, capability, cap, childEnv) {
+  const required = cap && Array.isArray(cap.requireEnv) ? cap.requireEnv : [];
+  const missing = required.filter(
+    (name) => typeof name !== 'string' || childEnv[name] === undefined || childEnv[name] === ''
+  );
+  if (missing.length === 0) {
+    return null;
+  }
+  return {
+    ok: false,
+    error: {
+      code: 'MISSING_ENV',
+      message:
+        `${adapterId}: capability '${capability}' requires environment variable ` +
+        `${missing.join(', ')} to be set (and declared in the adapter's env list); nothing was run`
+    }
+  };
 }
 
 /**
@@ -1510,6 +1543,8 @@ async function runCapabilityRaw(adapter, capability, args = {}, opts = {}) {
     opts.parentEnv || process.env,
     opts.execFileOptions && opts.execFileOptions.env
   );
+  const envEnvelope = checkRequiredEnvEnvelope(adapterId, capability, cap, childEnv);
+  if (envEnvelope) return envEnvelope;
 
   return new Promise((resolve) => {
     let pollTimer = null;
@@ -1788,6 +1823,8 @@ function runCapabilitySyncRaw(adapter, capability, args = {}, opts = {}) {
     opts.parentEnv || process.env,
     opts.execFileOptions && opts.execFileOptions.env
   );
+  const envEnvelope = checkRequiredEnvEnvelope(adapterId, capability, cap, childEnv);
+  if (envEnvelope) return envEnvelope;
 
   let stdout;
   try {

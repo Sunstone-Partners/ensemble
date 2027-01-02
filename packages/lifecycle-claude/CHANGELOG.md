@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [7.1.7]
+
+### Fixed
+- Rebuilt the bundle: the inlined `STAGE_ORDER` from agent-core now lists the twelve `/ensemble:new-feature` stages, including the `prd_approval` and `trd_approval` operator gates.
+
 ## [7.1.5]
 
 ### Fixed

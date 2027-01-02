@@ -1,0 +1,27 @@
+Usage: rig scope mission [options] [command]
+
+Mission-tier commands
+
+Options:
+  -h, --help                             display help for command
+
+Commands:
+  ls [options]                           List missions (top-level folders with SPEC.md or a legacy README.md)
+  show [options] <mission>               Inspect a single mission
+  create [options] <name>                Create a new mission with SPEC.md and mission.yaml (mints a stable dot-ID into frontmatter)
+  parent [options] <mission> [parent]    Set or clear the mission or slice this mission breaks down
+  set [options] <mission>                Set a mission's waves in its mission.yaml or its status, keeping everything else in the file, then show what the readers now serve
+  graph [options] <mission>              Show advisory sibling build-order edges and the current ready set
+  progress [options] <mission>           Update a mission's progress rail deterministically (append a row, or set a row's status)
+  repair [options] <mission>             Backfill missing PROGRESS.md + conform mandatory frontmatter (id/stage/verified) for a mission and its slices; idempotent
+  stage [options] <mission> <new-stage>  Set a mission's epistemic stage (wip | provisional | established | canonical | superseded | retired); superseded needs --successor
+  verified [options] <mission>           Stamp a mission's verified line: <today> against <source> (provenance mandatory; overwrites the prior line)
+  approve [options] <mission>            Approve a mission: same staged/delegated semantics as slice approve, at mission tier.
+  help [command]                         display help for command
+
+Workspace: the parent option --workspace selects the missions root this command reads.
+  rig scope --workspace <project root> mission <verb> ...
+A project root uses its project.yaml missions.root, else its missions/ folder; a
+folder named missions is used as is. Use it for a catalog project, for example
+$(rig config get workspace.projects_root)/<project>. Without --workspace,
+OPENRIG_WORK_ROOT applies, then the configured workspace.slices_root.

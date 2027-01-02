@@ -6,7 +6,7 @@
  *
  * `toolchain-cli.js resolve --json` is shipped four times -- once per runtime -- and each
  * copy must resolve the same project config to the exact same `{adapter, source}` map for
- * every one of the 15 categories (`packages/development/lib/toolchain-cli.js#CATEGORIES`):
+ * every one of the 16 categories (`packages/development/lib/toolchain-cli.js#CATEGORIES`):
  *
  *   - claude/source: packages/development/lib/toolchain-cli.js (+ lib/toolchain/, + the
  *     sibling packages/development/toolchain/ data dir) -- the canonical, hand-maintained
@@ -36,7 +36,7 @@
  *
  * The fixture project config lives at `scripts/tests/fixtures/toolchain/runtime-parity-
  * fixture/.ensemble/toolchain.yaml` (a static, committed input fixture, not a temp-dir
- * artifact) and sets every one of the 15 categories explicitly, so `resolveCategory()`
+ * artifact) and sets every category except `interaction` (which ships unset on purpose) explicitly, so `resolveCategory()`
  * (`packages/development/lib/toolchain/config.js`) always resolves via `source: 'project'`
  * for every category in every runtime -- the parity assertion below depends only on that
  * file's content, never on the host machine's own `$XDG_CONFIG_HOME` user config, legacy
@@ -301,7 +301,7 @@ describe('toolchain-runtime-parity', () => {
   });
 
   describe('Scenario 1: same adapter/source every runtime (Implementation AC 1)', () => {
-    test('claude, opencode, pi and codex resolve the fixture project to the same 15-category {adapter, source} map', () => {
+    test('claude, opencode, pi and codex resolve the fixture project to the same 16-category {adapter, source} map', () => {
       expect(fs.existsSync(opencode.opencodeCliPath)).toBe(true);
 
       const results = {
@@ -318,7 +318,7 @@ describe('toolchain-runtime-parity', () => {
       const baselineRuntime = 'claude';
       const baseline = results[baselineRuntime].data;
       const categories = Object.keys(baseline);
-      expect(categories).toHaveLength(15);
+      expect(categories).toHaveLength(16);
 
       // Compare category-by-category (rather than one bulk deep-equal) so a mismatch's
       // failure message names both the offending runtime and category directly
@@ -395,7 +395,7 @@ describe('toolchain-runtime-parity', () => {
 
     beforeAll(() => {
       // Deliberately NO .ensemble/toolchain.yaml under unrelatedProjectRoot and no user
-      // toolchain.yaml under xdgConfigHome: every one of the 15 categories falls through
+      // toolchain.yaml under xdgConfigHome: every one of the 16 categories falls through
       // project/user/env-compat/detection to the shipped default
       // (packages/development/toolchain/toolchain.default.yaml).
       unrelatedProjectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'toolchain-shipped-default-project-'));
@@ -492,7 +492,7 @@ describe('toolchain-runtime-parity', () => {
       }
     }
 
-    test("claude/source, pi, codex and opencode all resolve 'tracker' to the shipped default adapter 'beads', and every 15-category {adapter, source} map is deep-equal across all four", () => {
+    test("claude/source, pi, codex and opencode all resolve 'tracker' to the shipped default adapter 'beads', and every 16-category {adapter, source} map is deep-equal across all four", () => {
       const results = {
         claude: runJson(source.cliPath, ['resolve']),
         opencode: runJson(opencode.opencodeCliPath, ['resolve']),
@@ -508,7 +508,7 @@ describe('toolchain-runtime-parity', () => {
 
       const baseline = results.claude.data;
       const categories = Object.keys(baseline);
-      expect(categories).toHaveLength(15);
+      expect(categories).toHaveLength(16);
 
       const mismatches = [];
       for (const [runtime, result] of Object.entries(results)) {

@@ -419,7 +419,9 @@ function handler(call) {
   const entries = planEntries(plan);
   const warnings = [...(plan.warnings || [])];
 
-  const listed = readIssues(call);
+  // The whole workspace, closed work included: a slice closed by an earlier run must still be found by its
+  // title prefix, or this run creates a second one. Every other verb that needs the whole listing asks for it.
+  const listed = readIssues(call, { all: true });
   if (isResult(listed)) return listed;
   const cache = buildCache(listed.issues, warnings);
   const kata = listed.adapter === 'kata';

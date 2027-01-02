@@ -15,7 +15,7 @@ To move a file, add or remove its path in the list. Keep the list sorted.
 
 ## Which tier a run uses
 
-Tiering is **opt-in**. Only the `test` job of `.github/workflows/test.yml` sets `ENSEMBLE_CI_TIERING=1`; the jest configs (`jest.config.js`, `packages/development/jest.config.js`) then call `resolveTier` in `scripts/lib/test-tiers.js`. The workflow's step commands do not change, because the local CI gate matches them verbatim. Without the opt-in the answer is `full`, so `release-gate`, `release` and local `npm test` run everything. `node scripts/ci-test-tier.js` prints the answer for the current environment.
+Tiering is **opt-in**. Only the test group jobs (`test-<node>-<group>`) of `.github/workflows/test.yml` set `ENSEMBLE_CI_TIERING=1`; the jest configs (`jest.config.js`, `packages/development/jest.config.js`) then call `resolveTier` in `scripts/lib/test-tiers.js`. The tiering opt-in is job-level `env`, not a step command, so the group jobs and the local run agree. Without the opt-in the answer is `full`, so `release-gate`, `release` and local `npm test` run everything. `node scripts/ci-test-tier.js` prints the answer for the current environment.
 
 With the opt-in the answer is `full` unless **all** of these hold:
 
@@ -35,7 +35,7 @@ A PR that changes an integration test file also runs the full suite.
 
 | Run | Tier |
 |---|---|
-| `test (22)`, `test (24)` on a pull request whose every file is on the inert list | fast (the three engine entry evals are left out by `jest.config.js`; the step still runs and succeeds) |
+| `test (22)`, `test (24)` (aggregates of the group jobs) on a pull request whose every file is on the inert list | fast (the three engine entry evals are left out by `jest.config.js`; the step still runs and succeeds) |
 | `test (22)`, `test (24)` on a pull request that touches any other file | full |
 | `test (22)`, `test (24)` on every push to `dev` and `main` | full |
 | `release-gate` (the `dev` to `main` PR) and `release` (before a GitHub Release is created) | full: they run `npm test` and never opt in |
@@ -45,6 +45,14 @@ A PR that changes an integration test file also runs the full suite.
 
 A PR whose files are all on the inert list is rare by design. A docs-only or skill-prose-only PR runs the full suite.
 
+## Test groups (br-259kp.2)
+
+The required `test (22)` and `test (24)` checks are an aggregate. The tests run in one concurrent job per Node version and group (`test-<node>-<group>`), and a group that declares `"shards": n` runs one job per shard (`test-<node>-<group>-<k>`); `development` declares five shards because it is about 93% of the suite's serial time, so it is the critical path. The `other` group also runs the three deterministic engine entry evals. Each job runs `node scripts/run-test-group.js <group>`, which is `npm run test --workspace=<w> ...` for that group's workspaces: the same `npm test` command narrowed to a subset. The `test` job (same id and matrix as before) `needs` every group job, runs `if: always()`, and its single step fails unless every group job of its own Node version succeeded, so a failed, cancelled or skipped group is a red `test (NN)`.
+
+A shard job runs `node scripts/run-test-group.js <group> --shard=<k>/<n>`, which forwards jest's own `--shard` to the group's single workspace; jest hashes test paths, so the n shards partition the suite exactly (no test runs twice, none is skipped), which `scripts/tests/test-groups.test.js` pins against the unsharded file list. Measure locally with `node scripts/bench-test-groups.js`; it is not a hosted-CI measurement.
+
+The group jobs are written out (no matrix, no `name:`) because hosted-CI reuse in the local gate derives the name of every job a required job needs from its id. The workflow file is generated from `scripts/test-groups.json` by `node scripts/generate-test-workflow.js`, so the job ids, the shard count and the `needs:` list cannot drift apart; `--check` fails when the checked-in file is stale.
+
 ## Local CI gate
 
-The required job keeps its name, its steps, their commands and their order. No step is conditional: on the fast tier jest runs fewer files (the evals step finds none to run and passes), so `local-ci-gate` still sees every step succeed (`packages/development/tests/local-ci-hosted-steps.test.js`).
+The required job keeps its name (`test (22)`, `test (24)`) but is now one aggregate step, recorded in `.ensemble/local-ci.yaml` under `excluded_steps`; the local `test` and `engine-entry-evals` steps run what the group jobs run. Hosted-reuse acceptance also requires every group job it `needs` to be green (`packages/development/tests/local-ci-hosted-config.test.js`). On the fast tier jest runs fewer files (the evals step finds none to run and passes).

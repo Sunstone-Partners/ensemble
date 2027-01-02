@@ -60,7 +60,7 @@ const FLAVOURS = [
     nextStage: 'prd_refine',
     artifact: { type: 'prd', path: 'docs/PRD/PRD-1.md', documentId: 'PRD-1', version: '1.0.0', producingStage: 'prd_create' },
     badArtifactType: { type: 'spec', path: 'docs/PRD/PRD-1.md', documentId: 'PRD-1', version: '1.0.0', producingStage: 'prd_create' },
-    ops: ['setStage', 'setStageOutcome', 'appendArtifact', 'appendBeadRef', 'setPrApprovedAt', 'setImplementationApprovedAt'],
+    ops: ['setStage', 'setStageOutcome', 'appendArtifact', 'appendBeadRef', 'setPrApprovedAt', 'setImplementationApprovedAt', 'setPrdApprovedAt', 'setTrdApprovedAt'],
   },
 ];
 
@@ -160,6 +160,13 @@ describe.each(FLAVOURS)('$name', (f) => {
     rejected([42], 'object');
     if (f.badArtifactType) rejected([{ op: 'appendArtifact', ...f.badArtifactType }], 'type');
     if (f.name === 'issue-run-index-cli') rejected([{ op: 'setImplementationApprovedAt', value: 'now' }], 'unknown op');
+    if (f.name === 'issue-run-index-cli') rejected([{ op: 'setPrdApprovedAt', value: 'now' }], 'unknown op');
+    if (f.name === 'issue-run-index-cli') rejected([{ op: 'setTrdApprovedAt', value: 'now' }], 'unknown op');
+    if (f.name === 'run-index-cli') {
+      rejected([{ op: 'setPrdApprovedAt', value: '2020-01-01' }], 'value');
+      rejected([{ op: 'setTrdApprovedAt', value: 'yes' }], 'value');
+      rejected([{ op: 'setPrdApprovedAt' }], 'value');
+    }
   });
 
   test('the op vocabulary the CLI exports is the one this suite knows', () => {
@@ -289,5 +296,57 @@ describe('run-index-cli (new-feature extras)', () => {
       patch: [{ op: 'setImplementationApprovedAt', value: null }, { op: 'setStage', stage: 'implementation_approval' }],
     }).out.run;
     expect(reset).toMatchObject({ implementationApprovedAt: null, stage: 'implementation_approval' });
+  });
+
+  test('approvals: setPrdApprovedAt and setTrdApprovedAt are independent, stamped by the CLI, and reset with null', () => {
+    const root = scratch();
+    const { runId } = run('create', root, { idea: 'f' }).out.run;
+    const prd = run('mutate', root, { runId, expectedRevision: 0, patch: [{ op: 'setPrdApprovedAt', value: 'now' }, { op: 'setStage', stage: 'trd_create' }] }).out.run;
+    expect(Date.parse(prd.prdApprovedAt)).not.toBeNaN();
+    expect(prd.trdApprovedAt).toBeNull();
+    const trd = run('mutate', root, { runId, expectedRevision: 1, patch: [{ op: 'setTrdApprovedAt', value: 'now' }] }).out.run;
+    expect(trd.prdApprovedAt).toBe(prd.prdApprovedAt);
+    expect(Date.parse(trd.trdApprovedAt)).not.toBeNaN();
+    const reset = run('mutate', root, { runId, expectedRevision: 2, patch: [{ op: 'setPrdApprovedAt', value: null }] }).out.run;
+    expect(reset.prdApprovedAt).toBeNull();
+    expect(reset.trdApprovedAt).toBe(trd.trdApprovedAt);
+  });
+
+  test('approval at the gate stage is recorded with a time and advances the revision', () => {
+    const root = scratch();
+    const { runId } = run('create', root, { idea: 'f' }).out.run;
+    const gate = run('mutate', root, { runId, expectedRevision: 0, patch: [{ op: 'setStage', stage: 'prd_approval' }, { op: 'setStageOutcome', kind: 'approval_wait', detail: 'prd_approval not yet attempted' }] }).out.run;
+    expect(gate).toMatchObject({ stage: 'prd_approval', revision: 1, prdApprovedAt: null, trdApprovedAt: null });
+    const approved = run('mutate', root, { runId, expectedRevision: 1, patch: [{ op: 'setPrdApprovedAt', value: 'now' }, { op: 'setStage', stage: 'trd_create' }] }).out.run;
+    expect(approved.revision).toBe(2);
+    expect(new Date(approved.prdApprovedAt).toISOString()).toBe(approved.prdApprovedAt);
+    expect(approved.trdApprovedAt).toBeNull();
+  });
+
+  test.each([
+    ['prd', 'prd_refine', 'setPrdApprovedAt', 'prdApprovedAt'],
+    ['trd', 'trd_refine', 'setTrdApprovedAt', 'trdApprovedAt'],
+  ])('a later %s artifact leaves the approval field alone and null clears it (the staleness rule is skill prose, pinned in new-feature-approval-gates.test.js)', (type, producingStage, op, field) => {
+    const root = scratch();
+    const { runId } = run('create', root, { idea: 'f' }).out.run;
+    const approved = run('mutate', root, { runId, expectedRevision: 0, patch: [{ op, value: 'now' }] }).out.run;
+    const later = run('mutate', root, {
+      runId,
+      expectedRevision: 1,
+      patch: [{ op: 'appendArtifact', type, path: `docs/${type.toUpperCase()}/${type}-9.md`, documentId: `${type}-9`, version: '2.0.0', producingStage }],
+    }).out.run;
+    const artifact = later.artifacts.find((a) => a.producingStage === producingStage);
+    expect(artifact).toBeDefined();
+    expect(later[field]).toBe(approved[field]);
+    const cleared = run('mutate', root, { runId, expectedRevision: 2, patch: [{ op, value: null }] }).out.run;
+    expect(cleared[field]).toBeNull();
+  });
+
+  test('an invalid approval value writes nothing', () => {
+    const root = scratch();
+    const { runId } = run('create', root, { idea: 'f' }).out.run;
+    const bad = run('mutate', root, { runId, expectedRevision: 0, patch: [{ op: 'setPrdApprovedAt', value: 'now' }, { op: 'setTrdApprovedAt', value: 'later' }] });
+    expect(bad.out.ok).toBe(false);
+    expect(run('load', root, { runId }).out.run).toMatchObject({ revision: 0, prdApprovedAt: null });
   });
 });

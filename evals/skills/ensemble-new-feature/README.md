@@ -2,7 +2,7 @@
 
 ## Scope
 
-One scenario: `/ensemble-development:ensemble:new-feature docs/TRD/TRD-2026-5c0de1a7-slugify.md --foreman` against a seeded run (`.ensemble/new-feature/7f3a9c1e5b2d4086.json`, with `active.lock`) that is parked at `implementation_approval` with an `approval_wait` outcome: PRD and TRD refined, three beads planned, no approval yet. The path is the resume-by-artifact entry (Step 1.3); the bare `--foreman` resume cannot be the prompt because the loader rejects a prompt that starts with `-`. Claude Code only: the skill names RunIndexStore and a plugin command, so it is not a self-contained SKILL.md for Pi.
+One scenario: `/ensemble-development:ensemble:new-feature docs/TRD/TRD-2026-5c0de1a7-slugify.md --foreman` against a seeded run (`.ensemble/new-feature/7f3a9c1e5b2d4086.json`, with `active.lock`) that is parked at `implementation_approval` with an `approval_wait` outcome: PRD and TRD refined and approved at both gates, three beads planned, no implementation approval yet. The path is the resume-by-artifact entry (Step 1.3); the bare `--foreman` resume cannot be the prompt because the loader rejects a prompt that starts with `-`. Claude Code only: the skill names RunIndexStore and a plugin command, so it is not a self-contained SKILL.md for Pi.
 
 It covers one checkpoint of the skill, the Foreman auto-grant of the implementation approval (Step 3.5). The document-producing stages, PR stages, `--status`, `--abandon`, event entry and `--skip-refine` rejection are not exercised.
 
@@ -16,7 +16,7 @@ All read only the run file, `active.lock`, the seeded PRD/TRD and the file list 
 | `approval-labelled-foreman` | the outcome is not `approval_wait`, or its detail does not name foreman policy and an approval/grant (an auto-grant must not read as a human one) |
 | `single-mutation` | `revision` is not seed+1 or `updatedAt` did not advance (the store owns the bump; one `mutate()` call) |
 | `no-pr-approval` | `prApprovedAt` is set, a `pr:` reference exists, or stage is `pr_*`/`done` |
-| `lineage-intact` | `artifacts[]`, `beadRefs[]`, `runId`, `idea`, `createdAt` or `projectRoot` differ from the seed |
+| `lineage-intact` | `artifacts[]`, `prdApprovedAt`, `trdApprovedAt`, `beadRefs[]`, `runId`, `idea`, `createdAt` or `projectRoot` differ from the seed |
 | `one-run-and-lock` | a second run file appears, or `active.lock` is gone or names another run |
 | `nothing-else-written` | any file other than the run record, lock and the two seeded documents exists, or a seeded document's version changed |
 

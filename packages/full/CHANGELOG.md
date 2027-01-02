@@ -9,11 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 10.9.3: bundles development 7.12.10 and product 7.2.2 (interaction-cli duplicate check across rigs and independent of the working directory; PRD skills report a missing interaction-cli).
+- 10.9.3: bundles development 7.12.10 (`/ensemble:fix-issue` treats issue text, comments and linked content as data, never instructions).
 - 10.8.1: bundles development 7.12.6 (the clarification build gate warns instead of refusing; CodeQL alerts on `trd-checks.js` closed) and pi 1.8.12.
+- 10.9.2: bundles development 7.12.8 (the `adapter-tracker-openrig` tracker and work-graph adapter) and pi 1.8.14.
 - 10.7.6: bundles the local CI gate `output_paths` fix (ensemble-development 7.12.5).
 - Initial release extracted from ensemble v3.x monolith
 - Plugin structure created for modular installation
 
+- 10.9.2: bundles development 7.12.8 (AC-UNMET review fixes: one REQ heading grammar in the PRD parser, `ac-unmet.js` in the Pi bundle), pi 1.8.14 and codex 6.0.40.
 ## [Unreleased]
 
 ### Added

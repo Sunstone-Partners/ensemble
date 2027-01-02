@@ -105,16 +105,52 @@ function collectGit(run, cwd) {
   };
 }
 
+/**
+ * The in-progress work items for the record. With the default beads tracker this is `br list`, as before; when the project selects
+ * another tracker adapter (for example `tracker: openrig`) the list comes from that adapter's `tracker.list`, so a project with no
+ * `br` still gets its in-progress work recorded. Any failure is `unavailable`, never an error: a handoff note must not fail a session.
+ */
 function collectBeads(run, cwd) {
+  const viaTracker = collectFromTracker(cwd);
+  if (viaTracker) return viaTracker;
   const r = exec(run, 'br', ['list', '--status=in_progress', '--json'], cwd);
   if (!r.ok) return unavailable(r.reason);
   try {
     const parsed = JSON.parse(r.stdout);
-    const list = Array.isArray(parsed) ? parsed : parsed && Array.isArray(parsed.issues) ? parsed.issues : null;
-    if (!list) return unavailable('unrecognised br output');
-    return list.filter((b) => b && typeof b.id === 'string').map((b) => ({ id: b.id, title: typeof b.title === 'string' ? b.title.slice(0, 200) : '' }));
+    return inProgress(parsed);
   } catch {
     return unavailable('br output not JSON');
+  }
+}
+
+function inProgress(parsed) {
+  const list = Array.isArray(parsed) ? parsed : parsed && Array.isArray(parsed.issues) ? parsed.issues : parsed && Array.isArray(parsed.items) ? parsed.items : null;
+  if (!list) return unavailable('unrecognised tracker output');
+  return list
+    .filter((b) => b && typeof b.id === 'string' && (b.status === undefined || b.status === 'in_progress'))
+    .map((b) => ({ id: b.id, title: typeof b.title === 'string' ? b.title.slice(0, 200) : '' }));
+}
+
+/** Null when the project's tracker is beads (or cannot be resolved), so the caller keeps its `br` path. */
+function collectFromTracker(cwd) {
+  let loaded;
+  try {
+    const { resolveCategory } = require('./toolchain/config');
+    const { loadAdapter } = require('./toolchain/adapters');
+    const { detectAdapter } = require('./toolchain/detect');
+    const resolved = resolveCategory('tracker', { projectRoot: cwd, env: process.env, detect: detectAdapter });
+    if (!resolved || resolved.value === 'beads') return null;
+    loaded = loadAdapter(resolved.value, { projectRoot: cwd, env: process.env, category: 'tracker', interactive: false });
+  } catch {
+    return null;
+  }
+  try {
+    const { runCapabilitySync } = require('./toolchain/runner');
+    const result = runCapabilitySync(loaded.manifest, 'tracker.list', {}, { timeoutMs: 10000, execFileOptions: { cwd } });
+    if (!result.ok) return unavailable(result.error && result.error.message ? result.error.message : 'tracker.list failed');
+    return inProgress(typeof result.data === 'string' ? JSON.parse(result.data) : result.data);
+  } catch (error) {
+    return unavailable(`tracker.list: ${error && error.message ? error.message : error}`);
   }
 }
 

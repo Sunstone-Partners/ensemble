@@ -18,11 +18,11 @@ The `work-graph` category defines 3 capabilities: 0 required and 3 optional. An 
 
 One column per shipped backend. `native` = the backend answers the capability itself; `fallback` = the capability is answered by the fallback named in the contract (a builtin analyzer such as work-graph-links-fallback, or a documented degraded path), not by the backend itself; `unavailable` = neither.
 
-| Capability | beads | kata | work-graph-links-fallback |
-| --- | --- | --- | --- |
-| `work-graph.ready` | native | native | native |
-| `work-graph.plan` | native | native | native |
-| `work-graph.graph-health` | native | native | native |
+| Capability | beads | kata | openrig | work-graph-links-fallback |
+| --- | --- | --- | --- | --- |
+| `work-graph.ready` | native | native | native | native |
+| `work-graph.plan` | native | native | native | native |
+| `work-graph.graph-health` | native | native | native | native |
 
 ## Details
 

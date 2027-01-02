@@ -15,6 +15,7 @@
  *   list [--type prd|trd] [--dir <path>]
  *   status <slug> [--type prd|trd] [--dir <path>]
  *   migrate-frontmatter <dir>
+ *   ask-clarifications <doc-path>   (post one needs-you row per open [NEEDS CLARIFICATION] through the `interaction` category; see interaction-cli.js)
  */
 
 const fs = require('fs');
@@ -357,9 +358,17 @@ function main(argv) {
 
   if (!subcommand) {
     process.stdout.write(JSON.stringify({
-      error: 'Missing subcommand. Usage: prd-cli <list|status|migrate-frontmatter> [...]',
+      error: 'Missing subcommand. Usage: prd-cli <list|status|migrate-frontmatter|ask-clarifications> [...]',
     }) + '\n');
     return 1;
+  }
+
+  // `ask-clarifications` posts through the toolchain (async), so it returns a promise of the exit code.
+  if (subcommand === 'ask-clarifications') {
+    require('./interaction-cli').main(['ask-clarifications', ...rest, '--command', 'prd']).then((code) => {
+      process.exitCode = code;
+    });
+    return null; // the guard below must not exit before the post finishes
   }
 
   const handler = HANDLERS[subcommand];
@@ -384,5 +393,6 @@ function main(argv) {
 module.exports = { runList, runStatus, runMigrateFrontmatter, main };
 
 if (require.main === module) {
-  process.exit(main(process.argv.slice(2)));
+  const code = main(process.argv.slice(2));
+  if (code !== null) process.exit(code);
 }

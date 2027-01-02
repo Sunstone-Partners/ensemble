@@ -1,0 +1,178 @@
+adapter: openrig-queue
+version: "1.0.0"
+
+categories:
+  - interaction
+
+contract:
+  interaction: "1.0"
+
+# The transport is the OpenRig queue: a signed row addressed to the operator, which
+# OpenRig already delivers, persists, closes and attributes. Nothing here invents a
+# notification mechanism.
+#
+# `rig` is the only binary. Ask takes its body from a file `rig` reads itself, so
+# nothing else is needed.
+binaries:
+  - rig
+
+allowlist:
+  - bin: rig
+    sub:
+      # Health probe. The validator cross-checks every health check's run argv
+      # against this list, so a binary a health check calls must appear here too.
+      - "--version"
+      # Ask: post a row addressed to the operator.
+      - "queue create"
+      # Resume path: has this been answered?
+      - "queue show"
+      - "queue list"
+      - "whoami"
+      # Not allowlisted on purpose: `queue update`. Closing a row is the operator's
+      # act, and the allowlist is the only thing that enforces it.
+
+# Environment the adapter needs. OPENRIG_SESSION_NAME is how `rig queue create`
+# attributes a row to a sender; without it the row is unsigned and the receiving
+# seat may refuse it, which is the behaviour the adapter must not work around.
+# Enforced, not just declared: `interaction.ask` carries `requireEnv` below, so the
+# runner returns MISSING_ENV and spawns nothing when the variable is unset or empty.
+env:
+  - OPENRIG_SESSION_NAME
+
+# An empty list means "this adapter is never auto-selected": the category ships
+# with no default, so it is chosen by name in `.ensemble/toolchain.yaml`.
+detect: []
+
+# The transport's own health. `rig --version` proves the CLI is present; the
+# `whoami` probe proves the daemon answers and this session resolves to an identity.
+# It does not prove OPENRIG_SESSION_NAME is set (whoami can resolve a seat another
+# way): that is `requireEnv` on `interaction.ask`.
+# A transport that cannot reach the daemon is worse than no transport, because
+# the command would announce a question that was never delivered.
+health:
+  - id: rig-version
+    run: ["rig", "--version"]
+    timeoutMs: 5000
+  - id: rig-daemon-reachable
+    run: ["rig", "whoami", "--json"]
+    timeoutMs: 10000
+
+# Per-class call bounds in ms. Read-only capabilities are `timeoutClass: short`;
+# writes are `long`. `interaction.ask` posts a row and returns, so it is a write
+# with a short bound -- a queue post that takes longer than a minute is a broken
+# transport, not a slow one.
+timeouts:
+  short: 60000
+  long: 60000
+
+# How each capability executes. `run` is the argv template, `${name}` substituted
+# from the capability's inputs; `parse` extracts fields from the tool's JSON.
+#
+# `interaction.ask` reads its body from a file, because a multi-line body passed
+# inline on a command line is corrupted. The file path is an input, not a
+# literal, so the adapter never composes a shell string.
+#
+# Decision (PR #785 review, round 4): `destination`, `bodyFile`, `tags` and `summary`
+# are trusted from the calling command and are NOT constrained here. What is
+# enforced: the argv template is fixed (no shell; the runner rejects any value
+# beginning with `-`, so an input cannot add a flag such as `--source`), and the
+# allowlist admits only the `rig queue` verbs above. What is not: that `bodyFile`
+# sits under ~/.omp/ (never /tmp) and that `destination` is the operator. Those are
+# rules for the command that calls `ask`. Reasons: the contract's inputs are plain
+# names with no pattern mechanism, so enforcing them means inventing one for a low
+# finding; "the operator" is a per-project session name the adapter cannot know; and
+# the caller is the command the user already ran with the same file access. The cost
+# of a wrong value is a row sent to the wrong seat or a file the caller could already
+# read quoted into a queue row, not a command run. Revisit if an untrusted party can
+# ever supply these inputs.
+capabilities:
+  interaction.ask:
+    requireEnv: [OPENRIG_SESSION_NAME]
+    run: ["rig", "queue", "create", "--destination", "${destination}", "--human-intent", "decision", "--gate", "human", "--tags", "${tags}", "--summary", "${summary}", "--body-file", "${bodyFile}"]
+    parse:
+      format: json
+      root: "$"
+      map:
+        id: "$.qitemId"
+        destination: "$.destinationSession"
+        summary: "$.summary"
+        humanIntent: "$.humanIntent"
+        # The queue has no `ok` field. A row exists because the command produced
+        # JSON with a qitemId; a missing qitemId is a failure (no default), and a
+        # present one reports `delivered: true`, a real boolean.
+        delivered:
+          path: "$.qitemId"
+          asBoolean: true
+    timeoutClass: short
+
+  interaction.status:
+    run: ["rig", "queue", "show", "${id}", "--full"]
+    parse:
+      format: json
+      root: "$"
+      map:
+        state: "$.state"
+        humanIntent:
+          path: "$.humanIntent"
+          default: null
+        # A row nobody has answered has `humanAnswers: null`, which is not an error.
+        humanAnswers:
+          path: "$.humanAnswers"
+          default: null
+        answer:
+          path: "$.humanAnswers"
+          default: null
+        # `answered` is a boolean, not the answers object: true once there is at
+        # least one answer, false for null, empty or absent.
+        answered:
+          path: "$.humanAnswers"
+          asBoolean: true
+          default: false
+      # Every state `rig queue` reports (`rig queue list --help`: pending,
+      # in-progress, blocked; history done, canceled, handed-off, failed, denied),
+      # so asking about a closed or in-progress row reports it instead of failing.
+      # `state` is passed through; `answered` above is what a resume decides on.
+      statusMap:
+        pending: pending
+        in-progress: in-progress
+        blocked: blocked
+        done: done
+        canceled: canceled
+        handed-off: handed-off
+        failed: failed
+        denied: denied
+    timeoutClass: short
+
+  # `rig queue list` defaults to the current rig's active rows, capped at 100. A question addressed
+  # to another rig or to `owner@external` is open but outside that view, so a caller deciding
+  # whether a question is already open would miss it. `--all-rigs --limit 1000` asks for every rig
+  # and a cap high enough that reaching it means the answer may be incomplete.
+  interaction.list-open:
+    run: ["rig", "queue", "list", "--state", "${filter}", "--all-rigs", "--limit", "1000", "--json"]
+    parse:
+      format: json
+      root: "$"
+      map:
+        items: "$"
+      statusMap: {}
+    timeoutClass: short
+
+# What this adapter must never do, stated here because the allowlist above cannot
+# express a prohibition.
+#
+#   - It never answers a question. `interaction.status` reports an answer a human
+#     gave; nothing in this adapter invents one.
+#   - It never edits a document to resolve a `[NEEDS CLARIFICATION]` marker.
+#     Resolving is a human act on the file.
+#   - It never waits. `interaction.ask` returns after the row is posted.
+#   - It never signs a row as a different sender, and never supplies a session
+#     name of its own. If OPENRIG_SESSION_NAME is unset `interaction.ask` fails with
+#     MISSING_ENV rather than guessing (`requireEnv`).
+#
+# Which of these the manifest enforces: no answering, no editing a document and no
+# `queue update` are enforced by the allowlist (only `rig queue create|show|list`,
+# `whoami` and `--version` can run); no waiting by the 60 s call bound; no foreign
+# sender by the fixed argv plus `requireEnv`. What a calling command does with a
+# result (halting on its marker, not treating a missing answer as consent) is that
+# command's obligation, not something the adapter can enforce.
+

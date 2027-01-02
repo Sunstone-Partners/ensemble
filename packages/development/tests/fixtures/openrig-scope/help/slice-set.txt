@@ -1,0 +1,30 @@
+Usage: rig scope slice set [options] <slice>
+
+Set a slice's planned owners or build-order edges in its slice.yaml, keeping
+everything else in the file, then show what the execution view reads
+
+Arguments:
+  slice                               Slice path (absolute,
+                                      relative-to-substrate, or NN-slug)
+
+Options:
+  --mission <name>                    Hint mission when the slice is just
+                                      NN-slug
+  --owner <component=member@rig...>   A component's planned owner in
+                                      sdlc.components[] (planned metadata the
+                                      execution view shows, not a queue
+                                      assignment)
+  --clear-owner <component...>        Remove a component's planned owner
+  --execution-depends-on <dot-id...>  Replace execution.depends_on, the
+                                      build-order edges proof readiness reads,
+                                      with these sibling slice dot-IDs
+  --clear-execution-depends-on        Remove execution.depends_on
+  --json                              Machine-readable output
+  -h, --help                          display help for command
+
+Workspace: the parent option --workspace selects the missions root this command reads.
+  rig scope --workspace <project root> slice set ...
+A project root uses its project.yaml missions.root, else its missions/ folder; a
+folder named missions is used as is. Use it for a catalog project, for example
+$(rig config get workspace.projects_root)/<project>. Without --workspace,
+OPENRIG_WORK_ROOT applies, then the configured workspace.slices_root.

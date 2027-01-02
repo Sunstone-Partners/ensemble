@@ -1,7 +1,7 @@
 ---
 name: "ensemble:fix-issue"
 description: "Lightweight workflow for bug fixes and small issues"
-version: "1.5.0"
+version: "1.5.1"
 category: "implementation"
 last-updated: "2026-10-23"
 allowed-tools: "Read"
