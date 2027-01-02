@@ -253,3 +253,22 @@ describe('regression guards (TRD-005; REQ-012)', () => {
     gatePatches.forEach((p) => expect(p).toMatch(/setStageOutcome kind approval_wait/));
   });
 });
+
+describe('docs and version sync (TRD-007-TEST; REQ-010)', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const guide = fs.readFileSync(path.join(__dirname, '../../../docs/guides/user-guide.md'), 'utf8');
+
+  test('the user guide lists the twelve-stage order with both gates and the three operator choices', () => {
+    expect(guide).toContain(
+      '`prd_create`, `prd_refine`, `prd_approval`, `trd_create`, `trd_refine`, `trd_approval`, `beads_plan`, `implementation_approval`'
+    );
+    expect(guide).toMatch(/approve, request changes .* or abandon/);
+  });
+
+  test('the changelog records the gates under the bumped development version', () => {
+    const changelog = fs.readFileSync(path.join(__dirname, '../CHANGELOG.md'), 'utf8');
+    const { version } = require('../package.json');
+    expect(changelog).toContain(`- ${version}: \`/ensemble:new-feature\` halts at two operator approval gates`);
+  });
+});
