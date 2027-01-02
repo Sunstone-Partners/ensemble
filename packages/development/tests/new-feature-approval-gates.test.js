@@ -193,7 +193,7 @@ describe('--status and resume at a gate (TRD-004-TEST; REQ-003, REQ-007)', () =>
     expect(statusLine).toMatch(/prd_approval or trd_approval/);
     expect(statusLine).toMatch(/prdApprovedAt/);
     expect(statusLine).toMatch(/trdApprovedAt/);
-    expect(statusLine).toMatch(/granted|not granted/);
+    expect(statusLine).toMatch(/not granted/);
   });
 
   test('status is read-only and stops before Stage Resolution', () => {

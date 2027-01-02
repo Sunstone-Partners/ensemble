@@ -3,7 +3,7 @@ document_id: TRD-2027-75b40e71
 label: trd-feature-approval-gates
 kind: trd
 prd_reference: docs/PRD/PRD-2027-75b40e71-new-feature-approval-gates.md
-version: 1.0.1
+version: 1.0.2
 status: Draft
 date: 2027-01-01
 test_approach: standard
@@ -117,7 +117,8 @@ at a gate (stage = *_approval, outcome = approval_wait):
     - [ ] Given SKILL.md, when the fixed-order constraint is read, then it lists the twelve-stage order with both gates, and `--skip-refine` is still rejected
     - [ ] Given SKILL.md's Run Index CLI section, when its patch ops are read, then it lists `setPrdApprovedAt` and `setTrdApprovedAt` with their `value` field, so the op list equals the CLI's `PATCH_OPS` and `OP_FIELDS` (an existing parity test pins this)
     - [ ] Given phase 2, when `prd_approval` or `trd_approval` is the eligible stage, then dispatch goes to the PRD or TRD Approval Checkpoint, and the staleness check clears an approval older than the latest refine artifact of that document and shows the gate again
-    - [ ] Given phase 3, when a refine stage succeeds, then the patch ends with `setStageOutcome approval_wait` so the gate (not the stage after it) is the eligible stage; approval patches end the same way for the next stage
+    - [ ] Given phase 3, when any stage advances (including `prd_create` to `prd_refine` and `trd_create` to `trd_refine`, and a refine stage to its gate), then the patch ends with `setStageOutcome approval_wait` so the stage just entered is the eligible stage and is not skipped; approval patches end the same way for the next stage
+    - [ ] Given phase 2, when `trd_create` or `beads_plan` (or `prd_approval` or `trd_approval`) is the eligible stage and the matching approval field is a timestamp, then the staleness check runs and clears an approval older than the latest refine artifact; a record without the field is not checked
     - [ ] Given a gate, when it presents, then it names the document (path, document id, version) via AskUserQuestion with the three choices approve, request changes, abandon; a bare resume repeats the same gate and changes nothing
     - [ ] Given request changes, when the reason is empty, then nothing is written; otherwise the patch clears the approval and re-enters the matching refine stage with the reason as its input, leaving earlier stages' artifacts untouched
     - [ ] Given abandon, when chosen, then the existing abandon is called with a reason naming the gate stage
@@ -129,6 +130,8 @@ at a gate (stage = *_approval, outcome = approval_wait):
     - [ ] Scenario: PRD gate follows refinement -- Given phase 3, When read, Then a successful `prd_refine` advances to `prd_approval` with `approval_wait` and `trd_create` is not dispatched
     - [ ] Scenario: gate names the PRD -- Given the PRD Approval Checkpoint, When read, Then it presents path, document id and version
     - [ ] Scenario: gate unreachable before refinement -- Given phase 2, When read, Then `prd_approval` is only eligible from a run whose `prd_refine` is complete
+    - [ ] Scenario: every advance enters its stage -- Given phase 3, When any advance patch is read, Then it ends with `setStageOutcome approval_wait` for the stage entered, so `prd_create` is followed by `prd_refine` and not by a gate
+    - [ ] Scenario: staleness check is reachable -- Given phase 2, When `trd_create` is the eligible stage and `prdApprovedAt` is older than the latest `prd_refine` artifact, Then the approval is cleared and the PRD gate is shown again
     - [ ] Scenario: TRD gate follows refinement -- Given phase 3, When read, Then a successful `trd_refine` advances to `trd_approval` and `beads_plan` is not dispatched
     - [ ] Scenario: gate names the TRD and the approved PRD -- Given the TRD Approval Checkpoint, When read, Then it presents the TRD reference beside the approved PRD
     - [ ] Scenario: TRD gate follows the PRD gate -- Given the stage order, When read, Then `trd_approval` is reached only through `prd_approval` and `trd_create`, and a legacy run whose record lacks `prdApprovedAt` continues unchanged
@@ -174,8 +177,8 @@ at a gate (stage = *_approval, outcome = approval_wait):
 - [ ] **TRD-005-TEST** Checks can fail [Verifies TRD-005] [Satisfies REQ-012] [Depends: TRD-005] (2h)
   - Validates PRD ACs: AC-012-1, AC-012-2
   - Test AC:
-    - [ ] Scenario: removing a gate fails a test -- Given the suites, When `prd_approval` is removed from `STAGE_ORDER` (done once by hand and reverted), Then the order test and a dispatch test fail
-    - [ ] Scenario: broken resume or change request fails a test -- Given the suites, When the approve patch or the change-request patch is removed from its checkpoint step (done once by hand and reverted), Then a skill test fails
+    - [ ] Scenario: removing a gate fails a test -- Given the suites, When `prd_approval` is removed from `STAGE_ORDER` Then the twelve-stage order test and the dispatch test in `new-feature-approval-gates.test.js` fail; these tests assert the order and the gate steps directly, and a break-and-revert check was run once by hand as supporting evidence only
+    - [ ] Scenario: broken resume or change request fails a test -- Given the suites, When the approve patch or the change-request patch is removed from its checkpoint step Then the approve-patch and change-request pins in `new-feature-approval-gates.test.js` fail; a break-and-revert check was run once by hand as supporting evidence only
 
 - [ ] **TRD-006** Regenerate every runtime's output and validate (`npm run generate`, generated run-index libs, Pi/Codex/OpenCode skill mirrors) [satisfies REQ-010] [Depends: TRD-001, TRD-002, TRD-003, TRD-004, TRD-007] (1h)
   - Validates PRD ACs: AC-010-2
@@ -240,7 +243,7 @@ Traceability check: 12 requirements covered, 0 uncovered, 0 orphaned annotations
 - **Pinned sentences (testability):** existing suites pin exact wording. Resolved: every prose change is additive (new steps, new bullets), and the existing suites must pass unedited except the stage-order constant.
 - **Refinement (op-list parity):** an existing test compares SKILL.md's listed patch ops with the CLI's `PATCH_OPS` and `OP_FIELDS`, and `run-index-cli.test.js` pins the op list; the first draft missed both. Resolved: added to TRD-003, TRD-003-TEST and TRD-005.
 - **Refinement (review round 1, PR #852):** the advance-records-success ambiguity turned out to matter for every stage, not only the gates (a `prd_create` success would land on the gate with refinement skipped), so TRD-003 now requires every advance patch to end with `approval_wait`; the staleness check also runs when `trd_create`/`beads_plan` is the eligible stage, because a run enters a gate with a null approval and the check would otherwise never fire; the CLI staleness tests claim only what they test (timestamps compare, null clears).
-- **Pre-existing, not fixed here (superseded by the line above):** outside the two gates, an advance still records `success` on the new stage (for example `prd_create` to `prd_refine`), which the stage-resolution text would read as "run the stage after". Out of scope for this PRD; the general "not yet attempted" convention is stated for the gates and the approval patches only. See Risk Register.
+- **Resolved in review round 1:** the advance-records-success ambiguity (for example `prd_create` to `prd_refine`, which stage resolution would read as "run the stage after") is fixed for every advance, not only the gates.
 
 **Design Readiness Scorecard**
 
@@ -266,15 +269,15 @@ Traceability check: 12 requirements covered, 0 uncovered, 0 orphaned annotations
 | Stage order is a shared contract (tests, eval fixture, generated copies, status report) | One task updates every pin; `generate:validate` catches drift |
 | An approval granted in one session is stale by the next | Timestamp comparison with the latest refine artifact at every entry to the gate |
 | Foreman auto-grant surprises an operator who expected a stop | Decision recorded in the PRD (AC-009-3) and in the run detail; tunable in the skill prose (rule 8) |
-| Pre-existing "advance records success" ambiguity for non-gate stages | Out of scope; gates and approvals avoid it; noted for a follow-up |
+| "Advance records success" ambiguity for non-gate stages | Mitigated: every advance patch ends with `approval_wait` (TRD-003) |
 
 ## Constitution Gate
 
 Constitution Gate: running -> PASSED (`docs/standards/constitution.md`, Non-Negotiable Rules 1-9).
 
 ## Changelog
-
 | Date | Version | Changes |
 |------|---------|---------|
 | 2027-01-01 | 1.0.0 | Initial TRD |
 | 2027-01-01 | 1.0.1 | Refinement (`--foreman`, auto-applied 2 findings): the skill's patch-op list and `run-index-cli.test.js` op list are pinned against the CLI, added to TRD-003/TRD-003-TEST/TRD-005; TRD-006 (regeneration) now runs after TRD-002 and TRD-007. Tasks 14 -> 14 (0%), estimate 29h unchanged. Design readiness 4.3 -> 4.3 (unchanged) |
+| 2027-01-02 | 1.0.2 | Review round 1 of PR #852 (`--foreman`): TRD-003 now requires every advance patch to end with `approval_wait` and the gate staleness check to run from `trd_create`/`beads_plan`; scenarios added; risk register and TRD-005-TEST wording aligned. Tasks 14 -> 14, estimate 29h unchanged |
