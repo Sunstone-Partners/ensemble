@@ -35,7 +35,7 @@ const SENSITIVE_KEY = /token|secret|password|private[-_]?key|authorization|crede
 
 function envSecrets(env) {
   const out = [];
-  for (const k of ['GH_TOKEN', 'GITHUB_TOKEN']) {
+  for (const k of ['GH_TOKEN', 'GITHUB_TOKEN', 'AZURE_DEVOPS_EXT_PAT']) {
     const v = env && env[k];
     if (typeof v === 'string' && v.length >= 4) out.push(v);
   }

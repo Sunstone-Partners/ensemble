@@ -652,6 +652,9 @@
     "local-ci-config.js": [
       "packages/development/lib/local-ci-config.js"
     ],
+    "local-ci-host.js": [
+      "packages/development/lib/local-ci-host.js"
+    ],
     "local-ci-hosted.js": [
       "packages/development/lib/local-ci-hosted.js"
     ],

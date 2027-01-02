@@ -32,6 +32,10 @@
  * jobs GitHub Actions ran on the exact head, which this CLI reads from GitHub itself (local-ci-hosted.js documents what
  * is and is not verified); the payload never carries hosted results.
  *
+ * TRUST (other hosts): when the checkout's own `origin` belongs to an installed host adapter that can serve the gate, `merge`,
+ * `gate` and `post` read and post through it instead of `gh` (local-ci-host.js says how it is chosen). There `merge` may omit
+ * `statuses`: the CLI reads them from the host. Hosted CI results are accepted from GitHub only.
+ *
  * TRUST (sweep): `sweep` is the one subcommand here that writes to a tracker, so before it writes it asks what the PR-review
  * recorder asks (local-ci-sweep-record.js, which runs pr-review-beads-cli.js `checkTrust`): the host is asked about `repo`/`pr`
  * (a head on a fork, an unreadable pull request, a head that is not the PR's head and a `baseSha` that is not on its base branch
@@ -140,6 +144,8 @@ function defaultDeps() {
     exists: (p) => fs.existsSync(p),
     readFile: (p) => fs.readFileSync(p, 'utf8'),
     runGate,
+    // null for GitHub (and for anything no adapter serves): the `gh` calls below are then used.
+    hostFor: (repoRoot) => require('./local-ci-host').hostFor(repoRoot),
     postStatus,
     prInfo: ({ repo, pr }) => {
       // argv elements, never a shell; `repo` and `pr` were validated by isRepo/isPrNumber before this is reached.
@@ -206,6 +212,15 @@ function loadTrustedConfig(deps, repoRoot, baseRef) {
   return { ...cfg, baseSha, ...(source === undefined ? {} : { configBlobSha }) };
 }
 
+/** `deps` with the calls of the host this checkout belongs to, when that is not GitHub. */
+function onHost(deps, repoRoot) {
+  const host = typeof deps.hostFor === 'function' ? deps.hostFor(path.resolve(repoRoot)) : null;
+  return host ? { ...deps, ...host } : deps;
+}
+const hostLabel = (deps) => deps.hostName || 'GitHub';
+/** `owner/name` on GitHub. Another host names its repositories its own way, and its `prInfo` checks the name. */
+const needRepo = (payload, deps, what) => need(payload, 'repo', deps.hostName ? isText : isRepo, what);
+
 /**
  * Ask GitHub which branch this PR really targets and which commit its head really is, and refuse unless the caller's
  * `baseRef` and `headSha` say the same. Without this the gate would trust whichever remote-tracking branch the caller
@@ -226,10 +241,10 @@ function verifyPullRequest(deps, { repo, pr, baseRef, headSha }) {
   if (state !== 'OPEN') return `pull request #${pr} is ${shown(state)}, not OPEN`;
   const wantRef = `refs/remotes/origin/${baseRefName}`;
   if (fullRemoteRef(baseRef) !== wantRef) {
-    return `baseRef ${shown(baseRef)} is not the base branch of pull request #${pr}: GitHub says it targets ${shown(baseRefName)} (expected origin/${baseRefName})`;
+    return `baseRef ${shown(baseRef)} is not the base branch of pull request #${pr}: ${hostLabel(deps)} says it targets ${shown(baseRefName)} (expected origin/${baseRefName})`;
   }
   if (headRefOid.toLowerCase() !== headSha.toLowerCase()) {
-    return `headSha ${headSha} is not the current head of pull request #${pr} (GitHub reports ${headRefOid}); refusing to grade or merge a different commit`;
+    return `headSha ${headSha} is not the current head of pull request #${pr} (${hostLabel(deps)} reports ${headRefOid}); refusing to grade or merge a different commit`;
   }
   return null;
 }
@@ -371,7 +386,7 @@ async function runRun(payload, deps) {
 
 async function runPost(payload, deps) {
   const input = need(payload, 'input', isObject, 'post');
-  return deps.postStatus(input);
+  return onHost(deps, process.cwd()).postStatus(input);
 }
 
 const REVIEW_ACTIONS = Object.freeze({
@@ -451,16 +466,18 @@ function runRollout(payload) {
  * are read from GitHub (verifyHosted: the payload never carries them) and may stand in. The configuration is read ONLY
  * from the base ref's committed .ensemble/local-ci.yaml; any other payload key (config, path, ...) is rejected.
  */
-function runMerge(payload, deps) {
+function runMerge(payload, injected) {
   if (!isObject(payload)) throw new Error('payload must be a JSON object');
   rejectUnknownKeys(payload, MERGE_KEYS, 'merge');
   const headSha = need(payload, 'headSha', (v) => typeof v === 'string' && SHA_RE.test(v), 'merge');
-  const statuses = need(payload, 'statuses', Array.isArray, 'merge');
   const repoRoot = need(payload, 'repoRoot', isText, 'merge');
+  const deps = onHost(injected, repoRoot);
+  const readsStatuses = typeof deps.commitStatuses === 'function' && payload.statuses === undefined;
+  const given = readsStatuses ? null : need(payload, 'statuses', Array.isArray, 'merge');
   const refuse = (reason, extra) => ({ ok: false, mergeReady: false, headSha, reason, ...(extra || {}) });
 
   const baseRef = need(payload, 'baseRef', isBaseRef, 'merge');
-  const repo = need(payload, 'repo', isRepo, 'merge');
+  const repo = needRepo(payload, deps, 'merge');
   const pr = need(payload, 'pr', isPrNumber, 'merge');
   const prProblem = verifyPullRequest(deps, { repo, pr, baseRef, headSha });
   if (prProblem) return refuse(prProblem);
@@ -471,6 +488,15 @@ function runMerge(payload, deps) {
   if (payload.reviews !== undefined) {
     const block = decideBlock(payload.reviews);
     if (block.blocked) return refuse(`blocked by review: ${block.reasons.join('; ')}`, { reviewers: block.reviewers });
+  }
+
+  let statuses = given;
+  if (readsStatuses) {
+    const got = deps.commitStatuses(headSha);
+    if (!got.ok || !Array.isArray(got.json)) return refuse(`cannot read the commit statuses of ${headSha}: ${got.error || 'the answer is not a list'}`);
+    // Only the newest in each context counts, as in GitHub's combined status.
+    const seen = new Set();
+    statuses = got.json.filter((s) => { const key = String(s.context).toLowerCase(); return !seen.has(key) && seen.add(key); }).map((s) => ({ ...s, sha: headSha }));
   }
 
   // GitHub status contexts are case-insensitive: compare lower-cased (we post the exact configured string).
@@ -574,10 +600,10 @@ function localRunVerdict(deps, { repo, headSha, cfg }) {
   const veto = (reason, recorded) => ({ kind: 'veto', reason, recorded });
   const unread = (why) => veto(`cannot read the commit statuses of ${headSha}: ${why}`, false);
   // 1. No lookup, a failed or missing answer, or something that is not a list.
-  if (typeof deps.ghApi !== 'function') return unread('no GitHub lookup is available');
+  if (typeof deps.commitStatuses !== 'function' && typeof deps.ghApi !== 'function') return unread('no GitHub lookup is available');
   let got;
   try {
-    got = deps.ghApi(`repos/${repo}/commits/${headSha}/statuses?per_page=${STATUS_PAGE}`);
+    got = deps.commitStatuses ? deps.commitStatuses(headSha) : deps.ghApi(`repos/${repo}/commits/${headSha}/statuses?per_page=${STATUS_PAGE}`);
   } catch (err) {
     return unread(err && err.message ? err.message : String(err));
   }
@@ -714,10 +740,11 @@ function clip(text) {
   return text.length > MAX_DESCRIPTION ? `${text.slice(0, MAX_DESCRIPTION - 1)}\u2026` : text;
 }
 
-async function runGateFlow(payload, deps) {
+async function runGateFlow(payload, injected) {
   if (!isObject(payload)) throw new Error('payload must be a JSON object');
   rejectUnknownKeys(payload, GATE_KEYS, 'gate');
   const repoRoot = path.resolve(need(payload, 'repoRoot', isText, 'gate'));
+  const deps = onHost(injected, repoRoot);
   const headSha = need(payload, 'headSha', (v) => typeof v === 'string' && SHA_RE.test(v), 'gate');
   const baseRef = need(payload, 'baseRef', isBaseRef, 'gate');
   const dryRun = payload.dryRun === true;
@@ -731,7 +758,7 @@ async function runGateFlow(payload, deps) {
   // 2. Which PR is this? GitHub, not the payload, says which branch it targets and which commit is its head; only then
   // is the config read, and only from that branch. (Applies to dry runs too: a dry run that reports mergeReady against
   // a base the author chose would be the same hole.)
-  const repo = need(payload, 'repo', isRepo, 'gate');
+  const repo = needRepo(payload, deps, 'gate');
   const pr = need(payload, 'pr', isPrNumber, 'gate');
   const prProblem = verifyPullRequest(deps, { repo, pr, baseRef, headSha });
   if (prProblem) return stop('config', prProblem);
@@ -765,7 +792,7 @@ async function runGateFlow(payload, deps) {
   const post = async (state, description) => {
     if (typeof deps.postStatus !== 'function') return { published: false, reason: 'no postStatus is available' };
     try {
-      const answer = await deps.postStatus({ repo: payload.repo, sha: headSha, state, context: cfg.approvalSet.statusContext, description, targetUrl: `https://github.com/${payload.repo}/pull/${pr}` });
+      const answer = await deps.postStatus({ repo: payload.repo, sha: headSha, state, context: cfg.approvalSet.statusContext, description, targetUrl: deps.pullRequestUrl ? deps.pullRequestUrl(pr) : `https://github.com/${payload.repo}/pull/${pr}` });
       return isObject(answer) ? answer : { published: false, reason: 'postStatus returned no result' };
     } catch (err) {
       return { published: false, reason: `postStatus threw: ${err && err.message ? err.message : String(err)}` };
