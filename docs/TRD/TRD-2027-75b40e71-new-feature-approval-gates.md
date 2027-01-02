@@ -131,7 +131,7 @@ at a gate (stage = *_approval, outcome = approval_wait):
     - [ ] Scenario: gate unreachable before refinement -- Given phase 2, When read, Then `prd_approval` is only eligible from a run whose `prd_refine` is complete
     - [ ] Scenario: TRD gate follows refinement -- Given phase 3, When read, Then a successful `trd_refine` advances to `trd_approval` and `beads_plan` is not dispatched
     - [ ] Scenario: gate names the TRD and the approved PRD -- Given the TRD Approval Checkpoint, When read, Then it presents the TRD reference beside the approved PRD
-    - [ ] Scenario: TRD gate requires the PRD approval -- Given phase 2, When read, Then `trd_approval` is never eligible while `prdApprovedAt` is null
+    - [ ] Scenario: TRD gate follows the PRD gate -- Given the stage order, When read, Then `trd_approval` is reached only through `prd_approval` and `trd_create`, and a legacy run whose record lacks `prdApprovedAt` continues unchanged
     - [ ] Scenario: approve advances -- Given an approval at either gate, When its patch is read, Then it sets the approval, sets the next stage and ends with `approval_wait` in one mutate call
     - [ ] Scenario: no decision changes nothing -- Given the gate steps, When read, Then an absent or declined decision makes no mutate call
     - [ ] Scenario: approvals are per gate -- Given the TRD gate, When read, Then it requires `trdApprovedAt` and ignores `prdApprovedAt`
@@ -142,7 +142,7 @@ at a gate (stage = *_approval, outcome = approval_wait):
     - [ ] Scenario: abandon ends the run -- Given the gate steps, When read, Then abandon calls the store abandon and the lock is released
     - [ ] Scenario: abandon records the stage -- Given the abandon reason, When read, Then it names the gate stage
     - [ ] Scenario: resume repeats the gate -- Given phase 2, When read, Then a bare resume at a gate presents the same gate and nothing else
-    - [ ] Scenario: resume after approval does not re-ask -- Given an approval earlier than no newer artifact, When resumed, Then the run proceeds to the next stage without asking
+    - [ ] Scenario: resume after approval does not re-ask -- Given an approval at least as new as every refine artifact, When resumed, Then the run proceeds to the next stage without asking
     - [ ] Scenario: stale PRD approval is cleared -- Given the staleness check, When a newer `prd_refine` artifact exists, Then the PRD gate is presented again
     - [ ] Scenario: stale TRD approval is cleared -- Given the staleness check, When a newer `trd_refine` artifact exists, Then the TRD gate is presented again
     - [ ] Scenario: Foreman grants without asking -- Given Foreman mode, When a gate is reached, Then no question is asked and the detail records Foreman policy and `FOREMAN_SOURCE`
@@ -239,7 +239,8 @@ Traceability check: 12 requirements covered, 0 uncovered, 0 orphaned annotations
 - **Shared CLI (dependency):** fix-issue shares the CLI core. Resolved: ops are offered through `extraOps` for new-feature only, with an AC that fix-issue does not offer them.
 - **Pinned sentences (testability):** existing suites pin exact wording. Resolved: every prose change is additive (new steps, new bullets), and the existing suites must pass unedited except the stage-order constant.
 - **Refinement (op-list parity):** an existing test compares SKILL.md's listed patch ops with the CLI's `PATCH_OPS` and `OP_FIELDS`, and `run-index-cli.test.js` pins the op list; the first draft missed both. Resolved: added to TRD-003, TRD-003-TEST and TRD-005.
-- **Pre-existing, not fixed here:** outside the two gates, an advance still records `success` on the new stage (for example `prd_create` to `prd_refine`), which the stage-resolution text would read as "run the stage after". Out of scope for this PRD; the general "not yet attempted" convention is stated for the gates and the approval patches only. See Risk Register.
+- **Refinement (review round 1, PR #852):** the advance-records-success ambiguity turned out to matter for every stage, not only the gates (a `prd_create` success would land on the gate with refinement skipped), so TRD-003 now requires every advance patch to end with `approval_wait`; the staleness check also runs when `trd_create`/`beads_plan` is the eligible stage, because a run enters a gate with a null approval and the check would otherwise never fire; the CLI staleness tests claim only what they test (timestamps compare, null clears).
+- **Pre-existing, not fixed here (superseded by the line above):** outside the two gates, an advance still records `success` on the new stage (for example `prd_create` to `prd_refine`), which the stage-resolution text would read as "run the stage after". Out of scope for this PRD; the general "not yet attempted" convention is stated for the gates and the approval patches only. See Risk Register.
 
 **Design Readiness Scorecard**
 

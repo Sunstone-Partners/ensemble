@@ -32,9 +32,9 @@ const implGate = step('Implementation Approval Checkpoint');
 describe('gates follow refinement (REQ-001, REQ-002)', () => {
   test('a successful refine advances to the gate with approval_wait, never straight to the next create stage', () => {
     expect(bullet(recordStep, 'Entering a stage')).toMatch(
-      /lands on prd_approval or trd_approval.*ends with setStageOutcome kind approval_wait, detail "<stage> not yet attempted"/
+      /every advance patch.*ends with setStageOutcome kind approval_wait, detail "<stage> not yet attempted"/
     );
-    expect(bullet(recordStep, 'Entering a stage')).toMatch(/setStage prd_approval \(or trd_approval\)/);
+    expect(bullet(recordStep, 'Entering a stage')).toMatch(/\[appendArtifact, setStageOutcome kind success, setStage prd_approval, setStageOutcome kind approval_wait/);
   });
 
   test('dispatch sends each gate to its checkpoint and never skips to the stage after it', () => {
@@ -123,7 +123,7 @@ describe('resume and staleness (REQ-007, REQ-008)', () => {
     // runs that stage; the gate is not re-presented because the run is no longer at it.
     expect(bullet(prdGate, 'Approve')).toMatch(/setStage trd_create/);
     expect(bullet(trdGate, 'Approve')).toMatch(/setStage beads_plan/);
-    expect(loadStep).toMatch(/Gate staleness check: if ELIGIBLE_STAGE is "prd_approval" \(or "trd_approval"\)/);
+    expect(loadStep).toMatch(/Gate staleness check: if ELIGIBLE_STAGE is "prd_approval" or "trd_create" \(or "trd_approval" or "beads_plan"\) and ACTIVE_RUN.prdApprovedAt \(or trdApprovedAt\) is a timestamp/);
   });
 
   test('a refine artifact newer than the approval clears it and shows the gate again', () => {
@@ -134,7 +134,7 @@ describe('resume and staleness (REQ-007, REQ-008)', () => {
   });
 
   test('a legacy run without the new fields is treated as null and continues unchanged', () => {
-    expect(bullet(loadStep, 'Gate staleness check')).toMatch(/legacy run with no prdApprovedAt\/trdApprovedAt is treated as null/);
+    expect(bullet(loadStep, 'Gate staleness check')).toMatch(/legacy run whose record has no prdApprovedAt\/trdApprovedAt field is not checked and continues unchanged/);
   });
 });
 
@@ -151,7 +151,7 @@ describe('Foreman mode (REQ-009)', () => {
 
   test('without Foreman the gate never grants itself, whatever CI says', () => {
     expect(prdGate).toMatch(/When FOREMAN is not true the gate never grants itself: `CI` and `ENSEMBLE_NON_INTERACTIVE` do not imply Foreman/);
-    expect(bullet(trdGate, "Foreman mode")).toMatch(/when FOREMAN == true/); // grant is gated on FOREMAN only
+    expect(trdGate).toMatch(/Otherwise it never self-grants: `CI` and `ENSEMBLE_NON_INTERACTIVE` never imply Foreman/);
     expect(bullet(steps.find((s) => s.title === 'Reject Unsupported Flags Before Any Stage Runs').actions.join('\n'), 'Foreman mode')).toMatch(
       /CI\/ENSEMBLE_NON_INTERACTIVE never imply it/
     );
@@ -222,7 +222,7 @@ describe('regression guards (TRD-005; REQ-012)', () => {
 
   test('the skill constraint and dispatch table name the same twelve stages in order', () => {
     const constraint = feature.constraints.find((c) => c.includes('Stage order is fixed'));
-    const positions = TWELVE.map((s) => constraint.indexOf(s));
+    const positions = TWELVE.map((s) => constraint.search(new RegExp(`(?<![a-z_])${s}(?![a-z_])`)));
     expect(positions.every((p) => p >= 0)).toBe(true);
     expect(positions).toEqual([...positions].sort((a, b) => a - b));
     const table = TWELVE.map((s) => dispatchStep.indexOf(`${s} ->`));

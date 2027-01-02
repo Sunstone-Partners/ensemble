@@ -326,7 +326,7 @@ describe('run-index-cli (new-feature extras)', () => {
   test.each([
     ['prd', 'prd_refine', 'setPrdApprovedAt', 'prdApprovedAt'],
     ['trd', 'trd_refine', 'setTrdApprovedAt', 'trdApprovedAt'],
-  ])('a later %s artifact stales the approval: timestamps compare, and null clears it', (type, producingStage, op, field) => {
+  ])('a later %s artifact can be compared with the approval (the staleness rule itself is skill prose, pinned in new-feature-approval-gates.test.js), and null clears it', (type, producingStage, op, field) => {
     const root = scratch();
     const { runId } = run('create', root, { idea: 'f' }).out.run;
     const approved = run('mutate', root, { runId, expectedRevision: 0, patch: [{ op, value: 'now' }] }).out.run;

@@ -70,8 +70,9 @@ export interface RunRecord {
   beadRefs: string[];
   /**
    * Operator approval of the PRD / TRD at the `prd_approval` / `trd_approval`
-   * gates. Absent in run files written before the gates existed; readers
-   * treat a missing value as `null`.
+   * gates. Absent in run files written before the gates existed (the
+   * loader does not default them); the skill's stage resolution skips the
+   * gate staleness check for a record without the field.
    */
   prdApprovedAt: string | null;
   trdApprovedAt: string | null;

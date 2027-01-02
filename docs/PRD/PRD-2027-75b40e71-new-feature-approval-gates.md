@@ -15,7 +15,7 @@ design_readiness_score: null
 ## PRD Health Summary
 
 - **Risk flags:** REQ-003, REQ-006
-- **Dependencies:** 15 cross-requirement dependencies (see Dependency Map)
+- **Dependencies:** 22 cross-requirement dependencies (see Dependency Map)
 - **Unresolved clarification markers:** 0
 - **Constitution compliance:** passed (`docs/standards/constitution.md`, Non-Negotiable Rules 1-9)
 
