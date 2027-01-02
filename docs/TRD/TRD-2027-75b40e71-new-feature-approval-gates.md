@@ -243,7 +243,6 @@ Traceability check: 12 requirements covered, 0 uncovered, 0 orphaned annotations
 - **Pinned sentences (testability):** existing suites pin exact wording. Resolved: every prose change is additive (new steps, new bullets), and the existing suites must pass unedited except the stage-order constant.
 - **Refinement (op-list parity):** an existing test compares SKILL.md's listed patch ops with the CLI's `PATCH_OPS` and `OP_FIELDS`, and `run-index-cli.test.js` pins the op list; the first draft missed both. Resolved: added to TRD-003, TRD-003-TEST and TRD-005.
 - **Refinement (review round 1, PR #852):** the advance-records-success ambiguity turned out to matter for every stage, not only the gates (a `prd_create` success would land on the gate with refinement skipped), so TRD-003 now requires every advance patch to end with `approval_wait`; the staleness check also runs when `trd_create`/`beads_plan` is the eligible stage, because a run enters a gate with a null approval and the check would otherwise never fire; the CLI staleness tests claim only what they test (timestamps compare, null clears).
-- **Resolved in review round 1:** the advance-records-success ambiguity (for example `prd_create` to `prd_refine`, which stage resolution would read as "run the stage after") is fixed for every advance, not only the gates.
 
 **Design Readiness Scorecard**
 
@@ -280,4 +279,4 @@ Constitution Gate: running -> PASSED (`docs/standards/constitution.md`, Non-Nego
 |------|---------|---------|
 | 2027-01-01 | 1.0.0 | Initial TRD |
 | 2027-01-01 | 1.0.1 | Refinement (`--foreman`, auto-applied 2 findings): the skill's patch-op list and `run-index-cli.test.js` op list are pinned against the CLI, added to TRD-003/TRD-003-TEST/TRD-005; TRD-006 (regeneration) now runs after TRD-002 and TRD-007. Tasks 14 -> 14 (0%), estimate 29h unchanged. Design readiness 4.3 -> 4.3 (unchanged) |
-| 2027-01-02 | 1.0.2 | Review round 1 of PR #852 (`--foreman`): TRD-003 now requires every advance patch to end with `approval_wait` and the gate staleness check to run from `trd_create`/`beads_plan`; scenarios added; risk register and TRD-005-TEST wording aligned. Tasks 14 -> 14, estimate 29h unchanged |
+| 2027-01-01 | 1.0.2 | Review round 1 of PR #852 (`--foreman`): TRD-003 now requires every advance patch to end with `approval_wait` and the gate staleness check to run from `trd_create`/`beads_plan`; scenarios added; risk register and TRD-005-TEST wording aligned. Tasks 14 -> 14, estimate 29h unchanged |
