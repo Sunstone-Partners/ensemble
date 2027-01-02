@@ -138,7 +138,7 @@ function onlyKeys(obj, allowed, what) {
  * @param {object} spec.create     {subcommand, field}: the create payload field that holds the free text
  * @param {readonly string[]} spec.artifactFields  keys an artifact (appendArtifact op or create-from-artifact) may carry
  * @param {(fields: object, root: string, at: string) => object} spec.artifact  validates those keys' values into the artifact
- * @param {readonly string[]} spec.extraOps  patch ops beyond the shared ones ('setImplementationApprovedAt')
+ * @param {readonly string[]} spec.extraOps  patch ops beyond the shared ones ('setImplementationApprovedAt', 'setPrdApprovedAt', 'setTrdApprovedAt')
  * @param {boolean} spec.hasArtifactLookup  expose resolve-by-artifact and create-from-artifact
  * @returns {{SUBCOMMANDS: string[], PATCH_OPS: string[], PAYLOAD_KEYS: object, OP_FIELDS: object, main: Function, run: Function}}
  */
@@ -153,6 +153,8 @@ function createCli(spec) {
     appendBeadRef: ['ref'],
     setPrApprovedAt: ['value'],
     setImplementationApprovedAt: ['value'],
+    setPrdApprovedAt: ['value'],
+    setTrdApprovedAt: ['value'],
   };
   const OP_FIELDS = Object.fromEntries(PATCH_OPS.map(name => [name, ALL_OP_FIELDS[name]]));
 
@@ -179,6 +181,8 @@ function createCli(spec) {
         return { op: name, ref: requireText(rest.ref, `${at}.ref`) };
       case 'setPrApprovedAt':
       case 'setImplementationApprovedAt':
+      case 'setPrdApprovedAt':
+      case 'setTrdApprovedAt':
         if (rest.value !== 'now' && rest.value !== null) throw invalid(`${at}: value must be "now" or null`);
         return { op: name, value: rest.value };
       default:
@@ -213,6 +217,12 @@ function createCli(spec) {
           break;
         case 'setImplementationApprovedAt':
           record.implementationApprovedAt = o.value === 'now' ? now : null;
+          break;
+        case 'setPrdApprovedAt':
+          record.prdApprovedAt = o.value === 'now' ? now : null;
+          break;
+        case 'setTrdApprovedAt':
+          record.trdApprovedAt = o.value === 'now' ? now : null;
           break;
       }
     }
