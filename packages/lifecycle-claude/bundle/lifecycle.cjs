@@ -70,8 +70,10 @@ var require_types = __commonJS(function(exports2) {
   exports2.STAGE_ORDER = [
     "prd_create",
     "prd_refine",
+    "prd_approval",
     "trd_create",
     "trd_refine",
+    "trd_approval",
     "beads_plan",
     "implementation_approval",
     "implementation",
