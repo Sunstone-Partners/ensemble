@@ -96,6 +96,12 @@ describe('change request (REQ-005)', () => {
     expect(trdGate).not.toMatch(/setStage (prd_|trd_create)/);
   });
 
+  test('a change-request reason is handed to the re-run refine stage as feedback', () => {
+    expect(step("Load and Execute the Stage's Existing Skill Body")).toMatch(/A `changes requested:` stageOutcome\.detail is passed as feedback/);
+    expect(bullet(prdGate, 'Request changes')).toMatch(/Step 3\.1 passes the reason to the re-run/);
+    expect(bullet(trdGate, 'Request changes')).toMatch(/Step 3\.1 passes the reason to the re-run/);
+  });
+
   test('an empty reason writes nothing and leaves the run at the gate', () => {
     for (const gate of [prdGate, trdGate]) {
       expect(bullet(gate, 'Request changes')).toMatch(/non-empty reason first; an empty reason writes nothing and the run stays at the gate/);
@@ -247,7 +253,7 @@ describe('regression guards (TRD-005; REQ-012)', () => {
     hits.forEach((p) => expect(p).toMatch(/setTrdApprovedAt now/));
   });
 
-  test('every patch that lands on a gate or leaves it ends with approval_wait', () => {
+  test('every approval-field patch that enters or leaves a gate ends with approval_wait', () => {
     const gatePatches = patches.filter((p) => /setStage (prd_approval|trd_approval|prd_refine|trd_refine|trd_create|beads_plan)\b/.test(p) && /ApprovedAt/.test(p));
     expect(gatePatches.length).toBeGreaterThanOrEqual(6);
     gatePatches.forEach((p) => expect(p).toMatch(/setStageOutcome kind approval_wait/));
