@@ -1,0 +1,186 @@
+'use strict';
+
+/**
+ * Skill behavior for the PRD and TRD approval gates (TRD-2027-75b40e71, TRD-003-TEST). The gates
+ * are prose in the skill's phase files, so these tests read the prose and pin what it tells the
+ * model to do: which stage follows refinement, what the operator is shown, and which run-index
+ * patch each decision writes.
+ */
+
+const { readNewFeature } = require('./helpers/new-feature-skill');
+
+const feature = readNewFeature();
+const steps = feature.workflow.phases.flatMap((p) => p.steps);
+const step = (title) => {
+  const found = steps.find((s) => s.title === title);
+  if (!found) throw new Error(`no step titled ${title}`);
+  return found.actions.join('\n');
+};
+const bullet = (text, prefix) => {
+  const line = text.split('\n').find((l) => l.startsWith(prefix));
+  if (!line) throw new Error(`no bullet starting ${prefix}`);
+  return line;
+};
+
+const loadStep = step('Load Current Checkpoint');
+const dispatchStep = step('Dispatch to the Eligible Stage');
+const recordStep = step('Record the Stage Outcome');
+const prdGate = step('PRD Approval Checkpoint');
+const trdGate = step('TRD Approval Checkpoint');
+const implGate = step('Implementation Approval Checkpoint');
+
+describe('gates follow refinement (REQ-001, REQ-002)', () => {
+  test('a successful refine advances to the gate with approval_wait, never straight to the next create stage', () => {
+    expect(bullet(recordStep, 'Entering a stage')).toMatch(
+      /lands on prd_approval or trd_approval.*ends with setStageOutcome kind approval_wait, detail "<stage> not yet attempted"/
+    );
+    expect(bullet(recordStep, 'Entering a stage')).toMatch(/setStage prd_approval \(or trd_approval\)/);
+  });
+
+  test('dispatch sends each gate to its checkpoint and never skips to the stage after it', () => {
+    expect(dispatchStep).toMatch(/prd_refine -> Execute Stage: PRD Refinement; prd_approval -> PRD Approval Checkpoint; trd_create ->/);
+    expect(dispatchStep).toMatch(/trd_refine -> Execute Stage: TRD Refinement; trd_approval -> TRD Approval Checkpoint; beads_plan ->/);
+  });
+
+  test('a gate is eligible only after its refine stage: the successor rule and the parked-outcome rule', () => {
+    expect(loadStep).toMatch(/kind === "success": ELIGIBLE_STAGE is the next entry in STAGE_ORDER/);
+    expect(loadStep).toMatch(/"approval_wait", "decline", or "failure"\): ELIGIBLE_STAGE is ACTIVE_RUN\.stage itself/);
+    const { STAGE_ORDER } = require('../lib/run-index/new-feature/types');
+    expect(STAGE_ORDER.indexOf('prd_approval')).toBe(STAGE_ORDER.indexOf('prd_refine') + 1);
+    expect(STAGE_ORDER.indexOf('trd_approval')).toBe(STAGE_ORDER.indexOf('trd_refine') + 1);
+    // trd_approval follows trd_create, which only the PRD gate's approve patch can reach.
+    expect(prdGate).toMatch(/Approve: .*setPrdApprovedAt now, setStage trd_create/);
+  });
+
+  test('each gate presents the document path, id and version; the TRD gate shows the approved PRD beside it', () => {
+    expect(bullet(prdGate, 'Present')).toMatch(/path, document id and version from the latest `prd_refine`/);
+    expect(bullet(trdGate, 'Present')).toMatch(/path, document id and version from the latest `trd_refine`.*alongside the approved PRD/);
+    for (const gate of [prdGate, trdGate]) expect(bullet(gate, 'Present')).toMatch(/approve, request changes, abandon/);
+  });
+});
+
+describe('approve, no decision and per-gate approvals (REQ-004)', () => {
+  test('approve sets the approval, the next stage and approval_wait in one mutate call', () => {
+    expect(bullet(prdGate, 'Approve')).toMatch(
+      /\[setPrdApprovedAt now, setStage trd_create, setStageOutcome kind approval_wait, detail "trd_create not yet attempted"\] in one call/
+    );
+    expect(bullet(trdGate, 'Approve')).toMatch(
+      /\[setTrdApprovedAt now, setStage beads_plan, setStageOutcome kind approval_wait, detail "beads_plan not yet attempted"\] in one call/
+    );
+  });
+
+  test('no decision makes no mutate call and the run stays at the gate', () => {
+    expect(bullet(prdGate, 'No decision')).toMatch(/make no mutate call; the run stays at prd_approval/);
+    expect(bullet(trdGate, 'No decision')).toMatch(/make no mutate call; the run stays at trd_approval/);
+  });
+
+  test('approvals are per gate: the TRD gate writes only trdApprovedAt and the PRD gate only prdApprovedAt', () => {
+    expect(trdGate).not.toMatch(/setPrdApprovedAt/);
+    expect(prdGate).not.toMatch(/setTrdApprovedAt/);
+    expect(bullet(trdGate, 'Approve')).toMatch(/separate from prdApprovedAt/);
+    expect(bullet(prdGate, 'Approve')).toMatch(/never satisfies the TRD gate/);
+  });
+});
+
+describe('change request (REQ-005)', () => {
+  test('the PRD gate clears the approval, re-enters prd_refine and records the reason', () => {
+    expect(bullet(prdGate, 'Request changes')).toMatch(
+      /\[setPrdApprovedAt null, setStage prd_refine, setStageOutcome kind approval_wait, detail "changes requested: <reason>"\]/
+    );
+  });
+
+  test('the TRD gate re-enters only trd_refine and leaves earlier stages alone', () => {
+    const line = bullet(trdGate, 'Request changes');
+    expect(line).toMatch(/\[setTrdApprovedAt null, setStage trd_refine, setStageOutcome kind approval_wait, detail "changes requested: <reason>"\]/);
+    expect(line).toMatch(/approved PRD and earlier stages are not re-executed/);
+    expect(trdGate).not.toMatch(/setStage (prd_|trd_create)/);
+  });
+
+  test('an empty reason writes nothing and leaves the run at the gate', () => {
+    for (const gate of [prdGate, trdGate]) {
+      expect(bullet(gate, 'Request changes')).toMatch(/non-empty reason first; an empty reason writes nothing and the run stays at the gate/);
+    }
+  });
+});
+
+describe('abandon (REQ-006)', () => {
+  test('abandon calls the store abandon with a reason naming the gate stage', () => {
+    expect(bullet(prdGate, 'Abandon')).toMatch(/RUN_INDEX_CLI abandon with a reason naming the stage, "abandoned at prd_approval"/);
+    expect(bullet(trdGate, 'Abandon')).toMatch(/RUN_INDEX_CLI abandon with a reason naming the stage, "abandoned at trd_approval"/);
+    expect(bullet(prdGate, 'Abandon')).toMatch(/releases the single-active-run lock/);
+  });
+});
+
+describe('resume and staleness (REQ-007, REQ-008)', () => {
+  test('a bare resume at a gate re-presents it: approval_wait resolves to the parked stage itself', () => {
+    expect(loadStep).toMatch(/ELIGIBLE_STAGE is ACTIVE_RUN\.stage itself/);
+    expect(bullet(prdGate, 'No decision')).toMatch(/presents this same gate again/);
+    expect(bullet(trdGate, 'No decision')).toMatch(/presents this same gate again/);
+  });
+
+  test('resume after approval proceeds to the next stage without asking again', () => {
+    // The approve patch leaves stage = next stage with approval_wait, so the parked-stage rule
+    // runs that stage; the gate is not re-presented because the run is no longer at it.
+    expect(bullet(prdGate, 'Approve')).toMatch(/setStage trd_create/);
+    expect(bullet(trdGate, 'Approve')).toMatch(/setStage beads_plan/);
+    expect(loadStep).toMatch(/Gate staleness check: if ELIGIBLE_STAGE is "prd_approval" \(or "trd_approval"\)/);
+  });
+
+  test('a refine artifact newer than the approval clears it and shows the gate again', () => {
+    const line = bullet(loadStep, 'Gate staleness check');
+    expect(line).toMatch(/compare it with the recordedAt of every artifacts\[\] entry whose producingStage is "prd_refine" \(or "trd_refine"\)/);
+    expect(line).toMatch(/\[setPrdApprovedAt null \(or setTrdApprovedAt null\), setStage prd_approval \(or trd_approval\), setStageOutcome kind approval_wait/);
+    expect(line).toMatch(/gate is presented again/);
+  });
+
+  test('a legacy run without the new fields is treated as null and continues unchanged', () => {
+    expect(bullet(loadStep, 'Gate staleness check')).toMatch(/legacy run with no prdApprovedAt\/trdApprovedAt is treated as null/);
+  });
+});
+
+describe('Foreman mode (REQ-009)', () => {
+  test('Foreman grants in one mutate call, asks nothing, and records Foreman policy and its source', () => {
+    for (const [gate, ts, next] of [[prdGate, 'setPrdApprovedAt', 'trd_create'], [trdGate, 'setTrdApprovedAt', 'beads_plan']]) {
+      const line = bullet(gate, 'Foreman mode');
+      expect(line).toMatch(/ask nothing/);
+      expect(line).toMatch(new RegExp(`single mutate call with patch \\[${ts} now, setStage ${next}, setStageOutcome kind approval_wait`));
+      expect(line).toMatch(/granted by --foreman policy \(no human present\)/);
+      expect(line).toMatch(/FOREMAN_SOURCE is env.*granted by Foreman dispatch \(FOREMAN_TASK_TITLE set; no human present\)/);
+    }
+  });
+
+  test('without Foreman the gate never grants itself, whatever CI says', () => {
+    expect(prdGate).toMatch(/When FOREMAN is not true the gate never grants itself: `CI` and `ENSEMBLE_NON_INTERACTIVE` do not imply Foreman/);
+    expect(trdGate).toMatch(/When FOREMAN is not true the gate never grants itself/);
+    expect(bullet(steps.find((s) => s.title === 'Reject Unsupported Flags Before Any Stage Runs').actions.join('\n'), 'Foreman mode')).toMatch(
+      /CI\/ENSEMBLE_NON_INTERACTIVE never imply it/
+    );
+  });
+
+  test('refinement still runs under Foreman: the gate states it never stands in for refinement', () => {
+    expect(bullet(prdGate, 'Foreman mode')).toMatch(/Refinement has already run; the gate never stands in for it/);
+    const { STAGE_ORDER } = require('../lib/run-index/new-feature/types');
+    expect(STAGE_ORDER.indexOf('prd_refine')).toBeLessThan(STAGE_ORDER.indexOf('prd_approval'));
+    expect(STAGE_ORDER.indexOf('trd_refine')).toBeLessThan(STAGE_ORDER.indexOf('trd_approval'));
+  });
+});
+
+describe('the rest is unchanged (REQ-011)', () => {
+  test('the implementation checkpoint keeps its own approval and is not polluted by gate bullets', () => {
+    expect(implGate).toMatch(/\[setImplementationApprovedAt now, setStage implementation\]/);
+    expect(implGate).not.toMatch(/setPrdApprovedAt|setTrdApprovedAt/);
+  });
+
+  test('--skip-refine and equivalents are still rejected before any run is created', () => {
+    const entry = step('Reject Unsupported Flags Before Any Stage Runs');
+    expect(entry).toMatch(/--skip-refine/);
+    expect(entry).toMatch(/reject with 'Both PRD and TRD refinement are mandatory/);
+  });
+
+  test('the prose op list equals the CLI op list, including the two new ops', () => {
+    const cli = require('../lib/run-index-cli');
+    expect(cli.PATCH_OPS).toEqual(expect.arrayContaining(['setPrdApprovedAt', 'setTrdApprovedAt']));
+    const ops = new Set(feature.prompt.match(/\b(?:set|append)[A-Z]\w*/g));
+    expect([...ops].sort()).toEqual([...cli.PATCH_OPS].sort());
+  });
+});
